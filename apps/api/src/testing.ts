@@ -21,6 +21,7 @@ export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
 
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1]) {
+  const temporary = variables.WORKSPACE_DATA === undefined;
   const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));
   const config = readConfig({
     WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
@@ -33,15 +34,15 @@ export async function accountsServer(context: TestContext, variables: Record<str
   context.after(async () => {
     await server.close();
     await database.close();
-    if (variables.WORKSPACE_DATA === undefined) rmSync(data, { recursive: true, force: true });
+    if (temporary) rmSync(data, { recursive: true, force: true });
   });
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
-  async function person(id: string, role: WorkspaceRole, workspace = "default") {
+  async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {
     const now = Date.now();
     await database.accounts.putUser({ id, name: id, email: `${id}@example.com` }, now, true);
     await database.organization.putMember(workspace, id, role, "active", "test", now);
     const token = randomBytes(16).toString("hex");
-    await database.accounts.putSession(hash(token), id, now, now + 60_000);
+    await database.accounts.putSession(hash(token), id, now, now + sessionDurationMs);
     return { cookie: `ow_session=${token}`, origin: PAGE };
   }
   async function organization(id: string, name: string) {

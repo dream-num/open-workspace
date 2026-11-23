@@ -23,6 +23,7 @@
     "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",
     "./localization-settings": "./src/localization-settings.ts",
+    "./navigation": "./src/navigation.ts",
     "./organization": "./src/organization.ts",
     "./resource": "./src/resource.ts",
     "./subscription": "./src/subscription.ts",

@@ -50,11 +50,13 @@ test("a roster reads requested active organization roles in one query", async (c
   const owner = as("u-ada", "default", "owner");
   await registry.execute("organization.member.update", { userId: "u-grace", state: "suspended" }, owner);
   await registry.execute("organization.member.update", { userId: "u-eve", role: "guest" }, owner);
-  const read = context.mock.method(repository, "members");
+  const read = context.mock.method(repository, "activeRoles");
+  const details = context.mock.method(repository, "members");
 
   const roles = await memberships.roles?.("default", ["u-ada", "u-grace", "u-eve", "unknown"]);
   assert.deepEqual(roles && Object.fromEntries(roles), { "u-ada": "owner", "u-eve": "guest" });
   assert.equal(read.mock.callCount(), 1);
+  assert.equal(details.mock.callCount(), 0);
 });
 
 test("an organization made later lets in only whom it invites, by a verified address, or its verified domain (AT-03)", async () => {

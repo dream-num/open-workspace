@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chatStorage } from "./local.ts";
+import type { ComposerDraft } from "./mentions.ts";
+
+test("only the composing person in the same organization restores drafts and queued messages", (context) => {
+  const values = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    get length() { return values.size; },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  } });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+
+  const draft = { text: "private draft", picked: [] };
+  const entry = { id: "offline-message", conversation: "space", thread: "root", at: 100, text: "queued" };
+  values.set("open-workspace.chat.drafts", JSON.stringify({ "space/root": draft }));
+  values.set("open-workspace.chat.outbox", JSON.stringify([entry]));
+  const ada = chatStorage("acme", "ada");
+  assert.equal(ada.drafts.get("space", "root"), undefined);
+  assert.deepEqual(ada.outbox.all(), []);
+
+  ada.drafts.set("space", "root", draft);
+  ada.outbox.put(entry);
+  assert.equal(ada.drafts.get("space"), undefined);
+  assert.deepEqual(ada.outbox.of("space"), []);
+  for (const other of [chatStorage("acme", "grace"), chatStorage("studio", "ada")]) {
+    assert.equal(other.drafts.get("space", "root"), undefined);
+    assert.deepEqual(other.outbox.of("space", "root"), []);
+    other.drafts.clear("space", "root");
+    other.outbox.remove(entry.id);
+  }
+  const restored = chatStorage("acme", "ada");
+  assert.deepEqual(restored.drafts.get("space", "root"), draft);
+  assert.deepEqual(restored.outbox.of("space", "root"), [entry]);
+  restored.drafts.clear("space", "root");
+  restored.outbox.remove(entry.id);
+  assert.deepEqual(ada.outbox.all(), []);
+  assert.equal(ada.drafts.get("space", "root"), undefined);
+});
+
+test("a range from before the edit decides which identical mention survives", async () => {
+  const { applyInput, editMessage, readDraft, replaceText } = await import("./mentions.ts");
+  const first = { user: "grace", start: 3, length: 4 };
+  const second = { user: "other", start: 8, length: 4 };
+  const draft = { text: "🎉 @Lee @Lee", picked: [first, second] };
+  assert.deepEqual(applyInput(draft, draft.text, 7, { start: 3, end: 7, type: "insertFromPaste" }).picked, [second]);
+  assert.deepEqual(applyInput(draft, "🎉 @Lee", 3, { start: 8, end: 8, type: "deleteWordBackward" }).picked, [{ ...second, start: 3 }]);
+  assert.deepEqual(replaceText(draft, 7, 7, "山").picked, [{ ...second, start: 9 }]);
+  const changed = replaceText(draft, 5, 6, "a");
+  assert.deepEqual(replaceText(changed, 5, 6, "e").picked, [second]);
+  assert.deepEqual(readDraft(JSON.parse('{"text":"@Lee @Lee","picked":[{"name":"Lee","user":"grace"}]}')), { text: "@Lee @Lee", picked: [] });
+  assert.deepEqual(editMessage({ ...draft, mentions: [second], everyone: false }).picked, [second]);
+  assert.deepEqual(editMessage({ text: "@all @all", mentions: [], everyone: true }).picked, []);
+  assert.deepEqual(editMessage({ text: "Hi @all", mentions: [], everyone: true }).picked, [{ start: 3, length: 4 }]);
+});
+
+test("grouped undo and redo restore proven ranges; identical historical text cannot add an ambiguous identity", async () => {
+  const { createInputHistory } = await import("./mentions.ts");
+  const track = createInputHistory();
+  const selected = { text: "@Lee @Lee ", picked: [{ user: "first", start: 0, length: 4 }, { user: "second", start: 5, length: 4 }] };
+  let state: ComposerDraft = selected;
+  for (const letter of "notes") {
+    const at = state.text.length;
+    state = track(state, state.text + letter, at + 1, "insertText", { start: at, end: at, type: "insertText" });
+  }
+  const undo = track(state, selected.text, selected.text.length, "historyUndo");
+  assert.deepEqual(undo.picked, selected.picked);
+  assert.deepEqual(track(undo, state.text, state.text.length, "historyRedo").picked, selected.picked);
+  // A same-text paste removes the second reference. Both versions of this text are now valid undo targets.
+  const nameOnly = track(state, state.text, 9, "insertFromPaste", { start: 5, end: 9, type: "insertFromPaste" });
+  const added = track(nameOnly, state.text + "!", state.text.length + 1, "insertText", { start: state.text.length, end: state.text.length, type: "insertText" });
+  assert.deepEqual(track(added, state.text, state.text.length, "historyUndo").picked, [selected.picked[0]]);
+  const newDraft = { text: "other", picked: [] };
+  assert.deepEqual(track(newDraft, selected.text, 0, "historyUndo").picked, []);
+});
+
+test("a long undo group preserves shared references without reviving one that an earlier edit removed", async () => {
+  const { createInputHistory } = await import("./mentions.ts");
+  const track = createInputHistory();
+  const picked = [{ user: "lee", start: 0, length: 4 }, { user: "jo", start: 5, length: 3 }];
+  const initial = { text: "@Lee @Jo ", picked };
+  let draft = track(initial, initial.text, 8, "insertFromPaste", { start: 5, end: 8, type: "insertFromPaste" });
+  for (let i = 0; i < 150; i++) {
+    const end = draft.text.length;
+    draft = track(draft, draft.text + ".", end + 1, "insertText", { start: end, end, type: "insertText" });
+  }
+  assert.deepEqual(track(draft, initial.text, initial.text.length, "historyUndo").picked, [picked[0]]);
+});

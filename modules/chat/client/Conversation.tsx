@@ -1,0 +1,544 @@
+import { chatRoute, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { appById } from "@open-workspace/client-core/apps";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { errorText, Popover } from "@open-workspace/client-core/shell";
+import {
+  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Search, Star, StarFilled, UserPlus, Users, X,
+} from "@open-workspace/client-core/ui/icons";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { chatApi, type Draft } from "./api";
+import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
+import { Composer } from "./Composer";
+import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { messageId, type ChatStorage, type Pending } from "./local";
+import { Avatar, Card, External, MessageView, type MessageActions } from "./Message";
+
+/*
+ * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
+ * composer below, and a thread in a panel beside the timeline, which keeps its place (CHAT-020); on a narrow screen
+ * the thread covers the timeline and Back returns to the same place (CAT-21). A link may name a thread and a message:
+ * it opens there, or says why it cannot (CHAT-013, CHAT-044). What the person reads is marked read for the timeline
+ * and for each thread apart (CHAT-030). Messages written offline wait on this device and go once (CAT-04).
+ */
+
+export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">, me: string, t: (id: string) => string) =>
+  view.kind === "space" ? view.name : view.people.filter((person) => person.id !== me).map((person) => person.name).join(", ") || t("chat.justYou");
+
+const DAY = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
+
+function usePending(outbox: ChatStorage["outbox"], conversation: string, thread?: string) {
+  const [pending, setPending] = useState<Pending[]>(() => outbox.of(conversation, thread));
+  const refresh = useCallback(() => setPending(outbox.of(conversation, thread)), [outbox, conversation, thread]);
+  useEffect(refresh, [refresh]);
+  return { pending, refresh };
+}
+
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink }: {
+  messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
+  highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const formatDay = displayDateFormatter(locale, DAY);
+  const shown: React.ReactNode[] = [];
+  let day = "";
+  let previous: ChatMessage | undefined;
+  let marked = false;
+  for (const message of messages) {
+    const today = formatDay(message.sentAt);
+    if (today !== day) {
+      day = today;
+      shown.push(<div key={`day-${today}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
+      previous = undefined;
+    }
+    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && message.sender.id !== me && !message.notice) {
+      marked = true;
+      shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
+    }
+    const compact = Boolean(previous && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
+    const replies = message.replies;
+    shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
+      compact={compact} highlighted={message.id === highlight} meetReady={meetReady}>
+      {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
+        <span className="ch-repliers">{replies.repliers.map((person) => <Avatar key={person.id} person={person} size={20}/>)}</span>
+        <span className="ch-replies">{t("chat.replies", { count: replies.replies })}</span>
+        {replies.unread > 0 && <span className="ch-badge" aria-label={t("chat.unreadReplies", { count: replies.unread })}>{t("chat.unreadCount", { count: replies.unread })}</span>}
+        {replies.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
+        {replies.lastAt && <span className="ch-last">{formatTime(replies.lastAt)}</span>}
+        {replies.following && <span className="ch-following">{t("chat.following")}</span>}
+      </a>}
+    </MessageView>);
+    previous = message;
+  }
+  for (const entry of pending) {
+    shown.push(<article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
+      <div className="ch-gutter"/>
+      <div className="ch-body">
+        <div className="ch-text"><p>{entry.text}</p></div>
+        <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => onRetry(entry)}>{t("chat.retry")}</button></> : t("chat.sending")}</span>
+      </div>
+    </article>);
+  }
+  return <>{shown}</>;
+}
+
+export function Conversation({ storage, id, thread, message, me, catalog, canTranslate, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; canTranslate: boolean; onLeft(): void; onChanged(): void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const [view, setView] = useState<ConversationView>();
+  const [unavailable, setUnavailable] = useState("");
+  const [banner, setBanner] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [older, setOlder] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<ChatMessage>();
+  const [threadEditing, setThreadEditing] = useState<ChatMessage>();
+  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "leave" | "delete" | "space">();
+  const [side, setSide] = useState<"threads" | "files">();
+  const [error, setError] = useState("");
+  const [openThread, setOpenThread] = useState<string>();
+  const [root, setRoot] = useState<ChatMessage>();
+  const [replies, setReplies] = useState<ChatMessage[]>([]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const threadScroller = useRef<HTMLDivElement>(null);
+  const readFrom = useRef<number>(undefined);
+  const { outbox } = storage;
+  const main = usePending(outbox, id);
+  const threadPending = usePending(outbox, id, openThread);
+  const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
+
+  const people = useMemo(() => {
+    const map = new Map<string, ChatPerson>();
+    for (const person of view?.people ?? []) map.set(person.id, person);
+    for (const each of [...messages, ...replies, ...(root ? [root] : [])]) if (!map.has(each.sender.id)) map.set(each.sender.id, each.sender);
+    return map;
+  }, [view, messages, replies, root]);
+
+  const refuse = (failure: unknown) => {
+    if (failure instanceof CapabilityRefusal && (failure.code === "not_found" || failure.code === "forbidden")) setUnavailable(failure.message);
+    else setError(errorText(failure));
+  };
+  const refreshView = useCallback(() => chatApi.conversation(id).then(setView, refuse), [id]);
+
+  type Arrivals = ReturnType<typeof timelineArrivals<ChatMessage>>;
+  const mainArrivals = useRef<Arrivals>(undefined);
+  const threadArrivals = useRef<Arrivals>(undefined);
+  const summaries = useRef<ReturnType<typeof threadSummaries>>(undefined);
+  const loadedRoots = useRef(new Set<string>());
+  const pageInvalidations = useRef(new Set<Set<string>>());
+  const activeThread = useRef(openThread);
+  activeThread.current = openThread;
+
+  async function mainPage(input: Parameters<typeof chatApi.messages>[0]) {
+    // A reply can arrive after the server read a page but before React has displayed its root.
+    const changed = new Set<string>();
+    pageInvalidations.current.add(changed);
+    try {
+      const page = await chatApi.messages(input);
+      for (const entry of page.messages) {
+        loadedRoots.current.add(entry.id);
+        if (changed.has(entry.id)) summaries.current?.changed(entry.id);
+      }
+      return page;
+    } finally {
+      pageInvalidations.current.delete(changed);
+    }
+  }
+
+  function arrivals(which?: string) {
+    return timelineArrivals<ChatMessage>({
+      list: (after) => which ? chatApi.messages({ conversation: id, thread: which, after, limit: 100 })
+        : mainPage({ conversation: id, after, limit: 100 }),
+      append: (newMessages) => {
+        const element = (which ? threadScroller : scroller).current;
+        const stay = element && element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+        (which ? setReplies : setMessages)((current) => merge(current, newMessages));
+        if (stay) requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = element.scrollHeight; });
+      },
+      mark: (last) => chatApi.read(id, which, last),
+      canRead: () => document.visibilityState === "visible" && document.hasFocus() && activeThread.current === which,
+      retry: retryable,
+      failed: refuse,
+    });
+  }
+
+  // Opening the conversation, or a link into it.
+  useEffect(() => {
+    let live = true;
+    const stream = arrivals();
+    mainArrivals.current = stream;
+    const roots = threadSummaries((root) => refreshMessage(root, null));
+    summaries.current = roots;
+    setLoading(true);
+    setUnavailable("");
+    setBanner("");
+    setMessages([]);
+    setEditing(undefined);
+    readFrom.current = undefined;
+    void (async () => {
+      try {
+        const found = await chatApi.conversation(id);
+        if (!live) return;
+        setView(found);
+        readFrom.current = found.readPosition;
+        let target = message;
+        let threadToOpen = thread;
+        if (thread || message) {
+          const where = await chatApi.locate({ conversation: id, ...(thread ? { thread } : {}), ...(message ? { message } : {}) });
+          if (!live) return;
+          if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
+          // A removed message opens its thread; a removed thread, the conversation, with the reason (CHAT-044).
+          if (where.thread === "missing" || (where.thread === "removed" && where.message !== "ok")) { threadToOpen = undefined; target = undefined; }
+          if (where.message === "removed" || where.message === "missing") target = undefined;
+          if (where.reason) setBanner(where.reason);
+        }
+        setOpenThread(threadToOpen);
+        const page = await mainPage({ conversation: id, ...(target && !threadToOpen ? { around: target } : {}), limit: 50 });
+        if (!live) return;
+        setMessages(page.messages);
+        setOlder(page.older);
+        stream.start(page.messages, found.readPosition);
+      } catch (failure) {
+        if (live) refuse(failure);
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; stream.stop(); roots.stop(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  // A link to another thread or message of the same conversation.
+  useEffect(() => {
+    if (loading) return;
+    let live = true;
+    void (async () => {
+      if (!thread && !message) { setOpenThread(undefined); return; }
+      const where = await chatApi.locate({ conversation: id, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }).catch(() => undefined);
+      if (!where || !live) return;
+      if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
+      setBanner(where.reason ?? "");
+      setOpenThread(where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined);
+    })();
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, thread, message]);
+
+  // The thread beside the timeline.
+  useEffect(() => {
+    setRoot(undefined);
+    setReplies([]);
+    setThreadEditing(undefined);
+    threadArrivals.current = undefined;
+    if (!openThread) return;
+    let live = true;
+    const stream = arrivals(openThread);
+    threadArrivals.current = stream;
+    void chatApi.messages({ conversation: id, thread: openThread, limit: 200 }).then((page) => {
+      if (!live) return;
+      setRoot(page.root);
+      setReplies(page.messages);
+      stream.start(page.messages);
+    }, (failure) => { if (live) refuse(failure); });
+    return () => { live = false; stream.stop(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, openThread]);
+
+  // Where the reader is looking: the message a link names, or the newest.
+  const firstScroll = useRef(true);
+  useEffect(() => { firstScroll.current = true; }, [id, message]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || !messages.length || !firstScroll.current) return;
+    firstScroll.current = false;
+    const target = message && !openThread ? document.getElementById(`message-${message}`) : undefined;
+    if (target) target.scrollIntoView({ block: "center" });
+    else element.scrollTop = element.scrollHeight;
+  }, [messages, message, openThread]);
+  const firstThreadScroll = useRef(true);
+  useEffect(() => { firstThreadScroll.current = true; }, [id, openThread, message]);
+  useEffect(() => {
+    const element = threadScroller.current;
+    if (!element || !openThread || !replies.length || replies[0].thread !== openThread || !firstThreadScroll.current) return;
+    firstThreadScroll.current = false;
+    const target = message ? document.getElementById(`reply-${message}`) : undefined;
+    if (target) target.scrollIntoView({ block: "center" });
+    else element.scrollTop = element.scrollHeight;
+  }, [replies.length, openThread, message]);
+
+  const merge = (list: ChatMessage[], updated: ChatMessage[]) => {
+    const byId = new Map(list.map((entry) => [entry.id, entry]));
+    for (const entry of updated) byId.set(entry.id, entry);
+    return [...byId.values()].sort((left, right) => left.position - right.position);
+  };
+  async function loadOlder() {
+    const element = scroller.current;
+    const first = messages[0]?.position;
+    if (first === undefined) return;
+    const before = element?.scrollHeight ?? 0;
+    const page = await mainPage({ conversation: id, before: first, limit: 50 });
+    setMessages((current) => merge(current, page.messages));
+    setOlder(page.older);
+    requestAnimationFrame(() => { if (element) element.scrollTop += element.scrollHeight - before; });
+  }
+  function applyMessage(fresh: ChatMessage, insert = false) {
+    if (fresh.conversation !== id) return;
+    if (fresh.thread) {
+      if (fresh.thread === activeThread.current) setReplies((current) => merge(current, [fresh]));
+    } else {
+      setMessages((current) => insert || current.some((entry) => entry.id === fresh.id) ? merge(current, [fresh]) : current);
+      if (fresh.id === activeThread.current) setRoot(fresh);
+    }
+  }
+  async function refreshMessage(messageId: string, inThread: string | null) {
+    const fresh = await chatApi.message(id, messageId).catch(() => undefined);
+    if (fresh && (fresh.thread ?? null) === inThread) applyMessage(fresh);
+  }
+  function updateSummary(rootId: string) {
+    for (const changed of pageInvalidations.current) changed.add(rootId);
+    if (rootId === activeThread.current || loadedRoots.current.has(rootId)) summaries.current?.changed(rootId);
+  }
+
+  // What others do arrives over the live channel (K2), for this conversation and the reader's own inbox.
+  useLiveEvents(["chat.*"], (event: EventEnvelope) => {
+    const data = event.data as { conversation?: string; message?: string; thread?: string | null; member?: boolean };
+    if (data.conversation !== id) return;
+    // The types are named without the module's prefix, which the page's message ids share.
+    switch (event.type.slice(event.module.length + 1)) {
+      case "message.created":
+        if (!data.thread) mainArrivals.current?.changed();
+        else {
+          updateSummary(data.thread);
+          if (data.thread === openThread) threadArrivals.current?.changed();
+        }
+        break;
+      case "message.edited": case "message.removed": case "reaction.changed":
+        if (data.message) void refreshMessage(data.message, data.thread ?? null);
+        if (data.thread) updateSummary(data.thread);
+        break;
+      case "read.changed": case "preference.changed":
+        if (data.thread) updateSummary(data.thread);
+        void refreshView();
+        break;
+      case "notification.created":
+        // The inbox and launcher handle this. The timeline already receives message.created.
+        break;
+      case "membership.changed":
+        if (data.member === false) {
+          mainArrivals.current?.stop();
+          threadArrivals.current?.stop();
+          summaries.current?.stop();
+          setUnavailable(t("chat.noLongerMember"));
+        }
+        break;
+      default:
+        void refreshView();
+    }
+  }, () => { void refreshView(); mainArrivals.current?.changed(); threadArrivals.current?.changed(); });
+
+  useEffect(() => {
+    if (loading || unavailable) return;
+    const element = openThread ? threadScroller.current : scroller.current;
+    if (!element) return;
+    const markVisible = () => {
+      const prefix = openThread ? "reply-" : "message-";
+      const entries = openThread ? replies : messages;
+      const reached = lastReached(entries, element.getBoundingClientRect(), (entry) => {
+        const row = document.getElementById(prefix + entry.id);
+        return row && element.contains(row) ? row.getBoundingClientRect() : undefined;
+      });
+      if (reached && reached.conversation === id && reached.thread === openThread) {
+        (openThread ? threadArrivals : mainArrivals).current?.rendered(reached);
+      }
+    };
+    markVisible();
+    element.addEventListener("scroll", markVisible, { passive: true });
+    window.addEventListener("focus", markVisible);
+    document.addEventListener("visibilitychange", markVisible);
+    return () => {
+      element.removeEventListener("scroll", markVisible);
+      window.removeEventListener("focus", markVisible);
+      document.removeEventListener("visibilitychange", markVisible);
+    };
+  }, [id, loading, unavailable, openThread, messages, replies]);
+
+  /** Sends now, or keeps it on this device for when the connection returns (CHAT-010, CAT-04). */
+  async function send(draft: Draft, which?: string, entry?: Pending) {
+    const pending: Pending = entry ?? { ...draft, id: messageId(), conversation: id, at: Date.now(), ...(which ? { thread: which } : {}) };
+    outbox.put({ ...pending, failed: false });
+    (which ? threadPending : main).refresh();
+    if (!which) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
+    try {
+      const { id: _id, conversation: _conversation, at: _at, failed: _failed, ...rest } = pending;
+      const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
+      outbox.remove(pending.id);
+      applyMessage(sent, true);
+    } catch (failure) {
+      if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.put({ ...pending, failed: true });
+      else { outbox.remove(pending.id); throw failure; }
+    } finally {
+      main.refresh();
+      threadPending.refresh();
+    }
+  }
+  // What waited while offline goes once the connection is back.
+  useEffect(() => {
+    const resend = () => { for (const entry of outbox.all().filter((each) => each.conversation === id)) void send(entry, entry.thread, entry).catch(() => {}); };
+    window.addEventListener("online", resend);
+    if (navigator.onLine) resend();
+    return () => window.removeEventListener("online", resend);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const threadLink = (root: ChatMessage) => `#${chatRoute({ conversation: id, thread: root.id })}`;
+  const actions = (inThread: boolean): MessageActions => ({
+    ...(canTranslate ? { translate: chatApi.translate } : {}),
+    react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
+      applyMessage(fresh);
+    }, (failure) => setError(errorText(failure))),
+    ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
+    edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
+    remove: (entry) => void chatApi.removeMessage(id, entry.id).then(() => refreshMessage(entry.id, entry.thread ?? null), (failure) => setError(errorText(failure))),
+    copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
+  });
+  async function edit(entry: ChatMessage, draft: Draft) {
+    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone));
+    applyMessage(fresh);
+    if (!entry.thread) setEditing(undefined);
+    else if (entry.thread === activeThread.current) setThreadEditing(undefined);
+  }
+
+  if (unavailable) {
+    return <section className="ch-panel ch-unavailable" aria-label={t("chat.conversation")}>
+      <h1>{t("chat.cannotOpen")}</h1><p role="alert">{unavailable}</p><a href="#/chat">{t("chat.backHome")}</a>
+    </section>;
+  }
+  if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")} role="status">{loading ? t("chat.loading") : error}</section>;
+  const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
+  const name = nameOf(view, me, t);
+  const memberList = view.people;
+  const notify = (level: NotifyLevel) => void chatApi.preference({ conversation: id, notify: level }).then(refreshView);
+  const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
+
+  return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
+    <header className="ch-conversation-head">
+      <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
+      <span className="ch-conversation-avatar">{view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={32}/>}</span>
+      <div className="ch-conversation-title">
+        <h1>{name}</h1>
+        <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount }) : ""}
+          {view.external && <External/>}</span>
+      </div>
+      <div className="ch-conversation-tools">
+        <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
+        <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
+        <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>
+        <button type="button" className="ch-icon-button" aria-label={t("chat.addPeople")} title={refused(view.may.addMembers) ?? t("chat.addPeople")} disabled={!view.may.addMembers.allowed} onClick={() => setDialog("add")}><UserPlus size={20}/></button>
+        <button type="button" className="ch-icon-button" aria-label={view.starred ? t("chat.unstar") : t("chat.star")} title={view.starred ? t("chat.unstar") : t("chat.star")} aria-pressed={view.starred}
+          onClick={() => void chatApi.preference({ conversation: id, starred: !view.starred }).then(() => { void refreshView(); onChanged(); })}>{view.starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>
+        <Popover className="ch-menu" label={t("chat.notifications")} icon={view.muted || view.notify === "none" ? <BellOff size={20}/> : <Bell size={20}/>}>
+          {(["all", "default", "none"] as const).map((level) => <button key={level} type="button" role="menuitemradio" aria-checked={view.notify === level} onClick={() => notify(level)}>
+            {view.notify === level ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t(`chat.notify.${level}`)}</strong><small>{t(`chat.notify.${level}Means`)}</small></span></button>)}
+          <button type="button" role="menuitemcheckbox" aria-checked={view.muted} onClick={() => void chatApi.preference({ conversation: id, muted: !view.muted }).then(() => { void refreshView(); onChanged(); })}>
+            {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
+        </Popover>
+        <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
+          <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
+          {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
+          {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
+          <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)}>{t("chat.appsAndIntegrations")}</button>
+          {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t("chat.leave")}</button>}
+          {view.kind === "space" && <button type="button" disabled={!view.may.deleteSpace.allowed} title={refused(view.may.deleteSpace)} onClick={() => setDialog("delete")}>{t("chat.deleteSpace")}</button>}
+        </Popover>
+      </div>
+    </header>
+    {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
+    {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
+    {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
+    <div className="ch-conversation-body">
+      <div className="ch-main">
+        <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
+          {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
+          {!loading && !messages.length && <p className="ch-empty">{t("chat.noMessagesYet")}</p>}
+          <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
+            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+        </div>
+        <Composer drafts={storage.drafts} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
+          onSend={(draft) => send(draft)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
+          label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
+      </div>
+      {openThread && <aside className="ch-thread" aria-label={t("chat.thread")}>
+        <header>
+          <a className="ch-icon-button" href={`#${chatRoute({ conversation: id })}`} aria-label={t("chat.closeThread")} title={t("chat.closeThread")}><ArrowLeft size={20} className="narrow"/><X size={20} className="wide"/></a>
+          <div><h2>{t("chat.thread")}</h2><span>{name}</span></div>
+          {root && root.replies && <button type="button" className={`ch-follow ${root.replies.following ? "on" : ""}`} aria-pressed={root.replies.following}
+            onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
+        </header>
+        <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
+          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady}/>
+            : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
+          <div className="ch-reply-count">{t("chat.replies", { count: replies.length })}</div>
+          {replies.map((reply) => <div key={reply.id} id={`reply-${reply.id}`}>
+            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady}/>
+          </div>)}
+          {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
+            <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>
+              <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
+          </article>)}
+        </div>
+        <Composer drafts={storage.drafts} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
+          onSend={(draft) => send(draft, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
+          label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
+      </aside>}
+      {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
+    </div>
+    {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
+    {dialog === "settings" && <SpaceSettingsDialog conversation={view} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
+      onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
+    {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}
+      onConfirm={async () => { await chatApi.remove(id); onLeft(); }}/>}
+  </section>;
+}
+
+/** The threads of the conversation, filtered as Google Chat's, or the files sent in it (CHAT-022, CHAT-045). */
+function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files"; conversation: ConversationView; onClose(): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const [filter, setFilter] = useState<"all" | "following" | "mentions">("all");
+  const [threads, setThreads] = useState<ChatMessage[]>();
+  const [files, setFiles] = useState<Awaited<ReturnType<typeof chatApi.files>>>();
+  useEffect(() => {
+    if (kind === "threads") void chatApi.threads({ conversation: conversation.id, filter }).then(setThreads, () => setThreads([]));
+    else void chatApi.files(conversation.id).then(setFiles, () => setFiles([]));
+  }, [kind, filter, conversation.id]);
+  const people = new Map(conversation.people.map((person) => [person.id, person]));
+  return <aside className="ch-side" aria-label={kind === "threads" ? t("chat.threads") : t("chat.files")}>
+    <header><h2>{kind === "threads" ? t("chat.threads") : t("chat.files")}</h2>
+      <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
+    {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
+      {(["all", "following", "mentions"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
+    </div>}
+    <ul>
+      {kind === "threads" && threads?.map((root) => <li key={root.id}>
+        <a href={`#${chatRoute({ conversation: conversation.id, thread: root.id })}`}>
+          <Avatar person={root.sender} size={24}/><span><strong>{root.sender.name}</strong><small>{root.removed ? t("chat.messageRemoved") : root.text.slice(0, 120)}</small>
+            <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}</small></span>
+        </a>
+      </li>)}
+      {kind === "files" && files?.map((entry) => <li key={`${entry.message}/${entry.file.id}`}>
+        <Card card={entry.file} message={{ id: entry.message, conversation: conversation.id, ...(entry.thread ? { thread: entry.thread } : {}) } as ChatMessage}/>
+        <small>{people.get(entry.sender.id)?.name ?? entry.sender.name} · {displayDate(entry.sentAt, locale, { month: "short", day: "numeric" })}</small>
+      </li>)}
+      {(kind === "threads" ? threads : files)?.length === 0 && <li className="ch-empty">{kind === "threads" ? t("chat.noThreads") : t("chat.noFiles")}</li>}
+    </ul>
+  </aside>;
+}

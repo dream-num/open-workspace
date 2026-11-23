@@ -58,7 +58,14 @@ show(current);
 export const getLocale = () => current;
 let catalogFallback = FALLBACK_LANGUAGE;
 export const setCatalogFallback = (locale: Locale) => { if (locales.includes(locale)) catalogFallback = locale; };
-export const messageFallbacks = (locale: Locale) => fallbackChain(locale, everyLanguage, catalogFallback);
+// A page resolves many messages against the same interface language and organization fallback.
+let lastChain: { locale: Locale; fallback: Locale; tags: Locale[] } | undefined;
+export function messageFallbacks(locale: Locale) {
+  if (lastChain?.locale !== locale || lastChain.fallback !== catalogFallback) {
+    lastChain = { locale, fallback: catalogFallback, tags: fallbackChain(locale, everyLanguage, catalogFallback) };
+  }
+  return lastChain.tags;
+}
 
 /**
  * Fetches what a language needs: the message formatter, and the catalogs of every module registered so far along

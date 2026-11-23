@@ -66,7 +66,17 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     await store.putMember("w-2", "u-ada", "member", "suspended", "ignored", 99);
     assert.deepEqual(plain(await store.member("w-2", "u-ada")), { userId: "u-ada", name: "Ada", email: "ada@example.com", role: "member", state: "suspended", source: "invitation", joinedAt: 20 });
     assert.equal((await store.member("default", "u-ada"))?.state, "active");
+    const roster = ["u-grace", "u-ada", "missing", "u-ada"];
+    const active = await store.activeRoles("default", roster);
+    assert.equal(active.length, 2);
+    assert.deepEqual(new Map(active.map(({ userId, role }) => [userId, role])),
+      new Map([["u-ada", "owner"], ["u-grace", "member"]]));
+    assert.deepEqual(await store.activeRoles("w-2", roster), []);
+    assert.deepEqual(await store.activeRoles("default", []), []);
     assert.deepEqual((await store.members("default")).map((member) => member.name), ["Ada", "Grace"]);
+    assert.deepEqual((await store.members("default", ["u-grace", "absent", "u-grace"])).map(({ name }) => name), ["Grace"]);
+    assert.deepEqual(await store.members("default", []), []);
+    assert.deepEqual((await store.members("w-2", ["u-grace", "u-ada"])).map(({ userId, state }) => [userId, state]), [["u-ada", "suspended"]]);
     assert.equal(await store.owners("default"), 1);
     await store.removeMember("default", "u-grace");
     assert.equal(await store.member("default", "u-grace"), undefined);

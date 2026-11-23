@@ -1,0 +1,189 @@
+import type { ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings } from "@open-workspace/chat-contracts";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What Chat keeps in the workspace database, in both of its forms (platform/database/src/schema/chat.ts): the
+ * conversations and who is in them, which the workspace decides (CHAT-002); an index of the messages, with who wrote
+ * each where and when, its thread, its mentions and files, never its text, which the provider keeps (DESIGN, Data);
+ * each person's read positions, followed threads, notifications and preferences; how far the provider's events have
+ * been read; and each person's upload folders in Drive. Every row carries its organization.
+ */
+
+export interface StoredConversation {
+  workspace: string;
+  id: string;
+  kind: ConversationKind;
+  name: string;
+  description?: string;
+  /** The provider's room, once it was made there. */
+  room?: string;
+  allowsGuests: boolean;
+  discoverable: boolean;
+  settings: SpaceSettings;
+  /** For a direct message, its two people in order, so that a second one is not made. */
+  directKey?: string;
+  createdBy: string;
+  createdAt: number;
+  changedAt: number;
+  /** The position of the latest message of the main timeline, and when anything was last written. */
+  lastPosition: number;
+  lastActivityAt: number;
+  deletedAt?: number;
+  version: number;
+}
+
+export type MemberState = "active" | "left" | "removed";
+
+export interface StoredMember {
+  workspace: string;
+  conversation: string;
+  user: string;
+  role: ConversationRole;
+  state: MemberState;
+  /** The first message they may read: what they were given of the history when added (CHAT-004). */
+  firstPosition: number;
+  history: HistoryGrant;
+  addedBy?: string;
+  addedAt: number;
+  notify: NotifyLevel;
+  muted: boolean;
+  starred: boolean;
+  changedAt: number;
+}
+
+/** Pending Matrix transactions contain only ids. Retention seals the row before looking up remote edits. */
+export interface EditState { retaining: boolean; pending: string[] }
+
+export interface StoredMessage {
+  workspace: string;
+  conversation: string;
+  id: string;
+  /** The provider's event; a notice of the workspace's own has `notice:<id>`. */
+  eventId: string;
+  position: number;
+  /** The thread's root, or "" for the main timeline. */
+  thread: string;
+  sender: string;
+  sentAt: number;
+  editedAt?: number;
+  /** The provider's event that holds the text in effect after an edit. */
+  editEvent?: string;
+  removedAt?: number;
+  removedBy?: "author" | "manager" | "administrator" | "retention";
+  mentions: string[];
+  everyone: boolean;
+  files: string[];
+  meeting?: MeetingCard;
+  notice?: Notice;
+}
+
+export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
+export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number }
+export interface Follow { workspace: string; conversation: string; thread: string; user: string; following: boolean; at: number }
+export interface StoredNotification {
+  workspace: string; id: string; user: string; conversation: string; thread: string; message: string; position: number;
+  reason: NotificationReason; at: number; readAt?: number;
+}
+export interface ThreadStats { root: string; replies: number; lastAt: number; lastPosition: number; repliers: string[] }
+export interface UnreadCounts { conversation: string; unread: number; mentions: number; threadUnread: number }
+export interface ThreadUnread { root: string; unread: number; mentions: number }
+
+export interface ChatRepository {
+  atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T>;
+
+  conversation(workspace: string, id: string): Promise<StoredConversation | undefined>;
+  /** The conversation a provider's room carries. */
+  conversationByRoom(workspace: string, room: string): Promise<StoredConversation | undefined>;
+  /** The direct message of two people, by its key. */
+  direct(workspace: string, key: string): Promise<StoredConversation | undefined>;
+  putConversation(entry: StoredConversation): Promise<void>;
+  /** Spaces the organization's members may find and join (CHAT-006). */
+  discoverable(workspace: string): Promise<StoredConversation[]>;
+  /** Every conversation that is not deleted, by id, for Admin. */
+  allConversations(workspace: string, limit: number, after?: string): Promise<StoredConversation[]>;
+  /** The organizations that have conversations: whose provider events are read and whose retention is kept. */
+  workspaces(): Promise<string[]>;
+
+  member(workspace: string, conversation: string, user: string): Promise<StoredMember | undefined>;
+  /** The conversation and its member from the same read, including their current status. */
+  conversationMembership(workspace: string, conversation: string, user: string): Promise<{ conversation: StoredConversation; member: StoredMember } | undefined>;
+  /** Everyone who was ever in the conversation, whatever their state now. */
+  members(workspace: string, conversation: string): Promise<StoredMember[]>;
+  /** Active member IDs. Conversation previews request join order, with ties broken by user ID. */
+  activeMemberIds(workspace: string, conversation: string, inJoinOrder?: boolean): Promise<string[]>;
+  /** Notification preferences for active members. With a selection, include those users and unmuted All subscribers. */
+  projectionMembers(workspace: string, conversation: string, selected?: string[]): Promise<Pick<StoredMember, "user" | "notify" | "muted">[]>;
+  /** A person's memberships, whatever their state. */
+  memberships(workspace: string, user: string): Promise<StoredMember[]>;
+  putMember(entry: StoredMember): Promise<void>;
+
+  /** The next position in the organization's order of messages. Inside `atomically`. */
+  nextPosition(workspace: string): Promise<number>;
+  message(workspace: string, id: string): Promise<StoredMessage | undefined>;
+  messageByEvent(workspace: string, eventId: string): Promise<StoredMessage | undefined>;
+  /** The messages these events wrote or last edited. */
+  messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
+  editState(workspace: string, id: string): Promise<EditState | undefined>;
+  putEditState(workspace: string, id: string, state: EditState): Promise<void>;
+  /** Adds or replaces a message, with its mentions and files. */
+  putMessage(entry: StoredMessage): Promise<void>;
+  /** Forgets messages for good, with their reactions, mentions, files and notifications: retention's work. */
+  deleteMessages(workspace: string, ids: string[]): Promise<StoredMessage[]>;
+  /**
+   * The messages of the main timeline (`thread` "") or of a thread, from `from` on, before or after a position,
+   * newest first or oldest first.
+   */
+  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
+  /** What each of these roots' threads holds from `from` on, not counting removed replies. */
+  threads(workspace: string, conversation: string, roots: string[], from: number): Promise<ThreadStats[]>;
+
+  /**
+   * For each conversation the person is an active member of: unread messages of the main timeline, unread messages
+   * that mention them anywhere, and followed threads with unread replies (CHAT-031). Removed messages, notices and their
+   * own messages are not unread.
+   */
+  unread(workspace: string, user: string): Promise<UnreadCounts[]>;
+  threadUnread(workspace: string, user: string, conversation: string, roots: string[], from: number): Promise<ThreadUnread[]>;
+  reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
+  /** Moves a read position forward. Answers whether it moved. */
+  putRead(entry: ReadPosition): Promise<boolean>;
+
+  follows(workspace: string, user: string, conversation: string): Promise<Follow[]>;
+  followers(workspace: string, conversation: string, thread: string): Promise<Follow[]>;
+  putFollow(entry: Follow): Promise<void>;
+  /** The threads a person follows, across conversations, most recent reply first. */
+  followed(workspace: string, user: string, limit: number): Promise<Follow[]>;
+
+  /** Messages that mention the person by id, newest first, across their conversations, not removed. */
+  mentioning(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredMessage[]>;
+  /** Messages with files in a conversation, newest first (CHAT-045). */
+  withFiles(workspace: string, conversation: string, query: { before?: number; from: number; limit: number }): Promise<StoredMessage[]>;
+
+  reactions(workspace: string, messages: string[]): Promise<StoredReaction[]>;
+  reactionByEvent(workspace: string, eventId: string): Promise<StoredReaction | undefined>;
+  putReaction(entry: StoredReaction): Promise<void>;
+  removeReaction(workspace: string, eventId: string): Promise<void>;
+
+  putNotification(entry: StoredNotification): Promise<void>;
+  notification(workspace: string, id: string): Promise<StoredNotification | undefined>;
+  notifications(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredNotification[]>;
+  /** Marks read a person's notifications of a conversation's timeline or thread up to a position. */
+  readNotifications(workspace: string, user: string, conversation: string, thread: string, upTo: number, at: number): Promise<void>;
+
+  pausedUntil(workspace: string, user: string): Promise<number | undefined>;
+  putPause(workspace: string, user: string, until: number | undefined): Promise<void>;
+
+  /** How far the provider's events have been read for an organization. */
+  stream(workspace: string): Promise<string | undefined>;
+  putStream(workspace: string, since: string, at: number): Promise<void>;
+
+  uploadFolder(workspace: string, user: string, conversation: string): Promise<string | undefined>;
+  putUploadFolder(workspace: string, user: string, conversation: string, folder: string): Promise<void>;
+
+  /** Messages of direct and group conversations, or of spaces, written before a time: what retention removes. */
+  expired(workspace: string, kinds: ConversationKind[], before: number, limit: number): Promise<StoredMessage[]>;
+  stats(workspace: string): Promise<{ conversations: number; messages: number }>;
+}
+
+/** The database layer answers it, and the server entry binds it. */
+export const CHAT_REPOSITORY = token<ChatRepository>("chat.repository", "where Chat keeps its conversations, members and the index of messages");

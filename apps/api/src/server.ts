@@ -16,6 +16,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
+import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
@@ -262,6 +263,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(CHAT_REPOSITORY, database.chat)
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
     .bind(COPILOT_REPOSITORY, database.copilot)

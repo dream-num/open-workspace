@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
+import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
 import { translate, translateText, type Locale } from "./i18n";
@@ -20,8 +21,14 @@ import { containers, isContainer, type Kind, type WorkspaceFile } from "./model"
  * that is heavy, as an editor is, is wrapped in `lazy` by the app and loads when it is first shown.
  */
 
-/** What the page that opens a file is given. `back` is the address of the list the person came from. */
-export interface FileViewProps { file: WorkspaceFile; files: WorkspaceFile[]; back: string }
+/**
+ * What the page that opens a file is given. `back` is the address of the list the person came from; `returnTo`, the
+ * page of another app it was opened from, such as a Chat thread, when the address names one (CHAT-043).
+ */
+export interface FileViewProps { file: WorkspaceFile; files: WorkspaceFile[]; back: string; returnTo?: ReturnTarget }
+/** The message that names the way back to the page a file was opened from. */
+export const returnLabel = (target: ReturnTarget) => target.label === "thread" ? "workspace.backToThread"
+  : target.label === "conversation" ? "workspace.backToConversation" : "workspace.back";
 
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
@@ -124,6 +131,12 @@ export interface AppManifest {
   Mark?: ComponentType<{ size: number }>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /**
+   * How many things wait for the person in the app, shown on its tile in the launcher, as Google's counts unread
+   * conversations of Chat (CHAT-031): asked each time the launcher opens. It loads what it needs itself, so the
+   * manifest stays small.
+   */
+  count?: () => Promise<number>;
   /** Opened from the account menu when available, in place of a tile in the launcher. */
   account?: () => boolean;
   /** The parts for phones (formFactor.ts). */

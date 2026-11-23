@@ -96,7 +96,9 @@ export function Popover(props: PopoverProps) {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
-  return <><PanelButtons/><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  const session = useSession();
+  const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
+  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <LauncherApps current={current}/>
   </Popover></>;
 }

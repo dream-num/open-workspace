@@ -12,6 +12,7 @@ import "./settings.css";
 
 type Field = keyof LocalizationPreferencesView["preferences"];
 type Values = { [K in Field]: LocalizationPreferencesView["preferences"][K]["value"] };
+type Draft = { [K in Field]?: { value: Values[K]; expectedVersion: number } };
 const sources = {
   default: "localization.source.default", file: "localization.source.deployment", environment: "localization.source.deployment",
   group: "localization.source.group", organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
@@ -25,22 +26,38 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const t = useT();
   const initial = useLocalizationPreferences();
   const [view, setView] = useState(initial);
-  const [edits, setEdits] = useState<Partial<Values>>({});
+  const [edits, setEdits] = useState<Draft>({});
   const [timeZones] = useState(zones);
   const [choosingLanguage, setChoosingLanguage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [saved, setSaved] = useState(false);
-  const command = async (id?: typeof capabilities.update.id | typeof capabilities.reset.id, input?: object) => {
+  const command = async (action?: { changes: Draft } | { reset: Field }) => {
     setBusy(true);
     setError(undefined);
     setSaved(false);
     try {
-      const answer = id ? await callCapability<LocalizationPreferencesView>(id, { ...input, deviceTimeZone: deviceTimeZone(), expectedWorkspace: view?.workspace }) : await refreshLocalization();
-      if (id) await applyLocalization(answer);
+      let answer: LocalizationPreferencesView;
+      if (action && view) {
+        const context = { deviceTimeZone: deviceTimeZone(), expectedWorkspace: view.workspace };
+        answer = "reset" in action
+          ? await callCapability<LocalizationPreferencesView>(capabilities.reset.id, { ...context, expectedVersions: { [action.reset]: view.preferences[action.reset].version } })
+          : await callCapability<LocalizationPreferencesView>(capabilities.update.id, { ...context, changes: action.changes });
+        await applyLocalization(answer);
+      } else {
+        answer = await refreshLocalization();
+      }
       setView(answer);
-      setEdits({});
-      setSaved(Boolean(id));
+      if (action && "reset" in action) {
+        setEdits(current => {
+          const remaining = { ...current };
+          delete remaining[action.reset];
+          return remaining;
+        });
+      } else {
+        setEdits({});
+      }
+      setSaved(Boolean(action));
     } catch (failure) {
       setError({ code: failure instanceof CapabilityRefusal ? failure.code : "internal", message: failure instanceof Error ? failure.message : String(failure) });
     } finally {
@@ -52,7 +69,8 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   useEffect(() => { if (!editing && initial) setView(initial); }, [editing, initial]);
 
   function edit<K extends Field>(field: K, value: Values[K]) {
-    setEdits((current) => ({ ...current, [field]: value }));
+    if (!prefs) return;
+    setEdits(current => ({ ...current, [field]: { value, expectedVersion: current[field]?.expectedVersion ?? prefs[field].version } }));
     setSaved(false);
   }
   const prefs = view?.preferences;
@@ -64,8 +82,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   function save(event: FormEvent) {
     event.preventDefault();
     if (!prefs || busy) return;
-    const changes = Object.fromEntries(Object.entries(edits).map(([name, value]) => [name, { value, expectedVersion: prefs[name as Field].version }]));
-    void command(capabilities.update.id, { changes });
+    void command({ changes: edits });
   }
   const field = (name: Field, control: ReactNode) => {
     const current = prefs![name];
@@ -77,14 +94,14 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
       <div className="lr-detail">
         <small>{current.locked ? t("localization.locked", { reason: current.locked.reason }) : t(sources[current.source])}</small>
         {current.own !== undefined && !current.locked && <button type="button" className="text-button" disabled={busy} onClick={() =>
-          void command(capabilities.reset.id, { expectedVersions: { [name]: current.version } })}>{t("localization.inherit")}</button>}
+          void command({ reset: name })}>{t("localization.inherit")}</button>}
       </div>
     </div>;
   };
   const example = view && formatters(view.context);
-  const follows = edits.followDevice ?? prefs?.followDevice.value;
+  const follows = edits.followDevice?.value ?? prefs?.followDevice.value;
   const shownZone = prefs?.timeZone.locked ? prefs.timeZone.value
-    : follows ? deviceTimeZone() : edits.timeZone ?? prefs?.timeZone.own ?? prefs?.timeZone.configured ?? prefs?.timeZone.value;
+    : follows ? deviceTimeZone() : edits.timeZone?.value ?? prefs?.timeZone.own ?? prefs?.timeZone.configured ?? prefs?.timeZone.value;
 
   return <div className="ph lr-shell">
     <ProductBar app={app}/>
@@ -110,9 +127,9 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
           </aside>}
           {field("uiLocale", <button id="uiLocale" type="button" aria-haspopup="dialog" aria-expanded={choosingLanguage} aria-describedby="lr-language-value"
             disabled={busy || Boolean(prefs.uiLocale.locked)} onClick={() => setChoosingLanguage(true)}>
-            <span id="lr-language-value">{localeNames[edits.uiLocale ?? prefs.uiLocale.value]}</span>
+            <span id="lr-language-value">{localeNames[edits.uiLocale?.value ?? prefs.uiLocale.value]}</span>
           </button>)}
-          {field("formatLocale", <FormatRegion key={prefs.formatLocale.version} value={edits.formatLocale ?? prefs.formatLocale.value}
+          {field("formatLocale", <FormatRegion key={prefs.formatLocale.version} value={edits.formatLocale?.value ?? prefs.formatLocale.value}
             disabled={busy || Boolean(prefs.formatLocale.locked)} onChange={value => edit("formatLocale", value)}/>)}
           {field("timeZone", <><input id="timeZone" maxLength={64} required list="workspace-time-zones" value={shownZone}
             disabled={busy || Boolean(prefs.timeZone.locked) || follows} onChange={(event) => edit("timeZone", event.target.value)}/>
@@ -123,10 +140,10 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
             <p>{t("localization.preview", { number: example!.number(12345.67), time: example!.dateTime(Date.UTC(2026, 0, 15, 12), { dateStyle: "medium", timeStyle: "short" }) })}</p>
             <button className="lr-save" type="submit" disabled={busy || !editing}>{t("localization.save")}</button>
           </div>
-          {saved && <p role="status">{t("localization.saved")}</p>}
+          {saved && !editing && <p role="status">{t("localization.saved")}</p>}
         </form>}
         {choosingLanguage && prefs && view && !prefs.uiLocale.locked && <LanguageChooser
-          options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale ?? prefs.uiLocale.value}
+          options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale?.value ?? prefs.uiLocale.value}
           onClose={() => setChoosingLanguage(false)} onChoose={tag => { edit("uiLocale", tag); setChoosingLanguage(false); }}/>}
       </main>
     </div>

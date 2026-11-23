@@ -50,7 +50,9 @@ The owner chose the existing Open Workspace Admin pages as the visual reference 
 
 Admin › Security › Developer tools uses the existing Admin navigation and tables. The capability catalog shows the server's descriptions, schemas, channel availability and reasons a capability is unavailable. Administrators can inspect the organization's subscriptions and their delivery attempts, pause or resume a subscription, and send a test delivery.
 
-The comparison references are Google Admin console › Security › API controls and the Google Cloud API library. Direct comparison and measurements at 1440×900 and 390×844 are pending ([references.md](references.md)).
+The event catalog opens each registered JSON schema in its row. Under Apps and grants, an app link opens its grants, each with the person, scopes and dates. The confirmation names the app and person before revoking access. Chromium at 1440×900 and 390×844 exercised the existing Admin layout. At 390px wide, the grant confirmation fits without expanding the document beyond the viewport. The mobile journey also opens the event and app lists in Simplified Chinese. The design uses the existing Google Admin console reference for API controls.
+
+Issue #68 also names the Google Cloud console’s API Library for the catalog layout. Its live list has not yet been measured at 1440×900 or 390×844. The authorized Chrome session was unavailable on 2026-11-22. Capture the computed spacing, radii, colors, typography and line heights at both sizes in that session, then compare the two catalog layouts. The measurements above describe the Open Workspace pages.
 
 ## What differs
 
@@ -66,3 +68,9 @@ The Overview's service status column and its switch against the console's "Servi
 
 AI models against the console's Generative AI settings: the tab bar, the tables, the dialog that adds a connection, a settings row opened. Left to the lead, who captures the console in the owner's browser.
 
+
+## Group administrators
+
+W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.
+
+Chromium acceptance on SQLite and PostgreSQL exercised the English and Simplified Chinese interface at 1440 × 900. At 390 × 844 the delegated navigation moves above the group settings, and the editor and history use one column. The mobile test opens the preview and history, checks the organization lock, and allows at most one pixel between the viewport and the measured document and content widths. This comparison uses the existing Google Admin design reference.

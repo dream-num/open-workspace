@@ -7,13 +7,14 @@ import { applyLocalization, deviceTimeZone, refreshLocalization, useLocalization
 import { localizationPreferencesCapabilities as capabilities, type LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import { formatters } from "@open-workspace/intl/format";
 import { negotiate } from "@open-workspace/intl/negotiate";
+import { FormatRegion, LanguageChooser } from "./PreferenceChoices";
 import "./settings.css";
 
 type Field = keyof LocalizationPreferencesView["preferences"];
 type Values = { [K in Field]: LocalizationPreferencesView["preferences"][K]["value"] };
 const sources = {
   default: "localization.source.default", file: "localization.source.deployment", environment: "localization.source.deployment",
-  organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
+  group: "localization.source.group", organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
 } as const;
 const labels = {
   uiLocale: "localization.language", formatLocale: "localization.formatRegion", timeZone: "localization.timeZone", followDevice: "localization.followDevice",
@@ -26,6 +27,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const [view, setView] = useState(initial);
   const [edits, setEdits] = useState<Partial<Values>>({});
   const [timeZones] = useState(zones);
+  const [choosingLanguage, setChoosingLanguage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [saved, setSaved] = useState(false);
@@ -67,9 +69,11 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   }
   const field = (name: Field, control: ReactNode) => {
     const current = prefs![name];
-    return <div className="lr-field">
-      <label htmlFor={name}>{t(labels[name])}</label>
-      {control}
+    return <div id={`settings-${name}`} tabIndex={-1} className="lr-field">
+      <div className={name === "followDevice" ? "lr-toggle" : "lr-control"}>
+        <label htmlFor={name}>{t(labels[name])}</label>
+        {control}
+      </div>
       <div className="lr-detail">
         <small>{current.locked ? t("localization.locked", { reason: current.locked.reason }) : t(sources[current.source])}</small>
         {current.own !== undefined && !current.locked && <button type="button" className="text-button" disabled={busy} onClick={() =>
@@ -84,37 +88,47 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
 
   return <div className="ph lr-shell">
     <ProductBar app={app}/>
-    <main className="lr-settings">
-      <h1>{t("localization.title")}</h1>
-      {error && <div className="lr-message" role="alert">
-        <p>{error.code === "conflict" ? t("localization.conflict") : error.message}</p>
-        {(error.code === "conflict" || !prefs) && <button type="button" className="text-button" onClick={() => window.location.reload()}>{t("localization.reload")}</button>}
-      </div>}
-      {!prefs && !error && <p role="status">{t("localization.loading")}</p>}
-      {prefs && view && <form className="lr-form" onSubmit={save}>
-        {suggested && <aside className="lr-suggested">
-          <p>{t("localization.suggestion", { values: [firstLanguage && localeNames[firstLanguage], firstZone].filter(Boolean).join(" · ") })}</p>
-          <button type="button" className="text-button" disabled={busy} onClick={() => {
-            if (firstLanguage) edit("uiLocale", firstLanguage);
-            if (firstZone) edit("timeZone", firstZone);
-          }}>{t("localization.useSuggestion")}</button>
-        </aside>}
-        {field("uiLocale", <select id="uiLocale" value={edits.uiLocale ?? prefs.uiLocale.value} disabled={busy || Boolean(prefs.uiLocale.locked)} onChange={(event) => edit("uiLocale", event.target.value)}>
-          {(view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]).map((locale) => <option key={locale} value={locale}>{localeNames[locale]}</option>)}
-        </select>)}
-        {field("formatLocale", <input id="formatLocale" maxLength={64} required value={edits.formatLocale ?? prefs.formatLocale.value}
-          disabled={busy || Boolean(prefs.formatLocale.locked)} onChange={(event) => edit("formatLocale", event.target.value)}/>)}
-        {field("timeZone", <><input id="timeZone" maxLength={64} required list="workspace-time-zones" value={shownZone}
-          disabled={busy || Boolean(prefs.timeZone.locked) || follows} onChange={(event) => edit("timeZone", event.target.value)}/>
-          <datalist id="workspace-time-zones">{timeZones.map((zone) => <option key={zone} value={zone}/>)}</datalist></>)}
-        {field("followDevice", <input id="followDevice" type="checkbox" checked={follows}
-          disabled={busy || Boolean(prefs.followDevice.locked)} onChange={(event) => edit("followDevice", event.target.checked)}/>)}
-        <div className="lr-detail">
-          <p>{t("localization.preview", { number: example!.number(12345.67), time: example!.dateTime(Date.UTC(2026, 0, 15, 12), { dateStyle: "medium", timeStyle: "short" }) })}</p>
-          <button className="lr-save" type="submit" disabled={busy || !editing}>{t("localization.save")}</button>
-        </div>
-        {saved && <p role="status">{t("localization.saved")}</p>}
-      </form>}
-    </main>
+    <div className="lr-layout">
+      <nav className="lr-nav" aria-label={t("localization.title")}>
+        {(["uiLocale", "formatLocale", "timeZone"] as const).map(name =>
+          <button type="button" key={name} disabled={!prefs} onClick={() => document.getElementById(`settings-${name}`)?.focus()}>{t(labels[name])}</button>)}
+      </nav>
+      <main className="lr-settings">
+        <h1>{t("localization.title")}</h1>
+        {error && <div className="lr-message" role="alert">
+          <p>{error.code === "conflict" ? t("localization.conflict") : error.message}</p>
+          {(error.code === "conflict" || !prefs) && <button type="button" className="text-button" onClick={() => window.location.reload()}>{t("localization.reload")}</button>}
+        </div>}
+        {!prefs && !error && <p role="status">{t("localization.loading")}</p>}
+        {prefs && view && <form className="lr-form" onSubmit={save}>
+          {suggested && <aside className="lr-suggested">
+            <p>{t("localization.suggestion", { values: [firstLanguage && localeNames[firstLanguage], firstZone].filter(Boolean).join(" · ") })}</p>
+            <button type="button" className="text-button" disabled={busy} onClick={() => {
+              if (firstLanguage) edit("uiLocale", firstLanguage);
+              if (firstZone) edit("timeZone", firstZone);
+            }}>{t("localization.useSuggestion")}</button>
+          </aside>}
+          {field("uiLocale", <button id="uiLocale" type="button" aria-haspopup="dialog" aria-expanded={choosingLanguage} aria-describedby="lr-language-value"
+            disabled={busy || Boolean(prefs.uiLocale.locked)} onClick={() => setChoosingLanguage(true)}>
+            <span id="lr-language-value">{localeNames[edits.uiLocale ?? prefs.uiLocale.value]}</span>
+          </button>)}
+          {field("formatLocale", <FormatRegion key={prefs.formatLocale.version} value={edits.formatLocale ?? prefs.formatLocale.value}
+            disabled={busy || Boolean(prefs.formatLocale.locked)} onChange={value => edit("formatLocale", value)}/>)}
+          {field("timeZone", <><input id="timeZone" maxLength={64} required list="workspace-time-zones" value={shownZone}
+            disabled={busy || Boolean(prefs.timeZone.locked) || follows} onChange={(event) => edit("timeZone", event.target.value)}/>
+            <datalist id="workspace-time-zones">{timeZones.map((zone) => <option key={zone} value={zone}/>)}</datalist></>)}
+          {field("followDevice", <input id="followDevice" type="checkbox" checked={follows}
+            disabled={busy || Boolean(prefs.followDevice.locked)} onChange={(event) => edit("followDevice", event.target.checked)}/>)}
+          <div className="lr-detail">
+            <p>{t("localization.preview", { number: example!.number(12345.67), time: example!.dateTime(Date.UTC(2026, 0, 15, 12), { dateStyle: "medium", timeStyle: "short" }) })}</p>
+            <button className="lr-save" type="submit" disabled={busy || !editing}>{t("localization.save")}</button>
+          </div>
+          {saved && <p role="status">{t("localization.saved")}</p>}
+        </form>}
+        {choosingLanguage && prefs && view && !prefs.uiLocale.locked && <LanguageChooser
+          options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale ?? prefs.uiLocale.value}
+          onClose={() => setChoosingLanguage(false)} onChoose={tag => { edit("uiLocale", tag); setChoosingLanguage(false); }}/>}
+      </main>
+    </div>
   </div>;
 }

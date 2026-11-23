@@ -27,6 +27,8 @@ export interface CapabilityDefinition {
   input: JsonSchema & { type: "object" };
   output: JsonSchema;
   channels: readonly Channel[];
+  /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
+  toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
   requires: { scopes: readonly Scope[] };
   /**
@@ -38,6 +40,8 @@ export interface CapabilityDefinition {
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /** This command returns a credential once. Its result may not be stored in a replay receipt. */
+  oneTimeResult?: true;
   /** The capability supports a preview that shows what it would do without applying its effects. */
   preview?: true;
   /**
@@ -89,8 +93,8 @@ export const administrationLeftOut = {
   automation: "Administration is not a step of flows: it is served over HTTP to Admin, and over MCP where an organization opens it (decision 0024).",
 } as const satisfies Partial<Record<Channel, string>>;
 
-/** The form of a capability's id. */
-export const CAPABILITY_ID = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/;
+/** Modules use dotted noun/verb IDs. The knowledge specification defines its primary query as knowledge.search. */
+export const CAPABILITY_ID = /^(?:knowledge\.search|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The name of a capability as an MCP tool. Some clients take only letters, digits, `_` and `-` in a tool's name. */
 export const toolName = (id: string) => id.replaceAll(".", "_");

@@ -1,0 +1,49 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { embedRoutes, type EmbedEntry, type EmbedSessionView } from "@open-workspace/core/embedding";
+import { useT } from "../i18n";
+import { listenForPortal, type EmbedConnection } from "./connection";
+import { Picker } from "./Picker";
+import "./embed.css";
+
+const Editor = lazy(() => import("./Editor"));
+
+export function EmbeddedFrame({ entry }: { entry: EmbedEntry }) {
+  const t = useT();
+  const [connection, setConnection] = useState<EmbedConnection>();
+  const [unsupported, setUnsupported] = useState(false);
+  const serial = useRef(0);
+  useEffect(() => {
+    const close = listenForPortal(entry, (next) => { serial.current++; setConnection(next); });
+    if (!close) setUnsupported(true);
+    return close;
+  }, [entry]);
+  if (!connection) return <main className="emb-message" role={unsupported ? "alert" : "status"}>{t(unsupported ? "workspace.embedHostRequired" : "workspace.embedWaiting")}</main>;
+  return <Session key={serial.current} connection={connection} entry={entry}/>;
+}
+
+function Session({ connection, entry }: { connection: EmbedConnection; entry: EmbedEntry }) {
+  const t = useT();
+  const [session, setSession] = useState<EmbedSessionView>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const next = await connection.request<EmbedSessionView>(embedRoutes.session, undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        if (next.entry !== entry || (entry === "editor" && next.resources.length !== 1)) throw new Error();
+        setSession(next);
+        timer = setTimeout(check, 3000);
+      } catch { if (!controller.signal.aborted) setFailed(true); }
+    };
+    void check();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [connection, entry]);
+  if (failed) return <main className="emb-message" role="alert">{t("workspace.embedUnavailable")}</main>;
+  const loading = <main className="emb-message" role="status">{t("workspace.embedLoading")}</main>;
+  if (!session) return loading;
+  if (entry === "picker") return <Picker session={session} connection={connection}/>;
+  const resource = session.resources[0];
+  return <Suspense fallback={loading}><Editor key={resource.id + session.access} workspace={session.workspace} file={resource} access={session.access} connection={connection}/></Suspense>;
+}

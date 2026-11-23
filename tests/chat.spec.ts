@@ -528,7 +528,7 @@ test("CAT-42: Admin shows the message server and the conversations with their me
 test("Chat's capabilities answer over HTTP and to MCP clients, and its events reach the live channel", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
-  const rpc = async (page: Page, method: string, params: object) => (await (await page.request.post(api("mcp"), {
+  const rpc = async (page: Page, method: string, params: object) => (await (await page.request.post(api("mcp?toolsets=chat"), {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json()).result;
   const tool = async (page: Page, name: string, input: object) => {

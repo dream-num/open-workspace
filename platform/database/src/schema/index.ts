@@ -1,21 +1,31 @@
+import { knowledgeMigration } from "./knowledge.ts";
+import { meetMigrations, meetTables } from "./meet.ts";
 import { accessMigrations } from "./access.ts";
 import { accountsMigrations } from "./accounts.ts";
 import { appsMigrations } from "./apps.ts";
 import { automationMigrations } from "./automation.ts";
 import { chatMigrations, chatTables } from "./chat.ts";
 import { configMigrations } from "./config.ts";
+import { copilotMigrations } from "./copilot.ts";
 import { driveMigrations } from "./drive.ts";
+import { embeddingMigration } from "./embedding.ts";
+import { glossaryMigration } from "./glossaries.ts";
 import { filesMigrations } from "./files.ts";
 import { modelsMigrations } from "./models.ts";
+import { notificationsMigrations } from "./notifications.ts";
 import { organizationMigrations } from "./organization.ts";
+import { rtcMigrations, rtcTables } from "./rtc.ts";
+import { sitesMigrations } from "./sites.ts";
 import { subscriptionsMigrations } from "./subscriptions.ts";
 import { workMigrations } from "./work.ts";
 
 /** Every module's steps, in one list: the ids are unique across modules, and each database runs them in order. */
-export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...chatMigrations];
+export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations];
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
-  "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "automation_documents", "automation_revisions", "automation_document_runs", "automation_steps", "grants", "resource_settings", "file_marks",
+  "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "workspace_group_administrators", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "automation_documents", "automation_revisions", "automation_document_runs", "automation_steps", "grants", "resource_settings", "file_marks",
   "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens",
-  "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members", ...chatTables] as const;
+  "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members",
+  "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "retained_file_blobs", "embed_sessions", "copilot_sessions", "copilot_runs", "notifications", "notification_preferences", "notification_devices", "notification_deliveries", "organization_glossaries",
+  "knowledge_epochs", "knowledge_scopes", "knowledge_resources", "knowledge_places", "knowledge_passages", ...rtcTables, ...meetTables, ...chatTables] as const;
 export type { Migration } from "./migration.ts";

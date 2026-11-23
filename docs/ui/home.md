@@ -46,3 +46,18 @@ Thumbnails of templates and files are drawn by [Thumbnail](../../modules/office/
 Where the workspace server can draw covers, a file that has been saved shows its real first page, and the sketch is used only until the cover arrives. See [covers.md](covers.md).
 
 On file cards the sketch is drawn in the proportions of a real cover: a sheet as a grid 640px wide (24px rows, 11pt type), a document as a page 794px wide (11pt body, 28pt title), a slide as a 16:9 picture. A file without a cover therefore looks consistent next to one that has it. The template strip keeps its enlarged drawing.
+
+## On a phone
+
+Docs, Sheets and Slides share the phone file list. Search filters the current product. New opens a blank file, and the drawer offers the template gallery when templates are enabled. Each row links to the file and keeps an actions button beside its name. Choosing a layout applies to the other file homes and Drive on the same form factor.
+
+Open Workspace measurements from production Chromium on 2026-11-23, light theme, 390 × 844 CSS pixels. Docs, Sheets and Slides each occupied 390 px with both database backends.
+
+| Surface | Bounds in CSS pixels | Computed style |
+| --- | --- | --- |
+| Search | x 8, y 52, 374 × 48 | 24 px radius, background `#f0f4f9` |
+| File link | x 12, 48 px tall | 4 px left padding, Roboto Variable 14 px, text `#1f1f1f`, line height `normal` |
+| New | x 318, y 772, 56 × 56 | Circular, white background. Docs uses `#4285f4`, Sheets `#0f9d58`, Slides `#f4b400` |
+| Navigation drawer | x 0, y 0, 320 × 844 | 16 px outer corners, Google Sans Variable 14 px / 20 px |
+
+The recorded Google home measurements above are for desktop. Signed-in Google Docs, Sheets and Slides still need a comparison at 390 × 844 with search, recent files, the navigation drawer and a file menu visible in their respective states. [MW1 reference tracking](https://github.com/dream-num/open-workspace/issues/63)

@@ -30,6 +30,10 @@ Needs: W4.2.
 1. Groups and membership of groups; `groupsOf` for authorization
 2. Admin's Groups page
 
+## W16 group administrators
+
+Organization owners and administrators grant and revoke individual assignments with `organization.group.admin.add` and `.remove`. The delegated administrator lists their groups through `.groups` and reads a roster through `.list`. Group administration does not imply group membership. Suspension and revocation take effect on the next call. The repository contracts run on memory, SQLite and PostgreSQL.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

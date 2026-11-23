@@ -1,3 +1,5 @@
+import { sqliteMeet } from "../sqlite/meet.ts";
+import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,20 +10,32 @@ import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
+import { postgresGlossaries } from "../postgres/glossaries.ts";
+import { sqliteGlossaries } from "../sqlite/glossaries.ts";
 import { postgresConfig } from "../postgres/config.ts";
+import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresSites } from "../postgres/sites.ts";
+import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
+import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
+import { postgresKnowledge } from "../postgres/knowledge.ts";
+import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteSites } from "../sqlite/sites.ts";
+import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
+import { sqliteOrganization } from "../sqlite/organization.ts";
+import { postgresOrganization } from "../postgres/organization.ts";
 import { moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -57,6 +71,9 @@ async function seeded(context: TestContext) {
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
+  const organization = sqliteOrganization(database);
+  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.addGroupAdministrator("default", "sales", "u-ada");
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -96,6 +113,52 @@ async function seeded(context: TestContext) {
   await chat.putMessage({ workspace: "default", conversation: "studio", id: "report", eventId: "$report", position: await chat.nextPosition("default"),
     thread: "", sender: "u-ada", sentAt: now, mentions: ["u-grace"], everyone: false, files: ["sheet"] });
   await chat.putStream("default", "checkpoint", now);
+  await models.addUsage({
+    id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
+    model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0,
+  });
+  // A Site with one version of one page, whose bytes are kept once by their hash.
+  const sites = sqliteSites(database);
+  const ada = { id: "u-ada", name: "Ada" };
+  await files.put("default", "u-ada", { id: "site", name: "Team site", kind: "site", parentId: null, createdAt: now + 4, modifiedAt: now + 4 });
+  await files.put("default", "u-ada", { id: "photo", name: "Badge.svg", kind: "upload", parentId: null, createdAt: now + 5, modifiedAt: now + 5, mediaType: "image/svg+xml" });
+  const media = { path: "badge.svg", driveFile: "photo", hash: "h2", type: "image/svg+xml", size: 11 };
+  await files.putContent("default", "photo", { kind: "bytes", blob: "photo.v1", sha256: media.hash, size: media.size, mediaType: media.type });
+  assert.equal(await sites.retainFile("default", "site", { source: "photo", key: "photo.v1", hash: media.hash }), true);
+  await sites.addRelease({ workspace: "default", id: "first", site: "site", number: 1, version: 1, publishedAt: now, publishedBy: ada, via: null, restoredFrom: null, media: [media] });
+  await sites.addProject({ workspace: "default", id: "site", version: 1, address: "team", editorsPublish: false, release: "first", createdAt: now, createdBy: ada, updatedAt: now, updatedBy: ada });
+  await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
+  await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
+  // A conversation with Copilot, with one turn that read the sheet.
+  await sqliteGlossaries(database).put("default", { id: "terms", from: "en", to: "fr", version: 3, terms: [{ source: "Workshop", target: "Atelier" }] });
+  const copilot = sqliteCopilot(database);
+  await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
+  await copilot.putRun({
+    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
+    profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
+    steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
+  });
+  const knowledge = sqliteKnowledge(database);
+  const resource = { workspace: "default", type: "drive.file", id: "sheet" };
+  await knowledge.replace(resource, await knowledge.begin(resource), {
+    resource, module: "drive", places: [{ ...resource, id: "folder" }],
+    passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
+      revision: "12", language: "en", updatedAt: now, text: "Budget" }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
+  });
+  await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
+  // Something Ada was told, what she chose for one app, her phone, and that it was sent there.
+  const notifications = sqliteNotifications(database);
+  await notifications.add({
+    id: "n1", workspace: "default", user: "u-ada", key: "place:drive.file:f1:comment:c1", app: "office", category: "mention",
+    title: { id: "notifications.mention.title", params: { actor: { person: "u-ada" }, where: "comment" } }, link: "/d/f1", resource: { type: "drive.file", id: "f1" },
+    actor: { id: "u-ada", name: "Ada" }, urgency: "normal", at: now,
+  });
+  await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
+  await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
+  await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  const meet = sqliteMeet(database);
+  await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
   database.close();
   return { directory, now };
 }
@@ -105,10 +168,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 6 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
-    { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -117,7 +180,16 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
-    { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "models_usage", rows: 2 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
+    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
+    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
+    { table: "organization_glossaries", rows: 1 },
+    { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
+    { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
+    { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
@@ -127,6 +199,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  const knowledge = postgresKnowledge(target);
+  const place = { workspace: "default", type: "drive.file", id: "folder" };
+  assert.deepEqual(await knowledge.passage("default", "sheet-cell"), await sqliteKnowledge(source).passage("default", "sheet-cell"));
+  assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
+  assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
+  assert.equal(await knowledge.enabled("default", "mail", []), false);
+  assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
@@ -139,9 +218,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
   assert.equal(await chatMoved.stream("default"), "checkpoint");
   assert.equal(await chatMoved.nextPosition("default"), 2);
+  assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
+  assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
+  assert.deepEqual(await postgresOrganization(target).administeredGroups("default", "u-ada"), [{ id: "sales", name: "Sales" }]);
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");
@@ -155,12 +237,29 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
-  assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const movedUsage = await modelsMoved.usage("default", { limit: 10 });
+  assert.deepEqual(movedUsage, await modelsBefore.usage("default", { limit: 10 }));
+  assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);
+  assert.equal(await modelsMoved.audioSeconds("default", now), 12.75);
+  const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];
+  assert.deepEqual(await sitesMoved.project("default", "site"), await sitesBefore.project("default", "site"));
+  assert.deepEqual(await sitesMoved.version("default", "site", 1), await sitesBefore.version("default", "site", 1));
+  assert.deepEqual(await sitesMoved.release("default", "first"), await sitesBefore.release("default", "first"));
+  assert.equal(await sitesMoved.retainedFile("default", "site", "photo", "h2"), "photo.v1");
+  assert.deepEqual(await sitesMoved.blobs("default", ["h1"]), await sitesBefore.blobs("default", ["h1"]));
+
+  const [toldBefore, toldMoved] = [sqliteNotifications(source), postgresNotifications(target)];
+  assert.deepEqual(await toldMoved.list("default", "u-ada", { limit: 10 }), await toldBefore.list("default", "u-ada", { limit: 10 }));
+  assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
+  assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
+  assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

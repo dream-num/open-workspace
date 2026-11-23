@@ -20,3 +20,8 @@ onlyBuiltDependencies:
   - "@embedded-postgres/windows-x64"
   - esbuild
   - protobufjs
+
+# In the pinned Node SDK the render-runtime import is used only in index.d.ts.
+# The browser runtime belongs to the isolated cover service. Recheck this edge on SDK upgrades.
+overrides:
+  "@univer-cli/headless-univer@1.5.2>@univer-cli/univer-render-runtime": "-"

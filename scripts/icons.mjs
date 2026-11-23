@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const map = {
-  Accessibility: "accessibility_new", AlignCenter: "format_align_center", AlignHorizontalJustifyCenter: "align_horizontal_center",
+  Accessibility: "accessibility_new", Assistant: "smart_toy", Build: "build", ProgressActivity: "progress_activity", Send: "send", StopCircle: "stop_circle", TriangleAlert: "warning", AlignCenter: "format_align_center", AlignHorizontalJustifyCenter: "align_horizontal_center",
   AlignHorizontalSpaceAround: "horizontal_distribute", AlignJustify: "format_align_justify", AlignLeft: "format_align_left",
   AlignRight: "format_align_right", AlignVerticalJustifyCenter: "vertical_align_center", AlignVerticalJustifyEnd: "vertical_align_bottom",
   AlignVerticalJustifyStart: "vertical_align_top", ArrowDown: "arrow_downward", ArrowDownAZ: "sort_by_alpha", ArrowLeft: "arrow_back", ArrowRight: "arrow_right",
@@ -48,10 +48,12 @@ const map = {
   UnfoldVertical: "format_line_spacing", Ungroup: ["ad_group_off", "ad_group"], UserPlus: "person_add", Video: "videocam", Volume2: "volume_up",
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
   // Chat (M1): its composer, messages and notifications.
-  AtSign: "alternate_email", BellOff: "notifications_off", Code: "code", Paperclip: "attach_file", Reply: "reply", Send: "send", SmilePlus: "add_reaction",
+  AtSign: "alternate_email", BellOff: "notifications_off", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
   Smile: "mood", Upload: "upload", MessageCircleReply: "forum",
   Workflow: ["flowchart", "account_tree"], GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
-  CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
+  ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", PhoneOff: "call_end", SwitchCamera: "cameraswitch",
+  MicOff: "mic_off", VideoOff: "videocam_off", ScreenShare: "present_to_all", Hand: "back_hand",
+  Mic: "mic", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
 };
 /** Icons the code also draws solid, as a folder in a list is. */
 const solid = ["Folder", "FolderClosed"];

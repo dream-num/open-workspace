@@ -1,6 +1,6 @@
 # Clients: every screen, and apps of their own
 
-Status: the form factors, the links, sign-in for apps and the live channel are built; the protocols native apps need beyond what exists are planned, each in the package named below. Answers MOD-01, MOD-02, ARC-04 and the client side of AG-01 and MCP-01; the decision is [0013](../decisions/0013-clients.md).
+Status: the form factors, the links, sign-in for apps, the live channel and push are built; the protocols native apps need beyond what exists are planned, each in the package named below. Answers MOD-01, MOD-02, ARC-04 and the client side of AG-01 and MCP-01; the decision is [0013](../decisions/0013-clients.md).
 
 A client is anything a person uses the workspace through. Three kinds exist, and all three use the same server the same way:
 
@@ -37,7 +37,7 @@ What Univer 1.5.2 gives no mobile part, and is therefore not on a phone:
 | Whiteboards | Ink, formulas in LaTeX on the board |
 | PDF | The whole PDF interface: a PDF opens in the desktop editor and frame |
 
-Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the products' home pages are the desktop pages drawn narrow; their phone arrangement, after Google's mobile web, is package MW1.
+Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
 
 ## 2. The protocols native apps speak
 
@@ -51,7 +51,7 @@ Univer has no native SDK, so an app draws lists, navigation and notifications na
 | Health | `/workspace-api/health/live` and `/health/ready` | Built | |
 | Links | `https://<workspace>/d/<id>` for every file, folder and project; the server answers Apple's `/.well-known/apple-app-site-association` and Android's `/.well-known/assetlinks.json` for the apps the deployment names (`WORKSPACE_APPLE_APPS`, `WORKSPACE_ANDROID_APPS`) | Built | |
 | Live changes | One WebSocket per client carrying events in the envelope of [platform/core/src/event.ts](../../platform/core/src/event.ts), filtered by what the caller may read: `/workspace-api/live` with the subprotocol `open-workspace.live.v1` and the messages of [platform/core/src/live.ts](../../platform/core/src/live.ts); a session cookie or an app's bearer token; resumed after the last event received | Built ([decision 0037](../decisions/0037-live-channel.md)); across machines with N3 | K2 |
-| Push | A notifications module that renders a notification per recipient and sends it through APNs and FCM, with the device's token registered by the app. For calls, a VoIP push that iOS reports to CallKit, a time-sensitive notification in mainland China where CallKit is not allowed, and the phone makers' push services where Google's messaging is missing (RTC-056) | Not built | K3, R10 |
+| Push | A notifications module that renders a notification per recipient and sends it through APNs and FCM, with the device's token registered by the app. For calls, a VoIP push that iOS reports to CallKit, a time-sensitive notification in mainland China where CallKit is not allowed, and the phone makers' push services where Google's messaging is missing (RTC-056). The app registers with `notifications.device.register` and reads `PushPayload` of [platform/core/src/notification.ts](../../platform/core/src/notification.ts) | Built ([decision 0052](../decisions/0052-notifications-rendered-per-reader.md)), against a stand-in for the services; on real devices with R10 | K3, R10 |
 | Uploads | Resumable: a file is sent in parts, each acknowledged with its offset, so a phone that loses its network goes on where it stopped | One request per file | K4, with W11 |
 | Documents | The page's mobile editors in a WebView, opened with a short-lived embedded session for one file (MOD-02) | Not built | K5, with W10 |
 | Lists that change | A change feed with a cursor, so an app asks what changed since it last looked | Not built | W9 |

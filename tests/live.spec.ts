@@ -80,7 +80,7 @@ test("a page that lost its connection resumes after the last event it received, 
   await startEmpty({ request });
   const id = (await (await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "doc", name: "Notes", parentId: null } })).json()).id as string;
   // The page's connections pass through here, so the test can cut one and read what goes each way.
-  const fromPage: unknown[][] = [];
+  const fromPage: { type: string; types: string[]; after?: string }[][] = [];
   const toPage: { type: string; event?: { id: string; subject?: string } }[][] = [];
   const cuts: (() => Promise<void>)[] = [];
   await page.routeWebSocket(/\/workspace-api\/live$/, (ws) => {
@@ -112,10 +112,12 @@ test("a page that lost its connection resumes after the last event it received, 
   await expect.poll(() => about(1).length, { timeout: 10_000 }).toBe(1);
   await expect(entry(page, "Notes 2")).toBeVisible();
   // It asked for what came after the last event it had, and was sent that change once, not the one it had.
-  expect(fromPage).toEqual([
-    [{ type: "subscribe", types: ["files.file.*"] }],
-    [{ type: "subscribe", types: ["files.file.*"], after: last }],
-  ]);
+  // Lazy header components can subscribe before or after the initial connection opens.
+  const topics = ["files.file.*", "notifications.notification.created", "notifications.notification.read"];
+  expect(fromPage).toHaveLength(2);
+  expect(fromPage[0].every((message) => message.type === "subscribe" && message.after === undefined)).toBe(true);
+  expect(fromPage[0].flatMap((message) => message.types).sort()).toEqual(topics);
+  expect(fromPage[1]).toEqual([{ type: "subscribe", types: topics, after: last }]);
   expect(about(1)[0].event!.id).not.toBe(last);
   expect(await marked(page)).toBe(true);
 });

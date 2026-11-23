@@ -1,0 +1,32 @@
+import { CALL_RESOURCE, LOBBY_RESOURCE } from "@open-workspace/core/call";
+import type { EventDefinition } from "@open-workspace/core/event";
+
+const ref = { type: "string", description: "The call's id; read it with rtc.call.get." } as const;
+const user = { type: "string", description: "The person's user id." } as const;
+const participant = { type: "string", description: "The participant's id in the call." } as const;
+const event = (type: string, description: string, properties: Record<string, unknown>, resource: string = CALL_RESOURCE): EventDefinition =>
+  ({ type, version: 1, description, resource, data: { type: "object", properties: { call: ref, ...properties }, required: ["call"] } });
+
+export const rtcEvents: EventDefinition[] = [
+  event("rtc.call.created", "A call was started from a meeting, a conversation or a direct call.", {
+    origin: { type: "string", description: "The origin's type, such as meet.meeting." }, originId: { type: "string" }, mode: { type: "string", enum: ["direct", "group", "meeting"] },
+  }),
+  event("rtc.call.active", "Someone besides the caller joined a call, or the first person joined a meeting's call.", { startedAt: { type: "integer" } }),
+  event("rtc.call.ended", "A call ended, for everyone: ended by a host, missed, declined, cancelled, left empty or failed.", {
+    reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" },
+  }),
+  event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", { policyRevision: { type: "integer" } }),
+  event("rtc.invitation.offered", "Someone is rung for a call, and may answer it until the ringing stops.", { invitee: user, expiresAt: { type: "integer", description: "When the ringing stops, in milliseconds since 1970." } }),
+  event("rtc.invitation.answered", "Someone rung for a call accepted it on one of their devices, or declined it.", {
+    invitee: user, state: { type: "string", enum: ["accepted", "declined"] }, endpoint: { type: "string", description: "The device that answered." },
+  }),
+  event("rtc.invitation.closed", "Ringing stopped without an answer: the caller cancelled, or the invitation expired.", {
+    invitee: user, state: { type: "string", enum: ["cancelled", "expired"] },
+  }),
+  event("rtc.participant.waiting", "Someone asks to join a call and waits for a host to let them in.", { participant, user }, LOBBY_RESOURCE),
+  event("rtc.participant.admitted", "Someone was let into a call, by its rules or by a host.", { participant, user, role: { type: "string" } }),
+  event("rtc.participant.denied", "A host did not let someone into a call.", { participant, user }),
+  event("rtc.participant.removed", "A host removed someone from a call.", { participant, user }),
+  event("rtc.participant.hand", "An admitted participant raised or lowered their hand.", { participant, raised: { type: "boolean" } }),
+  event("rtc.participant.left", "Someone left a call on their last device.", { participant, user }),
+];

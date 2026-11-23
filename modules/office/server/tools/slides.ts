@@ -1,0 +1,225 @@
+import { slideElementText } from "../slide-text.ts";
+import { generateRandomId, LocaleType } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
+import {
+  CreateSlideByLayoutCommand, getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum,
+  type ISlideData, type ISlidePage, type ISlidePageElement, type ISlidePlaceholderElement,
+} from "@univerjs-pro/slides";
+import { ToolInputError } from "./define.ts";
+
+/*
+ * What a program does with a presentation, through the Facade of Univer's Slides: read the slides and the text on
+ * them, add slides made from the presentation's layouts with their title and body filled in, and change, move,
+ * copy and delete slides, as a person does in the editor's filmstrip and on a slide's placeholders.
+ *
+ * A slide follows a layout, as in Google Slides: "Title and body" puts a title placeholder at the top and a body
+ * placeholder below it, whose lines are bullets. The text a person or a program puts in a placeholder is an element
+ * of the slide that names the layout's placeholder and takes its place.
+ */
+
+export type Presentation = ReturnType<FUniver["createPresentation"]>;
+type Slide = NonNullable<ReturnType<Presentation["getSlideByIndex"]>>;
+
+export class SlideError extends ToolInputError {}
+
+/** The layouts a program may make a slide from, as Google Slides names them, and the SDK's layout for each. */
+export const layouts = {
+  title: SlidePageLayoutTypeEnum.Title,
+  title_and_body: SlidePageLayoutTypeEnum.TitleAndBody,
+  title_only: SlidePageLayoutTypeEnum.TitleOnly,
+  section_header: SlidePageLayoutTypeEnum.SectionHeader,
+  two_columns: SlidePageLayoutTypeEnum.TwoColumns,
+  blank: SlidePageLayoutTypeEnum.Blank,
+} as const;
+export type Layout = keyof typeof layouts;
+const layoutName = (type: string | undefined) => (Object.entries(layouts) as [Layout, string][]).find(([, value]) => value === type)?.[0];
+
+/** Where a placeholder's text goes, by what the placeholder is for. */
+const TITLES: string[] = [PlaceholderTypeEnum.Title, PlaceholderTypeEnum.CenterTitle];
+const BODIES: string[] = [PlaceholderTypeEnum.Body, PlaceholderTypeEnum.Subtitle, PlaceholderTypeEnum.Text];
+
+export function openPresentation(api: FUniver, id: string, name: string, snapshot: unknown): Presentation {
+  // A file nobody has opened yet is the presentation a new one is: one empty slide on the default layouts.
+  const data = (snapshot as ISlideData | undefined) ?? getSlidesEmptySnapshot(id, LocaleType.EN_US, name);
+  return api.createPresentation({ ...data, id, name });
+}
+
+/** What a placeholder is for, as a program names it: title, body, subtitle or text. */
+const roleOf = (element: ISlidePageElement) => element.type === PageElementTypeEnum.Placeholder ? element.placeholder.type : undefined;
+
+export interface SlideElementView {
+  id: string;
+  type: string;
+  /** For a placeholder: what it holds, such as title or body. */
+  role?: string;
+  text?: string;
+  left: number; top: number; width: number; height: number;
+}
+export interface SlideView { id: string; number: number; layout?: string; notes?: string; elements: SlideElementView[] }
+export interface PresentationView { name: string; width: number; height: number; slides: SlideView[] }
+
+function slideView(presentation: Presentation, slide: Slide, number: number): SlideView {
+  const data = slide.getData();
+  const layoutType = data.layoutPageId ? presentation.save().layoutPages?.[data.layoutPageId]?.layoutType : undefined;
+  const elements = (data.elementOrder ?? []).map((id) => data.elements[id]).filter(Boolean).map((element): SlideElementView => {
+    const { left = 0, top = 0, width = 0, height = 0 } = element.transform ?? {};
+    const role = roleOf(element);
+    const text = slideElementText(element);
+    return { id: element.id, type: element.type, ...(role ? { role } : {}), ...(text ? { text } : {}), left, top, width, height };
+  });
+  const layout = layoutName(layoutType) ?? layoutType;
+  return { id: data.id, number, ...(layout ? { layout } : {}), ...(data.speakerNotes ? { notes: data.speakerNotes } : {}), elements };
+}
+
+/** Every slide in order, with the text on it. */
+export function readPresentation(presentation: Presentation): PresentationView {
+  const { width, height } = presentation.getPageSize();
+  return { name: presentation.getName(), width, height, slides: presentation.getSlides().map((slide, index) => slideView(presentation, slide, index + 1)) };
+}
+
+/** A slide by its number, counted from 1 as the filmstrip counts them, or by its id. */
+function slideAt(presentation: Presentation, given: string | number | undefined): { slide: Slide; index: number } {
+  if (given === undefined || given === "") throw new SlideError("Say which slide in `slide`: its number, counted from 1, or its id.");
+  const slides = presentation.getSlides();
+  const index = typeof given === "number" || /^\d+$/.test(given) ? Number(given) - 1 : slides.findIndex((slide) => slide.getId() === given);
+  const slide = slides[index];
+  if (!slide) throw new SlideError(`There is no slide ${given}. The presentation has ${slides.length} slide${slides.length === 1 ? "" : "s"}, numbered from 1.`);
+  return { slide, index };
+}
+
+/** The layout page a slide follows, with its placeholders. */
+function layoutOf(presentation: Presentation, slide: Slide) {
+  const id = slide.getData().layoutPageId;
+  return id ? presentation.save().layoutPages?.[id] : undefined;
+}
+
+/**
+ * Puts text in the placeholder of the slide that `roles` names. The slide's own element for it is made again with the
+ * new text, where it was in the order; a placeholder the slide has not filled yet is filled from its layout. The
+ * body's lines are its paragraphs, which the layout makes bullets.
+ */
+function fillPlaceholder(presentation: Presentation, slide: Slide, roles: string[], text: string, what: string) {
+  const data = slide.getData();
+  const order = data.elementOrder ?? [];
+  const own = order.map((id) => data.elements[id]).find((element): element is ISlidePlaceholderElement => element?.type === PageElementTypeEnum.Placeholder && roles.includes(element.placeholder.type));
+  const source = own?.placeholder ?? Object.values(layoutOf(presentation, slide)?.elements ?? {})
+    .find((element): element is ISlidePlaceholderElement => element.type === PageElementTypeEnum.Placeholder && roles.includes(element.placeholder.type))?.placeholder;
+  if (!source) throw new SlideError(`This slide's layout has no place for ${what}. Choose a layout that has one, such as title_and_body.`);
+  const layoutElement = Object.values(layoutOf(presentation, slide)?.elements ?? {}).find((element) => element.type === PageElementTypeEnum.Placeholder && element.placeholder.id === source.id);
+  const transform = own?.transform ?? source.transform ?? layoutElement?.transform;
+  if (!transform) throw new SlideError(`The layout's place for ${what} has no position.`);
+  const index = own ? order.indexOf(own.id) : order.length;
+  if (own) {
+    const current = slide.getElementById(own.id);
+    if (current) slide.deleteElement(current);
+  }
+  const { textConfig: _text, ...placeholder } = source;
+  slide.insertElement({
+    id: own?.id ?? generateRandomId(6), type: PageElementTypeEnum.Placeholder, placeholder, transform, text: text.replace(/\r\n?/g, "\n"),
+  } as ISlidePlaceholderElement, index);
+}
+
+export interface NewSlide { layout?: Layout; title?: string; body?: string; notes?: string }
+
+/** A presentation as it is made: its first slide, still empty, and nothing else. */
+const untouched = (presentation: Presentation) => {
+  const slides = presentation.getSlides();
+  if (slides.length !== 1) return false;
+  const data = slides[0].getData();
+  return !(data.elementOrder ?? []).length && !data.speakerNotes;
+};
+
+/**
+ * Adds slides at `at` (counted from 1; the end when left out), each on its layout with its title, body and speaker
+ * notes. A presentation that holds nothing but the empty slide it was made with has that slide replaced, as a new
+ * deck's first slide is the one a person starts typing in.
+ */
+export async function addSlides(api: FUniver, presentation: Presentation, wanted: NewSlide[], at?: number) {
+  if (!Array.isArray(wanted) || !wanted.length) throw new SlideError("slides must list at least one slide.");
+  if (wanted.length > 100) throw new SlideError("At most 100 slides are added at once.");
+  const empty = untouched(presentation) ? presentation.getSlides()[0] : undefined;
+  const count = presentation.getSlides().length;
+  if (at !== undefined && (!Number.isInteger(at) || at < 1 || at > count + 1)) throw new SlideError(`at is a slide number from 1 to ${count + 1}.`);
+  let index = (at ?? count + 1) - 1;
+  for (const entry of wanted) {
+    const layout = entry.layout ?? (entry.body === undefined && entry.title !== undefined && !index && !empty ? "title" : "title_and_body");
+    if (!(layout in layouts)) throw new SlideError(`${layout} is not a layout. The layouts are ${Object.keys(layouts).join(", ")}.`);
+    const made = await api.executeCommand(CreateSlideByLayoutCommand.id, { unitId: presentation.getId(), layoutType: layouts[layout], insertIndex: index });
+    const slide = made ? presentation.getSlideByIndex(index) : null;
+    if (!slide) throw new SlideError("The slide could not be added.");
+    if (entry.title?.trim()) fillPlaceholder(presentation, slide, TITLES, entry.title.trim(), "a title");
+    if (entry.body?.trim()) fillPlaceholder(presentation, slide, BODIES, entry.body.trim(), "body text");
+    if (entry.notes?.trim()) slide.setSpeakerNotes(entry.notes.trim());
+    index += 1;
+  }
+  if (empty) presentation.deleteSlide(empty);
+  return readPresentation(presentation);
+}
+
+export const slideChanges = ["set_title", "set_body", "set_text", "set_notes", "move", "duplicate", "delete", "delete_element"] as const;
+export type SlideChange = (typeof slideChanges)[number];
+
+/** A copy of a slide, with ids of its own for it and everything on it. */
+function copyOf(slide: Slide): Partial<ISlidePage> {
+  const { id: _id, elements, elementOrder = [], ...rest } = slide.getData();
+  const ids = new Map(elementOrder.map((id) => [id, generateRandomId(6)]));
+  const copied: Record<string, ISlidePageElement> = {};
+  for (const [id, element] of Object.entries(elements)) {
+    const fresh = ids.get(id) ?? generateRandomId(6);
+    // A group names its children by id, which change with the copy.
+    copied[fresh] = { ...structuredClone(element), id: fresh, ...(element.type === PageElementTypeEnum.Group ? { children: element.children.map((child) => ids.get(child) ?? child) } : {}) } as ISlidePageElement;
+  }
+  return { ...structuredClone(rest), elements: copied, elementOrder: elementOrder.map((id) => ids.get(id) ?? id) };
+}
+
+/** Changes one slide, or the order of the slides. */
+export function changeSlide(presentation: Presentation, change: SlideChange, given: { slide?: string | number; element?: string; text?: string; to?: number }) {
+  const { slide, index } = slideAt(presentation, given.slide);
+  const text = () => {
+    if (typeof given.text !== "string") throw new SlideError("Give the text in `text`.");
+    return given.text;
+  };
+  switch (change) {
+    case "set_title": fillPlaceholder(presentation, slide, TITLES, text(), "a title"); break;
+    case "set_body": fillPlaceholder(presentation, slide, BODIES, text(), "body text"); break;
+    case "set_notes": slide.setSpeakerNotes(given.text?.trim() ? given.text : undefined); break;
+    case "set_text": {
+      const element = given.element ? slide.getData().elements[given.element] : undefined;
+      if (!element) throw new SlideError(`Name the element in \`element\`, by an id office.slide.read gives for slide ${index + 1}.`);
+      if (element.type === PageElementTypeEnum.Placeholder) {
+        fillPlaceholder(presentation, slide, [element.placeholder.type], text(), "this text");
+      } else if (element.type === PageElementTypeEnum.Shape) {
+        const shape = slide.getShape(element.id);
+        if (!shape) throw new SlideError("That shape cannot hold text.");
+        shape.getText().setText(text());
+      } else throw new SlideError(`A ${element.type} element holds no text a program can set here.`);
+      break;
+    }
+    case "move": {
+      const count = presentation.getSlides().length;
+      if (!Number.isInteger(given.to) || given.to! < 1 || given.to! > count) throw new SlideError(`Say where in \`to\`: a slide number from 1 to ${count}.`);
+      presentation.moveSlide(slide, given.to! - 1);
+      break;
+    }
+    case "duplicate": presentation.insertSlide(index + 1, copyOf(slide)); break;
+    case "delete":
+      if (presentation.getSlides().length < 2) throw new SlideError("A presentation keeps at least one slide.");
+      presentation.deleteSlide(slide);
+      break;
+    case "delete_element": {
+      const element = given.element ? slide.getElementById(given.element) : null;
+      if (!element) throw new SlideError(`There is no element ${given.element ?? ""} on slide ${index + 1}. office.slide.read lists them.`);
+      slide.deleteElement(element);
+      break;
+    }
+    default: throw new SlideError(`${String(change)} is not a change. The changes are ${slideChanges.join(", ")}.`);
+  }
+  return readPresentation(presentation);
+}
+
+/** The few lines a file list shows of a presentation: the text of its first slide. */
+export function previewOf(presentation: Presentation) {
+  const first = presentation.getSlides()[0];
+  if (!first) return "";
+  return slideView(presentation, first, 1).elements.flatMap((element) => element.text?.split("\n") ?? []).filter(Boolean).slice(0, 6).join("\n");
+}

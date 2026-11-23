@@ -107,7 +107,7 @@ test("Developer tools shows the live capability schemas and why a service is una
   await expect(folder.getByLabel("Output schema")).toHaveText(JSON.stringify(definition.output, null, 2));
   await expect(folder.getByRole("list", { name: "Channels" })).toContainText("MCP Available");
 
-  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
   type Tool = { name: string; inputSchema: object };
@@ -121,27 +121,33 @@ test("Developer tools shows the live capability schemas and why a service is una
     } while (cursor);
     return all;
   }
-  expect((await tools()).find(({ name }) => name === "drive_folder_create")?.inputSchema).toEqual(definition.input);
+  expect((await tools()).find(({ name }) => name === "drive_folder_create")?.inputSchema).toEqual({
+    ...definition.input,
+    properties: { ...definition.input.properties as Record<string, unknown>, idempotencyKey: expect.objectContaining({ type: "string" }) },
+  });
   await search.fill("workspace.task.get");
   await catalog.getByText("workspace.task.get", { exact: true }).click();
   await expect(catalog.getByRole("list", { name: "Channels" })).toContainText("Not a step of flows");
 
-  // Automation is an installed, optional service. Mail is still a planned module.
-  const turn = (on: boolean) => request.post(`${SERVER}/workspace-api/capabilities/workspace.module.turn`, { data: { module: "automation", on } });
+  const hasMail = listed.some(({ id }) => id === "mail.mailbox.list");
+  const service = hasMail ? { module: "mail", label: "Mail", id: "mail.mailbox.list" } : { module: "automation", label: "Flows", id: "automation.flow.list" };
+  const tool = service.id.replaceAll(".", "_");
+  const reason = `turned ${service.module} off`;
+  const turn = (on: boolean) => request.post(`${SERVER}/workspace-api/capabilities/workspace.module.turn`, { data: { module: service.module, on } });
   try {
     await admin.getByRole("link", { name: "Overview", exact: true }).click();
-    const flows = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Flows", exact: true }) });
-    await flows.getByRole("switch").click();
-    await expect(flows).toContainText("Off for everyone");
+    const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: service.label, exact: true }) });
+    await row.getByRole("switch").click();
+    await expect(row).toContainText("Off for everyone");
     await admin.getByRole("link", { name: "Developer tools" }).click();
-    await search.fill("automation.flow.list");
-    const unavailable = catalog.getByRole("row").filter({ has: page.getByText("automation.flow.list", { exact: true }) });
+    await search.fill(service.id);
+    const unavailable = catalog.getByRole("row").filter({ has: page.getByText(service.id, { exact: true }) });
     await expect(unavailable).toContainText("Turned off");
-    await expect(unavailable).toContainText("turned automation off");
-    expect((await tools()).some(({ name }) => name === "automation_flow_list")).toBe(false);
-    const stale = await mcp("tools/call", { name: "automation_flow_list", arguments: {} });
+    await expect(unavailable).toContainText(reason);
+    expect((await tools()).some(({ name }) => name === tool)).toBe(false);
+    const stale = await mcp("tools/call", { name: tool, arguments: {} });
     expect(stale.result.isError).toBe(true);
-    expect(stale.result.content[0].text).toContain("turned automation off");
+    expect(stale.result.content[0].text).toContain(reason);
   } finally {
     expect((await turn(true)).ok()).toBe(true);
   }

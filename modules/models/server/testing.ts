@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { writeVoiceSessionAudit } from "./voice-audit.ts";
 import type { ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
 
 /* What every store of the models module does, run against each (memory here, both databases in platform/database). */
@@ -96,6 +98,34 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual((await store.usage("default", { before: 300, limit: 10 })).map((entry) => entry.id), ["u2", "u1"]);
   });
 
+  test(`${name}: speech is counted in seconds of audio, summed for an organization since a time`, async () => {
+    const store = await make();
+    const spoken = (id: string, at: number, audioSeconds: number, workspace = "default") => {
+      const entry = record(id, { at, workspace, operation: "transcribe", use: "copilot.voice", module: "copilot", audioSeconds });
+      delete entry.inputTokens;
+      delete entry.outputTokens;
+      delete entry.costMicros;
+      return entry;
+    };
+    await store.addUsage(spoken("s1", 100, 12.5));
+    await store.addUsage(spoken("s2", 200, 30));
+    await store.addUsage(spoken("s3", 300, 7.25, "other"));
+    await store.addUsage(record("u1", { at: 250 }));
+    assert.deepEqual((await store.usage("default", { limit: 10, use: "copilot.voice" }))[0], spoken("s2", 200, 30));
+    for (const seconds of [-1, Infinity, -Infinity, NaN]) {
+      await assert.rejects(async () => store.addUsage(spoken("invalid", 300, seconds)), /finite, nonnegative/);
+    }
+    await store.addUsage(spoken("s4", 200, 0));
+    const [first] = await store.usage("default", { use: "copilot.voice", limit: 1 });
+    assert.deepEqual([first.id, first.audioSeconds], ["s4", 0]);
+    const rest = await store.usage("default", { use: "copilot.voice", limit: 4, before: { at: first.at, id: first.id } });
+    assert.deepEqual(rest.map(row => [row.id, row.audioSeconds]), [["s2", 30], ["s1", 12.5]]);
+    assert.equal(await store.audioSeconds("default", 0), 42.5);
+    assert.equal(await store.audioSeconds("default", 150), 30);
+    assert.equal(await store.audioSeconds("other", 0), 7.25);
+    assert.equal(await store.audioSeconds("nobody", 0), 0);
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {
@@ -109,5 +139,25 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
       await inside.putModel(model("c1", "small"));
     });
     assert.deepEqual((await store.models()).map((entry) => entry.model), ["small"]);
+  });
+}
+
+export function voiceAuditContract(name: string, make: () => AuditRepository | Promise<AuditRepository>) {
+  test(`${name}: voice duration outside the wire range cannot add an audit record`, async () => {
+    const store = await make();
+    const context = { workspace: "default", actor: { id: "reader", name: "Reader", kind: "person" as const },
+      requestId: "voice-request", scopes: [], channel: "page" as const };
+    const session = { use: "copilot.voice", engine: "device" as const };
+    for (const seconds of [0, 3600]) {
+      await writeVoiceSessionAudit(store, context, { ...session, id: `valid-${seconds}` }, { seconds, outcome: "reviewed" });
+    }
+    // A restart or an uncertain commit leaves the original terminal metadata intact.
+    await writeVoiceSessionAudit(store, context, { ...session, id: "valid-0" }, { seconds: 8, outcome: "failed" });
+    for (const seconds of [-0.1, 3600.01, Number.MAX_VALUE, Infinity, NaN]) {
+      await assert.rejects(writeVoiceSessionAudit(store, context, { ...session, id: "invalid" }, { seconds, outcome: "reviewed" }),
+        /Invalid voice session audit metadata/);
+    }
+    const rows = await store.list({ workspace: "default", limit: 10 });
+    assert.deepEqual(rows.map(row => [row.id, row.operation?.seconds]), [["valid-3600", 3600], ["valid-0", 0]]);
   });
 }

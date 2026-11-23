@@ -12,6 +12,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
 | [admin.md](admin.md) | The Admin console against Google's, not measured yet |
+| [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
@@ -131,7 +132,29 @@ The light context starts with the existing shell and home values, including the 
 
 The dark context is selected with `data-theme="dark"` on the document element. The generated styles and the contrast checker use the same resolved token values. The text roles for panels, action buttons, selected states, errors and inverse surfaces must meet 4.5:1 in both contexts.
 
-Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. Drive and the editor shell take their control sizes, typography, colors and elevations from the pack. The file preview keeps a dark stage and light document surface in both contexts. Fresh signed-in Drive and Docs comparisons at both widths are pending.
+Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. Drive and the editor shell take their control sizes, typography, colors and elevations from the pack. The file preview keeps a dark stage and light document surface in both contexts. The signed-in comparison of 2026-11-23 follows.
+
+### Drive and Docs, measured on 2026-11-23
+
+Read from the signed-in Google Drive and Google Docs in a Chrome window of 1440×900 (a viewport of 1440×747 at 2× device scale), light theme, and from this application at the same viewport.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Page | `#f8fafd` behind a white content panel from (257, 63), radius 16px 16px 0 0, which runs to the bottom of the window | The panel starts at (257, 64) with the same colors. Its upper corners have a 16px radius and its square lower corners reach the bottom of the viewport |
+| Search | 834×48 at (256, 7), `#e9eef6`, radius 28px; input 16px/24px | The same; y 8 |
+| New | 101×56 at (16, 71), white, radius 16px, padding 18px 20px 18px 16px; shadow `0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)` | The same dimensions. The label was 400 on the baseline and 500 with the [Drive button fix](https://github.com/dream-num/open-workspace/pull/248). |
+| Navigation | Entries 224×32, fully rounded, 14px/20px; current entry `#c2e7ff` | The same |
+| Title | 24px/32px at x 277, y 83 | The same; the title is a 40px button that starts at x 261 |
+| Filter chips | 32px high, radius 8px, 1px `#747775`, 500 14px/16px `#444746` | The same |
+| Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The same shapes; 271px wide, since the panel has no 56px side column on the right |
+| Menu | 320px wide, `#f0f4f9`, radius 4px, 8px padding; entries 32px, padding 6px 12px; 20px icon at +12 in `#444746`; label 14px/20px at +48; shortcut 500 11px/16px `#444746`; separator `#e1e3e1` with 8px above and below | The same; the separator is a 1px line |
+| Dialog | 405px wide, white, radius 28px; title 24px/32px with padding 24px 24px 16px; a 56px outlined field whose focus border is 3px `#0b57d0`, radius 4px; 40px text buttons, radius 20px, padding 0 12px, label 500 14px/20px `#0b57d0`; scrim `rgb(0 0 0 / .32)` | The same geometry. Text buttons were 400 `#1f1f1f` on the baseline and 500 `#0b57d0` with the Drive button fix in #248. The focus border is 1px plus a 2px inset ring |
+| Snackbar | 457×68, `#1f1f1f`, radius 2px, white 14px/20px | Not used |
+| Docs | Title and menus in two rows; the menu bar at x 54, y 34, 14px, items padded 2px 7px with radius 4px; the toolbar a 1408×40 capsule at (16, 65), `#f0f4f9`, radius 28px, padding 0 8px; toolbar buttons 30×30, radius 4px; Share 91×40 on `#c2e7ff`, 500 14px/20px `#004a77` | The same, as [editor.md](editor.md) records from 2026-11-19 |
+
+Google's menus, dialogs and buttons now name "Google Sans Flex" first in their font stack and Drive's page "Google Sans"; this application ships Google Sans and Roboto.
+
+Not measured in this pass: the 390×844 width, since the Chrome window cannot be narrower than a 606px viewport and Drive keeps its desktop layout there, scrolling sideways; and the dark theme, since switching it is a preference of the account.
 
 ## Size budget
 
@@ -155,3 +178,16 @@ Univer receives the primary and neutral ramps through its theme API in editors a
 | What was not measured | Drive's viewer; Google's list view (taken from its Storage page); the pixels of toolbar icons |
 
 [Flows](flows.md) covers the editor, its panel and the outstanding Workspace Studio reference measurements.
+
+## Connect an AI assistant
+
+The account menu's connection page reuses the personal Settings layout, with one column of outlined cards and the same account and product navigation. Chromium measured the light page on 2026-11-22. The reference is the workspace’s [Language and region page](settings.md). The shared account menu follows the [measured account controls](drive.md). Client examples follow the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) and [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
+| Viewport | Card width | Horizontal content | Row padding | Border / radius | Heading |
+| --- | --- | --- | --- | --- | --- |
+| 1440 × 900 | 688 px | 1440 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+| 390 × 844 | 358 px | 390 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+
+In a side-by-side comparison at 1440 px, the Settings and connection panels measured 736 px and 720 px. At 390 px both panels filled the viewport, with 16 px on each side. The Settings form uses a 32 px desktop heading and a 24 px mobile heading. The connection page groups several setup methods under a centered 28 px heading at both widths. The browser tests attach cropped views of Settings, the keyboard-opened client examples and a granted test app with its revocation control focused at each size.
+
+The VS Code example is JSON for the client's workspace `mcp.json`. The Claude Code example is a terminal command. Both copy the selected address and share the workspace’s copy control. Local deployments show that they need no token. On a deployment with accounts, the page lists the person's authorized apps and permits revocation. The public CLI installation command is disabled pending the npm release decision.

@@ -28,10 +28,24 @@ Needs: W5, W6.
 
 1. An entry for a file picker and one for an editor that take an embedded session and need no home page
 
-Proves: AT-02.
+The portal entries use a short-lived session for the selected files. The picker returns a Drive reference to its host. The editor opens the installed product directly and saves against the revision it read.
+
+Acceptance: AT-02 in `tests/embed.spec.ts`. The visual reference comparison is tracked in [the picker measurements](../../docs/ui/drive.md#embedded-picker).
+
+## V1 shared voice input
+
+A composer passes its transcription use ID, editor reference and `onText` callback to `VoiceInput` from `@open-workspace/client-core/voice`. The callback receives the complete edited input, the ending (`send` or `review`) and the cursor. Copilot and Chat can attach their usual send paths in V2 and V3.
+
+`tests/voice-composer.spec.ts` loads a production bundle in Chromium and streams synthetic microphone input through a composed Workspace server to a local speech provider. It checks permission denial and revocation, mixed Chinese and Latin text, keyboard actions, touch cancellation, silence, connection loss and the duration limit. The signed-in Google reference comparison at 1440 × 900 and 390 × 844 remains open.
+
+VAT-18 was exercised on Ubuntu 24.04 with Orca 46.1, AT-SPI and headed Chrome 157. Native X11 keyboard input started and stopped recording, including after Chrome returned focus to the document body. Orca announced opening, listening, transcribing, review, cancellation, sending, the duration limit, network loss, microphone interruption or refusal, and refusal by configuration, policy or budget. The test used synthetic audio, a local provider and an emulated missing-device error. The trace includes the reader's actual speech output. [Reproducible qualification and job log](https://github.com/dream-num/open-workspace/actions/runs/45081356086/job/137390005509).
 
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## MW1: phone file lists
+
+The file homes use the existing form-factor choice for a list-first layout, a persistent New action and a modal drawer. A person can open the template gallery from the drawer. Phone and desktop keep separate layout choices. The signed-in Google Docs, Sheets and Slides phone comparisons remain open in [#63](https://github.com/dream-num/open-workspace/issues/63).

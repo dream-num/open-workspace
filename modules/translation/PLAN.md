@@ -1,0 +1,12 @@
+# Translation implementation
+
+| A3 acceptance | Evidence |
+| --- | --- |
+| Document and message contracts | The [public definitions](../../platform/core/src/translation.ts) describe the queued Office copy and the private message response. |
+| Formatted Office content | The [snapshot tests](server/snapshots.test.ts) cover document ranges, slide text, workbook formulas and cached array results. An invalid translation batch fails before any copy is published. |
+| Organization glossary and provider selection | The [provider tests](../models/server/providers/translation.test.ts) exercise a language model and the DeepL HTTP protocol, including region tags, overlapping terms, long input and invalid provider output. |
+| Current permissions, cancellation and repeat requests | The [Office task tests](../../apps/api/src/translation.test.ts) run on SQLite and PostgreSQL. The [Chat integration test](../../tests/verification/translation/chat.test.ts) runs with M1 installed and checks membership, history, withdrawal, organization isolation and repeated requests. |
+| Office dialog | A production browser opened the new copy on both databases. The [editor guide](../../docs/ui/editor.md#translate) records the desktop and phone measurements. |
+| Chat action | The [combined qualification](https://github.com/dream-num/open-workspace/actions/runs/45089173140) ran the M1 client with the A3 server. All three browser cases passed on each database, including the real translation action at both sizes. See the [measured Open Workspace controls](../../docs/ui/chat-translation.md). |
+
+The AI-07 provider runs use local HTTP stand-ins with synthetic accounts and keys. Capturing the signed-in Google Docs dialog and Google Chat message menu, and comparing their computed styles at 1440×900 and 390×844, remain open in [#34](https://github.com/dream-num/open-workspace/issues/34).

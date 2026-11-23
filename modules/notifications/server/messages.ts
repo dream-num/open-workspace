@@ -1,0 +1,15 @@
+// The texts of the notifications this module writes itself, in English, their source (ICU MessageFormat): for the
+// events it listens to, which carry no text of their own, and for its test notification.
+export default {
+  "notifications.someone": "Someone",
+  "notifications.time.origin": "{time} ({origin})",
+  "notifications.mention.title": "{where, select, comment {{actor} mentioned you in a comment} message {{actor} mentioned you in a message} todo {{actor} mentioned you in a to-do} other {{actor} mentioned you}}",
+  "notifications.mention.hidden": "You cannot open where it was written yet. Ask {actor} to share it with you.",
+  "notifications.chat.title": "{reason, select, direct {{actor} sent you a message} mention {{actor} mentioned you in Chat} thread {{actor} replied in a thread you follow} other {{actor} posted a message}}",
+  "notifications.chat.unnamed": "{reason, select, direct {New direct message} mention {You were mentioned in Chat} thread {New reply in a thread you follow} other {New message in Chat}}",
+  "notifications.call.ringing": "{actor} is calling you",
+  "notifications.call.missed": "Missed call from {actor}",
+  "notifications.call.missedAt": "{time}",
+  "notifications.test.title": "Test notification",
+  "notifications.test.body": "Sent {time}. This device is set up when it shows here.",
+} satisfies Record<string, string>;

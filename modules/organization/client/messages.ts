@@ -1,5 +1,10 @@
 // The organization pages' messages in English, their source (ICU MessageFormat).
 export default {
+  "organization.groups.administrators": "Group administrators",
+  "organization.groups.chooseAdmin": "Choose a group administrator",
+  "organization.groups.grant": "Grant administration",
+  "organization.groups.revoke": "Revoke administration for {name}",
+  "organization.groups.noAdministrators": "No group administrators assigned.",
   "organization.account.created": "Created {date}",
   "organization.account.joining": "Who can join",
   "organization.account.joiningLead": "Invited people can always join. Choose who else joins when they sign in.",

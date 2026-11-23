@@ -4,6 +4,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   test(`the home page resolves its design tokens at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto("/#/sheet");
+    if (viewport.width === 390) {
+      await page.getByRole("button", { name: "Main menu" }).click();
+      await page.getByRole("dialog", { name: "Main menu" }).getByRole("button", { name: "Template gallery" }).click();
+    }
     const heading = page.getByRole("heading", { name: "Start a new spreadsheet" });
     await expect(heading).toBeVisible();
     await expect(heading).toHaveCSS("color", "rgb(31, 31, 31)");

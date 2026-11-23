@@ -46,7 +46,7 @@ async function localServer(context: TestContext) {
   const capability = (id: string, input: object = {}, requestId?: string) => call("POST", `/workspace-api/capabilities/${id}`, input, requestId);
   const mcp = async (method: string, params: object) => {
     const response = await server.app.inject({
-      method: "POST", url: "/workspace-api/mcp", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
+      method: "POST", url: "/workspace-api/mcp?toolsets=all", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
     });
     seen.push(response.body);
     return response.json().result as { tools: { name: string }[] };
@@ -57,7 +57,7 @@ async function localServer(context: TestContext) {
 test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async (context) => {
   const { data, call, capability, seen } = await localServer(context);
   const presets = (await capability("models.preset.list")).body as { id: string; key: string }[];
-  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "openrouter", "deepseek", "qwen", "openai-compatible"]);
+  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible"]);
   // Before anything is connected, the fixture's feature says why it cannot run.
   const before = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[]).find((entry) => entry.id === "modelsfixture.text.summarize")!;
   assert.deepEqual(before.availability, { state: "not_configured", reason: "No model is chosen for Test summaries, and no chat model is the default. An administrator chooses one in Admin › Apps › AI models." });
@@ -89,9 +89,9 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
     assert.equal(set.status, 200, `${kind}: ${JSON.stringify(set.body)}`);
   }
   const listed = (await capability("models.use.list")).body as { defaults: { kind: string; model?: { model: string } }[]; uses: { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[] };
-  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1"]);
+  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1", "translation -"]);
   assert.deepEqual(listed.uses.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
-    ["modelsfixture.index ready text-embedding-3-small 0", "modelsfixture.summary ready gpt-4.1 0"]);
+    ["modelsfixture.index ready text-embedding-3-small 0", "modelsfixture.summary ready gpt-4.1 0", "modelsfixture.voice ready whisper-1 0"]);
 
   // Neither use was assigned: both work through their kind's default.
   const summary = await capability("modelsfixture.text.summarize", { text: "The team agreed to ship on Friday." });

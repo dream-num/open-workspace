@@ -72,6 +72,8 @@ English and Simplified Chinese have usable interface packs. The organization can
 
 ## Running it in a container
 
+File cards show their product icon by default. To add a renderer on the private compose network, set `WORKSPACE_COVERS_URL=http://covers:3020` and enable `--profile covers`. Its Chromium and render page are installed in the optional service image. See the [cover service setup](../../services/covers/README.md).
+
 The repository's `Dockerfile` builds one image with the server and the built page; `compose.yaml` runs it beside PostgreSQL:
 
 ```sh

@@ -327,6 +327,28 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!decision.answers.list_access.allowed) throw refusal("list_access", decision.answers.list_access.limitedBy!);
       return accessList(context, resource, placement, data);
     },
+    async checkPublication(context, source, audiences) {
+      const from = await one(context, source);
+      if (!from.decision.role) throw unknown();
+      for (const action of ["read", "export", "share"] as const) {
+        if (!from.decision.answers[action].allowed) throw refusal(action, from.decision.answers[action].limitedBy!);
+      }
+      const subjects = new Map<string, Subject>();
+      const add = (subject: Subject) => { subjects.set(subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`, subject); };
+      for (const resource of audiences) {
+        const { placement, data } = await one(context, resource);
+        if (!placement.boundary) add({ kind: "user", id: placement.owner });
+        // Membership of a different shared Drive can extend to anyone in this organization. Direct grants may add others.
+        if (placement.boundary?.permitsGrant && placement.boundary.id !== from.placement.boundary?.id) add({ kind: "members" });
+        for (const id of [resource.id, ...placement.parents]) {
+          for (const grant of grantsAt(id, placement, data)) add(grant.subject);
+        }
+      }
+      for (const subject of subjects.values()) {
+        if (!from.placement.boundary && subject.kind === "user" && subject.id === from.placement.owner) continue;
+        await grantable(context, from.placement, subject);
+      }
+    },
     async grant(context, resource, subject, role) {
       const { placement, data, decision } = await one(context, resource);
       if (!decision.role) throw unknown();

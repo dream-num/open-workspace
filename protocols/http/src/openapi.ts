@@ -1,3 +1,4 @@
+import { errorBodySchema } from "@open-workspace/core/errors";
 import { Ajv } from "ajv";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { errorCodes, type ErrorCode } from "@open-workspace/core/errors";
@@ -45,8 +46,8 @@ export function errorResponses(statusOf: Record<ErrorCode, number>, body: boolea
     const transportMessage = body || status === 500 ? transportMessages[status] : undefined;
     const description = [...codes.map((code) => errorMessages[code]), ...(transportMessage ? [transportMessage] : [])].join(" ");
     const refusal = {
-      type: "object", required: ["code", "message"], additionalProperties: false,
-      properties: { code: { type: "string", enum: codes }, message: { type: "string" } },
+      ...errorBodySchema,
+      properties: { ...errorBodySchema.properties, code: { type: "string", enum: codes } },
     };
     const schema = !codes.length ? transportError : transportMessage ? { anyOf: [refusal, transportError] } : refusal;
     const examples = codes.map((code) => ({ code, message: errorMessages[code] }));

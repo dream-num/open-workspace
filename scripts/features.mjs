@@ -284,6 +284,10 @@ async function main(argv) {
   const { writeModuleLists } = await import("./modules.mjs");
   writeModuleLists(root, { quiet: true });
   console.log(text.summary(installed.size, features.length));
+  if (installed.has("office") && !argv.includes("--install")) {
+    console.log(chinese ? "可选的文件封面服务（默认关闭）：" : "Optional file cover service (off by default):");
+    console.log("  WORKSPACE_COVERS_URL=http://covers:3020 docker compose --profile covers up -d");
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

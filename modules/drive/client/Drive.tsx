@@ -10,17 +10,20 @@ import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { Cover } from "@open-workspace/client-core/covers";
-import { readPreference, usePreference, writePreference } from "@open-workspace/client-core/home/preferences";
-import { HelpDialog, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
+import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
+import { HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
-import { useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { extensionText } from "@open-workspace/core/extensions";
+import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
+import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { drivePages } from "./pages";
@@ -138,8 +141,13 @@ function useStorageEstimate(files: WorkspaceFile[]) {
 export function Drive({ route, files }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
+  const extensions = session?.extensions ?? [];
+  const locales = messageFallbacks(locale);
+  const brand = extensions.find(extension => extension.brand)?.brand;
   const [, page = "", id] = route.split("/");
   const [query, setQuery] = useState("");
+  const [driveName, setDriveName] = useState("");
   const [type, setType] = useState<TypeFilter>();
   const [modified, setModified] = useState<DateFilter>();
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
@@ -157,7 +165,8 @@ export function Drive({ route, files }: AppPageProps) {
   const [dropping, setDropping] = useState(false);
   const [suggestions, setSuggestions] = useState(true);
   const [showAll, setShowAll] = useState(false);
-  const view = usePreference("view") === "list" ? "list" : "grid";
+  const { phone, view, setView } = useFileLayout();
+  const navButton = useRef<HTMLButtonElement>(null);
   const estimate = useStorageEstimate(files);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -177,7 +186,7 @@ export function Drive({ route, files }: AppPageProps) {
   const home = page === "" && !searching;
 
   useEffect(() => {
-    setQuery(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
+    setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
     setSort({ key: "name", reverse: false });
     setManagedDrive(undefined);
   }, [route]);
@@ -196,6 +205,7 @@ export function Drive({ route, files }: AppPageProps) {
   /* ---- what is listed ---- */
   const live = files.filter((file) => !isTrashed(files, file));
   const needle = query.trim().toLowerCase();
+  const driveNeedle = driveName.trim().toLowerCase();
   const range = modified && dateRange(modified);
   const listed = (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
@@ -203,7 +213,7 @@ export function Drive({ route, files }: AppPageProps) {
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
       if (searching) return file.name.toLowerCase().includes(needle);
       if (trash) return true;
-      if (page === "projects") return file.kind === "project";
+      if (page === "projects") return file.kind === "project" && file.name.toLowerCase().includes(driveNeedle);
       // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
       if (page === "shared") return Boolean(file.shared);
       if (page === "recent") return Boolean(file.openedAt) && !isContainer(file.kind);
@@ -232,6 +242,9 @@ export function Drive({ route, files }: AppPageProps) {
   const sortable = !fixedOrder;
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
+  const principal = session?.principal;
+  const mayCreateDrive = session === null ? !sharingHere()
+    : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
   const notAllowed = t("drive.askForAccess");
   const [sharing, setSharing] = useState<string>();
@@ -388,6 +401,10 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one ? [{ id: "rename", label: t("drive.rename"), icon: <Pencil size={20}/>, ...denied(can(file, "canEdit")), run: () => setAction({ type: "name", file }) }] : []),
       ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>, ...denied(can(file, "canDuplicate")),
         run: () => perform(() => duplicateFile(file.id, t("drive.copyOf", { name: file.name })), t("drive.fileCopied")) }] : []),
+      ...(one && !isContainer(file.kind) ? extensions.flatMap(extension => (extension.fileActions ?? [])
+        .filter(action => action.allowedKinds.includes(file.kind))
+        .map(action => ({ id: action.id, label: extensionText(action.label, locales), icon: <Copy size={20}/>,
+          ...denied(can(file, "canDuplicate")), run: () => perform(async () => { await callCapability(action.id, { id: file.id }); filesChanged(); }, t("drive.fileCopied")) }))) : []),
       "separator",
       ...(one && mayManageDrive(file) ? [{ id: "manage-drive", label: t("drive.teamDrives.manage"), icon: <Users size={20}/>,
         run: () => setManagedDrive(file) }] : []),
@@ -417,8 +434,7 @@ export function Drive({ route, files }: AppPageProps) {
     { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, run: () => fileInput.current?.click() },
     { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, run: () => folderInput.current?.click() },
     "separator",
-    { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) },
-    "separator",
+    ...(mayCreateDrive ? [{ id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) }, "separator"] as const : []),
     ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }): Item => (
       { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) })),
   ];
@@ -432,7 +448,7 @@ export function Drive({ route, files }: AppPageProps) {
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   function pick(event: ReactMouseEvent, file: WorkspaceFile) {
     if ((event.target as HTMLElement).closest("button")) return;
-    if (coarse && !trash) return open(file);
+    if ((phone || coarse) && !trash) return open(file);
     if (event.metaKey || event.ctrlKey) {
       setSelection(selection.includes(file.id) ? selection.filter((entry) => entry !== file.id) : [...selection, file.id]);
     } else if (event.shiftKey && anchor.current) {
@@ -563,7 +579,7 @@ export function Drive({ route, files }: AppPageProps) {
   const viewToggle = <div className="dr-view" role="radiogroup" aria-label={t("drive.fileLayout")}>
     {(["list", "grid"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={view === mode}
       aria-label={t(mode === "list" ? "drive.listLayout" : "drive.gridLayout")} title={t(mode === "list" ? "drive.listLayout" : "drive.gridLayout")}
-      onClick={() => writePreference("view", mode)}>{view === mode && <Check size={18}/>}{mode === "list" ? <List size={18}/> : <LayoutGrid size={16}/>}</button>)}
+      onClick={() => setView(mode)}>{view === mode && <Check size={18}/>}{mode === "list" ? <List size={18}/> : <LayoutGrid size={16}/>}</button>)}
   </div>;
   const chip = (label: string, active: string | undefined, entries: Entry[], clear: () => void) =>
     <span className={`dr-chip ${active ? "active" : ""}`}>
@@ -581,42 +597,29 @@ export function Drive({ route, files }: AppPageProps) {
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
   const missing = inside && !here;
   const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
-  const emptyText = searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+  const emptyText = !searching && page === "projects" && driveNeedle ? t("drive.teamDrives.noMatching") : searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
-  const emptyHint = searching || type || modified ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
+  const emptyHint = searching || type || modified || (page === "projects" && driveNeedle) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
     : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
       : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
         : t("drive.dropFilesHereOrUseThe");
 
-  return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
-    <header className="dr-bar">
-      <button type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
-      <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{t("drive.drive")}</span></a>
-      <form className="dr-search" role="search" onSubmit={(event) => event.preventDefault()}>
-        <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
-        <input ref={search} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={query}
-          onChange={(event) => { setQuery(event.target.value); setSelection([]); }}/>
-        {query && <button type="button" aria-label={t("drive.clearSearch")} title={t("drive.clearSearch")}
-          onClick={() => { setQuery(""); search.current?.focus(); }}><X size={24}/></button>}
-      </form>
-      <div className="dr-bar-end">
-        <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
-        <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
-        <AppPanels current="drive"/>
-        <AppsLauncher current="drive"/>
-        <AccountMenu/>
-      </div>
-    </header>
+  function closeDrawer() {
+    setNavOpen(false);
+    navButton.current?.focus();
+  }
+  function showNew(event: ReactMouseEvent) {
+    const box = event.currentTarget.getBoundingClientRect();
+    setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
+  }
 
-    <aside className="dr-side">
-      <button type="button" className="dr-new" aria-haspopup="menu" aria-label={t("drive.new")} disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={(event) => {
-        const box = event.currentTarget.getBoundingClientRect();
-        setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
-      }}><NewMark size={24}/><span>{t("drive.new")}</span></button>
-      <nav aria-label={t("drive.drive")}>
+  const sidebar = <aside className="dr-side">
+      {!phone && <button type="button" className="dr-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
+        <NewMark size={24}/><span>{t("drive.new")}</span></button>}
+      <nav aria-label={t("drive.drive")} onClick={(event) => { if (navOpen && (event.target as HTMLElement).closest("a")) closeDrawer(); }}>
         {navigation.map((group, index) => <div key={index} className="dr-nav-group">
           {group.map(({ page: target, icon: Icon }) => {
             const current = !searching && (page === target && !inside || target === "files" && inside && !project);
@@ -637,13 +640,41 @@ export function Drive({ route, files }: AppPageProps) {
             </Fragment>;
           })}
         </div>)}
+        {extensions.map(extension => extension.navigation?.length ? <div key={extension.id} className="dr-nav-group">
+          {extension.navigation.map((link, index) => <a key={index} href={link.href}><i/><Link size={20}/>
+            <span>{extensionText(link.label, locales)}</span></a>)}
+        </div> : null)}
       </nav>
       {estimate && <a className="dr-storage" href="#/storage">
         <span className="dr-meter"><i style={{ width: `${Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, 1))}%` }}/></span>
         <span>{usage}</span>
       </a>}
-    </aside>
-    {navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
+    </aside>;
+
+  return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
+    <header className="dr-bar">
+      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
+      <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
+      <form className="dr-search" role="search" onSubmit={(event) => event.preventDefault()}>
+        <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
+        <input ref={search} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={query}
+          onChange={(event) => { setQuery(event.target.value); setSelection([]); }}/>
+        {query && <button type="button" aria-label={t("drive.clearSearch")} title={t("drive.clearSearch")}
+          onClick={() => { setQuery(""); search.current?.focus(); }}><X size={24}/></button>}
+      </form>
+      <div className="dr-bar-end">
+        <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
+        <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
+        <AppPanels current="drive"/>
+        <AppsLauncher current="drive"/>
+        <AccountMenu/>
+      </div>
+    </header>
+
+    {phone ? <PhoneDrawer open={navOpen} onClose={closeDrawer}>{sidebar}</PhoneDrawer> : sidebar}
+    {phone && <button type="button" className="dr-new dr-phone-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
+      <NewMark size={24}/><span>{t("drive.new")}</span></button>}
+    {!phone && navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
 
     <main className={`dr-panel ${dropping ? "dropping" : ""}`}
       onDragOver={(event) => { if (!trash && mayAdd && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
@@ -687,7 +718,8 @@ export function Drive({ route, files }: AppPageProps) {
           <ChevronDown size={22}/>{t("drive.suggestedFiles")}</button>
         {viewToggle}
       </div> : page === "projects" && !searching ? <div className="dr-chips">
-        <button type="button" className="dr-outlined" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>
+        <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
+          value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
       </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
         {here && !searching && mayManageDrive(here) && <button type="button" className="dr-outlined"
           onClick={() => setManagedDrive(here)}><Users size={18}/>{t("drive.teamDrives.manage")}</button>}
@@ -707,11 +739,10 @@ export function Drive({ route, files }: AppPageProps) {
         </div>}
         {missing ? <div className="dr-empty"><Folder size={48} strokeWidth={1.2}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
           <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
-          : order.length === 0 ? <div className="dr-empty">
-            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" ? <FolderKanban size={48} strokeWidth={1.2}/>
+          : order.length === 0 ? <div className={page === "projects" && !searching ? "dr-empty dr-empty-drives" : "dr-empty"}>
+            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200} strokeWidth={1}/>
               : page === "shared" ? <Users size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
-            {page === "projects" && !searching && <button type="button" className="dr-filled" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>}
             {(searching || type || modified) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); }}>{t("drive.clearSearch")}</button>}
           </div>
             : home ? (suggestions ? <>{body(order)}{displayed.length > order.length && <button type="button" className="dr-text" onClick={() => setShowAll(true)}>{t("drive.viewMore")}</button>}</> : null)

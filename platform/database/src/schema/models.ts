@@ -1,3 +1,4 @@
+import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
@@ -80,7 +81,11 @@ const tables = (big: string) => `
   CREATE INDEX models_usage_workspace ON models_usage (workspace_id, at);
 `;
 
-export const modelsMigrations: Migration[] = [{ id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+export const modelsMigrations: Migration[] = [
+  { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
+  { id: 161, name: "the seconds of audio of a call", sqlite: "ALTER TABLE models_usage ADD COLUMN audio_seconds REAL;", postgres: "ALTER TABLE models_usage ADD COLUMN audio_seconds DOUBLE PRECISION;" },
+];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const parsed = <T>(value: string | null): T | undefined => value === null ? undefined : JSON.parse(value) as T;
@@ -131,11 +136,11 @@ export const useRow = (row: UseRow): UseSetting => ({
 export interface UsageRow {
   id: string; workspace_id: string; at: number; actor: string; module: string; use_id: string; connection_id: string; model: string; operation: string;
   input_tokens: number | null; output_tokens: number | null; cost_micros: number | string | null; duration_ms: number; outcome: string; detail: string | null;
-  request_id: string; attempt: number;
+  request_id: string; attempt: number; audio_seconds?: number | string | null;
 }
 export const usageValues = (entry: UsageRecord) => [
   entry.id, entry.workspace, entry.at, JSON.stringify(entry.actor), entry.module, entry.use, entry.connection, entry.model, entry.operation,
-  entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt,
+  entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt, checkedAudioSeconds(entry.audioSeconds) ?? null,
 ];
 export const usageRow = (row: UsageRow): UsageRecord => ({
   id: row.id, workspace: row.workspace_id, at: Number(row.at), actor: JSON.parse(row.actor) as Actor, module: row.module, use: row.use_id,
@@ -143,4 +148,5 @@ export const usageRow = (row: UsageRow): UsageRecord => ({
   ...(row.input_tokens !== null ? { inputTokens: Number(row.input_tokens) } : {}), ...(row.output_tokens !== null ? { outputTokens: Number(row.output_tokens) } : {}),
   ...(row.cost_micros !== null ? { costMicros: number(row.cost_micros) } : {}), durationMs: Number(row.duration_ms), outcome: row.outcome as UsageOutcome,
   ...(row.detail !== null ? { detail: row.detail } : {}), requestId: row.request_id, attempt: Number(row.attempt),
+  ...(row.audio_seconds !== null && row.audio_seconds !== undefined ? { audioSeconds: Number(row.audio_seconds) } : {}),
 });

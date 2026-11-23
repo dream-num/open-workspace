@@ -1,5 +1,5 @@
-import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import { AccountMenu } from "../AccountMenu";
@@ -11,15 +11,20 @@ import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLa
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, type Kind, type WorkspaceFile } from "../model";
-import { session as whoIsHere } from "../account";
+import { session as whoIsHere, useSession } from "../account";
+import { PanelButtons } from "../panels";
+import { provideSurface } from "../surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { contentRevision } from "@open-workspace/core/files";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
-import { isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
+import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import "../ui/ui.css";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
-import type { AppActions, EditorContext, EditorModule, EditorSession, SelectionFormat } from "./session";
+import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
 
 type Control = () => unknown;
 /** `connecting`: a collaborated document waits for its connection to the server, as after a reload. */
@@ -101,6 +106,22 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
   const initial = useRef(file);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
+  const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
+  useEffect(() => {
+    const describe = loaded?.session.surface;
+    if (!describe) return;
+    const app = appOfKind(kind);
+    const ref = { workspace, type: FILE_RESOURCE, id: file.id };
+    return provideSurface(() => {
+      const own = describe();
+      return {
+        moduleId: app?.service ?? app?.id ?? "workspace", surfaceId: `${kind}:${file.id}`, resources: [ref], revision: String(contentRevision(file)),
+        providerId: own.providerId, ...(own.selection === undefined ? {} : { selection: own.selection }), ...(own.viewState === undefined ? {} : { viewState: own.viewState }),
+        ...(own.contentRefs?.length ? { contentRefs: own.contentRefs.map((entry) => ({ ...entry, resource: ref })) } : {}),
+      };
+    }, "editor");
+  }, [loaded, file, kind, workspace]);
   const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -129,7 +150,8 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
   const permissions = JSON.stringify(file.capabilities);
   const canCopy = can(file, "canCopy");
   const canPrint = can(file, "canPrint");
-  const dialogOpen = Boolean(panel);
+  const [ProductDialog, setProductDialog] = useState<ComponentType<EditorDialogProps>>();
+  const dialogOpen = Boolean(panel || ProductDialog);
   useEffect(() => {
     if (canCopy && canPrint) return;
     const fromEditor = (event: Event) => (event.target instanceof Node && host.current?.contains(event.target))
@@ -453,6 +475,7 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
   const app: AppActions = {
     newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId, { name: t(describe(next).title) })).id}`),
     openFiles: () => leave(() => back),
+    openDialog: (dialog) => setProductDialog(() => dialog),
     makeCopy: () => leave(async () => {
       await requireFileAccess("canDuplicate");
       return `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`;
@@ -530,6 +553,8 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
 
   // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
   const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
+  const phoneActions = phoneFrame && view ? view.menus.flatMap(group => group.entries.filter(
+    (entry): entry is MenuAction<EditorContext> => entry !== "separator" && Boolean(entry.phone))) : [];
   return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}
     data-print-restricted={!canPrint || lost || undefined}>
     <header className="editor-header">
@@ -579,6 +604,11 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
           }}/>}
       </div>
       <div className="editor-header-actions">
+        {context && phoneActions.length > 0 && <Popover label={t("workspace.editorActions")} icon={<EllipsisVertical size={20}/>}>
+          {phoneActions.map(entry => <button key={entry.id} type="button" disabled={!isAvailable(entry, context)}
+            title={!isAvailable(entry, context) ? reasonText(entry, locale, context) : undefined}
+            onClick={() => run(() => entry.run!(context))}>{entryLabel(messages, entry, locale, context)}</button>)}
+        </Popover>}
         {(() => {
           // Versions are the collaboration service's: there to open for someone who may see them.
           const history = loaded?.session.collaboration?.history;
@@ -600,6 +630,7 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
           <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
         </Popover>
         <AppPanels current={owner?.id ?? kind}/>
+        <PanelButtons/>
         <AccountMenu/>
       </div>
     </header>
@@ -614,6 +645,7 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
     {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
       <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
     {note && <div className="editor-toast" role="note">{t(note)}</div>}
+    {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
     {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
       onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
     {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}

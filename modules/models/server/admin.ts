@@ -86,6 +86,7 @@ const usageSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, at: { type: "number" }, actor: { type: "object" }, module: { type: "string" }, use: { type: "string" }, connection: { type: "string" },
     connectionName: { type: "string" }, model: { type: "string" }, operation: { type: "string" }, inputTokens: { type: "integer" }, outputTokens: { type: "integer" },
+    audioSeconds: { type: "number", description: "The seconds of audio heard, for speech." },
     costMicros: { type: "integer", description: "The estimated cost, in millionths of a US dollar." }, durationMs: { type: "integer" },
     outcome: { enum: ["done", "failed", "rate_limited", "timeout", "waited", "cancelled"] }, detail: { type: "string" }, requestId: { type: "string" },
     attempt: { type: "integer", description: "0 for the use's first model, then its fallbacks in order." },
@@ -502,7 +503,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; before?: number; beforeId?: string; limit?: number }>({
       ...look, id: "models.usage.list",
-      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, the tokens in and out, the estimated cost, how long it took and how it ended. Prompts and answers are not kept. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
+      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. Usage stores no prompts, answers, audio or transcripts. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
       input: {
         type: "object", additionalProperties: false,
         properties: {

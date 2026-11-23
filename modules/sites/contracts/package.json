@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/sites-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sites' models, addresses and the bridge between a Site's page and the workspace",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

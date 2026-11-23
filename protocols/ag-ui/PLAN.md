@@ -6,9 +6,9 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: C1 of `modules/copilot`.
 
-1. Fix the AG-UI version; map the events; a test that Copilot works with the adapter off
+1. Fix the AG-UI version; map the events; a test that Copilot works with the adapter off. Done: AG-UI 1.0 (`@ag-ui/core` 1.0.5), `src/mapping.ts`, `src/index.ts`.
 
-Proves: SAT-05.
+Proves: SAT-05 (`apps/api/src/agui.test.ts`).
 
 ## Every step
 

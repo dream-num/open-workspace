@@ -1,8 +1,11 @@
+import type { ComponentType } from "react";
+import type { EmbedMutation } from "@open-workspace/core/embedding";
 import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
 import type { MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
+import type { EditorSurface } from "../surface";
 
 /*
  * The contract between the editor shell (Editor.tsx) and an editor. The shell is the frame around an open
@@ -31,6 +34,8 @@ export interface SelectionFormat {
 export interface EditorEvents {
   /** The content changed. The shell saves it. */
   edited(): void;
+  /** A persistable, unit-scoped change offered to a host that commits through the collaboration service. */
+  mutation?(change: EmbedMutation): void;
   /** Something happened that may change what a menu or a tool should show, such as a move of the selection. */
   acted(): void;
   /** The editor finished loading more of itself, so entries that were unavailable may be available now. */
@@ -70,6 +75,11 @@ export interface EditorSession {
   exchange?: Exchange;
   /** Present when mounted for collaboration: the service keeps the content, and the shell shows how far it is. */
   collaboration?: CollaborationState;
+  /**
+   * What is selected and shown, for a reader such as Copilot (the context protocol, platform/client-core/src/surface.ts).
+   * Absent: a reader knows which file is open and says it does not see inside it.
+   */
+  surface?: () => EditorSurface;
 }
 
 /** Where a collaborated document stands with the server. */
@@ -114,11 +124,19 @@ export interface MountOptions {
 export type MountEditor<S = EditorSession> =
   (container: HTMLElement, file: WorkspaceFile, data: unknown, options: MountOptions) => Promise<S>;
 
+/** A product dialog can save the current editor before starting work on its server-side file. */
+export interface EditorDialogProps {
+  file: WorkspaceFile;
+  flush(): Promise<void>;
+  onClose(): void;
+}
+
 /** Application-level actions the menus can trigger; implemented once by the editor shell. */
 export interface AppActions {
   /** Starts a file of any kind an installed app makes, next to the open one. */
   newFile(kind: Kind): unknown;
   openFiles(): unknown;
+  openDialog(dialog: ComponentType<EditorDialogProps>): void;
   makeCopy(): unknown;
   rename(): void;
   /** Opens the dialog that moves the file to another folder or project. */

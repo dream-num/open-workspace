@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
-import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
@@ -17,14 +17,17 @@ const placeholders = (count: number, from = 1) => Array.from({ length: count }, 
 export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<TaskRow>(text, values)).rows.map(taskRow);
   const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM tasks WHERE id = $1", [id]))[0];
+  const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
+    (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
   return repositoryOf<TaskRepository>(database, {
     async add(on, task) {
-      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(25)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING`, taskValues(task));
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
-        : (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [task.workspace, task.kind, task.idempotencyKey]))[0];
+        : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
     get: (on, id) => one(on, id),
+    byKey,
     async list(on, { workspace, actor, queue, states, before, limit }) {
       const where: string[] = [];
       const values: unknown[] = [];
@@ -55,6 +58,10 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     async take(on, id, owner, now, leaseUntil) {
       await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
         [owner, leaseUntil, now, id]);
+    },
+    async saveCheckpoint(on, id, owner, now, value) {
+      const changed = await on.query("UPDATE tasks SET checkpoint = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 AND lease_until >= $4 AND cancel_requested = 0", [json(value), id, owner, now]);
+      return (changed.rowCount ?? 0) > 0;
     },
     async renew(on, id, owner, leaseUntil) {
       const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;
@@ -119,8 +126,9 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
 
 export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
-    async add(on, record) {
-      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(13)})`, auditValues(record));
+    async add(on, record, options) {
+      const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(13)})${conflict}`, auditValues(record));
     },
     async list(on, { workspace, actor, capability, outcome, before, limit }) {
       const where = ["workspace_id = $1"];
@@ -138,6 +146,24 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
 
 export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepository {
   return repositoryOf<IdempotencyRepository>(database, {
+    async putResult(on, row) {
+      // The caller opens a transaction. Concurrent API replicas reserve quota for this workspace in order.
+      await on.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [temporaryResultKind, row.workspace]);
+      const { rows } = await on.query("SELECT count(*) AS count, coalesce(sum(CAST(fingerprint AS bigint)), 0) AS bytes FROM idempotency_keys WHERE workspace_id = $1 AND capability = $2 AND expires_at > $3", [row.workspace, temporaryResultKind, row.createdAt]);
+      const size = Buffer.byteLength(row.data);
+      if (Number(rows[0].count) >= resultQuota.count || Number(rows[0].bytes) + size > resultQuota.bytes) return false;
+      await on.query("INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,'done',$6,$7,$8)",
+        [row.workspace, row.actor, row.key, temporaryResultKind, String(size), row.data, row.createdAt, row.expiresAt]);
+      return true;
+    },
+    async readResult(on, workspace, actor, key, now) {
+      const { rows } = await on.query("SELECT output FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND capability = $4 AND expires_at > $5", [workspace, actor, key, temporaryResultKind, now]);
+      return rows[0]?.output as string | undefined;
+    },
+    async active(on, workspace, actor, key, now) {
+      const result = await on.query("SELECT 1 FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND expires_at > $4", [workspace, actor, key, now]);
+      return result.rows.length > 0;
+    },
     async claim(on, entry) {
       // A key is taken by one statement, so two processes asking at once cannot both have it.
       const put = await on.query(`INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at)

@@ -1,5 +1,5 @@
 import { routes } from "@open-workspace/core/api";
-import { isWorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { capabilityDocumentation, catalogDocumentation, errorResponses } from "./openapi.ts";
@@ -21,7 +21,7 @@ export const statusOf: Record<ErrorCode, number> = {
   unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
 };
 
-const refusal = (code: ErrorCode, message: string): ErrorBody => ({ code, message });
+const refusal = (code: ErrorCode, message: string): ErrorBody => errorForChannel(new WorkspaceError(code, message), "http");
 
 /** What an Idempotency-Key may be. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
@@ -39,7 +39,7 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
-      return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+      return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
     }
   });
 
@@ -59,12 +59,13 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
         const key = request.headers["idempotency-key"];
         const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};
         if (key !== undefined && !keyed.idempotencyKey) return reply.code(400).send(refusal("invalid_input", "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /."));
-        const output = await registry.execute(definition.id, request.body ?? {}, { ...contextFor(principal, "http", request.id), ...keyed });
+        const channel = request.headers["x-workspace-client"] === "cli" ? "cli" : "http";
+        const output = await registry.execute(definition.id, request.body ?? {}, { ...contextFor(principal, channel, request.id), ...keyed });
         if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
         return reply.type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {
         if (!isWorkspaceError(error)) throw error;
-        return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+        return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
       }
     });
   }

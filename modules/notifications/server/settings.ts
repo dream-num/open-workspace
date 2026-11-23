@@ -1,0 +1,58 @@
+import type { ConfigScope } from "@open-workspace/core/configuration";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+
+/*
+ * The notifications module's settings. What an organization may narrow: whether notifications leave for phones, and
+ * how long its lists keep them. The credentials of the push services are secrets, the deployment's by its variables
+ * (docs/preparation.md lists the accounts they come from) or an organization's own where it ships an app of its own.
+ * The addresses of the services are the deployment's alone, so that nobody below it can point the server elsewhere.
+ */
+
+const organization = { scopes: ["organization"] as ConfigScope[], version: 1, effect: "live" as const };
+const deployment = { scopes: [] as ConfigScope[], version: 1, effect: "live" as const };
+const address = (key: string, label: string, value: string, of: string): ServerConfigDefinition =>
+  ({ ...deployment, key, type: "url", default: value, label, description: `The address of ${of}. Change it only to reach the service through a relay of the deployment's own.` });
+const text = (key: string, label: string, description: string): ServerConfigDefinition => ({ ...organization, key, type: "string", label, description });
+const secret = (key: string, label: string, description: string): ServerConfigDefinition => ({ ...organization, key, type: "secret", label, description });
+
+export const notificationSettings: ServerConfigDefinition[] = [
+  { ...organization, key: "notifications.push.enabled", type: "boolean", default: true, narrows: true, label: "Push notifications",
+    description: "Whether notifications are sent to people's phones. Off, they are still shown in the page." },
+  { ...organization, key: "notifications.retentionDays", type: "integer", default: 30, minimum: 1, maximum: 365, narrows: true, label: "Days notifications are kept",
+    description: "How long a notification stays in a person's list, in days. 30 is how long Microsoft Teams keeps its activity feed; Google publishes none for its notification lists." },
+  { ...deployment, key: "notifications.push.ttlSeconds", type: "integer", default: 2_419_200, minimum: 60, maximum: 2_419_200, label: "Life of a push",
+    description: "How long a push service keeps a notification for a phone it cannot reach, in seconds. Four weeks is Firebase Cloud Messaging's default and its most." },
+
+  text("notifications.apns.keyId", "APNs key id", "The 10-character id of the Apple Push Notifications key (.p8) the iOS app's team made."),
+  text("notifications.apns.teamId", "Apple team id", "The id of the Apple developer team the iOS app belongs to."),
+  secret("notifications.apns.key", "APNs key", "The content of the .p8 key file, with VoIP pushes allowed for calls."),
+  address("notifications.apns.endpoint", "APNs address", "https://api.push.apple.com", "Apple's push service"),
+  address("notifications.apns.sandboxEndpoint", "APNs sandbox address", "https://api.sandbox.push.apple.com", "Apple's push service for development builds"),
+
+  secret("notifications.fcm.serviceAccount", "FCM service account", "The JSON key file of a service account of the Android app's Firebase project, allowed to send messages."),
+  address("notifications.fcm.endpoint", "FCM address", "https://fcm.googleapis.com", "Firebase Cloud Messaging"),
+  address("notifications.fcm.tokenEndpoint", "Google token address", "https://oauth2.googleapis.com/token", "Google's token endpoint"),
+
+  text("notifications.huawei.appId", "Huawei app id", "The app's id in AppGallery Connect, which is also its OAuth client id."),
+  secret("notifications.huawei.appSecret", "Huawei app secret", "The app's secret in AppGallery Connect."),
+  address("notifications.huawei.endpoint", "Huawei push address", "https://push-api.cloud.huawei.com", "Huawei's Push Kit"),
+  address("notifications.huawei.tokenEndpoint", "Huawei token address", "https://oauth-login.cloud.huawei.com/oauth2/v3/token", "Huawei's token endpoint"),
+
+  text("notifications.honor.appId", "Honor app id", "The app's id on Honor's developer site."),
+  text("notifications.honor.clientId", "Honor client id", "The client id of the app's push service on Honor's developer site."),
+  secret("notifications.honor.clientSecret", "Honor client secret", "The client secret of the app's push service on Honor's developer site."),
+  address("notifications.honor.endpoint", "Honor push address", "https://push-api.cloud.honor.com", "Honor's push service"),
+  address("notifications.honor.tokenEndpoint", "Honor token address", "https://iam.developer.honor.com/auth/token", "Honor's token endpoint"),
+
+  secret("notifications.xiaomi.appSecret", "Xiaomi app secret", "The app's AppSecret on Xiaomi's developer site, which authorizes Mi Push."),
+  address("notifications.xiaomi.endpoint", "Xiaomi push address", "https://api.xmpush.xiaomi.com", "Xiaomi's Mi Push"),
+
+  text("notifications.oppo.appKey", "OPPO app key", "The app's AppKey on OPPO's open platform."),
+  secret("notifications.oppo.masterSecret", "OPPO master secret", "The app's MasterSecret on OPPO's open platform."),
+  address("notifications.oppo.endpoint", "OPPO push address", "https://api.push.oppomobile.com", "OPPO's push service"),
+
+  text("notifications.vivo.appId", "vivo app id", "The app's AppID on vivo's open platform."),
+  text("notifications.vivo.appKey", "vivo app key", "The app's AppKey on vivo's open platform."),
+  secret("notifications.vivo.appSecret", "vivo app secret", "The app's AppSecret on vivo's open platform."),
+  address("notifications.vivo.endpoint", "vivo push address", "https://api-push.vivo.com.cn", "vivo's push service"),
+];

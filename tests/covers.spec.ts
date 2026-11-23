@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { cell, saved, openProduct, startEmpty } from "./support/workspace";
+import { cell, saved, madeSheet, openProduct, startEmpty } from "./support/workspace";
 
 // The covers the server draws of files.
 test.beforeEach(startEmpty);
 
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
   const status = await request.get("/workspace-api/server").then((response) => response.json());
-  // Covers need the render page (`pnpm build:render`) and a Chromium browser next to the workspace server.
-  test.skip(!status.modules.covers?.ready, "the workspace server cannot draw covers here");
+  const ready = status.modules.covers?.ready;
+  if (process.env.WORKSPACE_TEST_EXPECT_COVERS === "ready") expect(ready).toBe(true);
   const drawn: string[] = [];
   page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
 
@@ -25,6 +25,12 @@ test("draws a file's cover on the server once the file is left, not when it is o
   // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
   await page.goto("/");
   const cover = cell(page, "Cover check").locator("img.file-cover");
+  if (!ready) {
+    await expect(cell(page, "Cover check").locator(".file-cover-icon")).toBeVisible();
+    await expect(cover).toHaveCount(0);
+    expect(drawn).toEqual([]);
+    return;
+  }
   // The first cover also starts the server's browser, which takes a few seconds; a busy server is asked once more.
   await expect(cover).toBeVisible({ timeout: 60_000 });
   expect(new Set(drawn)).toEqual(new Set(["/workspace-api/cover/sheet"]));
@@ -39,4 +45,29 @@ test("draws a file's cover on the server once the file is left, not when it is o
   await expect(cover).toBeVisible();
   await page.waitForTimeout(2500);
   expect(drawn).toHaveLength(requests);
+});
+
+test("a visible Drive card acquires its cover when the provider returns after two failed health checks", async ({ page, request }) => {
+  await madeSheet(request);
+  let ready = false;
+  let probes = 0;
+  await page.route("**/workspace-api/server", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    probes++;
+    status.modules.covers = ready ? { ready: true } : { ready: false, reason: "unavailable" };
+    await route.fulfill({ response, json: status });
+  });
+  // A local PNG keeps the provider's timing deterministic. The enabled-service case above draws the real file.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/workspace-api/cover/sheet", (route) => route.fulfill({ contentType: "image/png", body: png }));
+  await page.goto("/");
+  const card = cell(page, "Budget");
+  await expect(card.locator(".file-cover-icon")).toBeVisible();
+  const initial = probes;
+  await expect.poll(() => probes, { timeout: 12_000 }).toBeGreaterThan(initial);
+  ready = true;
+  const image = card.locator("img.file-cover");
+  await expect(image).toBeVisible({ timeout: 25_000 });
+  expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(16);
 });

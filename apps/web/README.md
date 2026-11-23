@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-01, MOD-02 |
 | Read first | [The default client](../../docs/ui/README.md) |
 | Depends on | Client packages |
-| Today | `apps/web/src/main.tsx`, `index.html`, and `apps/web/src/apps/`: `modules.ts`, the installed apps, written by `pnpm modules` from each app's package.json, and `index.ts`, which installs them. |
+| Today | `apps/web/src/main.tsx`, `index.html`, and `apps/web/src/apps/`: `modules.ts`, the installed apps, written by `pnpm modules` from each app's package.json, and `index.ts`, which installs them. The portal opens the picker and the Office editor directly, with the host’s origin-bound session. |
 
 ## Owns
 
@@ -25,7 +25,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W1 | Becomes an entry point that only puts packages together | done |
-| W10 | The embedded picker and editor as entries of their own | planned |
+| W10 | The embedded picker and editor as entries of their own | Implemented in [#179](https://github.com/dream-num/open-workspace/pull/179), with Google reference measurements outstanding |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

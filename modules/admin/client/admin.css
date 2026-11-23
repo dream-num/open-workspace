@@ -77,3 +77,17 @@
 .ad-row-actions { text-align: right; white-space: nowrap; }
 .ad-more { margin-top: 16px; }
 .ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A delegated administrator has a single directory link. Keep it above group policy on a narrow screen. */
+@media (max-width: 600px) {
+  .ad-group-console .ad-body { flex-direction: column; }
+  .ad-group-console .ad-nav { width: auto; padding: 4px 16px; }
+  .ad-group-console .ad-nav-section { flex-direction: row; align-items: center; gap: 12px; }
+  .ad-group-console .ad-nav h2 { margin: 0; }
+  .ad-group-console .ad-nav a { border-radius: 20px; padding-inline: 16px; }
+  .ad-group-console .ad-main { padding: 16px 16px 32px; overflow-wrap: anywhere; }
+  .ad-group-console .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .ad-group-console .ad-input { max-width: 100%; }
+  .ad-group-console .ad-actions { flex-wrap: wrap; }
+  .ad-group-console .ad-table th, .ad-group-console .ad-table td { padding-inline: 12px; }
+}

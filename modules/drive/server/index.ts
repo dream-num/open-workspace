@@ -1,3 +1,5 @@
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { drivePassages } from "./knowledge.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
@@ -7,6 +9,7 @@ import {
   CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -80,7 +83,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
     configuration: settings, events: fileEvents,
   },
   async start({ app, config, allow }, services) {
@@ -108,8 +111,13 @@ export const files: ServerModule = {
     const authorization = services.find(AUTHORIZATION);
     const memberships = services.find(MEMBERSHIPS);
     const access = filesAccess(repository, authorization, memberships);
+    const passages = services.find(PASSAGE_SOURCES);
+    if (passages) passages.register("drive.file", drivePassages(repository, access, passages));
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
-    services.provide(DOCUMENTS, documentsOf(repository, announce, access));
+    services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
+      blobs, release,
+      largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
+    }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.
@@ -488,6 +496,11 @@ export const files: ServerModule = {
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
+      // Each command below returns one file entry, including creates and copies whose input has no result id.
+      ...(definition.kind === "command" && { authorizeResult: async (_input: Input, context: ExecutionContext, output: unknown) => {
+        const result = output as { id: string };
+        await access.check(callerOf(context), result.id, "read");
+      } }),
       // A store that only reads cannot do what a command would change.
       availability: () => definition.kind === "command" && repository.readOnly ? readOnly : { state: "ready" },
     } as Capability);
@@ -575,22 +588,28 @@ export const files: ServerModule = {
         input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
         output: fileEntrySchema,
       }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: undefined }))),
-      capability<{ id: string; name?: string }>({
+      capability<{ id: string; name?: string; expectedKind?: string }>({
         ...command, id: "drive.file.copy", idempotent: false,
         description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
         input: {
           type: "object", required: ["id"],
           properties: {
             id: { type: "string", description: "The id of the file to copy." },
+            expectedKind: { type: "string", description: "When given, the source must still have this kind when the copy is committed." },
             name: { type: "string", description: "The copy's name. Left out, it is \"Copy of\" and the original's name." },
           },
         },
         output: fileEntrySchema,
-      }, async ({ id, name }, context) => {
+      }, async ({ id, name, expectedKind }, context) => {
         const caller = callerOf(context);
         const source = await allowed(caller, id, "duplicate");
         const made = await derive(caller, source.id,
-          (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now()));
+          (all, copyId) => {
+            if (expectedKind !== undefined && all.find(file => file.id === source.id)?.kind !== expectedKind) {
+              throw new WorkspaceError("conflict", "The source file kind changed. Read it before copying.");
+            }
+            return planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now());
+          });
         return described((await access.view(caller, made.id))!);
       }),
     ];

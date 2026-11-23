@@ -4,7 +4,7 @@ The default client is a replica of Google Workspace, screen by screen. This page
 
 ## How a screen is replicated
 
-1. **Capture the whole screen of the Google product**, signed in, at 1440×900 and at 390×844, in the light theme, with the states that matter: empty, filled, a menu open, a dialog open, hover and focus.
+1. **Capture the whole screen of the Google product**, signed in, at 1440×900, in the light theme, with the states that matter: empty, filled, a menu open, a dialog open, hover and focus. At 390×844 the layout follows the design standard, the interface pack's tokens and Material Design 3 for compact windows, and is held by the end-to-end tests at that size; Google's page is compared where Google serves one to a phone browser ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md), [the list](#what-google-serves-to-a-phone-browser)).
 2. **Measure, do not estimate.** Sizes, spacing, radii, colors, fonts and line heights are read from the live page's computed styles and written into the part's page under `docs/ui/`, with the date and the window width.
 3. **Build, then put the two side by side** at the same size, and repeat until the differences are the ones that are written down.
 4. **Write down what differs and why.** What the SDK or the platform cannot do is shown disabled with the reason, never imitated and never left out silently.
@@ -37,7 +37,7 @@ Smart tables, the whiteboard and the PDF editor have no Google product to follow
 
 ## What Google serves to a phone browser
 
-Read on 2026-11-24, signed in to the Plus test organization, in a browser emulating 390×844 with an Android Chrome user agent and touch (a Pixel 8). Chrome's own window cannot be narrower than 606px, which is why this width stayed open before. Not every Google product has a phone layout in a browser; many send a phone to their app. Where there is none, there is nothing at 390×844 to compare with, and the part's page says so.
+Read on 2026-11-24, signed in to the Plus test organization, in a browser emulating 390×844 with an Android Chrome user agent and touch (a Pixel 8). Chrome's own window cannot be narrower than 606px, which is why this width stayed open before. Not every Google product has a phone layout in a browser; many send a phone to their app. Where there is none, there is nothing at 390×844 to compare with, the part's page says so, and its phone layout follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
 
 | Product | What a phone browser gets | Measured in |
 | --- | --- | --- |

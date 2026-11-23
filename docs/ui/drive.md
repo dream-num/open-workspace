@@ -189,7 +189,7 @@ Open Workspace measurements from production Chromium on 2026-11-23, light theme,
 | Navigation drawer | x 0, y 0, 320 × 844 | White surface, 16 px outer corners |
 | File menu for the test folder | 320 × 375 | 4 px radius, 8 px vertical padding, background `#f0f4f9` |
 
-The populated home, the drawer and the menu of Google's phone Drive are under [Google Drive on a phone](#google-drive-on-a-phone). It has no New button and no menu of actions on a file; the workspace's New and file menu on a phone have no Google counterpart in a browser.
+The populated home, the drawer and the menu of Google's phone Drive are under [Google Drive on a phone](#google-drive-on-a-phone). It has no New button and no menu of actions on a file; the workspace's New and file menu on a phone have no Google counterpart in a browser and follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
 
 ## Google Drive on a phone
 

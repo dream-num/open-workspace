@@ -52,13 +52,28 @@ function SettingsView() {
   const version = useVersion();
   const [preferences, setPreferences] = useState<NotificationPreferences>();
   const [devices, setDevices] = useState<DeviceView[]>();
+  const [savingPreference, setSavingPreference] = useState(false);
   const [desktop, setDesktopState] = useState<DesktopState>(desktopState);
   const [message, setMessage] = useState<{ text: string; failed?: boolean }>();
   const failed = (error: Error) => setMessage({ text: error.message, failed: true });
   useEffect(() => {
-    void readPreferences().then(setPreferences, failed);
-    void readDevices().then(setDevices, failed);
-  }, [version]);
+    if (savingPreference) return;
+    let current = true;
+    void readPreferences().then((result) => { if (current) setPreferences(result); }, (error: Error) => { if (current) failed(error); });
+    void readDevices().then((result) => { if (current) setDevices(result); }, (error: Error) => { if (current) failed(error); });
+    return () => { current = false; };
+  }, [version, savingPreference]);
+
+  async function changePreference(app: string, value: { inApp?: boolean; push?: boolean }) {
+    if (!preferences || savingPreference) return;
+    const before = preferences;
+    setSavingPreference(true);
+    setPreferences({ ...before, apps: before.apps.map((entry) => entry.app === app
+      ? { ...entry, ...value, ...(value.inApp === false ? { push: false } : {}) } : entry) });
+    try { setPreferences(await prefer({ app, ...value })); }
+    catch (error) { setPreferences(before); failed(error as Error); }
+    finally { setSavingPreference(false); }
+  }
 
   const desktopNote = desktop === "unsupported" ? t("notifications.desktop.unsupported") : desktop === "blocked" ? t("notifications.desktop.blocked")
     : desktop === "ask" ? t("notifications.desktop.ask") : t("notifications.desktop.note");
@@ -84,13 +99,12 @@ function SettingsView() {
         <tbody>
           {preferences?.apps.map((entry) => {
             const name = sourceName(entry.app, locale);
-            const change = (value: { inApp?: boolean; push?: boolean }) => void prefer({ app: entry.app, ...value }).then(setPreferences, failed);
             return <tr key={entry.app}>
               <th scope="row">{name}</th>
-              <td><input type="checkbox" aria-label={t("notifications.apps.inAppFor", { app: name })} checked={entry.inApp} onChange={(event) => change({ inApp: event.target.checked })}/></td>
-              <td><input type="checkbox" aria-label={t("notifications.apps.pushFor", { app: name })} checked={entry.push && preferences.pushAllowed} disabled={!entry.inApp || !preferences.pushAllowed}
+              <td><input type="checkbox" aria-label={t("notifications.apps.inAppFor", { app: name })} checked={entry.inApp} disabled={savingPreference} onChange={(event) => void changePreference(entry.app, { inApp: event.target.checked })}/></td>
+              <td><input type="checkbox" aria-label={t("notifications.apps.pushFor", { app: name })} checked={entry.push && preferences.pushAllowed} disabled={savingPreference || !entry.inApp || !preferences.pushAllowed}
                 title={!preferences.pushAllowed ? t("notifications.apps.pushOff") : !entry.inApp ? t("notifications.apps.pushNeedsList") : undefined}
-                onChange={(event) => change({ push: event.target.checked })}/></td>
+                onChange={(event) => void changePreference(entry.app, { push: event.target.checked })}/></td>
             </tr>;
           })}
         </tbody>

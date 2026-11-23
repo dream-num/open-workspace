@@ -141,6 +141,7 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await connectPhones(hedy);
     await clear(ada);
     const adaId = await userId(ada);
+    const target = await call<{ id: string }>(ada, "drive.folder.create", { name: "Notification destination " + stamp });
     await watchDesktop(ada);
     await visit(ada, "#/files");
     // Nothing unread: the bell stands before the launcher, without a count.
@@ -149,7 +150,7 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await expect(ada.locator(".nt-badge")).toHaveCount(0);
 
     // Grace mentions Ada twice: the count follows without a reload, and the desktop shows each as it comes.
-    await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c1" });
+    await call(grace, "notificationsfixture.mention.create", { user: adaId, file: target.id, comment: "c1" });
     await expect(ada.getByRole("button", { name: "Notifications: 1 unread", exact: true })).toBeVisible({ timeout: 10_000 });
     await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c2", readable: false });
     const counted = ada.getByRole("button", { name: "Notifications: 2 unread", exact: true });
@@ -180,8 +181,9 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await expect(list.getByRole("listitem")).toHaveCount(1);
     await expect(ada.locator(".nt-badge")).toHaveText("1");
     // Opening a notification marks it read and goes where it leads.
+    await expect(list.getByRole("link")).toHaveAttribute("href", "/d/" + target.id);
     await list.getByRole("link").click();
-    await expect(ada).toHaveURL(new RegExp(`/d/file-${stamp}`));
+    await expect(ada).toHaveURL(new RegExp(`/#/folder/${target.id}$`));
     await expect.poll(async () => (await call<{ unread: number }>(ada, "notifications.notification.count")).unread).toBe(0);
 
     // The page: everything, or the unread ones; all marked read at once.
@@ -208,7 +210,8 @@ test("the settings choose what each app tells, list the phones push reaches, and
     await connectPhones(hedy);
     await clear(ada);
     const adaId = await userId(ada);
-    await registerPhone(ada, { service: "fcm", token: `fcm-${stamp}`, appId: "org.example.workspace", name: "Ada's Pixel" });
+    const phoneName = "Ada’s Pixel " + stamp;
+    await registerPhone(ada, { service: "fcm", token: `fcm-${stamp}`, appId: "org.example.workspace", name: phoneName });
     await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c1" });
     await expect.poll(() => (standIn.pushes() as Push[]).length, { timeout: 15_000 }).toBe(1);
 
@@ -222,8 +225,9 @@ test("the settings choose what each app tells, list the phones push reaches, and
 
     // The phone is listed, and a test notification reaches it.
     const phones = ada.getByRole("region", { name: "Phones" });
-    await expect(phones.getByRole("listitem")).toContainText("Ada's Pixel");
-    await expect(phones.getByRole("listitem")).toContainText("Android");
+    const phoneRow = phones.getByRole("listitem").filter({ hasText: phoneName });
+    await expect(phoneRow).toContainText(phoneName);
+    await expect(phoneRow).toContainText("Android");
     await phones.getByRole("button", { name: "Send a test notification" }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Sent to your list and 1 phone." })).toBeVisible();
     await expect.poll(() => (standIn.pushes() as Push[]).map((push) => push.title), { timeout: 15_000 }).toEqual(["Grace Hopper mentioned you in a comment", "Test notification"]);
@@ -232,11 +236,13 @@ test("the settings choose what each app tells, list the phones push reaches, and
     const apps = ada.getByRole("region", { name: "What each app tells you" });
     await apps.getByRole("checkbox", { name: "notificationsfixture: on my phones" }).uncheck();
     await expect(apps.getByRole("checkbox", { name: "notificationsfixture: on my phones" })).not.toBeChecked();
+    await expect(apps.getByRole("checkbox", { name: "notificationsfixture: in the list" })).toBeEnabled();
     await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c2" });
     await expect.poll(async () => (await call<{ unread: number }>(ada, "notifications.notification.count")).unread, { timeout: 15_000 }).toBe(3);
     // Off for the list: nothing at all, and the phones' box says why it is off.
     await apps.getByRole("checkbox", { name: "notificationsfixture: in the list" }).uncheck();
     await expect(apps.getByRole("checkbox", { name: "notificationsfixture: on my phones" })).toBeDisabled();
+    await expect(apps.getByRole("checkbox", { name: "notificationsfixture: in the list" })).toBeEnabled();
     await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c3" });
     await ada.waitForTimeout(1_500);
     expect((await call<{ unread: number }>(ada, "notifications.notification.count")).unread).toBe(3);
@@ -246,8 +252,8 @@ test("the settings choose what each app tells, list the phones push reaches, and
     await expect(apps.getByRole("checkbox", { name: "notificationsfixture: on my phones" })).toBeChecked();
 
     // Removed, the phone gets nothing more, and the list says by whom.
-    await phones.getByRole("button", { name: "Remove Ada's Pixel" }).click();
-    await expect(phones.getByRole("listitem")).toContainText("removed by you");
+    await phones.getByRole("button", { name: "Remove " + phoneName }).click();
+    await expect(phoneRow).toContainText("removed by you");
     await call(grace, "notificationsfixture.mention.create", { user: adaId, file: `file-${stamp}`, comment: "c4" });
     await expect.poll(async () => (await call<{ unread: number }>(ada, "notifications.notification.count")).unread, { timeout: 15_000 }).toBe(4);
     await ada.waitForTimeout(1_000);

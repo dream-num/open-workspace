@@ -55,23 +55,23 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
 
-  async function decide(store: RtcRepository, ctx: ExecutionContext, c: CallRecord) {
+  async function decide(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, admission?: ParticipantView["admission"]) {
     const source = rules.get(c.originType);
     if (!source) throw new WorkspaceError("unavailable", "The app that controls admission to this call is unavailable.");
-    return store.readRules(() => source.admit(ctx, { type: c.originType, id: c.originId }, callView(c)));
+    return store.readRules(() => source.admit(ctx, { type: c.originType, id: c.originId }, callView(c), admission));
   }
   async function participantDecision(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord) {
     const member = await store.readRules(async () => (await directory.of(p.user)).find(w => w.id === ctx.workspace));
     const target: ExecutionContext = { workspace: ctx.workspace, actor: { id: p.user, name: p.name, kind: "person" },
       role: member?.role, scopes: [], requestId: ctx.requestId, channel: "page" };
-    return decide(store, target, c);
+    return decide(store, target, c, p.admission);
   }
   const maySeeRoster = (c: CallRecord, p: ParticipantRecord) => p.admission === "admitted" ||
     (callOver(c.state) && (p.joinedAt !== undefined || (c.mode !== "meeting" && c.createdBy === p.user)));
   async function visibleParticipant(store: RtcRepository, ctx: ExecutionContext, c: CallRecord) {
     const p = await store.participantOf(ctx.workspace, c.id, ctx.actor.id);
     if (!p || p.admission === "removed" || p.admission === "denied") return undefined;
-    const decision = await decide(store, ctx, c);
+    const decision = await decide(store, ctx, c, p.admission);
     if (decision.outcome === "deny") return undefined;
     return { ...p, role: currentRole(c, p.user, decision.role) };
   }
@@ -133,7 +133,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         if (!people.has(person) || !membership) throw hidden();
         const invitee: ExecutionContext = { workspace: ctx.workspace, actor: { id: person, name: people.get(person)!, kind: "person" },
           role: membership.role, requestId: ctx.requestId, channel: "page", scopes: [] };
-        if ((await decide(store, invitee, candidate)).outcome === "deny") throw hidden();
+        if ((await decide(store, invitee, candidate, "invited")).outcome === "deny") throw hidden();
       }
       await store.putCall(candidate);
       await emit(ctx, "rtc.call.created", id, { origin: input.origin.type, originId: input.origin.id, mode: input.mode });
@@ -172,9 +172,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   }
 
   async function enter(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, options: JoinCall, answer: boolean): Promise<JoinAnswer> {
-    const decision = await decide(store, ctx, c);
-    if (decision.outcome === "deny") throw hidden();
     const old = await store.participantOf(c.workspace, c.id, ctx.actor.id);
+    const decision = await decide(store, ctx, c, old?.admission);
+    if (decision.outcome === "deny") throw hidden();
     if (c.mode !== "meeting" && !old) throw hidden();
     const invite = (await store.invitations(c.workspace, c.id)).find(i => i.invitee === ctx.actor.id);
     if (answer && !invite) throw hidden();
@@ -411,7 +411,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         const p = await store.participantOf(workspace, id, user);
         if (!c || callOver(c.state) || !p || p.admission !== "admitted") return undefined;
         const ctx: ExecutionContext = context ?? { workspace, actor: { id: user, name: p.name, kind: "person" }, scopes: [], channel: "page", requestId: randomUUID() };
-        const d = await decide(store, ctx, c);
+        const d = await decide(store, ctx, c, p.admission);
         if (d.outcome === "deny") return undefined;
         return { workspace, call: id, user, participant: p.id, role: currentRole(c, p.user, d.role), stopped: p.stopped, admission: p.admission, policy: c.policy, policyRevision: c.policyRevision, mediaEpoch: c.mediaEpoch };
       }),

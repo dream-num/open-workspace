@@ -145,10 +145,9 @@ export function createMeetService(options: {
   // Calls from Meet's Calls: whoever was rung, and whoever rang. Nobody else, however they got the call's id.
   const callRules: CallOriginRules = {
     type: CALL_ORIGIN,
-    async admit(context, _origin, call) {
+    async admit(context, _origin, call, admission) {
       if (context.actor.id === call.createdBy) return { outcome: "admit", role: "host", reason: "Started the call", source: "call.starter" };
-      const participant = await calls.participant(context, call.id);
-      if (participant && participant.admission !== "removed") return { outcome: "admit", role: context.role === "guest" ? "guest" : "participant", reason: "Called", source: "call.invitation" };
+      if (admission && admission !== "removed" && admission !== "denied") return { outcome: "admit", role: context.role === "guest" ? "guest" : "participant", reason: "Called", source: "call.invitation" };
       return { outcome: "deny", role: "participant", reason: "Only the people called join this call.", source: "call.invitation" };
     },
   };

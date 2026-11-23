@@ -21,6 +21,8 @@ import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
+import { postgresKnowledge } from "../postgres/knowledge.ts";
+import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -117,6 +119,14 @@ async function seeded(context: TestContext) {
     profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
     steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
   });
+  const knowledge = sqliteKnowledge(database);
+  const resource = { workspace: "default", type: "drive.file", id: "sheet" };
+  await knowledge.replace(resource, await knowledge.begin(resource), {
+    resource, module: "drive", places: [{ ...resource, id: "folder" }],
+    passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
+      revision: "12", language: "en", updatedAt: now, text: "Budget" }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
+  });
+  await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
   database.close();
   return { directory, now };
 }
@@ -142,11 +152,19 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
+    { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  const knowledge = postgresKnowledge(target);
+  const place = { workspace: "default", type: "drive.file", id: "folder" };
+  assert.deepEqual(await knowledge.passage("default", "sheet-cell"), await sqliteKnowledge(source).passage("default", "sheet-cell"));
+  assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
+  assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
+  assert.equal(await knowledge.enabled("default", "mail", []), false);
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));

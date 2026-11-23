@@ -1,0 +1,143 @@
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
+
+export type Argument = string | number | null;
+export type Row = Record<string, unknown>;
+export interface IndexSql {
+  rows(sql: string, values: Argument[]): Promise<Row[]>;
+  write(sql: string, values: Argument[]): Promise<void>;
+  atomically<T>(work: (store: IndexSql) => Promise<T>): Promise<T>;
+}
+export type SearchDialect = (query: IndexQuery, sql: IndexSql) => Promise<IndexCandidate[]>;
+
+/** The source-qualified resource is the identity. Component order and escaping are independent of JS object order. */
+export const resourceKey = (ref: ResourceRef) => JSON.stringify([ref.type, ref.id, ref.source?.connection ?? null, ref.source?.id ?? null]);
+
+export function usableVector(vector: PassageVector | undefined): vector is PassageVector {
+  return !!vector && vector.values.length > 0 && vector.values.every(Number.isFinite) && vector.values.some(value => value !== 0);
+}
+
+const validPlace = (workspace: string, place: ResourceRef) => {
+  if (place.workspace !== workspace) throw new Error("An indexing place must belong to the resource's workspace.");
+  return resourceKey(place);
+};
+
+async function tick(sql: IndexSql, workspace: string) {
+  const [row] = await sql.rows(`INSERT INTO knowledge_epochs(workspace_id,generation) VALUES($1,1)
+    ON CONFLICT(workspace_id) DO UPDATE SET generation=knowledge_epochs.generation+1 RETURNING generation`, [workspace]);
+  return Number(row.generation);
+}
+
+async function allowed(sql: IndexSql, workspace: string, module: string, places: readonly ResourceRef[], generation?: number) {
+  const values: Argument[] = [workspace, module, "", ...places.map(place => validPlace(workspace, place))];
+  const marks = values.slice(2).map((_, n) => "$" + (n + 3)).join(",");
+  const changed = generation === undefined ? "" : " OR generation>$" + values.push(generation);
+  return !(await sql.rows(`SELECT 1 FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2
+    AND place IN (${marks}) AND (enabled=0${changed}) LIMIT 1`, values)).length;
+}
+
+export function knowledgeRepository(sql: IndexSql, search: SearchDialect): KnowledgeRepository {
+  return {
+    async workspaceIds() {
+      return (await sql.rows("SELECT id FROM workspaces ORDER BY id", [])).map(row => String(row.id));
+    },
+    begin: resource => sql.atomically(async tx => {
+      const version = await tick(tx, resource.workspace);
+      await tx.write(`INSERT INTO knowledge_resources(workspace_id,resource_key,generation) VALUES($1,$2,$3)
+        ON CONFLICT(workspace_id,resource_key) DO UPDATE SET generation=excluded.generation`, [resource.workspace, resourceKey(resource), version]);
+      return version;
+    }),
+    replace: (resource, generation, index) => sql.atomically(async tx => {
+      const coordinates = [resource.workspace, resourceKey(resource)];
+      if (index && (index.resource.workspace !== resource.workspace || resourceKey(index.resource) !== coordinates[1])) throw new Error("Mismatched index resource.");
+      // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
+      await tx.write("UPDATE knowledge_epochs SET generation=generation WHERE workspace_id=$1", [resource.workspace]);
+      const [owner] = await tx.rows("SELECT generation FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
+      for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
+      await tx.write("UPDATE knowledge_resources SET module=$3 WHERE workspace_id=$1 AND resource_key=$2", [...coordinates, index?.module ?? null]);
+      if (!index) return true;
+      for (const place of new Set(index.places.map(place => validPlace(resource.workspace, place)))) {
+        await tx.write("INSERT INTO knowledge_places(workspace_id,resource_key,place) VALUES($1,$2,$3)", [...coordinates, place]);
+      }
+      for (const { passage, words, vector } of index.passages) {
+        if (passage.resource.workspace !== resource.workspace || resourceKey(passage.resource) !== coordinates[1]) throw new Error("Mismatched passage resource.");
+        const embedding = usableVector(vector) ? vector : undefined;
+        await tx.write(`INSERT INTO knowledge_passages
+          (workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage),
+          words.join(" "), embedding?.connection ?? null, embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null]);
+      }
+      return true;
+    }),
+    async passage(workspace, id) {
+      const [row] = await sql.rows("SELECT passage FROM knowledge_passages WHERE workspace_id=$1 AND id=$2", [workspace, id]);
+      return row && JSON.parse(String(row.passage)) as KnowledgePassage;
+    },
+    search: query => query.place && query.place.workspace !== query.workspace ? Promise.resolve([]) : search(query, sql),
+    enabled: (workspace, module, places) => allowed(sql, workspace, module, places),
+    setEnabled: (scope, enabled) => sql.atomically(async tx => {
+      const { workspace, module } = scope;
+      const place = scope.place ? validPlace(workspace, scope.place) : "";
+      const generation = await tick(tx, workspace);
+      const args = [workspace, module, place];
+      const [existing] = await tx.rows("SELECT enabled FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2 AND place=$3", args);
+      if ((existing ? !!Number(existing.enabled) : true) === enabled) return;
+      await tx.write(`INSERT INTO knowledge_scopes(workspace_id,module,place,enabled,generation) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(workspace_id,module,place) DO UPDATE SET enabled=excluded.enabled,generation=excluded.generation`, [...args, Number(enabled), generation]);
+      if (enabled) return;
+      const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
+      await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+    }),
+  };
+}
+
+/** Both indexes score only workspace candidates. Each index supplies its own word rank or cosine distance. */
+export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "sqlite" | "postgres", vectorType?: string): Promise<IndexCandidate[]> {
+  const values: Argument[] = [];
+  const bind = (value: Argument) => "$" + values.push(value);
+  const workspace = bind(query.workspace);
+  const candidates: string[] = [];
+  const words = [...new Set(query.words.filter(word => word.trim()))];
+  if (words.length && engine === "sqlite") {
+    const expression = words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
+    candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
+      JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
+      WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);
+  } else if (words.length) {
+    // Construct the OR from individually parsed lexemes; punctuation from a caller is never tsquery syntax.
+    const tsquery = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
+       FROM jsonb_array_elements_text(${bind(JSON.stringify(words))}::jsonb) AS terms(word))`;
+    candidates.push(`SELECT p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
+      FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
+      WHERE p.workspace_id=${workspace} AND to_tsvector('simple',p.words) @@ q.words`);
+  }
+  if (usableVector(query.vector)) {
+    const { connection, model, values: embedding } = query.vector;
+    const value = bind(JSON.stringify(embedding));
+    const sameModel = `p.workspace_id=${workspace} AND p.connection=${bind(connection)} AND p.model=${bind(model)} AND p.dimensions=${bind(embedding.length)}`;
+    let similarity: string;
+    if (engine === "sqlite") similarity = `1.0 - vec_distance_cosine(p.embedding,${value})`;
+    else if (vectorType) similarity = `1.0 - (p.embedding::${vectorType} <=> ${value}::${vectorType})`;
+    else similarity = `(SELECT SUM(a.val::float8*b.val::float8) /
+      NULLIF(sqrt(SUM(a.val::float8*a.val::float8)*SUM(b.val::float8*b.val::float8)),0)
+      FROM jsonb_array_elements_text(p.embedding::jsonb) WITH ORDINALITY a(val,pos)
+      JOIN jsonb_array_elements_text(${value}::jsonb) WITH ORDINALITY b(val,pos) USING(pos))`;
+    candidates.push(`SELECT p.id, CASE WHEN ${sameModel} THEN ${similarity} END AS score FROM knowledge_passages p WHERE ${sameModel}`);
+  }
+  if (!candidates.length || query.limit <= 0) return [];
+  const filters = [`p.workspace_id=${workspace}`];
+  if (query.module) filters.push(`p.module=${bind(query.module)}`);
+  if (query.type) filters.push(`p.resource_type=${bind(query.type)}`);
+  if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
+  if (query.after) {
+    const score = bind(query.after.score);
+    filters.push(`(r.score < ${score} OR (r.score = ${score} AND p.id > ${bind(query.after.id)}))`);
+  }
+  const rows = await sql.rows(`WITH candidates AS (${candidates.join(" UNION ALL ")}),
+    ranked AS (SELECT id,SUM(score) AS score FROM candidates WHERE score>0 GROUP BY id)
+    SELECT p.id,p.passage,r.score FROM ranked r JOIN knowledge_passages p ON p.id=r.id
+    WHERE ${filters.join(" AND ")} ORDER BY r.score DESC,p.id ASC LIMIT ${bind(query.limit)}`, values);
+  return rows.map(row => ({ passage: JSON.parse(String(row.passage)) as KnowledgePassage, cursor: { score: Number(row.score), id: String(row.id) } }));
+}

@@ -34,6 +34,8 @@ Copilot (C1) brought its agent runtime and its interaction adapter on 2026-11-22
 
 U1 bundles `@fontsource-variable/google-sans@5.3.2` and `@fontsource-variable/roboto@5.3.0` so the shell and product home pages have the same fonts on machines with different system fonts. Their packages unpack to 13.9 MB and 2.1 MB. The production page builds the normal weight-axis WOFF2 faces (962,836 and 231,060 bytes across its emitted subsets). Browsers fetch matching subsets by Unicode range, with 35,968 bytes for the Latin Google Sans face and 43,136 bytes for Latin Roboto. DM Sans and system fonts handle fallback. The render page reads the same color tokens without loading these UI font faces.
 
+Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (MIT or Apache-2.0). On PostgreSQL it uses built-in full-text search and the pgvector extension (PostgreSQL License) where the deployment enables it.
+
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
 ## Planned

@@ -1,3 +1,4 @@
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { ModelConnection, ModelEntry } from "./repository.ts";
@@ -16,4 +17,18 @@ export interface ModelPolicy {
   refuses(candidate: { connection: ModelConnection; model: ModelEntry }, use: ModelUseDeclaration, context: ExecutionContext): Promise<string | undefined>;
   /** Why the budget of this use does not hold another call, or `undefined` when it does. */
   spent(use: ModelUseDeclaration, context: ExecutionContext): Promise<string | undefined>;
+}
+
+/** Add a use's own organization data-location switch to the policy checked for every candidate. */
+export function withPrivateConnections(policy: ModelPolicy, config: ConfigurationService): ModelPolicy {
+  return {
+    ...policy,
+    async refuses(candidate, use, context) {
+      if (use.privateConnectionSetting && !candidate.connection.private) {
+        const restricted = await config.value<boolean>(use.privateConnectionSetting, placesOf(context.workspace));
+        if (restricted !== false) return "This use is restricted to connections marked private by the deployment.";
+      }
+      return policy.refuses(candidate, use, context);
+    },
+  };
 }

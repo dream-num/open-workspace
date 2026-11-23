@@ -1,3 +1,4 @@
+import { withPrivateConnections } from "./policy.ts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -33,7 +34,7 @@ export const models: ServerModule = {
     // Every use the loaded modules declare, read once: the manifests do not change while the server runs.
     const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
     const configuration = services.get(CONFIGURATION);
-    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: voicePolicy(configuration, repository) });
+    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: withPrivateConnections(voicePolicy(configuration, repository), configuration) });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG) });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.

@@ -83,8 +83,9 @@ Decisions so far:
 | [0055](decisions/0055-connections-to-outside-services.md) | Connections to outside services are personal or the organization's, with MCP servers as the general connector; administrators approve connectors by audience; a tool is a write unless it says it only reads; flows, Copilot and the agent use them, each person through their own |
 | [0056](decisions/0056-service-accounts-and-consent.md) | One endpoint, two kinds of caller: a person through an app, or a service account an organization's administrators make, with only the access it is given; consent names the account and the organization; nothing reads across organizations |
 | [0057](decisions/0057-first-run-led-by-the-agent.md) | The first run follows what was installed and is led by the agent: a model kept once it answered, the agent met in conversation, set-up it can help with, a first day that shows by doing; nothing on by passing a page |
-| [0058](decisions/0058-the-agents-face-is-gaze-and-alive.md) | Every agent has one living face, the CC0 style Gaze drawn from its seed and moved by an MIT motion engine; nobody restyles or uploads one; a still twin where nothing can move |
+| [0058](decisions/0058-the-agents-face-is-gaze-and-alive.md) | Every agent has one living face, the CC0 style Gaze drawn from its seed and moved by an MIT motion engine; a still twin where nothing can move; adjusting it is in 0060 |
 | [0059](decisions/0059-accounts-of-the-workspaces-own.md) | The workspace keeps accounts of its own in the identity module: passkeys first, a password as the other way, invited by default, recovery without a mail server; later it signs people in for other tools |
+| [0060](decisions/0060-the-agents-face-can-be-adjusted.md) | A person adjusts their agent's face within the one style: shape, color, eyes, a draw at random, a reset; no upload and no other style |
 
 ## Rules
 

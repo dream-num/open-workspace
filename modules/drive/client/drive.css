@@ -8,7 +8,7 @@
 .dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr); height: 100dvh; overflow: hidden;
   background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .dr *, .dr *::before, .dr *::after { box-sizing: border-box; }
-.dr button { font: inherit; color: inherit; cursor: pointer; }
+:where(.dr) button { font: inherit; color: inherit; cursor: pointer; }
 .dr button:disabled { cursor: default; }
 .dr a { color: inherit; text-decoration: none; }
 .dr h1, .dr h2, .dr p { margin: 0; }

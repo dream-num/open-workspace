@@ -1,21 +1,29 @@
+import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
-import { PlannedApp } from "@open-workspace/client-core/home";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
- * Chat: Direct messages, group conversations and spaces.
- * Planned: the launcher shows it greyed and its page says what it will do, until its first work package writes
- * the app's page and removes `state`.
+ * Chat: direct messages, group conversations and spaces, laid out as Google Chat (docs/ui/chat.md). The page and
+ * everything it needs load when Chat is opened (CHAT-123); the launcher's count asks the server on its own.
  */
 export const chat: AppManifest = {
   id: "chat",
   name: "Chat",
   color: "#188038",
   icon: MessagesSquare,
-  state: "planned",
   description: "Direct messages, group conversations and spaces.",
-  Page: PlannedApp,
+  Page: lazy(() => import("./Chat")),
+  title: (route, _files, t) => {
+    const view = route.split("?")[0].split("/")[2];
+    return view === "mentions" ? t("chat.mentions") : view === "starred" ? t("chat.starred") : view === "search" ? t("chat.searchResults")
+      : view === "browse" ? t("chat.browseSpaces") : undefined;
+  },
+  // Conversations with something unread, each once, muted ones not (CHAT-031, CAT-14).
+  count: async () => {
+    const { callCapability } = await import("@open-workspace/client-core/capabilities");
+    return (await callCapability<{ conversations: number }>("chat.unread.get")).conversations;
+  },
 };

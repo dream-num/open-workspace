@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | [Chat](../../docs/requirements-chat.md): CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66; COM-01, COM-03, COM-08, SUP-01, GLB-049; for voice input VOI-030 to VOI-034; for its calls RTC-001, RTC-005, RTC-007, RTC-008, RTC-013, RTC-014, RTC-022 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
 | Read first | [The Chat requirements](../../docs/requirements-chat.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive`; `modules/rtc` for calls, when it is installed |
-| Today | The provider verification and controlled-search trial are recorded. The server lists Chat as planned and the launcher opens its placeholder. |
+| Today | Chat runs where an organization has a Matrix homeserver (Tuwunel, run apart): direct and group conversations, spaces, threads, read positions per thread, notifications, guests, history grants, Drive cards and uploads with the way back to the thread, search under the workspace's control, retention and Admin › Apps › Chat. The page reads through the Chat service ([decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md)). Without a homeserver Chat says it is not set up (AT-20). The [Tuwunel provider probe](../../tests/verification/chat/README.md#recover-a-limited-room-timeline) verifies ordered catch-up after 425 messages and an edit. The SQLite paging test covers a 100,000-message conversation; the [deployment workload](../../tests/perf/chat-deployment.md) measures delivery to a browser; its latest measurements miss the release latency and throughput criteria |
 
 ## Owns
 
@@ -23,17 +23,18 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - The Chat contract and the provider behind it
-- `chat.room.*`, `chat.message.send` for the API, MCP and flows; versioned conversation events and scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)
+- `chat.conversation.*`, `chat.member.*`, `chat.message.*`, `chat.thread.*`, `chat.read.mark` and the rest of `chat.*` for the API, MCP, the command line and flows; the `chat.*` events, on a conversation or on the reader's inbox, for audit, flows, subscriptions and phone notifications (K3); scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)
+- The subject `chat.conversation` for Drive grants, whose members the authorization service asks Chat for, with a ceiling for guests
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
 | M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the decision to qualify it with Workspace-controlled search | in review |
-| M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
-| M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | planned |
-| M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | planned |
-| M1.4 | Search, retention, the Admin page and meeting cards | planned |
+| M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | in review |
+| M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | in review; the deployed CAT-27 measurement exceeds the release latency targets |
+| M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | in review |
+| M1.4 | Search, retention, the Admin page and meeting cards | in review; meeting cards wait for Meet |
 | After the first release | Optional app grants and event subscriptions, GitHub notifications, and an agent task started by a mention | planned |
 | R2 | Calls from a conversation: direct and group, ringing, the call card as a projection of the call's state (`chat.call.start`, `chat.call.invite`) | planned |
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |

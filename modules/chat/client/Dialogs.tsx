@@ -1,0 +1,327 @@
+import type { ChatPerson, ConversationView, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
+import { useT } from "@open-workspace/client-core/i18n";
+import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { errorText, Modal, ProductIcon } from "@open-workspace/client-core/shell";
+import { X } from "@open-workspace/client-core/ui/icons";
+import { uploadIcon } from "@open-workspace/client-core/uploads";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { chatApi, type FileCheck, type Member } from "./api";
+import { Avatar, External } from "./Message";
+import { findPeople } from "./people";
+
+/* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
+
+function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const id = useMemo(() => `ch-dialog-${Math.random().toString(36).slice(2)}`, []);
+  return <Modal className={`ch-dialog ${wide ? "wide" : ""}`} labelledBy={id} onClose={onClose}>
+    <h2 id={id}>{title}</h2>
+    {children}
+  </Modal>;
+}
+
+/** Choose people of the organization by name or address; the plain picker of people.ts. */
+export function PeopleField({ chosen, onChange, exclude = [], known = [], label }: {
+  chosen: ChatPerson[]; onChange: (people: ChatPerson[]) => void; exclude?: string[]; known?: ChatPerson[]; label: string;
+}) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<ChatPerson[]>([]);
+  useEffect(() => {
+    let live = true;
+    void findPeople(query, known).then((people) => { if (live) setFound(people.filter((person) => !exclude.includes(person.id) && !chosen.some((entry) => entry.id === person.id))); });
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, chosen.length]);
+  return <div className="ch-people">
+    <div className="ch-people-chosen">
+      {chosen.map((person) => <span key={person.id} className="ch-chip person"><Avatar person={person} size={20}/>{person.name}{person.external && <External/>}
+        <button type="button" aria-label={t("chat.removePerson", { name: person.name })} onClick={() => onChange(chosen.filter((entry) => entry.id !== person.id))}><X size={14}/></button></span>)}
+      <input aria-label={label} placeholder={label} value={query} onChange={(event) => setQuery(event.target.value)} autoFocus/>
+    </div>
+    <ul className="ch-people-found" role="listbox" aria-label={t("chat.people")}>
+      {found.map((person) => <li key={person.id} role="option" aria-selected={false} onClick={() => { onChange([...chosen, person]); setQuery(""); }}>
+        <Avatar person={person} size={32}/><span><strong>{person.name}</strong>{person.email && <small>{person.email}</small>}</span>{person.external && <External/>}
+      </li>)}
+    </ul>
+  </div>;
+}
+
+/** Starts a direct message with one person, or a group conversation with several (CHAT-001). */
+export function NewConversationDialog({ me, onClose, onMade }: { me: string; onClose: () => void; onMade: (conversation: ConversationView) => void }) {
+  const t = useT();
+  const [people, setPeople] = useState<ChatPerson[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function start(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      onMade(await chatApi.create({ kind: people.length === 1 ? "direct" : "group", people: people.map((person) => person.id) }));
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.startConversation")} onClose={onClose}>
+    <form onSubmit={start}>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} label={t("chat.addPeopleField")}/>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy || !people.length}>{t("chat.start")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** Makes a space: its name, what it is for, whether the organization's guests may be in it, chosen now (CHAT-062). */
+export function NewSpaceDialog({ me, onClose, onMade }: { me: string; onClose: () => void; onMade: (conversation: ConversationView) => void }) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [people, setPeople] = useState<ChatPerson[]>([]);
+  const [allowsGuests, setAllowsGuests] = useState(false);
+  const [discoverable, setDiscoverable] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function make(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      onMade(await chatApi.create({ kind: "space", name, description, people: people.map((person) => person.id), allowsGuests, discoverable: discoverable && !allowsGuests }));
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.createSpace")} onClose={onClose}>
+    <form onSubmit={make}>
+      <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} onChange={(event) => setName(event.target.value)} required autoFocus/></label>
+      <label className="ch-label">{t("chat.spaceDescription")}<input value={description} maxLength={150} onChange={(event) => setDescription(event.target.value)}/></label>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} label={t("chat.addPeopleField")}/>
+      <label className="ch-check"><input type="checkbox" checked={allowsGuests} onChange={(event) => setAllowsGuests(event.target.checked)}/>
+        <span><strong>{t("chat.allowGuests")}</strong><small>{t("chat.allowGuestsMeans")}</small></span></label>
+      <label className="ch-check"><input type="checkbox" checked={discoverable && !allowsGuests} disabled={allowsGuests} onChange={(event) => setDiscoverable(event.target.checked)}/>
+        <span><strong>{t("chat.discoverable")}</strong><small>{allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy || !name.trim()}>{t("chat.create")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** Adds people, with how much of what was written before they may read, within the organization's settings (CHAT-004). */
+export function AddPeopleDialog({ conversation, me, onClose, onDone }: { conversation: ConversationView; me: string; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [people, setPeople] = useState<ChatPerson[]>([]);
+  const guests = people.some((person) => person.external);
+  const policy = guests ? conversation.history.guest : conversation.history.member;
+  const [mode, setMode] = useState<HistoryMode>(policy.mode);
+  const [count, setCount] = useState(policy.count);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!policy.offers.includes(mode)) setMode(policy.mode); }, [policy, mode]);
+  const blocked = guests && !conversation.may.addGuests.allowed ? conversation.may.addGuests : undefined;
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const history: HistoryGrant = mode === "last" ? { mode, count } : { mode };
+      await chatApi.addMembers(conversation.id, people.map((person) => person.id), history);
+      onDone();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.addPeople")} onClose={onClose}>
+    <form onSubmit={add}>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me, ...conversation.people.map((person) => person.id)]} label={t("chat.addPeopleField")}/>
+      {guests && <p className="ch-warning">{t("chat.addingGuests")}</p>}
+      {blocked && !blocked.allowed && <p className="ch-error" role="alert">{t(`chat.why.${blocked.why}`)}</p>}
+      {conversation.lastActivityAt > conversation.createdAt && <fieldset className="ch-history">
+        <legend>{t("chat.historyQuestion")}</legend>
+        {(["none", "last", "all"] as const).filter((choice) => policy.offers.includes(choice)).map((choice) => <label key={choice} className="ch-radio">
+          <input type="radio" name="history" checked={mode === choice} onChange={() => setMode(choice)}/>
+          {choice === "last" ? <span>{t("chat.historyLastBefore")}
+            <input type="number" aria-label={t("chat.historyCount")} min={1} max={policy.maxCount} value={count} onChange={(event) => setCount(Number(event.target.value))}/>
+            {t("chat.historyLastAfter")}</span> : <span>{t(`chat.historyChoice.${choice}`)}</span>}
+        </label>)}
+        {policy.locked && <p className="ch-note">{t("chat.historyLocked")}</p>}
+        {policy.offers.includes("last") && <p className="ch-note">{t("chat.historyMax", { count: policy.maxCount })}</p>}
+      </fieldset>}
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy || !people.length || Boolean(blocked)}>{t("chat.addButton")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** The people of a conversation, their roles, and what a manager may change (CHAT-003). */
+export function MembersDialog({ conversation, me, onClose, onChanged }: { conversation: ConversationView; me: string; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
+  const [members, setMembers] = useState<Member[]>();
+  const [error, setError] = useState("");
+  const load = () => void chatApi.members(conversation.id).then(setMembers, (failure) => setError(errorText(failure)));
+  useEffect(load, [conversation.id]);
+  const act = async (work: () => Promise<unknown>) => {
+    setError("");
+    try { await work(); load(); onChanged(); } catch (failure) { setError(errorText(failure)); }
+  };
+  return <Dialog title={t("chat.members", { count: members?.length ?? conversation.memberCount })} onClose={onClose} wide>
+    <ul className="ch-members" aria-label={t("chat.people")}>
+      {(members ?? []).map((member) => <li key={member.id}>
+        <Avatar person={member} size={32}/>
+        <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}</span>
+        {member.external && <External/>}
+        {member.role === "manager" && <span className="ch-chip">{t("chat.manager")}</span>}
+        {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button" className="text-button"
+          onClick={() => void act(() => chatApi.setRole(conversation.id, member.id, member.role === "manager" ? "member" : "manager"))}>
+          {member.role === "manager" ? t("chat.removeManager") : t("chat.makeManager")}</button>}
+        {conversation.may.removeMembers.allowed && member.id !== me && <button type="button" className="text-button"
+          onClick={() => void act(() => chatApi.removeMember(conversation.id, member.id))}>{t("chat.removeFromSpace")}</button>}
+      </li>)}
+    </ul>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
+  </Dialog>;
+}
+
+/** A space's name, description and settings, for its managers; what a person may not change says why (CAT-31). */
+export function SpaceSettingsDialog({ conversation, onClose, onChanged }: { conversation: ConversationView; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
+  const [name, setName] = useState(conversation.name);
+  const [description, setDescription] = useState(conversation.description ?? "");
+  const [membersMayAdd, setMembersMayAdd] = useState(conversation.settings.membersMayAdd);
+  const [everyone, setEveryone] = useState(conversation.settings.everyone);
+  const [discoverable, setDiscoverable] = useState(conversation.discoverable);
+  const [error, setError] = useState("");
+  const rename = conversation.may.rename;
+  const settings = conversation.may.changeSettings;
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await chatApi.update({
+        conversation: conversation.id, ...(rename.allowed && name !== conversation.name ? { name } : {}),
+        ...(settings.allowed ? { description, settings: { membersMayAdd, everyone }, discoverable } : {}),
+      });
+      onChanged();
+      onClose();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+  return <Dialog title={t("chat.spaceSettings")} onClose={onClose}>
+    <form onSubmit={save}>
+      <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} disabled={!rename.allowed} onChange={(event) => setName(event.target.value)}/></label>
+      {!rename.allowed && <p className="ch-note">{t(`chat.why.${rename.why}`)}</p>}
+      <label className="ch-label">{t("chat.spaceDescription")}<input value={description} maxLength={150} disabled={!settings.allowed} onChange={(event) => setDescription(event.target.value)}/></label>
+      <label className="ch-check"><input type="checkbox" checked={membersMayAdd} disabled={!settings.allowed} onChange={(event) => setMembersMayAdd(event.target.checked)}/><span>{t("chat.membersMayAdd")}</span></label>
+      <label className="ch-check"><input type="checkbox" checked={everyone === "members"} disabled={!settings.allowed} onChange={(event) => setEveryone(event.target.checked ? "members" : "managers")}/><span>{t("chat.membersMentionAll")}</span></label>
+      <label className="ch-check"><input type="checkbox" checked={discoverable} disabled={!settings.allowed || conversation.allowsGuests} onChange={(event) => setDiscoverable(event.target.checked)}/>
+        <span><strong>{t("chat.discoverable")}</strong><small>{conversation.allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>
+      {!settings.allowed && <p className="ch-note">{t(`chat.why.${settings.why}`)}</p>}
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={!rename.allowed && !settings.allowed}>{t("chat.save")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** Picks Drive files the sender can open, to send as cards (CHAT-040). */
+export function DrivePicker({ catalog, onClose, onPick }: { catalog: WorkspaceFile[]; onClose: () => void; onPick: (files: WorkspaceFile[]) => void }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState<WorkspaceFile[]>([]);
+  const files = catalog.filter((file) => !isContainer(file.kind) && !isTrashed(catalog, file) && file.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((left, right) => (right.modifiedAt ?? 0) - (left.modifiedAt ?? 0)).slice(0, 50);
+  return <Dialog title={t("chat.addFromDrive")} onClose={onClose} wide>
+    <input className="ch-search-field" aria-label={t("chat.searchDrive")} placeholder={t("chat.searchDrive")} value={query} onChange={(event) => setQuery(event.target.value)} autoFocus/>
+    <ul className="ch-drive" role="listbox" aria-label={t("chat.driveFiles")} aria-multiselectable>
+      {files.map((file) => {
+        const selected = chosen.some((entry) => entry.id === file.id);
+        const Icon = file.kind === "upload" ? uploadIcon(file) : undefined;
+        return <li key={file.id} role="option" aria-selected={selected} onClick={() => setChosen(selected ? chosen.filter((entry) => entry.id !== file.id) : [...chosen, file])}>
+          {Icon ? <Icon size={20}/> : <ProductIcon kind={file.kind} size={20}/>}<span>{file.name}</span>
+        </li>;
+      })}
+      {!files.length && <li className="ch-empty">{t("chat.noDriveFiles")}</li>}
+    </ul>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+      <button type="button" className="text-button" disabled={!chosen.length} onClick={() => onPick(chosen)}>{t("chat.insert")}</button></div>
+  </Dialog>;
+}
+
+/**
+ * Before files are sent: who cannot open them, a warning where people from outside are here, and the offer to share
+ * through Drive, with the conversation so that access follows its membership, or with those people (CHAT-041, CAT-32).
+ */
+export function FileAccessDialog({ conversation, files, onClose, onSend }: { conversation: ConversationView; files: string[]; onClose: () => void; onSend: () => Promise<void> }) {
+  const t = useT();
+  const [check, setCheck] = useState<FileCheck>();
+  const [to, setTo] = useState<"conversation" | "members" | "none">("conversation");
+  const [role, setRole] = useState<"viewer" | "commenter" | "editor">("viewer");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void chatApi.checkFiles(conversation.id, files).then(setCheck, (failure) => setError(errorText(failure))); }, [conversation.id, files]);
+  const lacking = check?.files.filter((entry) => entry.cannotOpen.length) ?? [];
+  const canShare = lacking.every((entry) => entry.canShare);
+  async function send() {
+    setBusy(true);
+    try {
+      const sharing = lacking.filter((entry) => entry.canShare).map((entry) => entry.file.id);
+      if (to !== "none" && sharing.length) await chatApi.grantFiles(conversation.id, sharing, to, role);
+      await onSend();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={check?.external ? t("chat.externalWarningTitle") : t("chat.shareFilesTitle")} onClose={onClose}>
+    {check?.external && <p className="ch-warning" role="alert"><External/> {t("chat.externalWarning")}</p>}
+    {lacking.map((entry) => <p key={entry.file.id}>{t("chat.cannotOpenFile", { count: entry.cannotOpen.length, name: entry.file.name ?? "", people: entry.cannotOpen.map((person) => person.name).join(", ") })}</p>)}
+    {lacking.length > 0 && (canShare ? <fieldset className="ch-history">
+      <legend>{t("chat.giveAccess")}</legend>
+      <label className="ch-radio"><input type="radio" name="to" checked={to === "conversation"} onChange={() => setTo("conversation")}/><span>{t("chat.shareWithConversation")}</span></label>
+      <label className="ch-radio"><input type="radio" name="to" checked={to === "members"} onChange={() => setTo("members")}/><span>{t("chat.shareWithPeople")}</span></label>
+      <label className="ch-radio"><input type="radio" name="to" checked={to === "none"} onChange={() => setTo("none")}/><span>{t("chat.dontShare")}</span></label>
+      {to !== "none" && <label className="ch-label">{t("chat.accessRole")}<select value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
+        <option value="viewer">{t("chat.role.viewer")}</option><option value="commenter">{t("chat.role.commenter")}</option><option value="editor">{t("chat.role.editor")}</option>
+      </select></label>}
+      {check?.external && <p className="ch-note">{t("chat.guestPolicy")}</p>}
+    </fieldset> : <p className="ch-note">{t("chat.cannotShare")}</p>)}
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+      <button type="button" className="text-button" disabled={!check || busy} onClick={() => void send()}>{to !== "none" && lacking.length && canShare ? t("chat.shareAndSend") : t("chat.sendAnyway")}</button></div>
+  </Dialog>;
+}
+
+/** Makes a group conversation a space, with a name (CHAT-001). */
+export function MakeSpaceDialog({ conversation, onClose, onDone }: { conversation: ConversationView; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  async function make(event: FormEvent) {
+    event.preventDefault();
+    try { await chatApi.update({ conversation: conversation.id, space: true, name }); onDone(); onClose(); } catch (failure) { setError(errorText(failure)); }
+  }
+  return <Dialog title={t("chat.makeSpace")} onClose={onClose}>
+    <form onSubmit={make}>
+      <p>{t("chat.makeSpaceText")}</p>
+      <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} onChange={(event) => setName(event.target.value)} required autoFocus/></label>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={!name.trim()}>{t("chat.makeSpace")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** A question before something that cannot be taken back. */
+export function ConfirmDialog({ title, text, action, onClose, onConfirm }: { title: string; text: string; action: string; onClose: () => void; onConfirm: () => Promise<void> }) {
+  const t = useT();
+  const [error, setError] = useState("");
+  return <Dialog title={title} onClose={onClose}>
+    <p>{text}</p>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+      <button type="button" className="text-button" onClick={() => void onConfirm().then(onClose, (failure) => setError(errorText(failure)))}>{action}</button></div>
+  </Dialog>;
+}

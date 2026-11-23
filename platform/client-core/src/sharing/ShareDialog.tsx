@@ -79,6 +79,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       const member = members.find((entry) => entry.userId === subject.id);
       return { name: member?.name ?? subject.id, email: member?.email, picture: member?.picture, group: false };
     }
+    // A set of people a module keeps, such as a Chat conversation the file was granted to (decision 0026).
+    if (subject.kind !== "members") return { name: t("workspace.share.moduleSubject"), group: true };
     return { name: organization, group: true };
   };
   const folderName = (id: string) => files.find((entry) => entry.id === id)?.name ?? t("workspace.share.aFolder");

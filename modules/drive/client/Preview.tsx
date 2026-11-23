@@ -1,7 +1,7 @@
 import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
-import { appName, appOfKind, type FileViewProps } from "@open-workspace/client-core/apps";
+import { appName, appOfKind, returnLabel, type FileViewProps } from "@open-workspace/client-core/apps";
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
@@ -22,7 +22,7 @@ const productName = (kind: Kind) => { const app = appOfKind(kind); return app ? 
  * The viewer for a file Drive keeps as it was uploaded: pictures, video, audio, PDF, Markdown and text are shown,
  * anything else offers a download. Office and PDF files can be opened with an editor, which converts a copy.
  */
-export default function Preview({ file, files, back }: FileViewProps) {
+export default function Preview({ file, files, back, returnTo }: FileViewProps) {
   const t = useT();
   const [blob, setBlob] = useState<Blob>();
   const [url, setUrl] = useState<string>();
@@ -79,7 +79,9 @@ export default function Preview({ file, files, back }: FileViewProps) {
 
   return <main className="dv">
     <header className="dv-bar">
-      <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22}/></a>
+      {/* Opened from a Chat thread, the arrow leads back there (CHAT-043). */}
+      {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={22}/></a>
+        : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22}/></a>}
       <Icon size={22} className="dv-kind" aria-hidden/>
       <h1 title={file.name}>{file.name}</h1>
       {editors.length > 0 && <div className="dv-open">

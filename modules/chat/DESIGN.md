@@ -1,6 +1,6 @@
 # Chat: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built.
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). M1 built it with one change of course, [decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md): the page reads and writes through the Chat service, and `matrix-js-sdk` runs in the provider only.
 
 The owner of the project proposed the Matrix provider on 2026-11-20. Verification determines whether Chat uses Matrix or a provider on the workspace database behind the same contract. The first release focuses on threads, unread state and Drive file cards, with the organization's guests. App notifications and agent tasks follow as optional integrations (COM-01, COM-03, COM-08, SUP-01). The requirements are [requirements-chat.md](../../docs/requirements-chat.md) (CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66); the choices on files and guests are [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md).
 
@@ -10,16 +10,16 @@ The [M1.0 verification](VERIFICATION.md) led to [decision 0039](../../docs/decis
 
 | Layer | Does |
 | --- | --- |
-| The Chat client | Direct and group conversations, spaces, threads, file cards, and behavior that matches the rest of the workspace |
+| The Chat client | Direct and group conversations, spaces, threads, file cards, and behavior that matches the rest of the workspace. It calls the Chat capabilities and hears of changes over K2 (decision 0049) |
 | The Chat service | The workspace's own model of conversations, isolation between organizations, the rules, the link to files, notifications, and the capabilities for the API, MCP and flows |
 | The Matrix provider | Carries accounts, sessions, members and operations over to Matrix, and hides which homeserver is used |
-| `matrix-js-sdk` and Tuwunel | Sending and receiving, storing, history, keeping several devices in step, read receipts |
+| `matrix-js-sdk` and Tuwunel | Sending and receiving, storing, history, relations for threads, edits and reactions, the room stream; the SDK runs in the provider |
 
-The SDK already does syncing, paging through history, queueing what is sent, retrying, showing a message before the server confirms it, and tracking rooms and members. That is the work this design does not have to do.
+The SDK does the homeserver's protocol: logging in, rooms, membership, sending with transaction ids, relations and the sync stream. Queueing what is sent offline and showing it before the server confirms it are the page's (decision 0049).
 
 ## Shape
 
-`contracts/` (the model, `ChatProvider`, capability and event definitions), `server/` (the service and `providers/matrix/`), `client/` (the application; it alone loads `matrix-js-sdk`).
+`contracts/` (the model, the routes, the event definitions and the message text's marks), `server/` (the service, its capabilities, the projection of the provider's stream, search, retention and `providers/matrix.ts`, the only place that loads `matrix-js-sdk`), `client/` (the application and its Admin page).
 
 ## Contracts
 
@@ -46,20 +46,18 @@ interface FileCard { type: "org.openworkspace.file"; resource: ResourceRef }
 
 ## Data
 
-In the workspace database, in both of its forms, every row with its workspace.
+In the workspace database, in both of its forms, every row with its workspace (migration 110, `platform/database/src/schema/chat.ts`).
 
-- `chat_conversations` (resource, kind, name, the provider's room id, whether it allows guests, what new members read)
-- `chat_conversation_members` (conversation, user, role, first readable event position): what the workspace says; the homeserver is brought in line with it
-- `chat_provider_users` (user, the provider's user id, state)
-- `chat_stream` (how far the provider's events have been read)
-- `chat_upload_folders` (user, conversation, the Drive folder that person's uploads to it go to)
-- `notifications` (user, kind, resource, read)
+- `chat_conversations` (kind, name, the provider's room id, whether it allows guests, whether it can be found, its settings) and `chat_members` (user, role, state, the first position they may read, their notification level, mute and star)
+- `chat_messages`: an index of each message, by the provider's event id, with its position, thread, sender, time and whether it was edited or removed, **without its text**; `chat_mentions`, `chat_files` and `chat_reactions` beside it
+- `chat_reads` (the read position of the main timeline and of each thread), `chat_follows`, `chat_notifications` and `chat_pauses`
+- `chat_streams` (how far the provider's stream has been read) and `chat_upload_folders` (user, conversation, the Drive folder that person's uploads to it go to)
 
 **Messages are not here.** The homeserver is their one store, in its own database under the data directory. That is an exception to "one choice of database moves everything" ([decision 0004](../../docs/decisions/0004-postgresql.md)), and a backup has to take the homeserver's data together with the workspace's.
 
 ## How it works
 
-- **Two ways in, one set of rules.** The SDK uses the Workspace-controlled Matrix ingress with a session for the signed-in person. Message synchronization stays on Matrix. Search and the API, MCP and flows use Workspace capabilities and the execution pipeline. The ingress exposes authorized SDK operations, and the homeserver origin stays private.
+- **One way in, one set of rules.** The page, the API, MCP, the command line and flows use the Chat capabilities and the execution pipeline; the homeserver has no public origin and no session is handed to a browser ([decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md)). The provider projects the room stream into the index once, by event id, and publishes the `chat.*` events the page hears over K2.
 - **Rules go one way: from the workspace to the homeserver.** Who is in a conversation and with which role is decided in the workspace and carried over as room membership and power levels. Rooms are by invitation only, registration on the homeserver is closed, its user directory shows nobody outside the organization, and federation is off.
 - **Leaving ends access there too.** The Workspace denies new sessions and cuts off active ingress requests on suspension or removal. A durable membership event drives retryable removal from rooms and revocation of provider devices. M1.1 checks the cutoff while the user renews a session and while the homeserver is unavailable.
 - **Files are cards.** A message carries a reference to a file in Drive. Drive checks the reader's permission when resolving the card and opening the file (AUTH-13, COM-03). A reader without access sees a restricted card. When conversation members lack access, a sender with sharing rights can grant access explicitly through Drive: to the conversation, so that access follows its membership, or to its present members one by one (CHAT-041). A grant to the conversation is a Drive grant whose subject is the conversation; the authorization service asks Chat for its members ([decision 0026](../../docs/decisions/0026-chat-files-and-guests.md)).
@@ -71,7 +69,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - **Guests.** The organization's guests (W4) are accounts of its homeserver like members, so the homeserver needs nothing it does not already have. What sets them apart is the workspace's: a conversation that allows guests is marked in `chat_conversations` and in a state event of the workspace's own namespace; a guest's power level lets them post and react but not invite, remove or change the room's state; the client labels them External; the user directory shows a guest only the people they share a room with. Guests get the history the organization's settings for guests allow, none by default (CHAT-064). Guests never get Matrix's own guest access, which is off.
 - **In Admin.** The module contributes a page: whether the homeserver runs, its version and how much it stores; the conversations and their members, without their messages; the policy for encryption, federation and retention; when the last backup was made. Nobody administers the homeserver or its storage by hand.
 - **History for new members** (CHAT-004). Matrix decides history visibility per room and per event, not per person, so "the last N messages" is not something the homeserver can say by itself. Rooms keep visibility `joined`; when someone is added with N earlier messages, the Chat service records the first message they may see, and the client reads those messages through the Chat service, which checks the record and the workspace's rules and reads them from the homeserver as the room's administrator. "All" records the room's first message. In an encrypted room this needs the keys of those messages shared with the new member, which comes with encryption, later. The M1.0 fixture verified the 0, 20 and all-history grants. The Workspace integration remains a release check.
-- **Being told.** The provider supplies read state for each person. The main timeline and each thread have their own read position. Opening a thread marks only the replies reached in that thread. Reading the main timeline leaves unread replies in other threads available to catch up on. Plain space activity updates the unread mark. Direct messages, explicit mentions and new replies to followed threads notify the person, subject to their mute and notification settings: All, the default, or None for each conversation, and a pause for a time (CHAT-032). Matrix push rules carry these settings, set by the client. The launcher counts unread conversations once each, including conversations with unread followed threads. The server checks access to the conversation again when delivering a notification or opening its link.
+- **Being told.** The workspace keeps read state for each person. The main timeline and each thread have their own read position. Opening a thread marks only the replies reached in that thread. Reading the main timeline leaves unread replies in other threads available to catch up on. Plain space activity updates the unread mark. Direct messages, explicit mentions and new replies to followed threads notify the person, subject to their mute and notification settings: All, the default, or None for each conversation, and a pause for a time (CHAT-032). The workspace keeps these settings and decides who is told; the `chat.notification.created` event is what the page's notifications, and later phones' (K3), are made from. The launcher counts unread conversations once each, including conversations with unread followed threads. The server checks access to the conversation again when delivering a notification or opening its link.
 - **Speaking instead of typing.** The composer has the workspace's shared voice input with the use `chat.voice`: what is said is sent as an ordinary text message, a phone's send button is a microphone while the composer is empty, and an encrypted conversation listens only on the device. Voice messages with transcripts come later. Detail: [design/voice-input.md, section 8](../../docs/design/voice-input.md#8-chat), packages V3 and V5 (CHAT-074).
 
 ## Interface
@@ -81,6 +79,10 @@ Use the Open Workspace shell and components. [Google Chat](../../docs/ui/chat.md
 Opening a thread leaves the parent timeline and its scroll position in place. On a narrow screen the thread becomes its own view, with a back action to that position. A thread has a stable link to its conversation and root message. Notifications and, later, search results use the same link with the triggering reply as the message to reveal.
 
 Search uses the same view for the global entry and the current conversation action. The latter selects the conversation before searching. The result link opens the message or thread under current permissions. Browser Back restores the previous query and filters. The [reference behavior](../../docs/ui/chat.md#search) and the [search boundary](../../docs/decisions/0039-controlled-chat-search.md) guide M1.4.
+
+### Translation for a reader
+
+When the signed-in reader can use `translation.message.translate`, a message with readable text offers **Translate message**. It sends the conversation ID, message ID and the reader’s interface language through the capability pipeline. The translation appears below the original in this browser. Editing or removing the original, switching languages or leaving the conversation discards the displayed result. A provider refusal appears on the message and the reader can retry.
 
 ### From a message to a workbook and back
 
@@ -126,3 +128,15 @@ An automated GitHub notification uses the app's scoped identity. A person starti
 The [verification report](VERIFICATION.md#remaining-release-gates) carries the open deployment and integration checks. M1.1 settles session issuance, the allowed SDK operations, the cutoff across active streams and renewal, and coordinated backup and restore. M1.4 qualifies full search and history authorization with production data sizes.
 
 At the agent pilot, verify which runtime or connector can run the scoped task, report progress and cancel. Before adding spreadsheet range links, verify which Office references still resolve after a sheet is renamed or its rows move.
+
+Left open by M1, each reversible, for the owner:
+
+- **Where the page reads.** [Decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md) puts the page behind the Chat service instead of an SDK ingress. If the owner wants the SDK in the page, the timeline can move to it behind the same capabilities.
+- **Tested against a stand-in.** The end-to-end tests start the pinned Tuwunel release (`tests/support/matrix.mjs`) where it can be fetched from GitHub; where it cannot, as on the machine M1 was built on, they use the Matrix stand-in of `tests/support/matrix-homeserver.mjs`, which answers the client-server calls the provider makes. The provider has not yet been run against Tuwunel itself: JWT login, `/search` and relations are the calls to check first.
+- **Positions.** The order of messages is the order the projection sees them from the room stream and from the sender's own posts, by a counter per organization. The homeserver's own order (its stream ordering) is not used; two messages sent at the same instant from two servers of a cluster may be numbered in either order.
+- **The people picker.** Choosing people is a plain picker over `organization.member.list` (`modules/chat/client/people.ts`), one function to swap for the shared PeoplePicker PE1 is building in `platform/client-core`.
+- **The Share dialog** names a grant to a conversation "Members of a conversation", without the conversation's name, which Drive cannot read; a module could later give the authorization service a label for its subjects.
+- **Meeting cards** are sent and shown; their Join waits, disabled with the reason, until `modules/meet` is built.
+- **Apps and agent tasks** in a conversation are refused with a reason (`enableApps`, `startTask`) until the optional pilots after the first release.
+- **Search's continuation** is sealed with a key made when the server starts, so a continuation does not survive a restart or move between servers of a cluster; the client asks again from the start.
+- **Retention** redacts a message on the homeserver and deletes its row from the index, mentions, files and reactions included; it does not yet keep a record of what was removed for discovery (CHAT-071).

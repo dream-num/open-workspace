@@ -50,6 +50,34 @@ test("the owner manages; someone without a role is told nothing exists", async (
   assert.equal((await refused(authorization.check({ ...as("ada"), workspace: "other" }, file("budget"), "read"))).code, "not_found");
 });
 
+test("ordinary reads resolve the current memberships referenced by the file and its parents", async () => {
+  const repository = memoryAccess();
+  const consulted: string[] = [];
+  let joined = true;
+  const authorization = createAuthorization({
+    repository, groupsOf: async () => { consulted.push("group"); return ["finance"]; },
+    isMember: async () => true, policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() { return tree; } });
+  authorization.registerSubjects!({
+    kind: "chat.conversation", exists: async () => true,
+    of: async () => { consulted.push("chat"); return joined ? [{ id: "room", ceiling: "viewer" }] : []; },
+  });
+  const resource = file("budget");
+  const parentGrant = { resource: "plans", type: resource.type, grantedBy: "ada", grantedAt: 1, role: "manager" as const };
+  assert.equal((await authorization.check(as("ada"), resource, "read")).owner, true);
+  assert.deepEqual(consulted, []);
+  await repository.putGrant("acme", { ...parentGrant, subject: { kind: "group", id: "finance" } });
+  assert.equal((await authorization.check(as("bob"), resource, "read")).role, "manager");
+  assert.deepEqual(consulted.splice(0), ["group"]);
+  await repository.removeGrant("acme", resource.type, "plans", { kind: "group", id: "finance" });
+  await repository.putGrant("acme", { ...parentGrant, subject: { kind: "chat.conversation", id: "room" } });
+  assert.equal((await authorization.check(as("bob"), resource, "read")).role, "viewer");
+  joined = false;
+  assert.equal((await refused(authorization.check(as("bob"), resource, "read"))).code, "not_found");
+  assert.deepEqual(consulted, ["chat", "chat"]);
+});
+
 test("a scoped authorization check requires the group lookup to succeed", async () => {
   const authorization = createAuthorization({
     repository: { ...memoryAccess(), withTransactionReads: (work) => work() },
@@ -62,6 +90,23 @@ test("a scoped authorization check requires the group lookup to succeed", async 
   assert.equal((await ownerCheck()).owner, true);
   assert.ok(authorization.withTransactionReads);
   await assert.rejects(authorization.withTransactionReads(ownerCheck), /group directory is unavailable/);
+  assert.equal((await ownerCheck()).owner, true);
+});
+
+test("a scoped authorization check propagates failures from a conversation membership provider", async () => {
+  const authorization = createAuthorization({
+    repository: { ...memoryAccess(), withTransactionReads: (work) => work() },
+    groupsOf: async () => [], isMember: async () => true,
+    policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() { return tree; } });
+  authorization.registerSubjects!({
+    kind: "chat.conversation", async of() { throw new Error("Chat membership is unavailable."); }, async exists() { return true; },
+  });
+  const ownerCheck = () => authorization.check(as("ada"), file("budget"), "move");
+  assert.equal((await ownerCheck()).owner, true);
+  assert.ok(authorization.withTransactionReads);
+  await assert.rejects(authorization.withTransactionReads(ownerCheck), /Chat membership is unavailable/);
   assert.equal((await ownerCheck()).owner, true);
 });
 
@@ -264,4 +309,26 @@ test("a team Drive can replace or revoke a creator's default manager grant (W15,
   assert.deepEqual((await authorization.access(as("ada"), plans)).grants, []);
   assert.equal((await authorization.check(as("grace"), budget, "edit")).role, "editor");
   assert.equal((await refused(authorization.check(as("grace"), budget, "manage_access"))).code, "forbidden");
+});
+
+test("a grant to a set of people a module keeps follows its membership, within the ceiling the module gives (decision 0026)", async () => {
+  const authorization = setup();
+  // A conversation of Bob and Hedy, a guest, whose policy lets guests read at most.
+  const members = new Map([["bob", { id: "room-1" }], ["hedy", { id: "room-1", ceiling: "viewer" as Role }]]);
+  authorization.registerSubjects!({
+    kind: "chat.conversation",
+    of: async (_workspace, user) => members.has(user) ? [members.get(user)!] : [],
+    exists: async (_workspace, id) => id === "room-1",
+  });
+  assert.equal((await refused(authorization.grant(as("ada"), file("notes"), { kind: "chat.conversation", id: "room-9" }, "viewer"))).code, "invalid_input");
+  await authorization.grant(as("ada"), file("notes"), { kind: "chat.conversation", id: "room-1" }, "editor");
+  assert.equal((await authorization.check(as("bob"), file("notes"), "edit")).role, "editor");
+  const guest = await authorization.check(as("hedy", "guest"), file("notes"), "read");
+  assert.equal(guest.role, "viewer");
+  assert.equal((await refused(authorization.check(as("hedy", "guest"), file("notes"), "edit"))).code, "forbidden");
+  assert.deepEqual(await authorization.sharedWith(as("bob"), "drive.file"), ["notes"]);
+  // Whoever leaves the conversation loses what it was given.
+  members.delete("bob");
+  assert.equal((await refused(authorization.check(as("bob"), file("notes"), "read"))).code, "not_found");
+  assert.throws(() => authorization.registerSubjects!({ kind: "chat.conversation", of: async () => [], exists: async () => false }), /Two modules/);
 });

@@ -1,12 +1,13 @@
-import { CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
+import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
+import type { ReturnTarget } from "@open-workspace/core/navigation";
 import { AccountMenu } from "../AccountMenu";
 import { AppPanels } from "../panels";
 import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
 import { chooseInterfaceLocale } from "../localization";
 import { coverAfterEditing } from "../covers";
-import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type FileViewProps } from "../apps";
+import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, type Kind, type WorkspaceFile } from "../model";
@@ -77,11 +78,11 @@ function readFormat(session: EditorSession): SelectionFormat {
  * How the platform opens a file whose kind names an editor module. An editor is mounted in one language, so a
  * change of language mounts it again and it can load what it needs for the new one.
  */
-export default function EditorShell({ file, back }: FileViewProps) {
+export default function EditorShell({ file, back, returnTo }: FileViewProps) {
   const locale = useLocale();
   const closing = useRef(Promise.resolve());
   const access = kindById(file.kind)?.mountCapabilities?.map(key => can(file, key)) ?? [];
-  return <Editor key={JSON.stringify([locale, ...access])} file={file} kind={file.kind} back={back} closing={closing}/>;
+  return <Editor key={JSON.stringify([locale, ...access])} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
@@ -96,7 +97,7 @@ async function loadEditor(kind: Kind, form: FormFactor) {
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
-function Editor({ file, kind, back, closing }: { file: WorkspaceFile; kind: Kind; back: string; closing: RefObject<Promise<void>> }) {
+function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
   const locale = useLocale();
   // Read once: the page opens the file again when the form factor changes (workspace.tsx).
   const [form] = useState(formFactor);
@@ -587,6 +588,12 @@ function Editor({ file, kind, back, closing }: { file: WorkspaceFile; kind: Kind
           {!editable && (can(file, "canComment")
             ? <span className="editor-view-only" title={t("workspace.commentOnlyMeans")}><MessageSquareText size={18}/>{t("workspace.commentOnly")}</span>
             : <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>)}
+          {/* Opened from a Chat thread or another app's page: the way back, which saves first (CHAT-043). */}
+          {returnTo && <a className="editor-return" href={`#${returnTo.route}`} onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            void leave(() => `#${returnTo.route}`).catch(handleError);
+          }}><ArrowLeft size={18}/>{t(returnLabel(returnTo))}</a>}
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>

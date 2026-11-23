@@ -1,0 +1,170 @@
+import { chatRoute, type ChatMessage, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { snippet } from "@open-workspace/chat-contracts/text";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { formatActivity } from "@open-workspace/client-core/model";
+import { errorText } from "@open-workspace/client-core/shell";
+import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { useEffect, useState, type FormEvent } from "react";
+import { chatApi } from "./api";
+import { nameOf } from "./Conversation";
+import { Avatar, External } from "./Message";
+
+/*
+ * Chat's lists, as Google Chat's Home, Mentions and Starred show them, browsing spaces, and search (CHAT-031,
+ * CHAT-006, CHAT-070). A row of an unread conversation is bold, with its count; a mention and an unread followed
+ * thread have badges of their own; a conversation with guests is marked External (CHAT-063).
+ */
+
+export function ConversationRow({ view, me }: { view: ConversationView; me: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const name = nameOf(view, me, t);
+  const unread = view.unread > 0 || view.threadUnread > 0;
+  const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
+  const last = view.last ? `${view.last.sender.id === me ? t("chat.you") : view.last.sender.name.split(" ")[0]}: ${view.last.snippet || t("chat.attachment")}` : "";
+  return <li>
+    <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
+      {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
+      <span className="ch-row-text">
+        <span className="ch-row-name">{name}{view.external && <External/>}</span>
+        <span className="ch-row-last">{last}</span>
+      </span>
+      <span className="ch-row-end">
+        <span className="ch-row-time">{formatActivity(view.lastActivityAt, locale)}</span>
+        <span className="ch-row-badges">
+          {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
+          {view.threadUnread > 0 && <span className="ch-badge thread" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}>{t("chat.threadBadge")}</span>}
+          {view.unread > 0 && <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>}
+        </span>
+      </span>
+    </a>
+  </li>;
+}
+
+export function HomeList({ conversations, me, title, starred }: { conversations: ConversationView[] | undefined; me: string; title: string; starred?: boolean }) {
+  const t = useT();
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const shown = (conversations ?? []).filter((view) => (!starred || view.starred) && (!unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0));
+  return <section className="ch-panel ch-list" aria-label={title}>
+    <header className="ch-list-head">
+      <h1>{title}</h1>
+      <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
+        <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
+    </header>
+    {!conversations ? <p role="status">{t("chat.loading")}</p>
+      : !shown.length ? <p className="ch-empty">{starred ? t("chat.noStarred") : unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
+      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me}/>)}</ul>}
+  </section>;
+}
+
+/** A message found elsewhere, with where it is, opening it in its thread (Mentions, search). */
+function Found({ message, conversations, me }: { message: ChatMessage; conversations: ConversationView[]; me: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const view = conversations.find((entry) => entry.id === message.conversation);
+  return <li>
+    <a className="ch-found" href={`#${chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id })}`}>
+      <Avatar person={message.sender} size={32}/>
+      <span>
+        <span className="ch-found-where">{view ? nameOf(view, me, t) : t("chat.conversation")}{message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
+        <strong>{message.sender.name}</strong> <time>{formatActivity(message.sentAt, locale)}</time>
+        <span className="ch-found-text">{snippet(message.text, 240)}</span>
+      </span>
+    </a>
+  </li>;
+}
+
+export function MentionsList({ conversations, me }: { conversations: ConversationView[]; me: string }) {
+  const t = useT();
+  const [found, setFound] = useState<ChatMessage[]>();
+  useEffect(() => { void chatApi.mentions().then(setFound, () => setFound([])); }, [conversations.length]);
+  return <section className="ch-panel ch-list" aria-label={t("chat.mentions")}>
+    <header className="ch-list-head"><h1>{t("chat.mentions")}</h1></header>
+    {!found ? <p role="status">{t("chat.loading")}</p> : !found.length ? <p className="ch-empty">{t("chat.noMentions")}</p>
+      : <ul className="ch-rows">{found.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
+  </section>;
+}
+
+export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
+  const t = useT();
+  const [spaces, setSpaces] = useState<Awaited<ReturnType<typeof chatApi.browse>>>();
+  const [error, setError] = useState("");
+  useEffect(() => { void chatApi.browse().then(setSpaces, (failure) => { setSpaces([]); setError(errorText(failure)); }); }, []);
+  return <section className="ch-panel ch-list" aria-label={t("chat.browseSpaces")}>
+    <header className="ch-list-head"><h1>{t("chat.browseSpaces")}</h1></header>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    {!spaces ? <p role="status">{t("chat.loading")}</p> : !spaces.length ? <p className="ch-empty">{t("chat.noSpacesToBrowse")}</p>
+      : <ul className="ch-rows">{spaces.map((space) => <li key={space.id} className="ch-row">
+        <span className="ch-avatar space" aria-hidden>{space.name[0]?.toUpperCase()}</span>
+        <span className="ch-row-text"><span className="ch-row-name">{space.name}</span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
+        {space.joined ? <a className="text-button" href={`#${chatRoute({ conversation: space.id })}`}>{t("chat.open")}</a>
+          : <button type="button" className="text-button" onClick={() => void chatApi.join(space.id).then(() => onJoined(space.id), (failure) => setError(errorText(failure)))}>{t("chat.join")}</button>}
+      </li>)}</ul>}
+  </section>;
+}
+
+/**
+ * Search under the workspace's control (decision 0039): by words, in one conversation or all, by sender and dates.
+ * The query and filters are in the address, so Back from a result finds them again.
+ */
+export function SearchView({ place, conversations, me, people }: {
+  place: { query: string; conversation?: string; sender?: string; after?: string; before?: string }; conversations: ConversationView[]; me: string; people: ChatPerson[];
+}) {
+  const t = useT();
+  const [query, setQuery] = useState(place.query);
+  const [conversation, setConversation] = useState(place.conversation ?? "");
+  const [sender, setSender] = useState(place.sender ?? "");
+  const [after, setAfter] = useState(place.after ?? "");
+  const [before, setBefore] = useState(place.before ?? "");
+  const [results, setResults] = useState<ChatMessage[]>();
+  const [cursor, setCursor] = useState<string>();
+  const [error, setError] = useState("");
+  const day = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
+  const input = { query: place.query, ...(place.conversation ? { conversation: place.conversation } : {}), ...(place.sender ? { sender: place.sender } : {}),
+    ...(place.after ? { after: day(place.after) } : {}), ...(place.before ? { before: (day(place.before) ?? 0) + 86_400_000 } : {}) };
+  useEffect(() => {
+    setResults(undefined);
+    setError("");
+    if (!place.query.trim()) { setResults([]); return; }
+    void chatApi.search(input).then((found) => { setResults(found.results); setCursor(found.cursor); }, (failure) => { setResults([]); setError(errorText(failure)); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place.query, place.conversation, place.sender, place.after, place.before]);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const query = new URLSearchParams({ q: queryText() });
+    if (conversation) query.set("conversation", conversation);
+    if (sender) query.set("sender", sender);
+    if (after) query.set("after", after);
+    if (before) query.set("before", before);
+    location.hash = `#/chat/search?${query}`;
+  }
+  const queryText = () => query;
+  return <section className="ch-panel ch-list ch-search" aria-label={t("chat.searchResults")}>
+    <header className="ch-list-head"><h1>{t("chat.searchResults")}</h1></header>
+    <form className="ch-search-form" role="search" onSubmit={submit}>
+      <input aria-label={t("chat.searchWords")} placeholder={t("chat.searchWords")} value={query} onChange={(event) => setQuery(event.target.value)}/>
+      <select aria-label={t("chat.searchIn")} value={conversation} onChange={(event) => setConversation(event.target.value)}>
+        <option value="">{t("chat.allConversations")}</option>
+        {conversations.map((view) => <option key={view.id} value={view.id}>{nameOf(view, me, t)}</option>)}
+      </select>
+      <select aria-label={t("chat.searchFrom")} value={sender} onChange={(event) => setSender(event.target.value)}>
+        <option value="">{t("chat.anyone")}</option>
+        {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+      </select>
+      <label>{t("chat.searchAfter")}<input type="date" value={after} onChange={(event) => setAfter(event.target.value)}/></label>
+      <label>{t("chat.searchBefore")}<input type="date" value={before} onChange={(event) => setBefore(event.target.value)}/></label>
+      <button className="text-button" aria-label={t("chat.search")}><Search size={18}/>{t("chat.search")}</button>
+    </form>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    {!results ? <p role="status">{t("chat.loading")}</p> : !results.length ? <p className="ch-empty">{place.query ? t("chat.noResults") : t("chat.searchHint")}</p>
+      : <ul className="ch-rows" aria-label={t("chat.searchResults")}>{results.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
+    {cursor && <button type="button" className="text-button" onClick={() => void chatApi.search({ ...input, cursor }).then((found) => {
+      setResults([...(results ?? []), ...found.results]);
+      setCursor(found.cursor);
+    }, (failure) => setError(errorText(failure)))}>{t("chat.moreResults")}</button>}
+  </section>;
+}
+
+export function EmptyPanel({ text }: { text: string }) {
+  return <section className="ch-panel ch-blank" aria-label={text}><MessageSquare size={64}/><p>{text}</p></section>;
+}

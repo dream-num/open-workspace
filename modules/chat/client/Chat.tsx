@@ -1,0 +1,201 @@
+import { chatPlace, chatRoute, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { snippet } from "@open-workspace/chat-contracts/text";
+import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { useSession } from "@open-workspace/client-core/account";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import "./chat.css";
+import { chatApi } from "./api";
+import { chatStorage } from "./local";
+import { Conversation, nameOf } from "./Conversation";
+import { NewConversationDialog, NewSpaceDialog } from "./Dialogs";
+import { Avatar } from "./Message";
+import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./Views";
+
+/*
+ * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
+ * account; a drawer with New chat, the shortcuts Home, Mentions and Starred, then the direct messages and the spaces;
+ * and the panels: the list, or an open conversation with its thread. Everything changes live as the server tells of
+ * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
+ */
+
+type Status = { configured: boolean; ready: boolean; reason?: string } | { missing: string };
+
+export default function Chat({ app, route, files }: AppPageProps) {
+  const t = useT();
+  const locale = useLocale();
+  const who = useSession();
+  const me = who?.principal?.user.id ?? "";
+  const workspace = who?.principal?.workspace?.id;
+  const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
+  const place = chatPlace(route);
+  const [status, setStatus] = useState<Status>();
+  const [conversations, setConversations] = useState<ConversationView[]>();
+  const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
+  const [dialog, setDialog] = useState<"conversation" | "space">();
+  const [search, setSearch] = useState(place.view === "search" ? place.query : "");
+  const [pausedUntil, setPausedUntil] = useState<number | null>(null);
+  const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
+  const current = place.view === "conversation" ? place.conversation : undefined;
+  const [membershipVersion, setMembershipVersion] = useState(0);
+  const currentRef = useRef(current);
+  currentRef.current = current;
+
+  useEffect(() => {
+    void chatApi.status().then(setStatus, (failure) => setStatus({ missing: failure instanceof CapabilityRefusal && failure.code !== "not_found" ? failure.message : t("chat.notOnServer") }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const ready = status && "configured" in status && status.configured;
+  const [translationScope, setTranslationScope] = useState<string>();
+  useEffect(() => {
+    if (!ready || !storage) return;
+    const request = new AbortController();
+    void chatApi.canTranslate(request.signal).then(available => {
+      if (!request.signal.aborted) setTranslationScope(available ? storage.scope : undefined);
+    }).catch(() => {});
+    return () => request.abort();
+  }, [ready, storage]);
+  const load = useCallback(() => void chatApi.conversations().then(setConversations, () => setConversations([])), []);
+  useEffect(() => { if (ready) { load(); void chatApi.preference({}).then((answer) => setPausedUntil(answer.pausedUntil), () => {}); } }, [ready, load]);
+
+  // Many events come together: the lists are read again once for them.
+  const soon = useRef<number>(undefined);
+  const reloadSoon = () => {
+    if (soon.current !== undefined) return;
+    soon.current = window.setTimeout(() => { soon.current = undefined; load(); }, 150);
+  };
+  useEffect(() => () => window.clearTimeout(soon.current), []);
+  useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope) => {
+    reloadSoon();
+    const type = event.type.slice(event.module.length + 1);
+    if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
+      // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
+      setMembershipVersion((version) => version + 1);
+    }
+    if (type === "notification.created") void notify(event);
+  }, () => {
+    // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
+    setMembershipVersion((version) => version + 1);
+    reloadSoon();
+  });
+
+  /** The browser's notification, where the person allowed them and is not reading that conversation now (CHAT-033). */
+  async function notify(event: EventEnvelope) {
+    const data = event.data as { conversation: string; thread: string | null; message: string; reason: string };
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    if (data.conversation === currentRef.current && document.visibilityState === "visible") return;
+    const message = await chatApi.message(data.conversation, data.message).catch(() => undefined);
+    const view = (conversations ?? []).find((entry) => entry.id === data.conversation) ?? await chatApi.conversation(data.conversation).catch(() => undefined);
+    if (!message || !view) return;
+    const shown = new Notification(view.kind === "space" ? `${message.sender.name} · ${nameOf(view, me, t)}` : message.sender.name, {
+      body: snippet(message.text) || t("chat.attachment"), tag: event.id,
+    });
+    shown.onclick = () => {
+      window.focus();
+      location.hash = `#${chatRoute({ conversation: data.conversation, ...(data.thread ? { thread: data.thread } : {}), message: data.message })}`;
+      shown.close();
+    };
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    location.hash = `#/chat/search?${new URLSearchParams({ q: search })}`;
+  }
+  const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
+  const paused = pausedUntil !== null && pausedUntil > Date.now();
+
+  const bar = <header className="ch-bar">
+    <div className="ch-bar-start">
+      <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
+      <a className="ch-logo" href={appPath(app)}><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
+    </div>
+    {ready ? <form className="ch-search-box" role="search" onSubmit={submit}>
+      <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={22}/></button>
+      <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
+      {search && <button type="button" aria-label={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={22}/></button>}
+    </form> : <div/>}
+    <div className="ch-bar-end">
+      {ready && <Popover className="ch-menu" label={t("chat.notificationSettings")} icon={paused ? <BellOff size={22}/> : <Bell size={22}/>}>
+        {paused ? <button type="button" onClick={() => pause(null)}>{t("chat.resumeNotifications")}</button> : <>
+          <button type="button" onClick={() => pause(30)}>{t("chat.pauseFor", { minutes: 30 })}</button>
+          <button type="button" onClick={() => pause(60)}>{t("chat.pauseFor", { minutes: 60 })}</button>
+          <button type="button" onClick={() => pause(8 * 60)}>{t("chat.pauseHours", { hours: 8 })}</button>
+        </>}
+        {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
+      </Popover>}
+      <AppsLauncher current={app.id}/>
+      <AccountMenu/>
+    </div>
+  </header>;
+
+  // Without a message server Chat says so, and nothing else in the workspace changes (AT-20).
+  if (status && !ready) {
+    return <main className="ch">{bar}
+      <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
+        <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
+        <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
+      </section>
+    </main>;
+  }
+
+  if (!status || !storage) return <main className="ch"><>{bar}</><p className="ch-wait" role="status">{t("chat.loading")}</p></main>;
+
+  const direct = (conversations ?? []).filter((view) => view.kind !== "space");
+  const spaces = (conversations ?? []).filter((view) => view.kind === "space");
+  const people = [...new Map((conversations ?? []).flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
+  const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
+    <a className="ch-shortcut" href={href} aria-current={active ? "page" : undefined}>{icon}<span>{label}</span></a>;
+  const conversationLink = (view: ConversationView) => {
+    const name = nameOf(view, me, t);
+    const unread = view.unread > 0 || view.threadUnread > 0;
+    return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
+      {view.kind === "space" ? <span className="ch-avatar space small" aria-hidden>{name[0]?.toUpperCase()}</span>
+        : view.kind === "group" ? <span className="ch-avatar small" aria-hidden><Users size={14}/></span>
+        : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={24}/>}
+      <span className="ch-nav-name">{name}</span>
+      {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
+      {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
+        : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}
+    </a>;
+  };
+
+  return <main className={`ch ${drawer ? "drawer-open" : ""}`}>
+    {bar}
+    <div className="ch-layout">
+      <nav className="ch-drawer" aria-label={t("chat.navigation")}>
+        <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
+          <button type="button" onClick={() => setDialog("conversation")}>{t("chat.startConversation")}</button>
+          <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
+          <a href="#/chat/browse">{t("chat.browseSpaces")}</a>
+        </Popover>
+        {navLink("#/chat", t("chat.home"), <House size={20}/>, place.view === "home")}
+        {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
+        {navLink("#/chat/starred", t("chat.starred"), <Star size={20}/>, place.view === "starred")}
+        <h2>{t("chat.directMessages")}</h2>
+        {direct.length ? direct.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
+        <h2>{t("chat.spaces")}</h2>
+        {spaces.length ? spaces.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noSpaces")}</p>}
+        <h2>{t("chat.apps")}</h2>
+        <p className="ch-nav-empty" title={t("chat.why.later")}>{t("chat.appsLater")}</p>
+      </nav>
+      {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
+      <div className="ch-content">
+        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} canTranslate={translationScope === storage.scope}
+          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
+          : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
+          : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>
+          : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
+          : place.view === "search" ? <SearchView key={route} place={place} conversations={conversations ?? []} me={me} people={people}/>
+          : <><HomeList conversations={conversations} me={me} title={t("chat.home")}/><EmptyPanel text={t("chat.noConversationOpen")}/></>}
+      </div>
+    </div>
+    {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
+    {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
+  </main>;
+}

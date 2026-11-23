@@ -28,7 +28,10 @@
 .editor-tool.starred svg { color: var(--ow-color-on-surface-variant); }
 .editor-tool:disabled { color: var(--ow-color-on-surface-disabled); }
 /* Google's "View only" pill, for someone who may read and not change the file. */
-.editor-view-only { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-28); margin-left: 8px; padding: 0 12px 0 8px; border-radius: var(--ow-radius-14); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; }
+.editor-view-only, .editor-return { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-28); margin-left: 8px; padding: 0 12px 0 8px; border-radius: var(--ow-radius-14); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; }
+/* Return from an open file to its Chat thread (CHAT-043). */
+.editor-return { text-decoration: none; }
+.editor-return:hover { background: var(--ow-color-state-hover-variant); }
 .save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: var(--ow-control-height-28); translate: 0 1.5px; padding: 0 5px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); white-space: nowrap; }
 .save-status .icon-button { display: inline-flex; gap: 4px; }
 .editor-titleblock .ow-menubar { height: var(--ow-control-height-24); margin: 0 0 2px; padding: 0; }

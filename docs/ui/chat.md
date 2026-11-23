@@ -24,6 +24,15 @@ For M1.4, the current conversation action preselects that conversation in the sh
 
 These behaviors come from the published help. Search layout, focus treatment and spacing still need a live comparison at the desktop and narrow widths.
 
+## Built from these measures
+
+| Part | Built |
+| --- | --- |
+| Page and bar | `#f8fafd` page; the bar 64px high with the main menu and the launcher as 48px round buttons; the search field up to 722px wide, 48px high, radius 28px on the surface container color |
+| Drawer | Unfolded at 900px and wider, 256px: New chat, then Home, Mentions and Starred as pills with the current one `#c2e7ff`, then Direct messages, Spaces and Apps. Narrower, it opens over the page with a scrim. Google Chat's folded 88px rail is not built: the drawer folds away instead |
+| Panels | White, radius 28px, 16px apart; the list's title 24px/32px/400 with the Unread switch on its row; rows 60px high with radius 8px and a 40px picture |
+| Open conversation | Its name and people at the top with search, threads, files, add people, star, notifications and more; the timeline grouped by day with an Unread line; the composer at the bottom; a thread in a panel beside the timeline, over it below 900px |
+
 ## A space and its threads, measured on 2026-11-23
 
 Read in the owner's Business Plus test organization at a viewport of 1440×747 (window 1440×900), light theme, with the drawer open, in a test space holding two messages and a thread reply.

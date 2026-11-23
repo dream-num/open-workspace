@@ -55,11 +55,15 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   await expect(page.locator(".mh-code input")).toHaveAttribute("placeholder", "输入会议代码或链接");
   for (const entry of await missing(page)) found.set(entry.id, entry);
   // The apps that are planned: the launcher's names and what each page says is coming.
-  for (const app of ["mail", "chat", "contacts", "calendar", "sites"]) {
+  for (const app of ["mail", "contacts", "calendar", "sites"]) {
     await page.goto(`/#/${app}`);
     await expect(page.locator(".ph-planned h1")).toContainText("即将推出");
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
+  // Chat, which this server has no message server for, says so.
+  await page.goto("/#/chat");
+  await expect(page.locator(".ch-setup h1")).toBeVisible();
+  for (const entry of await missing(page)) found.set(entry.id, entry);
   for (const [kind, cards] of kinds) {
     for (let card = 0; card < cards; card++) {
       await page.goto(`/#/${kind}`);

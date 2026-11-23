@@ -27,6 +27,7 @@
     "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",
     "./localization-settings": "./src/localization-settings.ts",
+    "./navigation": "./src/navigation.ts",
     "./notification": "./src/notification.ts",
     "./organization": "./src/organization.ts",
     "./resource": "./src/resource.ts",

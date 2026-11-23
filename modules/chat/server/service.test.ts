@@ -1,0 +1,570 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { as, chatFor, startHomeserver } from "./testing-setup.ts";
+
+/*
+ * Chat's service through its capabilities, against the Matrix stand-in (tests/support/matrix-homeserver.mjs): the
+ * provider's scenarios CAT-01 to CAT-06 and the rules of the first release (docs/requirements-chat.md).
+ */
+
+let homeserver: Awaited<ReturnType<typeof startHomeserver>>;
+before(async () => { homeserver = await startHomeserver(); });
+after(async () => { await homeserver.stop(); });
+
+const refusal = async (work: Promise<unknown>) => {
+  try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.code; throw error; }
+  assert.fail("it was allowed");
+};
+type Page = { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage };
+
+async function space(setup: ReturnType<typeof chatFor>, people: string[], extra: Record<string, unknown> = {}) {
+  return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
+}
+
+test("conversation previews fetch the first 50 profiles and the active last sender while checking every role", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  await setup.call("chat.message.send", { conversation: room.id, text: "last from Grace" }, as("grace"));
+  const grace = await setup.repository.member("acme", room.id, "grace");
+  assert.ok(grace);
+  const ids = Array.from({ length: 60 }, (_, i) => `user-${String(i).padStart(2, "0")}`);
+  for (const user of ids.toReversed()) {
+    setup.roles.set(user, "member");
+    await setup.repository.putMember({ ...grace, user, addedAt: 1 });
+  }
+  setup.roles.delete(ids[0]!);
+  const fetched: string[][] = [];
+  const profiles = setup.memberships.people.bind(setup.memberships);
+  setup.memberships.people = (workspace, users) => {
+    fetched.push([...users]);
+    return profiles(workspace, users);
+  };
+  const view = await setup.call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("ada"));
+  assert.equal(view.memberCount, 61);
+  assert.deepEqual(view.people.map(person => person.id), ["ada", ...ids.slice(1, 50)]);
+  assert.equal(view.last?.sender.name, "Grace Hopper");
+  assert.deepEqual(fetched, [["ada", ...ids.slice(1, 50), "grace"]]);
+});
+
+test("CHAT-005: session revocation can be retried after membership removal without repeating its event", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const revoke = setup.provider.revoke.bind(setup.provider);
+  setup.provider.revoke = async () => { throw new WorkspaceError("unavailable", "Homeserver unavailable."); };
+  await assert.rejects(setup.chat.forget("acme", "grace", "membership"), /Homeserver unavailable/);
+  assert.equal((await setup.repository.member("acme", room.id, "grace"))?.state, "removed");
+  assert.equal(await refusal(setup.call("chat.message.send", { conversation: room.id, text: "After removal" }, as("grace"))), "not_found");
+  setup.provider.revoke = revoke;
+  await setup.chat.forget("acme", "grace", "membership");
+  assert.equal(setup.of("chat.member.removed").length, 1);
+  await chatFor("").provider.revoke("acme", "grace");
+});
+
+test("CHAT-032: guest eligibility is read only for recipients with a current guest role", async () => {
+  const setup = chatFor(homeserver.url);
+  let allowed = true;
+  let reads = 0;
+  Object.defineProperty(setup.settingsValues, "chat.guests.allowed", { get() { reads++; return allowed; } });
+  Object.defineProperty(setup.settingsValues, "chat.guests.whoMayAdd", { get() { assert.fail("Invitation rules are unrelated to recipient eligibility"); } });
+  const roles = (users: string[]) => setup.chat.rolesOf("acme", users);
+  assert.deepEqual(await roles(["grace", "unknown"]), new Map([["grace", "member"]]));
+  assert.equal(reads, 0);
+  assert.deepEqual(await roles(["grace", "hedy"]), new Map([["grace", "member"], ["hedy", "guest"]]));
+  allowed = false;
+  assert.deepEqual(await roles(["grace", "hedy"]), new Map([["grace", "member"]]));
+  assert.equal(reads, 2);
+});
+
+test("CHAT-032: one mention in a space checks only the recipient's pause", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob", "mei", "lee"]);
+  const lookups: string[] = [];
+  const atomically = setup.repository.atomically.bind(setup.repository);
+  setup.repository.atomically = (change) => atomically((store) => change({
+    ...store,
+    async pausedUntil(workspace, user) {
+      lookups.push(user);
+      return store.pausedUntil(workspace, user);
+    },
+  }));
+  await setup.call("chat.message.send", { conversation: room.id, text: "@Grace hello", mentions: [{ user: "grace", start: 0, length: 6 }] }, as("ada"));
+  assert.deepEqual(lookups, ["grace"]);
+  assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
+});
+
+test("CHAT-032: a space checks only candidate roles and retries once when someone opts into All mid-send", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob", "mei"]);
+  const repo = setup.repository;
+  const snapshot = repo.activeMemberIds.bind(repo);
+  let fullSnapshots = 0;
+  repo.activeMemberIds = (...args) => { fullSnapshots++; return snapshot(...args); };
+  const send = (text: string) => setup.call("chat.message.send", {
+    conversation: room.id, text: "@Grace " + text, mentions: [{ user: "grace", start: 0, length: 6 }],
+  }, as("ada"));
+  await send("one");
+  assert.equal(fullSnapshots, 0);
+  const inspect = repo.projectionMembers.bind(repo);
+  repo.projectionMembers = async (...args) => {
+    const candidates = await inspect(...args);
+    repo.projectionMembers = inspect;
+    const bob = await repo.member("acme", room.id, "bob");
+    assert.ok(bob);
+    await repo.putMember({ ...bob, notify: "all" });
+    return candidates;
+  };
+  await send("two");
+  assert.equal(fullSnapshots, 1);
+  assert.equal(setup.of("chat.message.created").length, 2);
+  assert.deepEqual(setup.of("chat.notification.created").map(entry => entry.subject).sort(), ["bob", "grace", "grace"]);
+});
+
+test("CAT-01: two members exchange messages in a thread, and each reads the other's in order", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "Q3 numbers?" }, as("ada"));
+  for (let index = 0; index < 6; index++) {
+    await call("chat.message.send", { conversation: room.id, thread: root.id, text: `reply ${index}` }, as(index % 2 ? "ada" : "grace"));
+  }
+  for (const reader of ["ada", "grace"]) {
+    const thread = await call<Page>("chat.message.list", { conversation: room.id, thread: root.id }, as(reader));
+    assert.deepEqual(thread.messages.map((message) => message.text), ["reply 0", "reply 1", "reply 2", "reply 3", "reply 4", "reply 5"]);
+    assert.equal(thread.root?.id, root.id);
+  }
+  const timeline = await call<Page>("chat.message.list", { conversation: room.id }, as("grace"));
+  const shown = timeline.messages.find((message) => message.id === root.id)!;
+  assert.deepEqual([shown.replies?.replies, shown.replies?.repliers.map((person) => person.id)], [6, ["ada", "grace"]]);
+  // Each reply was told as it was written, to the conversation's readers (K2).
+  assert.equal(setup.of("chat.message.created").length, 7);
+});
+
+test("CAT-02, CAT-13 and CAT-14: the main timeline and each thread are read apart, on every device", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const first = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "first topic" }, as("ada"));
+  const second = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "second topic" }, as("ada"));
+  // Grace follows both threads by replying, then Ada answers in each.
+  await call("chat.message.send", { conversation: room.id, thread: first.id, text: "me too" }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, thread: second.id, text: "me too" }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, thread: first.id, text: "answer one" }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, thread: second.id, text: "answer two" }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "plain news" }, as("ada"));
+  const view = async () => (await call<ConversationView[]>("chat.conversation.list", {}, as("grace"))).find((entry) => entry.id === room.id)!;
+  // Grace replied in the threads, which leaves the main timeline unread for her: three topics.
+  assert.deepEqual([(await view()).unread, (await view()).threadUnread], [3, 2]);
+  // Reading the main timeline on a phone leaves both threads unread on the laptop too (CAT-02, CAT-14).
+  await call("chat.read.mark", { conversation: room.id }, { ...as("grace"), requestId: "phone" });
+  assert.deepEqual([(await view()).unread, (await view()).threadUnread], [0, 2]);
+  assert.deepEqual(await call("chat.unread.get", {}, as("grace")), { conversations: 1, mentions: 0, threads: 2 });
+  // Opening one thread leaves the other unread, and the thread badge stays (CAT-13).
+  await call("chat.read.mark", { conversation: room.id, thread: first.id }, as("grace"));
+  assert.equal((await view()).threadUnread, 1);
+  const page = await call<Page>("chat.message.list", { conversation: room.id }, as("grace"));
+  assert.deepEqual(page.messages.filter((message) => message.replies?.replies).map((message) => [message.text, message.replies!.unread]), [["first topic", 0], ["second topic", 1]]);
+  assert.equal(setup.of("chat.read.changed").length, 2);
+});
+
+test("CAT-03: a member removed from a room reads nothing more and is told nothing more", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace", "bob"]);
+  await call("chat.message.send", { conversation: room.id, text: "before" }, as("ada"));
+  const started = Date.now();
+  await call("chat.member.remove", { conversation: room.id, user: "bob" }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "after <@bob>" }, as("ada"));
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(await refusal(call("chat.message.list", { conversation: room.id }, as("bob"))), "not_found");
+  assert.ok(!(await call<ConversationView[]>("chat.conversation.list", {}, as("bob"))).some((entry) => entry.id === room.id));
+  assert.equal(setup.of("chat.notification.created").filter((event) => event.subject === "bob").length, 0);
+  assert.deepEqual(setup.of("chat.membership.changed").filter((event) => event.subject === "bob").map((event) => (event.data as { member: boolean }).member), [true, false]);
+  // A non-member mention is text and no reference (CHAT-011).
+  const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@Bob Kahn hi", mentions: [{ user: "bob", start: 0, length: 9 }] }, as("ada"));
+  assert.deepEqual(sent.mentions, []);
+});
+
+test("CAT-04: a message sent twice with the same id, as after going offline, arrives once", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const id = "offline-0001-ada";
+  const queued = { conversation: room.id, text: "sent while offline", id, expectedUser: "ada", expectedWorkspace: "acme" };
+  assert.equal(await refusal(setup.call("chat.message.send", queued, as("grace"))), "precondition_failed");
+  assert.equal(await refusal(setup.call("chat.message.send", queued, as("ada", "other"))), "precondition_failed");
+  const first = await setup.call<ChatMessage>("chat.message.send", queued, as("ada"));
+  const second = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "sent while offline", id }, as("ada"));
+  assert.equal(first.id, second.id);
+  const page = await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"));
+  assert.deepEqual(page.messages.map((message) => message.text), ["sent while offline"]);
+  // The same direct message is found again rather than made twice.
+  assert.equal((await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, as("grace"))).id, room.id);
+});
+
+test("CAT-05: what the provider tells is handled once, across a restart of the reading", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  await setup.consumer.round("acme");
+  // A message reaches the homeserver without the service recording it, as when the process stops in between.
+  const stored = await setup.repository.conversation("acme", room.id);
+  await setup.provider.send("acme", stored!.room!, "ada", { id: "from-elsewhere-1", text: "@Grace Hopper see this", mentions: [{ user: "grace", start: 0, length: 13 }], everyone: false, files: [] }, "elsewhere-1");
+  const before = setup.of("chat.notification.created").length;
+  assert.equal(await setup.consumer.round("acme"), 1);
+  // A second reader started anew, from the same kept place, finds nothing more to do: one record, one notification.
+  const { startConsumer } = await import("./consumer.ts");
+  const again = startConsumer({ repository: setup.repository, provider: setup.provider, roles: setup.chat.rolesOf, run: false, log: () => {} });
+  assert.equal(await again.round("acme"), 0);
+  assert.equal(setup.of("chat.notification.created").length, before + 1);
+  assert.equal((await setup.repository.message("acme", "from-elsewhere-1"))?.mentions[0], "grace");
+});
+
+test("CAT-06: people added with no history, the last 20 messages and all of it read exactly that", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  for (let index = 0; index < 25; index++) await call("chat.message.send", { conversation: room.id, text: `history ${index}` }, as("ada"));
+  await call("chat.member.add", { conversation: room.id, people: ["bob"], history: { mode: "none" } }, as("ada"));
+  await call("chat.member.add", { conversation: room.id, people: ["mei"], history: { mode: "last", count: 20 } }, as("ada"));
+  await call("chat.member.add", { conversation: room.id, people: ["lee"], history: { mode: "all" } }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "after joins" }, as("ada"));
+  const read = async (who: string) => (await call<Page>("chat.message.list", { conversation: room.id, limit: 200 }, as(who))).messages.filter((message) => !message.notice).map((message) => message.text);
+  assert.deepEqual(await read("bob"), ["after joins"]);
+  assert.equal((await read("mei")).length, 21);
+  assert.equal((await read("mei"))[0], "history 5");
+  assert.equal((await read("lee")).length, 26);
+  // Asking for an earlier message by id gives nothing either.
+  const earliest = (await call<Page>("chat.message.list", { conversation: room.id, limit: 200 }, as("lee"))).messages.find((message) => message.text === "history 0")!;
+  assert.equal(await refusal(call("chat.message.get", { conversation: room.id, message: earliest.id }, as("mei"))), "not_found");
+  // The conversation shows what each was given.
+  const notices = (await call<Page>("chat.message.list", { conversation: room.id, limit: 200 }, as("ada"))).messages.flatMap((message) => message.notice?.kind === "added" ? [message.notice] : []);
+  assert.deepEqual(notices.map((notice) => notice.kind === "added" && [notice.people, notice.history]), [[["bob"], { mode: "none" }], [["mei"], { mode: "last", count: 20 }], [["lee"], { mode: "all" }]]);
+});
+
+test("CAT-22 and CAT-24: direct messages, mentions and followed replies notify by the person's settings; plain space messages only mark unread", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const room = await space(setup, ["grace", "bob"]);
+  const told = () => setup.of("chat.notification.created").filter((event) => event.subject === "grace").map((event) => (event.data as { reason: string }).reason);
+  await call("chat.message.send", { conversation: direct.id, text: "hi" }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper look", mentions: [{ user: "grace", start: 0, length: 13 }] }, as("ada"));
+  const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "topic" }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, thread: root.id, text: "reply" }, as("bob"));
+  await call("chat.message.send", { conversation: room.id, text: "plain" }, as("bob"));
+  assert.deepEqual(told(), ["direct", "mention", "thread"]);
+  // None: nothing notifies, and a mention is still marked (CAT-24).
+  await call("chat.preference.update", { conversation: room.id, notify: "none" }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper again", mentions: [{ user: "grace", start: 0, length: 13 }] }, as("ada"));
+  assert.equal(told().length, 3);
+  assert.ok((await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"))).mentions >= 1);
+  // A pause holds everything back until it ends.
+  await call("chat.preference.update", { conversation: room.id, notify: "all" }, as("grace"));
+  await call("chat.preference.update", { pausedUntil: Date.now() + 60_000 }, as("grace"));
+  await call("chat.message.send", { conversation: direct.id, text: "while paused" }, as("ada"));
+  assert.equal(told().length, 3);
+  await call("chat.preference.update", { pausedUntil: null }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, text: "with All" }, as("bob"));
+  assert.deepEqual(told().slice(3), ["all"]);
+  const listed = await call<{ id: string; reason: string }[]>("chat.notification.list", {}, as("grace"));
+  assert.equal(listed.length, 4);
+  // CAT-23: one that can no longer be opened says so, and nothing more.
+  await call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+  assert.equal(await refusal(call("chat.notification.get", { notification: listed[0].id }, as("grace"))), "not_found");
+});
+
+test("CAT-25: an edited and a removed message, a thread under a removed root, and paging back", async () => {
+  const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1000 });
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "draft" }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, thread: root.id, text: "under it" }, as("grace"));
+  const edited = await call<ChatMessage>("chat.message.edit", { conversation: room.id, message: root.id, text: "*final*" }, as("ada"));
+  assert.deepEqual([edited.text, Boolean(edited.edited)], ["*final*", true]);
+  assert.equal(await refusal(call("chat.message.edit", { conversation: room.id, message: root.id, text: "mine" }, as("grace"))), "forbidden");
+  await call("chat.message.remove", { conversation: room.id, message: root.id }, as("ada"));
+  const page = await call<Page>("chat.message.list", { conversation: room.id }, as("grace"));
+  const shown = page.messages.find((message) => message.id === root.id)!;
+  assert.deepEqual([shown.removed?.by, shown.text, shown.replies?.replies], ["author", "", 1]);
+  assert.deepEqual(await call("chat.message.locate", { conversation: room.id, thread: root.id }, as("grace")), {
+    conversation: "ok", thread: "ok", message: "none",
+  });
+  assert.deepEqual((await call<Page>("chat.message.list", { conversation: room.id, thread: root.id }, as("grace"))).messages.map((message) => message.text), ["under it"]);
+  for (let index = 0; index < 120; index++) await call("chat.message.send", { conversation: room.id, text: `m${index}` }, as(index % 2 ? "ada" : "grace"));
+  const pages: ChatMessage[][] = [];
+  let before: number | undefined;
+  for (;;) {
+    const found = await call<Page>("chat.message.list", { conversation: room.id, limit: 50, ...(before ? { before } : {}) }, as("grace"));
+    pages.push(found.messages);
+    if (!found.older) break;
+    before = found.messages[0].position;
+  }
+  assert.equal(pages.flat().filter((message) => /^m\d+$/.test(message.text)).length, 120);
+  assert.equal(new Set(pages.flat().map((message) => message.id)).size, pages.flat().length);
+  // Reactions: one per person and emoji.
+  const last = (await call<Page>("chat.message.list", { conversation: room.id, limit: 1 }, as("grace"))).messages[0];
+  await call("chat.reaction.add", { conversation: room.id, message: last.id, emoji: "\u{1F44D}" }, as("grace"));
+  const reacted = await call<ChatMessage>("chat.reaction.add", { conversation: room.id, message: last.id, emoji: "\u{1F44D}" }, as("grace"));
+  assert.deepEqual(reacted.reactions, [{ emoji: "\u{1F44D}", count: 1, mine: true, people: ["grace"] }]);
+  assert.deepEqual((await call<ChatMessage>("chat.reaction.remove", { conversation: room.id, message: last.id, emoji: "\u{1F44D}" }, as("grace"))).reactions, []);
+});
+
+test("CAT-26: the organization's largest history and a locked default for guests bound what is offered", async () => {
+  const setup = chatFor(homeserver.url, { "chat.history.maxCount": 50, "chat.history.guestMode": "none", "chat.history.guestLocked": true });
+  const { call } = setup;
+  const room = await space(setup, ["grace"], { allowsGuests: true });
+  await call("chat.message.send", { conversation: room.id, text: "earlier" }, as("ada"));
+  const view = await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("ada"));
+  assert.deepEqual([view.history.member.maxCount, view.history.guest.offers], [50, ["none"]]);
+  assert.equal(await refusal(call("chat.member.add", { conversation: room.id, people: ["bob"], history: { mode: "last", count: 51 } }, as("ada"))), "forbidden");
+  await call("chat.member.add", { conversation: room.id, people: ["bob"], history: { mode: "last", count: 50 } }, as("ada"));
+  assert.equal(await refusal(call("chat.member.add", { conversation: room.id, people: ["hedy"], history: { mode: "all" } }, as("ada"))), "forbidden");
+  await call("chat.member.add", { conversation: room.id, people: ["hedy"] }, as("ada"));
+  assert.deepEqual((await call<Page>("chat.message.list", { conversation: room.id }, as("hedy"))).messages.filter((message) => !message.notice), []);
+});
+
+test("CAT-30, CAT-31 and CAT-33: a guest in a space that allows guests, what they may not do, and guests turned off", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  assert.equal(await refusal(call("chat.conversation.create", { kind: "group", people: ["grace", "hedy"] }, as("ada"))), "forbidden");
+  const closed = await space(setup, ["grace"]);
+  assert.equal(await refusal(call("chat.member.add", { conversation: closed.id, people: ["hedy"] }, as("ada"))), "forbidden");
+  const room = await space(setup, ["grace", "hedy"], { allowsGuests: true });
+  // The guest sees the space marked External, posts and replies (CAT-30).
+  const seen = await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("hedy"));
+  assert.deepEqual([seen.external, seen.people.find((person) => person.id === "hedy")?.external], [true, true]);
+  const posted = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "hello from outside" }, as("hedy"));
+  await call("chat.message.send", { conversation: room.id, thread: posted.id, text: "a reply" }, as("hedy"));
+  // Each refusal says why (CAT-31).
+  assert.equal(await refusal(call("chat.member.add", { conversation: room.id, people: ["bob"] }, as("hedy"))), "forbidden");
+  assert.equal(await refusal(call("chat.conversation.update", { conversation: room.id, name: "Mine" }, as("hedy"))), "forbidden");
+  assert.equal(await refusal(call("chat.message.send", { conversation: room.id, text: "@all hi", everyone: true }, as("hedy"))), "forbidden");
+  assert.equal(await refusal(call("chat.conversation.browse", {}, as("hedy"))), "forbidden");
+  assert.deepEqual([seen.may.enableApps.allowed, !seen.may.enableApps.allowed && seen.may.enableApps.why], [false, "guest"]);
+  assert.deepEqual([seen.may.startTask.allowed, !seen.may.startTask.allowed && seen.may.startTask.why], [false, "guest"]);
+  // Guests cannot be turned on later, nor off while one remains.
+  assert.equal(await refusal(call("chat.conversation.update", { conversation: room.id, allowsGuests: false }, as("ada"))), "conflict");
+  // Turned off for the organization, the guest loses Chat at once; the members keep the conversation (CAT-33).
+  setup.settingsValues["chat.guests.allowed"] = false;
+  assert.equal(await refusal(call("chat.message.list", { conversation: room.id }, as("hedy"))), "forbidden");
+  assert.equal(await refusal(call("chat.message.send", { conversation: room.id, text: "After guests were turned off" }, as("hedy"))), "forbidden");
+  const kept = await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"));
+  assert.deepEqual([kept.external, kept.people.some((person) => person.id === "hedy")], [false, false]);
+  assert.equal((await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.some((message) => message.text === "hello from outside"), true);
+});
+
+test("CAT-15, CAT-16, CAT-17 and CAT-32: files are cards resolved for each reader, granted to the conversation, uploaded into the sender's Drive", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call, drive } = setup;
+  const room = await space(setup, ["grace", "bob", "hedy"], { allowsGuests: true });
+  drive.add("book", "ada", "Budget.xlsx");
+  // A file the sender cannot open is not sent.
+  drive.add("private", "mei", "Secret");
+  assert.equal(await refusal(call("chat.message.send", { conversation: room.id, files: ["private"] }, as("ada"))), "forbidden");
+  const check = await call<{ external: boolean; files: { cannotOpen: { id: string }[]; canShare: boolean }[] }>("chat.file.check", { conversation: room.id, files: ["book"] }, as("ada"));
+  assert.deepEqual([check.external, check.files[0].cannotOpen.map((person) => person.id), check.files[0].canShare], [true, ["bob", "grace", "hedy"], true]);
+  const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "the workbook", files: ["book"] }, as("ada"));
+  assert.deepEqual(sent.files, [{ id: "book", state: "ok", name: "Budget.xlsx", kind: "sheet", canShare: true }]);
+  // A reader without access sees a restricted card, and nothing of its name (CAT-15).
+  const theirs = (await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.find((message) => message.id === sent.id)!;
+  assert.deepEqual(theirs.files, [{ id: "book", state: "restricted" }]);
+  // Granted to the conversation: its members open it; whoever leaves no longer does (CAT-16).
+  await call("chat.file.grant", { conversation: room.id, files: ["book"], to: "conversation", role: "viewer" }, as("ada"));
+  assert.equal((await call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"))).files[0].state, "ok");
+  await call("chat.member.remove", { conversation: room.id, user: "bob" }, as("ada"));
+  assert.equal(await drive.documents.allowed({ workspace: "acme", user: "bob" }, "book", "read"), false);
+  // Uploads go to a folder for Chat in the sender's Drive, one per conversation (CAT-17).
+  const prepare = () => call<{ folder: string }>("chat.upload.prepare", { conversation: room.id }, as("grace"));
+  const [folder, ...others] = await Promise.all(Array.from({ length: 8 }, prepare));
+  assert.ok(others.every((result) => result.folder === folder.folder));
+  assert.deepEqual([...drive.files.values()].filter((file) => file.kind === "folder" && file.owner === "grace").map((file) => file.name).sort(), ["Budget", "Chat"]);
+  const made = drive.files.get(folder.folder)!;
+  assert.deepEqual([made.name, made.owner, drive.files.get(made.parentId!)?.name], ["Budget", "grace", "Chat"]);
+  made.trashed = true;
+  const replacements = await Promise.all(Array.from({ length: 8 }, prepare));
+  assert.ok(replacements.every((result) => result.folder === replacements[0].folder && result.folder !== made.id));
+  assert.equal(drive.files.get(replacements[0].folder)?.parentId, made.parentId);
+  assert.equal([...drive.files.values()].filter((file) => file.kind === "folder" && file.owner === "grace" && !file.trashed).length, 2);
+  // The conversation's files, each linked to its message (CHAT-045).
+  assert.deepEqual((await call<{ message: string }[]>("chat.file.list", { conversation: room.id }, as("grace"))).map((entry) => entry.message), [sent.id]);
+});
+
+test("CHAT-044: where a link leads once its message or thread is gone, or access is", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "root" }, as("ada"));
+  const reply = await call<ChatMessage>("chat.message.send", { conversation: room.id, thread: root.id, text: "card here" }, as("ada"));
+  const where = () => call<{ conversation: string; thread: string; message: string }>("chat.message.locate", { conversation: room.id, thread: root.id, message: reply.id }, as("grace"));
+  assert.deepEqual(await where(), { conversation: "ok", thread: "ok", message: "ok" });
+  await call("chat.message.remove", { conversation: room.id, message: reply.id }, as("ada"));
+  assert.deepEqual([(await where()).thread, (await where()).message], ["ok", "removed"]);
+  await call("chat.message.remove", { conversation: room.id, message: root.id }, as("ada"));
+  assert.equal((await where()).thread, "removed");
+  await call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+  assert.equal((await where()).conversation, "unavailable");
+});
+
+test("CAT-40: search finds only what the reader may read, opens in its thread, and reads on with a cursor bound to them", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  for (let index = 0; index < 5; index++) await call("chat.message.send", { conversation: room.id, text: `quarterly figure ${index}` }, as("ada"));
+  await call("chat.member.add", { conversation: room.id, people: ["bob"], history: { mode: "last", count: 2 } }, as("ada"));
+  const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "quarterly plan" }, as("grace"));
+  await call("chat.message.send", { conversation: room.id, thread: root.id, text: "quarterly reply" }, as("ada"));
+  const other = await space(setup, ["mei"]);
+  await call("chat.message.send", { conversation: other.id, text: "quarterly secret" }, as("ada"));
+  const found = await call<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", { query: "quarterly" }, as("bob"));
+  assert.deepEqual(found.results.map((message) => message.text).sort(), ["quarterly figure 3", "quarterly figure 4", "quarterly plan", "quarterly reply"]);
+  assert.equal(found.results.find((message) => message.text === "quarterly reply")?.thread, root.id);
+  const first = await call<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", { query: "quarterly", limit: 2 }, as("bob"));
+  assert.ok(first.cursor);
+  assert.equal(await refusal(call("chat.message.search", { query: "quarterly", limit: 2, cursor: first.cursor }, as("grace"))), "invalid_input");
+  const rest = await call<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", { query: "quarterly", limit: 2, cursor: first.cursor }, as("bob"));
+  assert.equal(rest.results.length, 2);
+  assert.equal(rest.cursor, undefined);
+  assert.deepEqual((await call<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly", sender: "grace" }, as("bob"))).results.map((message) => message.text), ["quarterly plan"]);
+});
+
+test("CAT-41: messages older than the organization keeps are gone for everyone", async () => {
+  const setup = chatFor(homeserver.url, { "chat.retention.spaceDays": 30 });
+  const { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const old = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "old news" }, as("ada"));
+  await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "fresh" }, as("ada"));
+  // The homeserver stamps its own time: the old message's age is set in the index, as if written 31 days ago.
+  const stored = (await setup.repository.message("acme", old.id))!;
+  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
+  assert.equal((await setup.chat.retain("acme")).removed, 1);
+  assert.deepEqual((await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.filter((message) => !message.notice).map((message) => message.text), ["fresh"]);
+  assert.deepEqual(setup.of("chat.message.removed").map((event) => (event.data as { by: string }).by), ["retention"]);
+});
+
+test("CAT-41: interrupted retention keeps its index and an overlapping retry reports completion once", async (context) => {
+  const setup = chatFor(homeserver.url, { "chat.retention.spaceDays": 30 });
+  const spaceView = await space(setup, ["grace"]);
+  const { room } = (await setup.repository.conversation("acme", spaceView.id))!;
+  const input = { conversation: spaceView.id };
+  const old = await setup.call<ChatMessage>("chat.message.send", { ...input, text: "original" }, as("ada"));
+  const eventIds: string[] = [];
+  for (const text of ["first edit", "second edit"]) {
+    await setup.call("chat.message.edit", { ...input, message: old.id, text }, as("ada"));
+    eventIds.push((await setup.repository.message("acme", old.id))!.editEvent!);
+  }
+  const stored = (await setup.repository.message("acme", old.id))!;
+  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+  const redact = setup.provider.redact.bind(setup.provider);
+  const failure = context.mock.method(setup.provider, "redact", async (...args: Parameters<typeof redact>) => {
+    if (args[2] === stored.eventId) throw new Error("message server offline");
+    return redact(...args);
+  });
+  await assert.rejects(setup.chat.retain("acme"), /offline/);
+  assert.ok(await setup.repository.message("acme", old.id));
+  assert.equal(setup.of("chat.message.removed").length, 0);
+  assert.equal((await setup.provider.read("acme", room!, eventIds)).size, 0);
+  failure.mock.restore();
+  setup.settingsValues["chat.retention.spaceDays"] = 0; // The interrupted sweep still has to finish.
+  const results = await Promise.all([setup.chat.retain("acme"), setup.chat.retain("acme")]);
+  assert.equal(results[0].removed + results[1].removed, 1);
+  assert.equal(await setup.repository.message("acme", old.id), undefined);
+  assert.equal((await setup.provider.read("acme", room!, [stored.eventId, ...eventIds])).size, 0);
+  assert.equal(setup.of("chat.message.removed").length, 1);
+});
+
+for (const order of ["edit reached Matrix", "edit delayed before Matrix"] as const) {
+  test(`CAT-41: retention settles an in-flight edit, ${order}`, async (context) => {
+    const setup = chatFor(homeserver.url, { "chat.retention.spaceDays": 30 });
+    const view = await space(setup, ["grace"]);
+    const conversation = (await setup.repository.conversation("acme", view.id))!;
+    const sent = await setup.call<ChatMessage>("chat.message.send", { conversation: view.id, text: "original" }, as("ada"));
+    const stored = (await setup.repository.message("acme", sent.id))!;
+    await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+    let started!: () => void;
+    const atBarrier = new Promise<void>((resolve) => { started = resolve; });
+    let resume!: () => void;
+    const released = new Promise<void>((resolve) => { resume = resolve; });
+    const edit = setup.provider.edit.bind(setup.provider);
+    let eventId: string | undefined;
+    context.mock.method(setup.provider, "edit", async (...args: Parameters<typeof edit>) => {
+      const wait = async () => { started(); await released; };
+      if (order === "edit delayed before Matrix") await wait();
+      const result = await edit(...args);
+      eventId = result.eventId;
+      if (order === "edit reached Matrix") await wait();
+      return result;
+    });
+    const writing = refusal(setup.call("chat.message.edit", { conversation: view.id, message: sent.id, text: "late edit" }, as("ada")));
+    await atBarrier;
+    try {
+      assert.equal((await setup.chat.retain("acme")).removed, 1);
+      assert.equal(setup.of("chat.message.removed").length, 1);
+    } finally { resume(); }
+    assert.equal(await writing, "not_found");
+    assert.ok(eventId);
+    assert.equal((await setup.provider.read("acme", conversation.room!, [stored.eventId, eventId])).size, 0);
+  });
+}
+
+test("CAT-41: retention removes edits left behind when the author removed the original", async () => {
+  const setup = chatFor(homeserver.url, { "chat.retention.spaceDays": 30 });
+  const view = await space(setup, ["grace"]);
+  const { room } = (await setup.repository.conversation("acme", view.id))!;
+  const input = { conversation: view.id };
+  const message = await setup.call<ChatMessage>("chat.message.send", { ...input, text: "original" }, as("ada"));
+  await setup.call("chat.message.edit", { ...input, message: message.id, text: "updated" }, as("ada"));
+  await setup.call("chat.message.remove", { ...input, message: message.id }, as("ada"));
+  const stored = (await setup.repository.message("acme", message.id))!;
+  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+  assert.equal((await setup.chat.retain("acme")).removed, 1);
+  assert.equal((await setup.provider.read("acme", room!, [stored.eventId, stored.editEvent!])).size, 0);
+  assert.deepEqual(setup.of("chat.message.removed").map((event) => (event.data as { by: string }).by), ["author"]);
+});
+
+test("CAT-42: Admin sees conversations and their members, never their text, and the provider's state", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const room = await space(setup, ["grace", "hedy"], { allowsGuests: true });
+  await call("chat.message.send", { conversation: room.id, text: "confidential words" }, as("ada"));
+  const owner = { ...as("ada"), scopes: ["read", "write", "admin"] as never };
+  const overview = await call<{ provider: { ready: boolean; server?: string }; conversations: number; messages: number }>("chat.admin.overview.get", {}, owner);
+  assert.deepEqual([overview.provider.ready, overview.conversations, overview.messages], [true, 1, 1]);
+  const listed = await call<{ members: { id: string; external: boolean }[] }[]>("chat.admin.conversation.list", {}, owner);
+  assert.ok(!JSON.stringify(listed).includes("confidential"));
+  assert.deepEqual(listed[0].members.map((member) => [member.id, member.external]), [["ada", false], ["grace", false], ["hedy", true]]);
+  assert.equal(await refusal(call("chat.admin.overview.get", {}, as("grace"))), "forbidden");
+  await call("chat.admin.member.remove", { conversation: room.id, user: "ada" }, owner);
+  // The space got a manager: its earliest member who is not a guest (CHAT-003).
+  assert.equal((await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"))).role, "manager");
+});
+
+test("AT-20: without a message server Chat says so and does nothing", async () => {
+  const setup = chatFor("", {});
+  delete setup.settingsValues["chat.matrix.url"];
+  assert.equal(await refusal(setup.call("chat.conversation.list", {}, as("ada"))), "not_configured");
+  // The status says why, for the page.
+  const status = await setup.chat.repository.workspaces();
+  assert.deepEqual(status, []);
+});
+
+test("the stand-in keeps rooms across a restart, and the provider logs in again", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "chat-standin-"));
+  try {
+    const first = await startHomeserver(join(directory, "state.json"));
+    const setup = chatFor(first.url);
+    const room = await space(setup, ["grace"]);
+    await setup.call("chat.message.send", { conversation: room.id, text: "kept" }, as("ada"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await first.stop();
+    const second = await startHomeserver(join(directory, "state.json"));
+    setup.settingsValues["chat.matrix.url"] = second.url;
+    await setup.provider.close();
+    assert.deepEqual((await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.filter((message) => !message.notice).map((message) => message.text), ["kept"]);
+    await second.stop();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,257 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type {
+  ChatRepository, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+} from "./repository.ts";
+
+/*
+ * Chat's repository in memory, for the module's own tests: what the databases answer (platform/database), held to the
+ * same contract (testing.ts). A transaction works on a copy and keeps it only when it ends well.
+ */
+
+interface Tables {
+  conversations: Map<string, StoredConversation>;
+  members: Map<string, StoredMember>;
+  messages: Map<string, StoredMessage>;
+  reactions: Map<string, StoredReaction>;
+  edits: Map<string, EditState>;
+  reads: Map<string, ReadPosition>;
+  follows: Map<string, Follow>;
+  notifications: Map<string, StoredNotification>;
+  pauses: Map<string, number>;
+  streams: Map<string, string>;
+  folders: Map<string, string>;
+  counters: Map<string, number>;
+}
+
+const key = (...parts: string[]) => parts.join("\u0000");
+
+/*
+ * As in the databases (platform/database/src/sqlite/database.ts), inside a transaction only the repository it hands
+ * over works: the one outside it refuses, and so do the stores of other modules, which the tests' stand-ins ask
+ * `insideTransaction` about. What a transaction needs from elsewhere is read before it begins.
+ */
+const transacting = new AsyncLocalStorage<object>();
+export const insideTransaction = () => transacting.getStore() !== undefined;
+const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
+const copy = <T>(value: T): T => structuredClone(value);
+
+export function memoryChat(): ChatRepository {
+  let tables: Tables = {
+    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
+    notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(),
+  };
+  let busy: Promise<unknown> = Promise.resolve();
+
+  function over(get: () => Tables): ChatRepository {
+    const t = get;
+    const messagesOf = (workspace: string) => [...t().messages.values()].filter((entry) => entry.workspace === workspace);
+    const activeMember = (workspace: string, conversation: string, user: string) => {
+      const member = t().members.get(key(workspace, conversation, user));
+      return member?.state === "active" ? member : undefined;
+    };
+    const readOf = (workspace: string, user: string, conversation: string, thread: string) => t().reads.get(key(workspace, conversation, user, thread))?.position ?? 0;
+    const mentionsOf = (message: StoredMessage, user: string) => message.mentions.includes(user) || message.everyone;
+    const unreadFor = (message: StoredMessage, user: string, read: number) =>
+      message.position > read && message.sender !== user && !message.removedAt && !message.notice;
+    const repository: ChatRepository = {
+      atomically: async (change) => change(repository),
+      conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
+      conversationByRoom: async (workspace, room) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.room === room)),
+      direct: async (workspace, directKey) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.directKey === directKey)),
+      async putConversation(entry) {
+        const clash = [...t().conversations.values()].find((other) => other.workspace === entry.workspace && entry.directKey && other.directKey === entry.directKey && other.id !== entry.id);
+        if (clash) throw new Error("UNIQUE constraint failed: chat_conversations.direct_key");
+        t().conversations.set(key(entry.workspace, entry.id), copy(entry));
+      },
+      discoverable: async (workspace) => copy([...t().conversations.values()]
+        .filter((entry) => entry.workspace === workspace && entry.kind === "space" && entry.discoverable && !entry.deletedAt && !entry.allowsGuests)
+        .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))),
+      allConversations: async (workspace, limit, after) => copy([...t().conversations.values()]
+        .filter((entry) => entry.workspace === workspace && !entry.deletedAt && (!after || entry.id > after))
+        .sort((left, right) => left.id < right.id ? -1 : 1).slice(0, limit)),
+      workspaces: async () => [...new Set([...t().conversations.values()].map((entry) => entry.workspace))].sort(),
+      member: async (workspace, conversation, user) => copy(t().members.get(key(workspace, conversation, user))),
+      async conversationMembership(workspace, id, user) {
+        const conversation = t().conversations.get(key(workspace, id));
+        const member = t().members.get(key(workspace, id, user));
+        return conversation && member && copy({ conversation, member });
+      },
+      members: async (workspace, conversation) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
+        .sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1))),
+      activeMemberIds: async (workspace, conversation, inJoinOrder) => {
+        const active = [...t().members.values()].filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active");
+        if (inJoinOrder) active.sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1));
+        return active.map(entry => entry.user);
+      },
+      projectionMembers: async (workspace, conversation, selected) => {
+        const users = selected && new Set(selected);
+        return [...t().members.values()]
+          .filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active" &&
+            (!users || users.has(entry.user) || (entry.notify === "all" && !entry.muted)))
+          .map(({ user, notify, muted }) => ({ user, notify, muted }));
+      },
+      memberships: async (workspace, user) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user)),
+      async putMember(entry) { t().members.set(key(entry.workspace, entry.conversation, entry.user), copy(entry)); },
+      async nextPosition(workspace) {
+        const next = (t().counters.get(workspace) ?? 0) + 1;
+        t().counters.set(workspace, next);
+        return next;
+      },
+      message: async (workspace, id) => copy(t().messages.get(key(workspace, id))),
+      messageByEvent: async (workspace, eventId) => copy(messagesOf(workspace).find((entry) => entry.eventId === eventId)),
+      hasMessage: async (workspace, id, eventId) => t().messages.has(key(workspace, id)) ||
+        messagesOf(workspace).some(entry => entry.eventId === eventId),
+      messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
+        .sort((left, right) => left.position - right.position)),
+      async editState(workspace, id) {
+        const k = key(workspace, id);
+        return t().messages.has(k) ? copy(t().edits.get(k) ?? { retaining: false, pending: [] }) : undefined;
+      },
+      async putEditState(workspace, id, state) {
+        if (t().messages.has(key(workspace, id))) t().edits.set(key(workspace, id), copy(state));
+      },
+      async putMessage(entry) {
+        const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
+        if (clash) throw new Error("UNIQUE constraint failed: chat_messages.event_id");
+        t().messages.set(key(entry.workspace, entry.id), copy(entry));
+      },
+      async deleteMessages(workspace, ids) {
+        const deleted = messagesOf(workspace).filter((message) => ids.includes(message.id));
+        for (const id of ids) {
+          t().messages.delete(key(workspace, id));
+          t().edits.delete(key(workspace, id));
+          for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
+          for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+        }
+        return copy(deleted);
+      },
+      async timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
+        const found = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === thread && entry.position >= from
+          && (before === undefined || entry.position < before) && (after === undefined || entry.position > after));
+        found.sort((left, right) => order === "asc" ? left.position - right.position : right.position - left.position);
+        return copy(found.slice(0, limit));
+      },
+      async threads(workspace, conversation, roots, from) {
+        return roots.flatMap((root) => {
+          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && !entry.removedAt && entry.position >= from)
+            .sort((left, right) => right.position - left.position);
+          if (!replies.length) return [];
+          const repliers: string[] = [];
+          for (const reply of replies) if (!repliers.includes(reply.sender) && repliers.length < 3) repliers.push(reply.sender);
+          return [{ root, replies: replies.length, lastAt: replies[0].sentAt, lastPosition: replies[0].position, repliers }];
+        });
+      },
+      async unread(workspace, user) {
+        const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active");
+        return active.map((member) => {
+          const messages = messagesOf(workspace).filter((entry) => entry.conversation === member.conversation && entry.position >= member.firstPosition);
+          const unread = messages.filter((entry) => !entry.thread && unreadFor(entry, user, readOf(workspace, user, member.conversation, ""))).length;
+          const mentions = messages.filter((entry) => mentionsOf(entry, user) && unreadFor(entry, user, readOf(workspace, user, member.conversation, entry.thread))).length;
+          const followed = [...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === member.conversation && entry.following);
+          const threadUnread = followed.filter((follow) => messages.some((entry) => entry.thread === follow.thread
+            && unreadFor(entry, user, readOf(workspace, user, member.conversation, follow.thread)))).length;
+          return { conversation: member.conversation, unread, mentions, threadUnread };
+        }).sort((left, right) => left.conversation < right.conversation ? -1 : 1);
+      },
+      async threadUnread(workspace, user, conversation, roots, from) {
+        return roots.map((root) => {
+          const read = readOf(workspace, user, conversation, root);
+          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && entry.position >= from && unreadFor(entry, user, read));
+          return { root, unread: replies.length, mentions: replies.filter((entry) => mentionsOf(entry, user)).length };
+        });
+      },
+      reads: async (workspace, user, conversation) => copy([...t().reads.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === conversation)),
+      async putRead(entry) {
+        const name = key(entry.workspace, entry.conversation, entry.user, entry.thread);
+        const before = t().reads.get(name);
+        if (before && before.position >= entry.position) return false;
+        t().reads.set(name, copy(entry));
+        return true;
+      },
+      follows: async (workspace, user, conversation) => copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === conversation)),
+      followers: async (workspace, conversation, thread) => copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.thread === thread)),
+      async putFollow(entry) { t().follows.set(key(entry.workspace, entry.conversation, entry.thread, entry.user), copy(entry)); },
+      async followed(workspace, user, limit) {
+        const last = (follow: Follow) => Math.max(0, ...messagesOf(workspace).filter((entry) => entry.conversation === follow.conversation && entry.thread === follow.thread).map((entry) => entry.position));
+        return copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.following
+          && activeMember(workspace, entry.conversation, user)).sort((left, right) => last(right) - last(left)).slice(0, limit));
+      },
+      async mentioning(workspace, user, { before, limit }) {
+        return copy(messagesOf(workspace).filter((entry) => {
+          const member = activeMember(workspace, entry.conversation, user);
+          return member && mentionsOf(entry, user) && entry.sender !== user && !entry.removedAt && entry.position >= member.firstPosition && (before === undefined || entry.position < before);
+        }).sort((left, right) => right.position - left.position).slice(0, limit));
+      },
+      async withFiles(workspace, conversation, { before, from, limit }) {
+        return copy(messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.files.length && !entry.removedAt && entry.position >= from
+          && (before === undefined || entry.position < before)).sort((left, right) => right.position - left.position).slice(0, limit));
+      },
+      reactions: async (workspace, messages) => copy([...t().reactions.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
+        .sort((left, right) => left.at - right.at || (left.eventId < right.eventId ? -1 : 1))),
+      reactionByEvent: async (workspace, eventId) => copy(t().reactions.get(key(workspace, eventId))),
+      async putReaction(entry) {
+        for (const [name, other] of t().reactions) {
+          if (other.workspace === entry.workspace && other.message === entry.message && other.user === entry.user && other.emoji === entry.emoji) t().reactions.delete(name);
+        }
+        t().reactions.set(key(entry.workspace, entry.eventId), copy(entry));
+      },
+      async removeReaction(workspace, eventId) { t().reactions.delete(key(workspace, eventId)); },
+      async putNotification(entry) { t().notifications.set(key(entry.workspace, entry.id), copy(entry)); },
+      notification: async (workspace, id) => copy(t().notifications.get(key(workspace, id))),
+      notifications: async (workspace, user, { before, limit }) => copy([...t().notifications.values()]
+        .filter((entry) => entry.workspace === workspace && entry.user === user && (before === undefined || entry.at < before))
+        .sort((left, right) => right.at - left.at || (left.id < right.id ? 1 : -1)).slice(0, limit)),
+      async readNotifications(workspace, user, conversation, thread, upTo, at) {
+        for (const entry of t().notifications.values()) {
+          if (entry.workspace === workspace && entry.user === user && entry.conversation === conversation && entry.thread === thread && entry.position <= upTo && !entry.readAt) entry.readAt = at;
+        }
+      },
+      pausedUntil: async (workspace, user) => t().pauses.get(key(workspace, user)),
+      async putPause(workspace, user, until) {
+        if (until === undefined) t().pauses.delete(key(workspace, user));
+        else t().pauses.set(key(workspace, user), until);
+      },
+      stream: async (workspace) => t().streams.get(workspace),
+      async putStream(workspace, since) { t().streams.set(workspace, since); },
+      uploadFolder: async (workspace, user, conversation) => t().folders.get(key(workspace, user, conversation)),
+      async claimUploadFolder(workspace, user, conversation, folder, previous) {
+        const id = key(workspace, user, conversation);
+        if (t().folders.get(id) !== previous) return false;
+        t().folders.set(id, folder);
+        return true;
+      },
+      async expired(workspace, kinds, before, limit) {
+        return copy(messagesOf(workspace).filter((entry) => {
+          const conversation = t().conversations.get(key(workspace, entry.conversation));
+          return conversation && kinds.includes(conversation.kind) && (entry.sentAt < before || t().edits.get(key(workspace, entry.id))?.retaining);
+        }).sort((left, right) => left.position - right.position).slice(0, limit));
+      },
+      async stats(workspace) {
+        return {
+          conversations: [...t().conversations.values()].filter((entry) => entry.workspace === workspace && !entry.deletedAt).length,
+          messages: messagesOf(workspace).filter((entry) => !entry.notice && !entry.removedAt).length,
+        };
+      },
+    };
+    return repository;
+  }
+
+  const outside = over(() => tables);
+  const token = {};
+  const guarded = Object.fromEntries(Object.entries(outside).map(([name, method]) => [name,
+    (...input: unknown[]) => transacting.getStore() === token ? Promise.reject(refusal()) : (method as (...input: unknown[]) => unknown)(...input)])) as unknown as ChatRepository;
+  return {
+    ...guarded,
+    atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T> {
+      if (transacting.getStore() === token) return Promise.reject(refusal());
+      const run = busy.then(() => transacting.run(token, async () => {
+        const working: Tables = structuredClone(tables);
+        const result = await change(over(() => working));
+        tables = working;
+        return result;
+      }));
+      busy = run.catch(() => undefined);
+      return run;
+    },
+  };
+}

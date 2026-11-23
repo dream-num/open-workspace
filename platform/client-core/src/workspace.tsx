@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { readReturn } from "@open-workspace/core/navigation";
 import { sessionScope, useSession } from "./account";
 import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { catalogRefresh } from "./catalog";
@@ -78,7 +79,9 @@ export function Workspace() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
 
-  const [, first = "", id] = route.split("/");
+  // A file opened from another app's page carries the way back in its address (CHAT-043).
+  const { path, target: returnTo } = readReturn(route);
+  const [, first = "", id] = path.split("/");
   const all = files ?? [];
   // A shared link (/d/<id>) arrives as #/open/<id>: the file, folder or project opens at its own address.
   const linked = first === "open" ? all.find((entry) => entry.id === id && !isTrashed(all, entry)) : undefined;
@@ -132,7 +135,7 @@ export function Workspace() {
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
     return <><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
-      <View key={`${file.id}:${form}`} file={file} files={all} back={back}/>
+      <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
     </Suspense><PanelHost/></>;
   }
   const shown = app ?? homeApp();

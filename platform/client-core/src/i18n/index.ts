@@ -58,7 +58,15 @@ show(current);
 export const getLocale = () => current;
 let catalogFallback = FALLBACK_LANGUAGE;
 export const setCatalogFallback = (locale: Locale) => { if (locales.includes(locale)) catalogFallback = locale; };
-export const messageFallbacks = (locale: Locale) => fallbackChain(locale, everyLanguage, catalogFallback);
+// A page resolves many messages against the same interface language and organization fallback.
+let lastChain: { locale: Locale; fallback: Locale; tags: Locale[] } | undefined;
+function chainOf(locale: Locale) {
+  if (lastChain?.locale !== locale || lastChain.fallback !== catalogFallback) {
+    lastChain = { locale, fallback: catalogFallback, tags: fallbackChain(locale, everyLanguage, catalogFallback) };
+  }
+  return lastChain.tags;
+}
+export const messageFallbacks = (locale: Locale) => [...chainOf(locale)];
 
 /**
  * Fetches what a language needs: the message formatter, and the catalogs of every module registered so far along
@@ -68,7 +76,7 @@ export const messageFallbacks = (locale: Locale) => fallbackChain(locale, everyL
 export async function loadLocale(locale: Locale = current) {
   await loadMessageRuntime();
   const pending: Promise<void>[] = [];
-  for (const tag of messageFallbacks(locale)) {
+  for (const tag of chainOf(locale)) {
     for (const [namespace, byLanguage] of loaders) {
       const load = byLanguage[tag];
       const key = `${tag}\u0000${namespace}`;
@@ -125,7 +133,7 @@ function activateLocale(locale: Locale, remember: boolean) {
 const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2");
 
 function lookup(id: string, locale: Locale) {
-  for (const tag of messageFallbacks(locale)) {
+  for (const tag of chainOf(locale)) {
     const text = texts.get(tag)?.get(id);
     if (text !== undefined) return { text, tag };
   }

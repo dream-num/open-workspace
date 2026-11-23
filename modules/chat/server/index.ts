@@ -1,15 +1,79 @@
+import { chatEvents } from "@open-workspace/chat-contracts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { registerChatAccess } from "./access.ts";
+import { chatCapabilities } from "./capabilities.ts";
+import { startConsumer } from "./consumer.ts";
+import { systemContext } from "./projection.ts";
+import { matrixProvider } from "./providers/matrix.ts";
+import { CHAT_REPOSITORY } from "./repository.ts";
+import { chatSearch } from "./search.ts";
+import { createChat } from "./service.ts";
+import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /*
- * People writing to people: direct conversations, group conversations and spaces.
- *
- * Planned: the plan is in ../README.md, and the server lists the module without starting it until its first work
- * package gives it something to do. That package removes `state`, names in the manifest what the module needs and
- * provides, declares its settings and capabilities, and writes `start`.
+ * People writing to people: direct messages, group conversations and spaces (M1; modules/chat/README.md). The
+ * workspace decides who is in each conversation and what they may read; the organization's Matrix homeserver keeps the
+ * messages (decisions 0006 and 0039). Without a homeserver set for an organization Chat says so there and nothing else
+ * changes: the file suite works as before (AT-20, COM-01).
  */
+
+/** How often retention is applied, per organization. */
+const RETENTION_MS = 60 * 60 * 1000;
+
 export const chat: ServerModule = {
-  manifest: { id: "chat", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
-  start() {
-    throw new Error("chat is planned and not built yet.");
+  manifest: {
+    id: "chat", version: "0.1.0", platform: PLATFORM_API,
+    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS],
+    configuration: chatSettings, events: chatEvents,
+  },
+  async start({ config, app }, services) {
+    const repository = services.get(CHAT_REPOSITORY);
+    const settings = chatSettingsOf(services.get(CONFIGURATION));
+    const events = services.find(EVENTS);
+    const provider = matrixProvider((workspace) => settings.matrix(workspace));
+    const service = createChat({
+      repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events,
+    });
+    registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
+    const search = chatSearch(service, repository, provider);
+    const log = (error: unknown) => app.log.error(error);
+    // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
+    const working = config.worker !== "off";
+    const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, run: working, log });
+
+    // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
+    events?.subscribe({
+      name: "chat.membership", types: ["organization.member.changed"],
+      async handle(event) {
+        const data = event.data as { userId: string; removed?: boolean; state?: string };
+        if (data.removed) await service.forget(event.workspace, data.userId, "membership");
+        else if (data.state === "suspended") await provider.revoke(event.workspace, data.userId);
+      },
+    });
+    let retention: NodeJS.Timeout | undefined;
+    if (working) {
+      retention = setInterval(() => {
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) await service.retain(workspace).catch(log);
+        }).catch(log);
+      }, RETENTION_MS);
+      retention.unref();
+    }
+    return {
+      capabilities: chatCapabilities(service, { search, settings, provider, repository }),
+      status: () => ({ ready: true }),
+      async close() {
+        if (retention) clearInterval(retention);
+        await consumer.stop();
+        await provider.close();
+      },
+    };
   },
 };
+
+export { systemContext };

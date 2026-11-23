@@ -1,3 +1,4 @@
+import { translateEntry } from "./translation-entry";
 import {
   Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type,
   Underline,
@@ -232,6 +233,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
     { id: "tools", label: "Tools", entries: [
       unavailable("tools.spelling", "Spelling", "unsupported"),
       unavailable("tools.notifications", "Notification settings", "server"),
+      translateEntry("slide", "Translate presentation"),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
     helpMenu(session),

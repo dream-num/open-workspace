@@ -1,6 +1,7 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.editorActions": "更多操作",
   "workspace.embedConflict": "文件已更改。请重新加载以打开最新版本。",
   "workspace.embedFiles": "文件",
   "workspace.embedHostRequired": "请从公司应用打开文件选择器或编辑器。",

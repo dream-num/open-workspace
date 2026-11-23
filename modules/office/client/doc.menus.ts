@@ -1,3 +1,4 @@
+import { translateEntry } from "./translation-entry";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
@@ -270,6 +271,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       unavailable("tools.spelling", "Spelling and grammar", "unsupported"),
       { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
       "separator",
+      translateEntry("doc", "Translate document"),
       unavailable("tools.notifications", "Notification settings", "server"),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },

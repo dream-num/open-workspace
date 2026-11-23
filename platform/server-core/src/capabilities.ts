@@ -47,7 +47,9 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
   authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
-  run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+  /** A private, live result must be read and authorized again, even when the caller repeats a key. */
+  retainResult?: false;
+  run(input: Input, context: ExecutionContext, signal?: AbortSignal): Output | Promise<Output>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
    * posts in. Verifying a flow asks it of every step before the flow may be turned on (FLW-020), through `check`.
@@ -99,7 +101,7 @@ export interface CapabilityRegistry {
   /** The capabilities a caller may use, with whether each can run now. */
   catalog(context: ExecutionContext): Promise<CatalogEntry[]>;
   /** Runs one capability through the pipeline. A refusal is a `WorkspaceError`. */
-  execute(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+  execute(id: string, input: unknown, context: ExecutionContext, signal?: AbortSignal): Promise<unknown>;
   /**
    * Takes a call through the pipeline up to the implementation, without running it and without recording it: the
    * channel, the scopes, availability, the input's schema, the resources' authorization and the capability's own
@@ -286,7 +288,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     },
 
-    async execute(id, input, context) {
+    async execute(id, input, context, signal) {
       const record = async (outcome: ExecutionRecord["outcome"]) => {
         options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
         // A query that answered is not recorded, unless it says so: the log says what was done, and what was refused.
@@ -300,7 +302,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }).catch(() => undefined);
       };
       try {
-        const output = await run(id, input, context);
+        const output = await run(id, input, context, signal);
         await record("done");
         return output;
       } catch (error) {
@@ -337,13 +339,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     return { entry, capability, definition, given, callback, context };
   }
 
-  async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
+  async function run(id: string, input: unknown, caller: ExecutionContext, signal?: AbortSignal): Promise<unknown> {
     const { entry, capability, definition, given, callback, context } = await admitted(id, input, caller);
     const { output: validOutput } = entry;
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
-    const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
+    const keyed = capability.retainResult !== false && options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
     // The separator is outside the public key alphabet. Older receipts have no grant provenance.
     const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey])).digest("hex") : "";
     const needsResultCheck = context.channel === "mcp" || Boolean(context.delegation);
@@ -366,7 +368,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     let output: unknown;
     try {
-      output = await capability.run(given as Record<string, unknown>, context);
+      output = await capability.run(given as Record<string, unknown>, context, signal);
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) throw error;

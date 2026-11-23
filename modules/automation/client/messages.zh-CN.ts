@@ -32,6 +32,8 @@ export default {
   "flows.admin.title": "流程",
   "flows.cancel": "取消",
   "flows.chart.add": "在此处添加步骤",
+  "flows.chart.chooseStep": "选择步骤",
+  "flows.chart.noSteps": "暂无步骤",
   "flows.chart.fold": "折叠路径",
   "flows.chart.folded": "已折叠 {count} 个步骤",
   "flows.chart.paths": "路径",

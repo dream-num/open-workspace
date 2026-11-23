@@ -31,6 +31,7 @@ export interface TeamDrive {
   /** The caller's Drive role, independent of their role on any individual file. */
   role?: TeamDriveRole;
   members?: TeamDriveMember[];
+  memberCount?: number;
 }
 
 export interface TeamDrivePatch {
@@ -61,6 +62,7 @@ export const teamDriveSchema = shape({
   settingsVersion: versionSchema,
   locks: shape(Object.fromEntries(teamDriveSettingKeys.map((key) => [key, settingLock])), []),
   role: roleSchema,
+  memberCount: { type: "integer", minimum: 0 },
   members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: { type: "string" } }, ["userId", "role"]) },
 }, ["id", "name", "settings", "settingsVersion", "locks"]);
 
@@ -73,7 +75,7 @@ const driveUpdate = shape({
 /** The HTTP capability route takes the same operation ids and arguments as MCP and the CLI. */
 export const teamDriveOperations = {
   create: { id: "drive.drive.create", input: shape({ name: nameSchema }, ["name"]), output: teamDriveSchema },
-  list: { id: "drive.drive.list", input: shape({}, []), output: { type: "array", items: teamDriveSchema } },
+  list: { id: "drive.drive.list", input: shape({ includeMemberCounts: { type: "boolean" } }, []), output: { type: "array", items: teamDriveSchema } },
   get: { id: "drive.drive.get", input: byId, output: teamDriveSchema },
   update: { id: "drive.drive.update", input: driveUpdate, output: teamDriveSchema },
   delete: { id: "drive.drive.delete", input: byId, output: byId },

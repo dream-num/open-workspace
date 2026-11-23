@@ -20,9 +20,18 @@ export interface IdempotencyEntry {
   expiresAt: number;
 }
 
+/** An expiring, owner-scoped MCP result kept in the same work store and swept with other short-lived records. */
+export interface TemporaryResult { workspace: string; actor: string; key: string; data: string; createdAt: number; expiresAt: number }
+export const temporaryResultKind = "workspace.result.continue";
+export const resultQuota = { count: 1024, bytes: 32 * 1024 * 1024 };
+
 export interface IdempotencyRepository {
   /** Claims a key for a call. Answers what is kept under it already, or `undefined` when this call has it now. */
   claim(entry: Omit<IdempotencyEntry, "state" | "output">): Promise<IdempotencyEntry | undefined>;
+  /** Tests an older unscoped key without reading or returning the stored response. */
+  active(workspace: string, actor: string, key: string, now: number): Promise<boolean>;
+  putResult(row: TemporaryResult): Promise<boolean>;
+  readResult(workspace: string, actor: string, key: string, now: number): Promise<string | undefined>;
   /** Keeps a call's answer under its key. */
   complete(workspace: string, actor: string, key: string, output: unknown): Promise<void>;
   /** The call failed: the key may be used again. */
@@ -43,6 +52,18 @@ export function memoryIdempotency(): IdempotencyRepository {
   let entries = new Map<string, IdempotencyEntry>();
   const id = (workspace: string, actor: string, key: string) => [workspace, actor, key].join("\u0000");
   const store: IdempotencyRepository = {
+    async putResult(row) {
+      const saved = [...entries.values()].filter(e => e.capability === temporaryResultKind && e.workspace === row.workspace && e.expiresAt > row.createdAt);
+      const size = Buffer.byteLength(row.data);
+      if (saved.length >= resultQuota.count || saved.reduce((total, e) => total + Number(e.fingerprint), size) > resultQuota.bytes) return false;
+      entries.set(id(row.workspace, row.actor, row.key), { ...row, capability: temporaryResultKind, fingerprint: String(size), state: "done", output: row.data });
+      return true;
+    },
+    async readResult(workspace, actor, key, now) {
+      const row = entries.get(id(workspace, actor, key));
+      return row?.capability === temporaryResultKind && row.expiresAt > now ? row.output as string : undefined;
+    },
+    async active(workspace, actor, key, now) { return (entries.get(id(workspace, actor, key))?.expiresAt ?? 0) > now; },
     async claim(entry) {
       const there = entries.get(id(entry.workspace, entry.actor, entry.key));
       if (there && there.expiresAt > entry.createdAt) return structuredClone(there);

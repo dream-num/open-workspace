@@ -107,7 +107,7 @@ test("Developer tools shows the live capability schemas and why a service is una
   await expect(folder.getByLabel("Output schema")).toHaveText(JSON.stringify(definition.output, null, 2));
   await expect(folder.getByRole("list", { name: "Channels" })).toContainText("MCP Available");
 
-  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
   type Tool = { name: string; inputSchema: object };
@@ -121,7 +121,10 @@ test("Developer tools shows the live capability schemas and why a service is una
     } while (cursor);
     return all;
   }
-  expect((await tools()).find(({ name }) => name === "drive_folder_create")?.inputSchema).toEqual(definition.input);
+  expect((await tools()).find(({ name }) => name === "drive_folder_create")?.inputSchema).toEqual({
+    ...definition.input,
+    properties: { ...definition.input.properties as Record<string, unknown>, idempotencyKey: expect.objectContaining({ type: "string" }) },
+  });
   await search.fill("workspace.task.get");
   await catalog.getByText("workspace.task.get", { exact: true }).click();
   await expect(catalog.getByRole("list", { name: "Channels" })).toContainText("Not a step of flows");

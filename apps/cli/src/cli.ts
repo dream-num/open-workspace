@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, relative, sep } from "node:path";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
-import type { ErrorCode } from "@open-workspace/core/errors";
+import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 
 /*
  * The workspace from a terminal (W9, X2). It has no implementation of its own: it signs in as an app does, with the
@@ -61,6 +61,7 @@ type Schema = { [keyword: string]: unknown };
 interface CatalogEntry {
   id: string;
   kind: string;
+  oneTimeResult?: true;
   description: string;
   input: Schema;
   channels: string[];
@@ -83,9 +84,15 @@ export const exitCodes = {
 
 export class CliError extends Error {
   readonly exitCode: number;
-  constructor(message: string, exitCode: number = exitCodes.failed) {
+  /** What to do next, in the terms of the command line (AGF-019). */
+  readonly hint?: string;
+  /** The refusal as the server sent it, or as the command line makes one, for `--json`. */
+  readonly body?: ErrorBody;
+  constructor(message: string, exitCode: number = exitCodes.failed, more: { hint?: string; body?: ErrorBody } = {}) {
     super(message);
     this.exitCode = exitCode;
+    if (more.hint) this.hint = more.hint;
+    if (more.body) this.body = more.body;
   }
 }
 
@@ -93,7 +100,8 @@ const usageError = (message: string) => new CliError(message, exitCodes.usage);
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SCOPES = new Set(["read", "write", "administer"]);
-const NOT_SIGNED_IN = "Not signed in. Run login first.";
+const NOT_SIGNED_IN = "unauthenticated: Not signed in.";
+const SIGN_IN = "Run open-workspace login first; a workspace of one's own needs none.";
 
 export const usage = `Open Workspace from a terminal.
 
@@ -119,11 +127,15 @@ export const usage = `Open Workspace from a terminal.
   task <id> [--wait]              Where a task stands, or wait until it ends.
   events tail [--type <type>] [--interval <seconds>] [--once]
                                   The organization's events as they happen, one JSON line each (administrators).
+  skills [list] | skills get <name> [--json]
+                                  How to work with this server, for agents: core, sheets, documents.
+                                  Written for the server's version; read core before the first change.
   login [--server <address>] [--scope "read write"]
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
   logout                          Take this terminal's access back.
 
+A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
 The server is WORKSPACE_SERVER, or http://127.0.0.1:3010 when it is not set.
 Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 5 not found, 6 conflict,
 7 precondition failed, 8 invalid input, 9 unsupported, 10 not enabled, 11 not configured, 12 unavailable,
@@ -243,7 +255,12 @@ async function refresh(terminal: Terminal, stored: Stored) {
   const metadata = await metadataOf(terminal, stored.server);
   const renewed = await terminal.fetch(metadata.token_endpoint, form({ grant_type: "refresh_token", client_id: stored.clientId, refresh_token: stored.refreshToken }));
   const answer = await json(renewed) as Record<string, unknown>;
-  if (!renewed.ok) throw new CliError("This terminal's access was taken back or ran out. Run login again.", exitCodes.unauthenticated);
+  if (!renewed.ok) {
+    const hint = "Run open-workspace login to sign in again.";
+    throw new CliError("unauthenticated: This terminal's access ran out or was taken back.", exitCodes.unauthenticated, {
+      hint, body: { code: "unauthenticated", message: "This terminal's access ran out or was taken back.", hint, retryable: false },
+    });
+  }
   stored.accessToken = String(answer.access_token);
   stored.refreshToken = String(answer.refresh_token);
   stored.expiresAt = terminal.now() + Number(answer.expires_in ?? 3600) * 1000;
@@ -260,7 +277,10 @@ async function send(terminal: Terminal, session: Session, path: string, init: { 
     method: init.method ?? "GET", body: init.body,
     headers: { "X-Workspace-Client": "cli", ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}), ...init.headers },
   }).catch((error: unknown) => {
-    throw new CliError(`${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable);
+    const hint = "Check the address (WORKSPACE_SERVER or login --server) and that the server runs, then run it again.";
+    throw new CliError(`unavailable: ${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable, {
+      hint, body: { code: "unavailable", message: `${session.server} does not answer.`, hint, retryable: true },
+    });
   });
   if (stored && stored.expiresAt - 30_000 <= terminal.now()) await refresh(terminal, stored);
   let response = await attempt();
@@ -268,7 +288,9 @@ async function send(terminal: Terminal, session: Session, path: string, init: { 
     await refresh(terminal, stored);
     response = await attempt();
   }
-  if (response.status === 401 && !stored) throw new CliError(NOT_SIGNED_IN, exitCodes.unauthenticated);
+  if (response.status === 401 && !stored) {
+    throw new CliError(NOT_SIGNED_IN, exitCodes.unauthenticated, { hint: SIGN_IN, body: { code: "unauthenticated", message: "Not signed in.", hint: SIGN_IN, retryable: false } });
+  }
   return response;
 }
 
@@ -285,15 +307,34 @@ async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
   return stored ? { server: stored.server, stored } : { server };
 }
 
-/** A refusal, with the exit code of its kind. */
+/**
+ * A refusal, with the exit code of its kind (X2), said as `code: message` with what to do next (AGF-019): the server's
+ * hint with the capabilities it names as commands, or the command line's own where it knows better, as for a scope
+ * the sign-in lacks.
+ */
 function refused(what: string, status: number, body: unknown) {
-  const { code, message } = (body ?? {}) as { code?: ErrorCode; message?: string };
-  const exitCode = code && code in exitCodes ? exitCodes[code] : status === 401 ? exitCodes.unauthenticated : status === 403 ? exitCodes.forbidden : status === 404 ? exitCodes.not_found : exitCodes.failed;
-  return new CliError(`${what} was refused${code ? ` (${code})` : ""}: ${message ?? status}`, exitCode);
+  const given = (body ?? {}) as Partial<ErrorBody>;
+  const code = given.code && given.code in exitCodes ? given.code
+    : status === 401 ? "unauthenticated" : status === 403 ? "forbidden" : status === 404 ? "not_found" : undefined;
+  const exitCode = code ? exitCodes[code] : exitCodes.failed;
+  const message = given.message ?? `${what} was refused with ${status}.`;
+  const scopes = typeof given.detail === "object" && Array.isArray(given.detail.scopes) ? given.detail.scopes.map(String) : [];
+  const hint = scopes.length ? `Run open-workspace login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
+    : code === "unauthenticated" ? "Run open-workspace login to sign in again."
+    : given.hint ? hintFor(given.hint, "cli", given.hintCapabilities) : undefined;
+  return new CliError(`${code ?? "failed"}: ${message}`, exitCode, { ...(hint ? { hint } : {}), body: { ...given, code: code ?? "internal", message, ...(hint ? { hint } : {}) } as ErrorBody });
 }
 
-async function run(terminal: Terminal, session: Session, id: string, input: unknown, key?: string) {
-  const answer = await call(terminal, session, routes.capability(id), input, key ? { "Idempotency-Key": key } : {});
+async function run(terminal: Terminal, session: Session, id: string, input: unknown, key?: string, command = false) {
+  const answer = await call(terminal, session, routes.capability(id), input, key ? { "Idempotency-Key": key } : {}).catch((error: unknown) => {
+    // A change that got no answer may have been done: say so, and how to find out without doing it twice.
+    if (!(error instanceof CliError) || error.exitCode !== exitCodes.unavailable || !command) throw error;
+    const hint = key ? `Run the same command again with --key ${key}: if it took effect, the answer is its result and nothing is done twice.`
+      : "Read back what it was to change before running it again.";
+    throw new CliError(`unavailable: ${id} got no answer, so whether it took effect is unknown. ${error.message.replace(/^unavailable: /, "")}`, exitCodes.unavailable, {
+      hint, body: { code: "unavailable", message: `${id} got no answer, so whether it took effect is unknown.`, hint, retryable: true },
+    });
+  });
   if (!answer.ok) throw refused(id, answer.status, answer.body);
   return answer.body;
 }
@@ -471,11 +512,13 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
     describe(terminal, entry);
     return exitCodes.ok;
   }
-  const key = argument(rest, "--key");
+  // A change always goes with a key, so that one whose answer was lost can be sent again without doing it twice.
+  const command = entry.kind === "command";
+  const key = argument(rest, "--key") ?? (command && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
   const asTable = flag(rest, "--table");
   const wait = flag(rest, "--wait");
   const input = await inputOf(terminal, entry, rest);
-  let answer = await run(terminal, session, entry.id, input, key);
+  let answer = await run(terminal, session, entry.id, input, key, command);
   let code: number = exitCodes.ok;
   if (wait && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
     answer = await follow(terminal, session, String((answer as { id: string }).id));
@@ -643,6 +686,31 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   return exitCodes.ok;
 }
 
+/**
+ * The skills the server gives agents, written for its version (AGF-018, AGT-13): `skills list`, and `skills get <name>`
+ * printing the skill with its capabilities named as commands. They come from the server, so an agent never follows
+ * guidance for another version.
+ */
+async function skills(terminal: Terminal, session: Session, args: string[]) {
+  const sub = args.shift();
+  const asJson = flag(args, "--json");
+  if (sub === "list" || sub === undefined) {
+    const listed = await run(terminal, session, "workspace.skills.list", {}) as { name: string; description: string; version: string }[];
+    if (asJson) print(terminal, listed);
+    else for (const skill of listed) terminal.out(`${skill.name.padEnd(12)} ${skill.description}`);
+    return exitCodes.ok;
+  }
+  if (sub === "get") {
+    const name = args.shift();
+    if (!name) throw usageError("Name the skill, such as: skills get core. skills list names them.");
+    const skill = await run(terminal, session, "workspace.skills.get", { name, format: "cli" }) as { name: string; version: string; text: string };
+    if (asJson) print(terminal, skill);
+    else terminal.out(skill.text.trimEnd());
+    return exitCodes.ok;
+  }
+  throw usageError(`skills ${sub} is not a command: skills list or skills get <name>.`);
+}
+
 /** The organization's events as they happen: what the subscriptions of X1 will carry, read here from the outbox. */
 async function events(terminal: Terminal, session: Session, args: string[]) {
   if (args.shift() !== "tail") throw usageError("events tail is the command.");
@@ -670,6 +738,9 @@ async function events(terminal: Terminal, session: Session, args: string[]) {
 export async function main(argv: string[], terminal: Terminal, env: Record<string, string | undefined> = {}): Promise<number> {
   const args = [...argv];
   const command = args.shift();
+  // A refusal as JSON for programs, on standard error like its words. `files` and `skills` also print their answers so.
+  const jsonErrors = args.includes("--json");
+  if (jsonErrors && command !== "files" && command !== "skills") args.splice(args.indexOf("--json"), 1);
   const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
   try {
     // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
@@ -719,6 +790,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         return await files(terminal, await sessionOf(terminal, server), args);
       case "events":
         return await events(terminal, await sessionOf(terminal, server), args);
+      case "skills":
+        return await skills(terminal, await sessionOf(terminal, server), args);
       case "task": {
         const id = args.shift();
         if (!id) throw usageError("Name the task, by the id a call answered with.");
@@ -742,7 +815,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
     }
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    terminal.err(error.message);
+    if (jsonErrors) terminal.err(JSON.stringify(error.body ?? { code: error.exitCode === exitCodes.usage ? "invalid_input" : "internal", message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
+    else terminal.err(error.hint ? `${error.message}\nhint: ${error.hint}` : error.message);
     return error.exitCode;
   }
 }

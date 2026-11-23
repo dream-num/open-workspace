@@ -1,3 +1,4 @@
+import type { ErrorGuidance } from "@open-workspace/core/errors";
 import type { Scope } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
 import type { LocalizationContext } from "@open-workspace/core/localization";
@@ -21,7 +22,7 @@ export interface TaskRecord {
   state: TaskState;
   input: unknown;
   output?: unknown;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string } & ErrorGuidance;
   attempts: number;
   maxAttempts: number;
   /** Not to be taken before this time. */

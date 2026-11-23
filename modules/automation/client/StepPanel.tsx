@@ -1,10 +1,11 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
   addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { chipLabel, stepTitle, STARTER } from "./Chart";
 
@@ -25,15 +26,47 @@ const fits = (variable: Variable, schema: Schema | undefined) => {
   return given.some((type) => wanted.includes(type) || (type === "integer" && wanted.includes("number")));
 };
 
-/** Picks a variable to put in as a chip; only the ones of a kind that fits are offered. */
+/** Filters the variables already checked for type and scope, keeping outputs from each source together. */
+function VariableChoices({ variables, onPick }: { variables: Variable[]; onPick(reference: Reference): void }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const match = query.trim().toLocaleLowerCase();
+  const groups = new Map<string, { name: string; options: Variable[] }>();
+  for (const variable of variables) {
+    const reference = variable.reference;
+    const label = chipLabel(reference, t);
+    if (match && ![label, variable.label].some((text) => text.toLocaleLowerCase().includes(match))) continue;
+    const name = reference.variable === "workflow" ? t("flows.chip.starter")
+      : reference.variable === "context" ? String(reference.path[0]) : reference.variable;
+    const source = reference.variable === "context" ? writePath({ ...reference, path: reference.path.slice(0, 1) }) : reference.variable;
+    const group = groups.get(source);
+    if (group) group.options.push(variable);
+    else groups.set(source, { name, options: [variable] });
+  }
+  function output(variable: Variable) {
+    return <button type="button" key={writePath(variable.reference)} onClick={() => onPick(variable.reference)}>
+      {chipLabel(variable.reference, t)}
+    </button>;
+  }
+  return <div className="fl-variable-choices">
+    <input type="search" aria-label={t("flows.panel.searchVariables")} placeholder={t("flows.panel.searchVariables")}
+      value={query} onChange={(event) => setQuery(event.target.value)}/>
+    <p>{t("flows.panel.availableOutputs")}</p>
+    {groups.size === 0 && <p role="status">{t("flows.panel.noMatchingVariables")}</p>}
+    {[...groups].map(([source, { name, options }]) => match
+      ? <div key={source}>{options.map(output)}</div>
+      : <details key={source}><summary>{name}</summary>{options.map(output)}</details>)}
+  </div>;
+}
+
 function VariablePicker({ variables, schema, onPick }: { variables: Variable[]; schema?: Schema; onPick(reference: Reference): void }) {
   const t = useT();
   const offered = variables.filter((variable) => fits(variable, schema));
-  return <select className="fl-variable-picker" aria-label={t("flows.panel.insertVariable")} value="" disabled={!offered.length}
-    onChange={(event) => { const found = offered[Number(event.target.value)]; if (found) onPick(found.reference); }}>
-    <option value="">{t(offered.length ? "flows.panel.insertVariable" : "flows.panel.noVariables")}</option>
-    {offered.map((variable, index) => <option key={index} value={index}>{chipLabel(variable.reference, t)}</option>)}
-  </select>;
+  if (!offered.length) return <button type="button" className="fl-variable-trigger" disabled>{t("flows.panel.noVariables")}</button>;
+  return <Popover label={t("flows.panel.insertVariable")} className="fl-variable-menu" align="start"
+    icon={<><Plus size={16}/>{t("flows.panel.insertVariable")}</>}>
+    <VariableChoices variables={offered} onPick={onPick}/>
+  </Popover>;
 }
 
 function Chip({ reference, onRemove }: { reference: Reference; onRemove?(): void }) {

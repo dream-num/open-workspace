@@ -1,0 +1,146 @@
+{
+  "profile": "reference",
+  "commit": "0c10173f0fc6a4b9bb1d0ca2f482d250c61db93c",
+  "date": "2026-11-23T07:36:52.232Z",
+  "host": {
+    "platform": "linux",
+    "release": "7.0.0-1020-azure",
+    "architecture": "x64",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "availableCpus": 2,
+    "totalMemoryBytes": 8317022208,
+    "node": "v22.23.5"
+  },
+  "deployment": {
+    "backend": "PostgreSQL lexical search, no embedding provider",
+    "network": "loopback HTTP",
+    "databases": {
+      "version": "PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+      "shared_buffers": "128MB",
+      "work_mem": "4MB",
+      "passages": 10000000,
+      "database_bytes": "8115281255",
+      "passage_table_and_indexes_bytes": "8033746944",
+      "passage_indexes_bytes": "1655906304"
+    },
+    "indexes": [
+      {
+        "indexname": "knowledge_passages_pkey",
+        "indexdef": "CREATE UNIQUE INDEX knowledge_passages_pkey ON public.knowledge_passages USING btree (workspace_id, id)"
+      },
+      {
+        "indexname": "knowledge_passages_resource",
+        "indexdef": "CREATE INDEX knowledge_passages_resource ON public.knowledge_passages USING btree (workspace_id, resource_key)"
+      },
+      {
+        "indexname": "knowledge_passages_vectors",
+        "indexdef": "CREATE INDEX knowledge_passages_vectors ON public.knowledge_passages USING btree (workspace_id, connection, model, dimensions)"
+      },
+      {
+        "indexname": "knowledge_text_search",
+        "indexdef": "CREATE INDEX knowledge_text_search ON public.knowledge_passages USING gin (to_tsvector('simple'::regconfig, words))"
+      }
+    ]
+  },
+  "corpus": {
+    "documents": 10000,
+    "passagesPerDocument": 1000,
+    "passages": 10000000,
+    "templates": 12,
+    "seedSeconds": 829
+  },
+  "workload": {
+    "limit": 10,
+    "concurrency": 4,
+    "cycles": 20,
+    "warmups": 7,
+    "requestsPerSecond": 0.56
+  },
+  "overall": {
+    "samples": 140,
+    "p50Ms": 3003,
+    "p95Ms": 29135.93,
+    "p99Ms": 30420.97,
+    "maxMs": 39569.61
+  },
+  "byQuery": [
+    {
+      "query": "renewal terms",
+      "name": "common two-term",
+      "actor": "reader",
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 28923.56,
+      "p95Ms": 30420.97,
+      "p99Ms": 39569.61,
+      "maxMs": 39569.61
+    },
+    {
+      "query": "indemnification",
+      "name": "selective English",
+      "actor": "reader",
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 3180.5,
+      "p95Ms": 3829.58,
+      "p99Ms": 4576.08,
+      "maxMs": 4576.08
+    },
+    {
+      "query": "合同",
+      "name": "Chinese",
+      "actor": "reader",
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 2787.6,
+      "p95Ms": 3495.93,
+      "p99Ms": 3679.02,
+      "maxMs": 3679.02
+    },
+    {
+      "query": "契約",
+      "name": "Japanese",
+      "actor": "reader",
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 2982.09,
+      "p95Ms": 3619.71,
+      "p99Ms": 3766.78,
+      "maxMs": 3766.78
+    },
+    {
+      "query": "sealedmemorandum",
+      "name": "private owner",
+      "actor": "private-owner",
+      "expectedHitsOnPage": 10,
+      "samples": 20,
+      "p50Ms": 925.65,
+      "p95Ms": 1212.48,
+      "p99Ms": 1573.27,
+      "maxMs": 1573.27
+    },
+    {
+      "query": "sealedmemorandum",
+      "name": "private non-owner",
+      "actor": "reader",
+      "expectedHitsOnPage": 0,
+      "samples": 20,
+      "p50Ms": 9617.58,
+      "p95Ms": 10843.18,
+      "p99Ms": 10896.23,
+      "maxMs": 10896.23
+    },
+    {
+      "query": "nomatchinginvoice",
+      "name": "absent",
+      "actor": "reader",
+      "expectedHitsOnPage": 0,
+      "samples": 20,
+      "p50Ms": 250.91,
+      "p95Ms": 445.61,
+      "p99Ms": 581.01,
+      "maxMs": 581.01
+    }
+  ],
+  "referenceP95UnderOneSecond": false
+}

@@ -66,9 +66,19 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return [...files.values()].filter((entry) => entry.workspace === workspace && entry.owner === owner).map((entry) => structuredClone(entry.file));
     },
-    async catalog(workspace) {
+    async catalog(workspace, ids) {
       await pause();
-      return [...files.values()].filter((entry) => entry.workspace === workspace).map((entry) => ({ ...structuredClone(entry.file), owner: entry.owner }));
+      const included = new Set<string>();
+      for (const id of ids ?? []) {
+        for (let current: string | null = id; current !== null && !included.has(current);) {
+          const entry = files.get(current);
+          if (entry?.workspace !== workspace) break;
+          included.add(current);
+          current = entry.file.parentId;
+        }
+      }
+      return [...files.values()].filter(entry => entry.workspace === workspace && (!ids || included.has(entry.file.id)))
+        .map(entry => ({ ...structuredClone(entry.file), owner: entry.owner }));
     },
     async put(workspace, owner, file) {
       writing();

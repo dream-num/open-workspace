@@ -26,7 +26,17 @@ Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, 
 | Menus | 320px wide, `#f0f4f9`, radius 4px; entries 32px high, 20px icon at +12, text at +48, shortcut in 11px/500 | The same |
 | Dialogs | 405px wide, radius 28px, 24px padding, 24px title, a 56px outlined field, text buttons | The same. Every dialog in the application has this style |
 
-The list view was not measured directly: switching the view would have changed a preference in the measured Google Drive, so the row sizes come from the Storage page, which is always a list. The viewer page was not measured.
+The list view was first taken from the Storage page, since switching the view would have changed a preference in the measured personal Drive. Drive in the Business Plus test organization opens in the list view, and it was read there on 2026-11-23 at 1868×1097 CSS pixels:
+
+| Part | Google Drive in Business Plus |
+| --- | --- |
+| Column | Home, Activity, Projects and Workspaces, then My Drive, Shared drives, Shared with me, Recent, Starred, Spam, Trash, Storage; a dismissible card at the bottom, 248×123 on `#c2e7ff` (`#004a77`), radius 0 12px 12px 0, offering the desktop app ("Sync files between the cloud and your computer", Download); an "Admin console" link and the storage used |
+| Above the list | The search reads "Get answers from Drive" and has an AI Overview button. Under "My Drive ▾": an "Ask Gemini" tonal chip (133×36 on `#d3e3fd`, radius 32px), "Suggest file moves" (greyed), then the filter chips Type, People, Modified and Source (84×30, radius 8px, 500 14px/16px `#444746`); at the right a List and Grid segmented switch (55×32 each, the chosen one `#c2e7ff`) and the details toggle. A new organization also sees a "Drive Setup 40% complete" card like Gmail's |
+| List | Header cells 500 14px/48px `#444746`: Name ↑, Owner, Date modified, File size, and "Sort" with an icon at the end. Rows 48px high, 14px/48px `#444746`, a 1px `#c4c7c5` line below; the name 500 14px/20px `#1f1f1f` after a 16px icon, with a shared mark after shared items; the owner as a 20px picture and "me". A selected row is `#c2e7ff` with `#004a77` text and a blue outline; hover and selection show Share, Download, Rename and Add to starred before ⋮ |
+| Selection bar | Selecting replaces the chips with a bar 40px high on `#f0f4f9`, radius 28px: "× 1 selected", an "Ask Gemini" outlined pill (24px high, 500 11px/20px `#0b57d0`, 1px `#747775`), Share, Download, Move, Delete, Copy link and ⋮ |
+| Details | A panel 320px wide at the right, white, radius 0 0 16px 16px: the file's icon and name 500 16px/24px with ×; tabs Details, Activity and Approvals (Workspace's); a thumbnail; "Add description"; "Who has access" with pictures, "Private to you" and "Manage access"; collapsible "Security limitations" and "File details" (Type, Size, Storage used, Location as a chip, Owner, Modified, Opened, Created, Download permissions) |
+
+The viewer was not measured: it needs a file that is not a Google file, and none was uploaded.
 
 ## Behavior
 

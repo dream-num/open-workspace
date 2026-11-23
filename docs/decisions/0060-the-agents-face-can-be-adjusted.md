@@ -1,6 +1,6 @@
 # 0060 A person adjusts their agent's face within the one style; only pictures of their own are out
 
-Date: 2026-11-23. Status: accepted, by the owner's clarification of that day. Amends point 1 of [decision 0058](0058-the-agents-face-is-gaze-and-alive.md); the rest of it stands.
+Date: 2026-11-23. Status: accepted, by the owner's clarification of that day; point 1 superseded by [decision 0061](0061-the-agents-face-is-an-open-bot-avatar.md), which names what is adjusted on the new face. Amends point 1 of [decision 0058](0058-the-agents-face-is-gaze-and-alive.md); the rest of it stands.
 
 ## Context
 

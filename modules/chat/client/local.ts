@@ -1,5 +1,6 @@
 import type { Mention } from "@open-workspace/chat-contracts";
 import type { Draft } from "./api";
+import type { ComposerDraft } from "./mentions";
 
 /*
  * What this device keeps of Chat: unsent replies, so that coming back from a file restores what was being written
@@ -8,7 +9,7 @@ import type { Draft } from "./api";
  * however often it is tried.
  */
 
-export interface SavedDraft { text: string; picked: { user: string; name: string }[] }
+export type SavedDraft = ComposerDraft;
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
 export type ChatStorage = ReturnType<typeof chatStorage>;
 

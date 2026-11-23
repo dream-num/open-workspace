@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.3
-Date: 2026-11-22
+Version: 1.4
+Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
 
@@ -222,7 +222,8 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 
 ## 6. Open
 
-- **Where the agent writes to its person.** Proposed: Copilot's panel and notifications, and a direct conversation with the agent in Chat when Chat is installed.
+Settled by the owner on 2026-11-23, after Gemini was read in Google's products ([ui/copilot.md](ui/copilot.md), [ui/chat.md](ui/chat.md)), which makes this document version 1.4: the agent meets its person in a panel at the right side of the app they are in, in Docs, Sheets, Sites and every other app, and in Chat as a conversation of its own, as Ask Gemini is there. It writes to its person in that panel, in that conversation when Chat is installed, and in notifications.
+
 - **Agents talking to agents.** Proposed later: Ada's agent asking Bob's to find a time, each within its own person's rules, over the workspace's own capabilities first and A2A where outside agents are involved.
 - **Personas** shipped: proposed twelve, in English and Chinese at first. Names and pictures are settled by [decision 0043](decisions/0043-agent-faces-and-names.md).
 - **What else group administrators manage.** Proposed: they start with their members' agent rules (W16) and take other settings of their members as those settings declare a group layer.

@@ -126,6 +126,11 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   await side(page, "Shared drives").click();
   await expect(page).toHaveURL(/#\/projects$/);
   await expect(page.getByText("No shared drives yet")).toBeVisible();
+  const empty = page.locator(".dr-empty-drives");
+  await expect(empty.locator("svg")).toHaveCSS("width", "200px");
+  await expect(empty.locator("p")).toHaveCSS("font-size", "16px");
+  await expect(empty.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("searchbox", { name: "Filter by name" })).toHaveCSS("height", "32px");
   await page.getByRole("button", { name: "New", exact: true }).click();
   await menuItem(page, "New shared drive").click();
   const createDrive = page.getByRole("dialog", { name: "New shared drive" });
@@ -158,6 +163,13 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
 
   // A shared drive cannot be moved. Trashing it takes its files along, and Undo brings it back.
   await side(page, "Shared drives").click();
+  const filter = page.getByRole("searchbox", { name: "Filter by name" });
+  await filter.fill("unrelated");
+  await expect(page.getByText("No shared drives match.")).toBeVisible();
+  await expect(cell(page, "Website relaunch")).toHaveCount(0);
+  await filter.fill("ReLaUnCh");
+  await expect(cell(page, "Website relaunch")).toBeVisible();
+  await filter.fill("");
   await cell(page, "Website relaunch").click({ button: "right" });
   await menuItem(page, "Organize").hover();
   await expect(menuItem(page, "Move")).toBeDisabled();

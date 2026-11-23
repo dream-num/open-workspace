@@ -88,7 +88,8 @@ A shared drive is a top-level container next to My files. The organization owns 
 
 | Behavior | Note |
 | --- | --- |
-| Creating | "New shared drive" in the New menu, or "Create a shared drive" on the Shared drives page |
+| Creating | Members who can write can choose "New shared drive" in the New menu. Guests cannot create shared drives. |
+| Filtering | "Filter by name" searches the shared drive list without changing the global Drive search. |
 | Place | Only at the top level. "Move" is disabled in a shared drive's menu |
 | Content | Folders, new files of any product, uploads. The breadcrumb starts with "Shared drives" |
 | Moving into one | In the move dialog, from "All locations" into the shared drive and on into its folders |

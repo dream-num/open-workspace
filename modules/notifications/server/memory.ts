@@ -36,8 +36,9 @@ export function memoryNotifications(): NotificationsRepository {
       state.deliveries = state.deliveries.filter((entry) => !removed.includes(entry.notification));
       return removed;
     },
-    async withdraw(workspace, key, users) {
-      const gone = state.notifications.filter((entry) => entry.workspace === workspace && entry.key === key && entry.readAt === undefined && (!users || users.includes(entry.user)));
+    async withdraw(workspace, key, users, selection = "unread") {
+      const gone = state.notifications.filter((entry) => entry.workspace === workspace && entry.key === key &&
+        (selection === "all" || entry.readAt === undefined) && (!users || users.includes(entry.user)));
       state.notifications = state.notifications.filter((entry) => !gone.includes(entry));
       state.deliveries = state.deliveries.filter((entry) => !gone.some((notification) => notification.id === entry.notification));
       return gone.sort((left, right) => left.id.localeCompare(right.id)).map(copy);

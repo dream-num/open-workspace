@@ -21,8 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63e7a326c56222791f345bf47418151d99203503
-      - run: test "$(git rev-parse HEAD)" = 63e7a326c56222791f345bf47418151d99203503
+          ref: c99e91374f514b20791bc5bed799a3a2264e7427
+      - run: test "$(git rev-parse HEAD)" = c99e91374f514b20791bc5bed799a3a2264e7427
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -58,13 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63e7a326c56222791f345bf47418151d99203503
+          ref: c99e91374f514b20791bc5bed799a3a2264e7427
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 63e7a326c56222791f345bf47418151d99203503
+      - run: test "$(git rev-parse HEAD)" = c99e91374f514b20791bc5bed799a3a2264e7427
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

@@ -1,13 +1,17 @@
 import { expect, test } from "@playwright/test";
-import { tool } from "./support/workspace";
 
 // The real editor and Drive source exercise the menus, save boundary and task UI.
 // Control the asynchronous translator here so the page can pause on each state.
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`the document's translation dialog follows its task at ${viewport.width}px`, async ({ page, request }) => {
     await page.setViewportSize(viewport);
-    const source = await tool(request, "office_document_create", { kind: "doc", name: "Travel notes", text: "Hello" });
-    const created = await tool(request, "office_document_create", { kind: "doc", name: "Notes de voyage", text: "Bonjour" });
+    async function document(name: string, text: string) {
+      const response = await request.post("/workspace-api/capabilities/office.document.create", { data: { kind: "doc", name, text } });
+      expect(response.ok()).toBe(true);
+      return response.json() as Promise<{ id: string; name: string }>;
+    }
+    const source = await document("Travel notes", "Hello");
+    const created = await document("Notes de voyage", "Bonjour");
     const id = "translation.document.create";
     let configured = false;
     let complete = false;
@@ -27,7 +31,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("menubar").getByRole("menuitem", { name: "Tools", exact: true }).click();
       await page.getByRole("menuitem", { name: "Translate document", exact: true }).click();
     } else {
-      await page.getByRole("button", { name: "More actions", exact: true }).click();
+      await page.locator(".editor-header").getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("button", { name: "Translate document", exact: true }).click();
     }
     const dialog = page.getByRole("dialog", { name: "Translate document" });
@@ -39,6 +43,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await dialog.getByLabel("New file name").fill("Notes de voyage");
     await dialog.getByLabel("Target language").fill("FR");
     await dialog.getByLabel("Organization glossary ID (optional)").fill("travel");
+    const layout = await dialog.evaluate(element => {
+      const rectangle = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const title = getComputedStyle(element.querySelector("h2")!);
+      const field = element.querySelector("input")!.getBoundingClientRect();
+      return { left: rectangle.left, right: rectangle.right, width: rectangle.width, height: rectangle.height,
+        padding: style.padding, radius: style.borderRadius, background: style.backgroundColor, color: style.color,
+        font: style.fontFamily, titleSize: title.fontSize, titleHeight: title.lineHeight, fieldHeight: field.height };
+    });
+    expect(layout.left).toBeGreaterThanOrEqual(0);
+    expect(layout.right).toBeLessThanOrEqual(viewport.width);
+    await test.info().attach("translation-dialog-layout", { contentType: "application/json", body: JSON.stringify({ viewport, ...layout }) });
+    await test.info().attach("translation-dialog", { contentType: "image/png", body: await dialog.screenshot() });
     await submit.click();
     await expect(dialog.getByRole("status")).toContainText("Translating");
     expect(calls).toEqual([{ id: source.id, to: "fr", name: "Notes de voyage", glossary: "travel" }]);

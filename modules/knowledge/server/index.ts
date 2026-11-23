@@ -53,7 +53,9 @@ export const knowledge: ServerModule = {
     });
     host.app.addHook("onReady", async () => {
       for (const workspace of await store.workspaceIds()) {
-        for (const type of types.keys()) await backfill(workspace, type);
+        for (const [type, source] of types) {
+          if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type);
+        }
       }
     });
     services.get(EVENTS).subscribe({

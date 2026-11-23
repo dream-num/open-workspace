@@ -84,6 +84,21 @@ Someone who may only view sees a "View only" pill after the move button, 28px hi
 - The toolbar's remaining differences are listed in its section above.
 - Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.
 
+## On a phone
+
+The PDF editor uses the SDK’s own phone workbench. It opens an editable file in the page overview. Tapping a page opens continuous editing; the preview button returns to the thumbnails. A reader opens the SDK’s read-only viewer. The zoom menu offers printing when the file permits it. The [reference guide](references.md) explains why the SDK provides the visual reference for PDF.
+
+Chromium measured a synthetic blank PDF in the light theme on 2026-11-23. Dimensions and positions below are CSS pixels from the Open Workspace production build.
+
+| Viewport | Element | Position and dimensions |
+| --- | --- | --- |
+| 390×844 | Workspace header and SDK content | Header 390×56. SDK content at (0, 56), 390×788. |
+| 390×844 | Page overview and first thumbnail hit area | Overview at (0, 104), 390×599, background `#f8fafd`. First page at (16, 148), 173×220, 8 px radius. |
+| 390×844 | Page controls | Organize pages at (8, 57.5), 117.2×44, with 1 px vertical and 8 px horizontal padding. In the editor, Back at x=8 and More actions at x=338 are each 44×44, with 6 px corners. |
+| 1440×900 | Desktop frame | Header 1440×60. Menubar at (54, 34), 346×24. Editing toolbar at (127, 66), 1253×40. SDK content begins at y=114. |
+
+The measured page controls used 14 px type on a 20 px line in `#1f1f1f`; the computed font stack began with Google Sans Variable and Roboto Variable. The [layout run](https://github.com/dream-num/open-workspace/actions/runs/45108504132) retains the metrics and screenshots of this synthetic file.
+
 ## Translate
 
 The Docs and Smart Docs Tools menu opens **Translate document**. The spreadsheet and presentation editors have corresponding Tools entries. On a phone, More actions in the editor header opens the same dialog. The form takes the translated copy's name, a target language tag and an optional organization glossary ID. It checks whether translation is available in the caller’s organization and saves pending editor changes before submitting the task. On completion the link opens the new file. The organization selects the translator in Admin.

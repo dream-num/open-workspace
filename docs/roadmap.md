@@ -203,9 +203,9 @@ From [design/clients.md](design/clients.md) and [decision 0013](decisions/0013-c
 | K4 | Resumable uploads: a file in parts, each acknowledged with its offset | W11 | An upload broken off at half goes on from there | planned |
 | K5 | The embedded editor for apps: the page's mobile editors opened in a WebView with a short-lived session for one file (MOD-02) | W10, K1 | An app opens, edits and saves a document without a browser session | planned |
 | MW1 | Drive and the home pages on a phone, after Google's mobile web: search at the top, the list, the new button, the drawer | | The end-to-end tests at a phone's size | in progress. Drive and the Office home pages have phone navigation, search, a list and New. The signed-in Google phone comparison remains open in [#63](https://github.com/dream-num/open-workspace/issues/63). |
-| MW2 | What Univer adds for phones: each feature left out on a phone ([design/clients.md](design/clients.md#1-form-factors-in-the-page)) and the PDF editor, as a Univer release brings their mobile parts | | The same tests with the feature in place | planned |
+| MW2 | What Univer adds for phones: each feature left out on a phone ([design/clients.md](design/clients.md#1-form-factors-in-the-page)) and the PDF editor, as a Univer release brings their mobile parts | | The same tests with the feature in place | partly built. PDF uses Univer’s phone editor on 1.6.0. The nine remaining feature UIs await official mobile plugins ([#64](https://github.com/dream-num/open-workspace/issues/64)). |
 
-The editors already open on a phone in Univer's mobile interface, all but PDF; that is part of the scaffold above.
+The editors already open on a phone in Univer's mobile interface, including PDFs from SDK 1.6.0.
 
 ## Programs and agents
 

@@ -441,13 +441,11 @@ export const chatStatements: ChatStatements = {
     return (yield q("SELECT * FROM chat_reads WHERE workspace_id = ? AND user_id = ? AND conversation_id = ? ORDER BY thread_id", workspace, user, conversation)).map(readRow);
   },
   *putRead(entry) {
-    const [before] = yield q("SELECT position FROM chat_reads WHERE workspace_id = ? AND conversation_id = ? AND user_id = ? AND thread_id = ?",
-      entry.workspace, entry.conversation, entry.user, entry.thread);
-    if (before && Number(before.position) >= entry.position) return false;
-    yield q(`INSERT INTO chat_reads (workspace_id, conversation_id, user_id, thread_id, position, at) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT (workspace_id, conversation_id, user_id, thread_id) DO UPDATE SET position = excluded.position, at = excluded.at`,
+    const rows = yield q(`INSERT INTO chat_reads (workspace_id, conversation_id, user_id, thread_id, position, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, user_id, thread_id) DO UPDATE SET position = excluded.position, at = excluded.at
+      WHERE chat_reads.position < excluded.position RETURNING position`,
     entry.workspace, entry.conversation, entry.user, entry.thread, entry.position, entry.at);
-    return true;
+    return rows.length > 0;
   },
   *follows(workspace, user, conversation) {
     return (yield q("SELECT * FROM chat_follows WHERE workspace_id = ? AND user_id = ? AND conversation_id = ? ORDER BY thread_id", workspace, user, conversation)).map(followRow);

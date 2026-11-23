@@ -129,6 +129,17 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.stats("default"), { conversations: 1, messages: 4 });
   });
 
+  test(`${name}: simultaneous acknowledgements advance a read position once`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace"));
+    const marker = { workspace: "default", conversation: "c1", user: "grace", thread: "", position: 20 };
+    const attempts = await Promise.all(Array.from({ length: 12 }, (_, at) => store.putRead({ ...marker, at })));
+    assert.equal(attempts.filter(Boolean).length, 1);
+    assert.equal(await store.putRead({ ...marker, position: 19, at: 30 }), false);
+    assert.deepEqual(await store.reads("default", "grace", "c1"), [{ ...marker, at: attempts.indexOf(true) }]);
+  });
+
   test(`${name}: unread counts keep the main timeline, mentions and followed threads apart`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

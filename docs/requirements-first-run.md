@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: installing, the first run and the first day
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, the installer and the command line, identity, the models module, Copilot and the Workspace Agent, Admin, Mail, every module that has a step here, testing
 
-Written in English from the owner's statement of 2026-11-23, which was in Chinese. Installing is one command with the modules chosen in the terminal. The set-up pages that follow depend on what was installed: first the administrator's account, then the models, a main one and one for speech with the rest folded away, then the agent, its picture, name, character, skills and whether it works on its own, then the features and their models, kept to the few that matter, with Copilot helping to set things up once a model works, and then the workspace itself, with a default organization. A first day follows: where the workspace's own mail server was installed a welcome mail arrives, it leads into the workspace, and the person invites a partner to work with. The owner asked that someone who meets Open Workspace find it clever at once: an agent lives in the workspace and takes work off their hands. The owner named OpenClaw's first run as a reference for that feeling; what is taken from it is said where it applies. The choice is recorded in [decision 0057](decisions/0057-first-run-led-by-the-agent.md).
+Written in English from the owner's statement of 2026-11-23, which was in Chinese. Installing is one command with the modules chosen in the terminal. The set-up pages that follow depend on what was installed: first the administrator's account, then the models, a main one and one for speech with the rest folded away, then the agent, its picture, name, character, skills and whether it works on its own, then the features and their models, kept to the few that matter, with Copilot helping to set things up once a model works, and then the workspace itself, with a default organization. A first day follows: where the workspace's own mail server was installed a welcome mail arrives, it leads into the workspace, and the person invites a partner to work with. The owner asked that someone who meets Open Workspace find it clever at once: an agent lives in the workspace and takes work off their hands. The owner named OpenClaw's first run as a reference for that feeling; what is taken from it is said where it applies. The choice is recorded in [decision 0057](decisions/0057-first-run-led-by-the-agent.md). Version 1.1, of the same day, records three further answers of the owner: the agent's face is one living style that nobody chooses ([decision 0058](decisions/0058-the-agents-face-is-gaze-and-alive.md)), so SET-012 offers no pictures; the pages are to look ahead rather than follow Google (SET-027); and the workspace keeps accounts of its own ([requirements-accounts.md](requirements-accounts.md)), which settles the first open point.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -32,13 +32,13 @@ Each step is a capability (AGF-001), so the whole set-up can be done from the co
 ### 2.2 The steps
 
 **SET-010 P0 The administrator and the organization**
-The first page makes the first administrator: their name, their address and how they sign in, and the organization's name. The deployment's first organization exists from then on, and the administrator is its owner ([decision 0020](decisions/0020-organizations.md)). Language, format region and time zone are taken from the browser and shown to confirm. How people without a company sign-in service get an account is open in section 5.
+The first page makes the first administrator: their name, their address and how they sign in, a passkey first or a password (ACC-002), or a company's sign-in service connected and tested, and the organization's name. The deployment's first organization exists from then on, and the administrator is its owner ([decision 0020](decisions/0020-organizations.md)). Language, format region and time zone are taken from the browser and shown to confirm.
 
 **SET-011 P0 Models: one that works, shown working**
 One page: choose a provider from the presets, enter its key or address. The connection is kept only after a real answer came back through it, and that answer is shown: the moment the key works, the agent says its first words on the page. The administrator then confirms the main model, proposed from the connection. "A model for speech" and "More" (a fast model, embeddings, fallbacks, further connections) are folded under one line that says what each is for and that it can wait; the same connection may serve speech too. Several connections can be added. Without a model the workspace works without AI, and the steps that need one say so and step aside.
 
 **SET-012 P0 The agent is met, not configured**
-The administrator's own Workspace Agent introduces itself in a short conversation instead of a form, as OpenClaw has a new agent settle its identity in its first conversation: it proposes a name, a line on its character and four pictures, the person picks or changes any of them (WSA-001), and it is done in three exchanges; anything else the person asks for is done before it goes on, and "skip" ends it with the defaults. It then says in a sentence what working on its own means and asks whether to do so (WSA-010), and offers a few skills to turn on, with writing one's own left for later (WSA-006). One more choice is the organization's: whether everyone's agent may work on its own, and how far (WSA-011).
+The administrator's own Workspace Agent introduces itself in a short conversation instead of a form, as OpenClaw has a new agent settle its identity in its first conversation: its face is there from the first word, alive and its own ([decision 0058](decisions/0058-the-agents-face-is-gaze-and-alive.md)); it proposes a name and a line on its character, the person keeps or changes them (WSA-001), and it is done in three exchanges; anything else the person asks for is done before it goes on, and "skip" ends it with the defaults. It then says in a sentence what working on its own means and asks whether to do so (WSA-010), and offers a few skills to turn on, with writing one's own left for later (WSA-006). One more choice is the organization's: whether everyone's agent may work on its own, and how far (WSA-011).
 
 **SET-013 P0 Features, the few that matter**
 The quick set-up of decision 0054, cut to the features a new workspace wants first, each with the model it would use and a tick the administrator confirms; "All features" opens the rest. Features that run by themselves are listed unticked with what they send.
@@ -69,6 +69,9 @@ Where its person turned that on and a model serves it, the agent does one small 
 **SET-025 P1 Everyone who joins later**
 Each new member gets the short form of SET-022 and the welcome of SET-020 or SET-021, with a line and skills the organization's administrators may add.
 
+**SET-027 P1 Pages that look ahead**
+The set-up pages and the first day have a look of their own, not the Google look the workspace has afterwards, since Google has no such pages; the agent's face is what carries over from the one to the other. Motion there means something: the moment a model answers, the still page comes alive and the agent's first words appear letter by letter; a step turns into the next instead of a page replacing a page; the page opened from the terminal's link continues from the terminal's last line. Animated component collections and the first runs of products known for them are references for the craft, never a source of code under terms the license rule refuses ([decision 0019](decisions/0019-licenses.md)). With reduced motion asked, everything is still and complete. The motion is loaded apart from the first script and stays smooth on a modest laptop, dropping effects before it drops frames.
+
 **SET-026 P0 Honest without a model**
 With no model configured, nothing speaks as an agent. The first day is the list, the samples and the invitation.
 
@@ -89,7 +92,8 @@ With no model configured, nothing speaks as an agent. The first day is the list,
 | SUT-02 | The same with only Drive and Office chosen | No step for models, the agent or mail; the workspace opens after the administrator's page |
 | SUT-03 | A wrong key is entered, then a right one | The first is not kept and the reason is shown; with the second the agent's first words appear, and only then is the main model offered |
 | SUT-04 | The administrator leaves at the models page and returns the next day | Admin lists the steps left, with what was entered kept; "Later" on speech leaves voice input absent and saying why |
-| SUT-05 | The agent's introduction | A name, a line and four pictures are proposed; changing the name and picking a picture takes three exchanges; "skip" keeps the defaults |
+| SUT-05 | The agent's introduction | Its face is there and moving; a name and a line are proposed; changing the name takes three exchanges; no way to change the face is offered; "skip" keeps the defaults |
+| SUT-12 | The pages with reduced motion asked, and on a modest laptop | Every step is complete and still; without it, the page comes alive when the model answers and steps turn into one another without a dropped frame being visible |
 | SUT-06 | Features as proposed are confirmed | Only the ticked ones work, each with the model shown; the ones that run by themselves are off; each is in the audit |
 | SUT-07 | In the set-up tab the administrator asks for groups "Sales" and "Support" and to invite five addresses | The agent proposes each change and waits; confirmed, the groups and invitations exist as if made in Admin, under the administrator's name |
 | SUT-08 | With the mail server installed, the administrator finishes; then invites Bob | A welcome mail is in the mailbox within a minute and its links open the workspace at the places named; Bob's first run is the short form and he arrives in the shared document with the inviter there |
@@ -101,7 +105,6 @@ With no model configured, nothing speaks as an agent. The first day is the list,
 
 Each with the proposal the documents follow until answered.
 
-- **Accounts without a company sign-in service.** Today a workspace has either no accounts at all or an OpenID Connect provider. A team that installs it for itself has neither a provider nor a way to invite a partner. Proposed: accounts of the workspace's own, by an address with a password kept as a hash and a passkey as the better choice, with a provider added later and able to replace them. This changes the sign-in page, which has no password step today.
 - **Bringing things along.** Proposed later: the agent offers to import files, mail and calendars from where the person has them, through the connections of [decision 0055](decisions/0055-connections-to-outside-services.md).
 - **What the agent learned while setting up.** Proposed: the company's size, country and what the person said they do become memory the person can see (WSA-004), used in the first daily report.
 - **The phone.** Proposed: the last page shows a code to open the workspace on a phone.
@@ -111,7 +114,8 @@ Each with the proposal the documents follow until answered.
 | This supplement | Main requirements and others |
 | --- | --- |
 | SET-001 to SET-004 | ENV-05, AGF-001; N0 of the roadmap; [decision 0016](decisions/0016-heavy-work-optional-and-queued.md) |
-| SET-010 | ID-01, ID-02; decision 0020; the globalization requirements for language, region and time zone |
+| SET-010 | ID-01, ID-02; decision 0020; ACC-001 to ACC-004; the globalization requirements for language, region and time zone |
+| SET-027 | Decision 0019; the first-script budget; [decision 0058](decisions/0058-the-agents-face-is-gaze-and-alive.md) |
 | SET-011, SET-013 | [design/models.md](design/models.md); decision 0054 |
 | SET-012, SET-024 | WSA-001, WSA-006, WSA-010 to WSA-013 |
 | SET-014 | ADM-01 to ADM-06, COP for context, AGF-001 |

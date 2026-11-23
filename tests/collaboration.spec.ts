@@ -45,7 +45,7 @@ test.describe("one person", () => {
     await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A2 });
     await menu(page, "Insert", "Comment");
     await page.keyboard.type("Check the price");
-    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.getByRole("button", { name: "Add Comment", exact: true }).click();
     await other.getByRole("button", { name: "Comments", exact: true }).click();
     await expect(other.getByText("Check the price", { exact: true })).toBeVisible({ timeout: 20_000 });
 
@@ -96,7 +96,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A1 });
   await menu(grace, "Insert", "Comment");
   await grace.keyboard.type("Ship it on Friday?");
-  await grace.getByRole("button", { name: "Comment", exact: true }).click();
+  await grace.getByRole("button", { name: "Add Comment", exact: true }).click();
   await ada.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(ada.getByText("Ship it on Friday?", { exact: true })).toBeVisible({ timeout: 20_000 });
   expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A1" })).values).toEqual([["Shared plan"]]);

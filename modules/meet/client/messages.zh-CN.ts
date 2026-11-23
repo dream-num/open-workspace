@@ -94,6 +94,7 @@ export default {
   "meet.people.ringing": "正在响铃",
   "meet.people.devices": "{count} 台设备",
   "meet.people.mute": "关闭{name}的麦克风",
+  "meet.people.audioStopped": "麦克风已被主持人关闭",
   "meet.people.remove": "将{name}移出通话",
   "meet.chat.note": "只有通话中的人可以看到消息，消息与此次通话一起保存。",
   "meet.chat.placeholder": "发送消息",

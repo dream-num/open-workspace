@@ -5,7 +5,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
-import type { CallSnapshot, CallView, JoinAnswer } from "@open-workspace/core/call";
+import { hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { capture, listDevices, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
@@ -112,7 +112,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
   if (!snapshot) return <div className="mg-wait" role="status">{problem || t("meet.room.joining")}</div>;
 
-  const may = (action: string) => snapshot.you.actions.some((allowed) => allowed === action);
+  const may = (action: CallAction) => snapshot.you.actions.includes(action);
   const host = may("call.admit");
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
@@ -246,7 +246,7 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
 }
 
 
-function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean; may(action: string): boolean }) {
+function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean; may(action: CallAction): boolean }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
   const act = async (work: () => Promise<unknown>) => { setProblem(undefined); try { await work(); } catch (error) { setProblem(errorText(error)); } };
@@ -272,10 +272,12 @@ function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean
       <h3>{t("meet.people.inCall")}</h3>
       <ul>{inCall.map((entry) => <li key={entry.id} className="mp-person">
         <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/>
-        <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small></span>
-        {host && entry.id !== snapshot.you.participant && <>
-          <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.restrict", { call, participant: entry.id, stop: ["audio"] }))} aria-label={t("meet.people.mute", { name: entry.user.name })} title={t("meet.people.mute", { name: entry.user.name })}><MicOff size={20}/></button>
-          {entry.role !== "host" && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.remove", { call, participant: entry.id }))} aria-label={t("meet.people.remove", { name: entry.user.name })} title={t("meet.people.remove", { name: entry.user.name })}><X size={20}/></button>}
+        <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small>
+          {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}
+        </span>
+        {entry.id !== snapshot.you.participant && !hosts(entry.role) && <>
+          {may("call.mute") && !entry.stopped.audio && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.restrict", { call, participant: entry.id, stop: ["audio"] }))} aria-label={t("meet.people.mute", { name: entry.user.name })} title={t("meet.people.mute", { name: entry.user.name })}><MicOff size={20}/></button>}
+          {may("call.remove") && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.remove", { call, participant: entry.id }))} aria-label={t("meet.people.remove", { name: entry.user.name })} title={t("meet.people.remove", { name: entry.user.name })}><X size={20}/></button>}
         </>}
       </li>)}</ul>
     </section>

@@ -110,8 +110,27 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await thread(grace).getByRole("link", { name: "Close thread" }).click();
   await expect(thread(grace)).toHaveCount(0);
   expect(Math.abs(await log.evaluate((element) => element.scrollTop) - before)).toBeLessThan(5);
-  await expect(grace.locator(".ch-conversation-head")).toHaveCSS("height", "64px");
-  await expect(grace.getByRole("heading", { name, exact: true })).toHaveCSS("font-size", "18px");
+  const phoneHeader = grace.locator(".ch-conversation-head");
+  const phoneTitle = phoneHeader.getByRole("heading", { name, exact: true });
+  for (const width of [390, 320]) {
+    await grace.setViewportSize({ width, height: 844 });
+    await expect(phoneTitle).toBeVisible();
+    expect(await phoneTitle.evaluate(el => el.clientWidth)).toBeGreaterThan(150);
+    const controls = phoneHeader.getByRole("button").or(phoneHeader.getByRole("link"));
+    for (const control of await controls.all()) {
+      expect(await control.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })).toBe(true);
+    }
+    expect(await grace.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await expect(phoneTitle).toHaveCSS("font-size", "18px");
+  const more = phoneHeader.getByRole("button", { name: "More options" });
+  await more.click();
+  await expect(grace.getByRole("button", { name: "View members" })).toBeVisible();
+  await grace.keyboard.press("Escape");
+  await expect(more).toBeFocused();
   await backHome.focus();
   await backHome.press("Enter");
   await expect(ada.getByRole("heading", { name: "Home", exact: true })).toBeVisible();

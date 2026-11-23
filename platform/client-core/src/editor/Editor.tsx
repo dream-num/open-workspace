@@ -1,5 +1,5 @@
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import { AccountMenu } from "../AccountMenu";
@@ -80,7 +80,9 @@ function readFormat(session: EditorSession): SelectionFormat {
  */
 export default function EditorShell({ file, back, returnTo }: FileViewProps) {
   const locale = useLocale();
-  return <Editor key={locale} file={file} kind={file.kind} back={back} returnTo={returnTo}/>;
+  const closing = useRef(Promise.resolve());
+  const access = kindById(file.kind)?.mountCapabilities?.map(key => can(file, key)) ?? [];
+  return <Editor key={JSON.stringify([locale, ...access])} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
@@ -95,7 +97,7 @@ async function loadEditor(kind: Kind, form: FormFactor) {
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
-function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget }) {
+function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
   const locale = useLocale();
   // Read once: the page opens the file again when the form factor changes (workspace.tsx).
   const [form] = useState(formFactor);
@@ -293,9 +295,11 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
     // On a workspace server the editors collaborate (W8): the server's unit is the document, and its content is only
     // read here when an Office file still waits to be converted.
     const together = sharingHere();
-    void Promise.all([
-      loadEditor(kind, form), together && !entry.importName ? Promise.resolve(undefined) : readContent(entry.id), together ? whoIsHere() : undefined,
-    ]).then(async ([product, stored, who]) => {
+    const opening = closing.current.then(async () => {
+      if (!alive) return;
+      const [product, stored, who] = await Promise.all([
+        loadEditor(kind, form), together && !entry.importName ? Promise.resolve(undefined) : readContent(entry.id), together ? whoIsHere() : undefined,
+      ]);
       if (!alive) return;
       // An upload not converted yet has no unit; someone who may not edit it reads a conversion made here instead.
       const person = together && product.collaborates && !(stored instanceof Blob && !writable) ? who?.principal?.user : undefined;
@@ -400,12 +404,13 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
       for (const type of inputs) window.removeEventListener(type, touch, true);
       alive = false;
       const active = engine;
+      let savedSnapshot = Promise.resolve();
       try {
         active?.prepareSave?.();
         if (active && version > committed) {
           const data = active.save();
           const preview = active.preview();
-          void Promise.resolve(pending).catch(() => {}).then(() => {
+          savedSnapshot = Promise.resolve(pending).catch(() => {}).then(() => {
             if (version > committed) return saveContent(entry.id, data, preview);
           }).catch((error: unknown) => console.error("Workspace save failed", error));
         }
@@ -417,7 +422,10 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
         cancelAnimationFrame(frame);
         // A collaborated document hands the server what it has not had yet before it goes.
         const sent = active?.collaboration ? active.collaboration.flush().catch(() => undefined) : Promise.resolve();
-        void sent.then(() => queueMicrotask(() => { active?.dispose(); container.remove(); }));
+        // A replacement editor must read the committed snapshot and cannot share the old SDK connection.
+        closing.current = Promise.all([opening, savedSnapshot, sent]).then(() => {
+          try { active?.dispose(); } finally { container.remove(); }
+        }).catch((error: unknown) => console.error("Workspace editor cleanup failed", error));
       }
     };
   }, [attempt, kind]);
@@ -463,7 +471,7 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
     if (!loaded) return;
     await flushRef.current();
     await requireFileAccess("canDownload");
-    download(new Blob([JSON.stringify({ sdk: "1.5.2", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
+    download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
   /** Saves pending edits, runs `next`, then navigates to the route it returns. */

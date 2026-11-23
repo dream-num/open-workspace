@@ -1,6 +1,6 @@
 # Chat, compared with Google Chat
 
-The chat module ([modules/chat](../../modules/chat/README.md)) follows these measures in `modules/chat/client/chat.css`: the bar, the search field, the drawer's pills, the white panels and the list's rows and title take the values below. What was not measured is said at the end.
+These measurements guide the Workspace [Chat module](../../modules/chat/README.md). The M1 conversation interface and its acceptance are tracked in [#138](https://github.com/dream-num/open-workspace/pull/138).
 
 Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 CSS pixels, light theme, with the drawer folded to its rail. Nothing was changed in the account and none of its content is recorded here.
 
@@ -33,13 +33,26 @@ These behaviors come from the published help. Search layout, focus treatment and
 | Panels | White, radius 28px, 16px apart; the list's title 24px/32px/400 with the Unread switch on its row; rows 60px high with radius 8px and a 40px picture |
 | Open conversation | Its name and people at the top with search, threads, files, add people, star, notifications and more; the timeline grouped by day with an Unread line; the composer at the bottom; a thread in a panel beside the timeline, over it below 900px |
 
-## Not measured
+## A space and its threads, measured on 2026-11-23
 
-An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They follow the scale above and Material 3, and are measured with the owner against Google Chat; until then their sizes are the workspace's tokens, not Google's.
+Read in the owner's Business Plus test organization at a viewport of 1440×747 (window 1440×900), light theme, with the drawer open, in a test space holding two messages and a thread reply.
 
-### An open conversation
+| Part | Google Chat |
+| --- | --- |
+| Drawer | 250px wide. "New chat" 130×56, white, radius 16px, a shadow; it opens a 296px panel on `#f0f4f9` with a people field 272×52 on `#dde3ea` and 52px rows Create a space, Browse spaces, Find apps, Message requests, and "Start chat" at the bottom. Sections Shortcuts, Agents, Direct messages, Spaces and Apps, each a 500 12px/24px heading with a fold arrow; entries 206×28, radius 16px, 14px/16px; the current one on `#c2e7ff` in `#004a77`. An empty section says what to do in 14px/20px `#5e5e5e` with a `#0b57d0` link ("Start a chat", "Create or find a space"); "Browse spaces" follows the spaces |
+| Home list | A white panel 559px wide, radius 28px, at x 250; "Home" 24px/32px with an "Unread" switch and a "Thread" filter chip 86×28 (radius 36px); a dismissible banner card; rows 60px with a 1px `#e1e3e1` line, the name 700 14px/20px when unread, an "App" badge 500 12px/12px `#444746`, the time 700 12px/16px when unread and a dot |
+| Split pane | Without a conversation, the right panel (559px, white, radius 28px) shows an illustration, "Select a conversation to view" and where to turn the split pane off |
+| Create a space | A dialog 554×589 on `#e9eef6`, radius 28px, a shadow: title 24px/32px; a 56px emoji button (radius 8px) beside the name field 438×56 with a "0/128" counter in 12px/16px `#444746`; "What is this space for?" in 500 16px/24px with the radios Collaboration and Announcements, each with a 12px/16px `#444746` line; "Access settings" with the organization as a 700 16px `#0b57d0` dropdown and who can find and join; "Allow external members to join", which cannot be changed afterwards; Cancel and Create |
+| A space | The conversation takes the whole content area (1134px) on white. Header 65px with a 1px `#f2f2f2` line: back, a 32px letter tile on `#f0f4f9` (radius 8px), the name 22px with ▾, search in this chat, open in a pop-up; on the right Meet ▾, Members with its count, Shared, Tasks, Thread, Board, full screen and close, 40px round buttons in `#444746` |
+| First visit | A welcome card ("welcome to your new collaboration space") with tonal pills 40px, radius 20px, on `#c2e7ff`: Add members, Share a file, Assign tasks; a strip of suggested apps |
+| Timeline | Day labels and system lines ("You created this space today", access changes with "Copy link") centred in 12px/16px `#444746` |
+| Own messages | Right-aligned; the time ("Now") in 500 11px/16px `#5e5e5e` above; bubbles 16px/20px `#1f1f1f` on `#d3e3fd`, radius 20px with the corner towards the sender squared to 4px (20 20 4 20 for the first of a run, 20 4 20 20 after it). Double asterisks are not formatting |
+| Hover actions | A 244×28 bar above the message, radius 20px: three quick reactions, Add reaction, Edit, Reply in thread and More, 28px round buttons in `#444746` |
+| More | A 183px menu, radius 16px, padding 8px 0, 32px rows (padding 6px 12px, 14.4px/20px): Quote in reply, Forward message; Mark as unread, Star, Pin to board, Forward to inbox, Create space task, Copy message link; See message views; Delete. There is no Translate on one's own message in the account's language |
+| Replies | Under a message with replies, "1 reply · Now" in 500 12px/16px `#5e5e5e`. Reply in thread splits the content into two white panes on a `#f0f4f9` frame (radius 28px): the conversation (555px) and the thread, whose header is "Thread" 22px/24px, a "Following ▾" chip 107×24 (radius 12px, `#c2e7ff`), the same tools, full screen and close; the root message, "1 reply", the replies and its own "Reply" composer |
+| Composer | A 32×48 "+" pill on `#c2e7ff` in `#004a77` (Google Workspace tools), then a pill 740×64, radius 28px, holding a 14px/20px field ("History is on") and Formatting, Emoji, GIF or sticker, Upload file and Recording; at the end Schedule send ▾ and Send, grey until there is text |
 
-The 2026-11-23 handoff still needs read-only measurements in the owner's signed-in Google Chat at **1440 × 900** and **390 × 844**, in the light theme. Capture the populated conversation, thread, composer, Drive chip, upload control, unread marker, members and search. Record the viewport, typography, spacing, color and control dimensions, then compare the matching workspace views. The current session could not reach the originating Chrome context. No account content or screenshots were collected.
+Not measured yet: a direct message, mentions and the unread marks in the drawer from another person, search results, Translate on a message in another language, the pop-up window and the narrow layout.
 
 ## Translate
 

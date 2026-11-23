@@ -24,6 +24,27 @@ test("extends the Drive panel to the viewport bottom with square lower corners",
   }
 });
 
+test("sizes desktop cards around the Drive side column and gives narrow screens the full panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 747 });
+  await page.goto("/#/files");
+  await page.getByRole("radio", { name: "Grid layout" }).click();
+  const folder = page.locator(".dr-tile").first();
+  const file = page.locator(".dr-card").first();
+  await expect(folder).toBeVisible();
+  await expect(file).toBeVisible();
+  for (const card of [folder, file]) {
+    expect(await card.evaluate(element => Math.round(element.getBoundingClientRect().width))).toBe(259);
+  }
+  await expect(folder).toHaveCSS("height", "48px");
+  expect(await file.evaluate(element => {
+    const { width, height } = element.getBoundingClientRect();
+    return width === height;
+  })).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("main.dr-panel")).toHaveCSS("width", "390px");
+});
+
 test("organizes local files across folders, search, recent, and trash", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();

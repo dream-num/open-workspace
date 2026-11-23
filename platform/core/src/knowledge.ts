@@ -96,3 +96,11 @@ export const knowledgeCapabilities = {
 } satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeEmbeddingUse = "knowledge.embedding";
+
+/** An administration target always uses the authenticated organization. */
+export interface IndexingTarget { module: string; place?: ResourceRef }
+export interface IndexingState { enabled: boolean; effective: boolean; version: number }
+export interface IndexingModule { module: string; placeTypes: string[] }
+
+export const indexingTargetProperties = { module: nonempty, place: resource };
+export const indexingStateSchema = object({ enabled: { type: "boolean" }, effective: { type: "boolean" }, version: offset });

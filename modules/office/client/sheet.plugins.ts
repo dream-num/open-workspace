@@ -29,7 +29,7 @@ import "@univerjs/sheets-crosshair-highlight/facade";
 import "@univerjs/watermark/facade";
 import { license } from "./license";
 
-// Every Sheets capability Univer 1.5.2 ships that runs without a server. The order follows the Univer
+// Every Sheets capability Univer 1.6.0 ships that runs without a server. The order follows the Univer
 // `all-unit` example: the open-source features first, then the Pro preset, then comments.
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 

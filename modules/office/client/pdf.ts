@@ -17,6 +17,8 @@ import "@univerjs-pro/pdfs-print/lib/index.css";
 import "@univerjs-pro/pdfs/facade";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
+import { can } from "@open-workspace/client-core/model";
+import { phoneFor } from "./phone";
 import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
@@ -40,22 +42,24 @@ export interface PdfSession extends EditorSession {
   addImage: (source: string) => Promise<unknown>;
 }
 
+export const phone = true;
+
 export const mount: MountEditor<PdfSession> = async (container, file, data, options) => {
   const { locale } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const joined = together && await together.collaborationPlugins("pdf", container, false);
-  // The SDK has no mobile interface for PDFs yet: a phone gets this editor as it is, in the desktop frame.
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), undefined, Boolean(together));
+  const mobile = await phoneFor(options.formFactor, () => import("./phone.pdf"));
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together));
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.
-    univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
+    univer.registerPlugin(UniverUIPlugin, mobile ? { container } : { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
     univer.registerPlugin(UniverDocsPlugin);
-    univer.registerPlugin(UniverDocsUIPlugin);
+    univer.registerPlugin(UniverDocsUIPlugin, { footer: false });
     univer.registerPlugin(UniverPdfsPlugin);
     univer.registerPlugin(UniverPdfEditorPlugin);
-    univer.registerPlugin(UniverPdfsUIPlugin);
-    univer.registerPlugin(UniverPdfsPrintPlugin);
+    univer.registerPlugin(UniverPdfsUIPlugin, { editor: { enabled: can(file, "canEdit") } });
+    if (can(file, "canPrint")) univer.registerPlugin(UniverPdfsPrintPlugin);
     univer.registerPlugin(UniverPdfsExchangeClientPlugin);
     if (joined) together!.register(univer, joined.plugins);
 

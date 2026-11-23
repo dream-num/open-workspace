@@ -17,12 +17,11 @@ export const open = (hash: string) => { location.hash = hash; };
 /** A new flow from nothing: a person runs it, and it has no steps yet. */
 export const emptyFlow = (title: string): FlowDocument => ({ document: { dsl: flowDslVersion, namespace: "default", name: "flow", version: "1.0.0", title }, do: [] });
 
-export function Discover({ compact }: { compact?: boolean }) {
+export function useCreateFlow(setProblem: (message: string) => void) {
   const t = useT();
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [creating, setCreating] = useState(false);
   const create = async () => {
-    setBusy(true);
+    setCreating(true);
     setProblem("");
     try {
       const flow = await api.create(emptyFlow(t("flows.discover.untitled")));
@@ -30,13 +29,20 @@ export function Discover({ compact }: { compact?: boolean }) {
     } catch (error) {
       setProblem(errorText(error));
     } finally {
-      setBusy(false);
+      setCreating(false);
     }
   };
+  return { creating, create };
+}
+
+export function Discover({ compact }: { compact?: boolean }) {
+  const t = useT();
+  const [problem, setProblem] = useState("");
+  const { creating, create } = useCreateFlow(setProblem);
   return <section className={`fl-discover ${compact ? "compact" : ""}`} aria-label={t("flows.nav.discover")}>
     {!compact && <h1>{t("flows.discover.title")}</h1>}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
-    <button type="button" className="fl-button primary" disabled={busy} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+    <button type="button" className="fl-button primary" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
   </section>;
 }
 
@@ -52,6 +58,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const flows = useLoaded(() => api.flows(), []);
   const [problem, setProblem] = useState("");
   const [running, setRunning] = useState<FlowView>();
+  const { creating, create } = useCreateFlow(setProblem);
   const list = flows.value ?? [];
   const failing = list.filter((flow) => flow.failing || flow.paused);
   const toggle = async (flow: FlowView) => {
@@ -61,9 +68,12 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
       await flows.reload();
     } catch (error) { setProblem(errorText(error)); }
   };
+  const createButton = <button type="button" className="fl-button" disabled={creating} onClick={create}>
+    <Plus size={18}/>{t("flows.discover.scratch")}
+  </button>;
   return <section className={`fl-mine ${compact ? "compact" : ""}`} aria-label={t("flows.nav.mine")}>
     {!compact && <div className="fl-discover-row"><h1>{t("flows.mine.title")}</h1>
-      <button type="button" className="fl-button" onClick={() => api.create(emptyFlow(t("flows.discover.untitled"))).then((flow) => open(`#/flows/f/${flow.id}`), (error: unknown) => setProblem(errorText(error)))}><Plus size={18}/>{t("flows.discover.scratch")}</button></div>}
+      {(!flows.value || list.length > 0) && createButton}</div>}
     {failing.map((flow) => <p key={flow.id} className="fl-notice" role="alert">
       {flow.paused ? <CirclePause size={18}/> : <CircleAlert size={18}/>}
       {flow.paused ? t("flows.mine.paused", { name: flow.name, reason: flow.paused.reason }) : t("flows.mine.failing", { name: flow.name, count: String(flow.failing!.runs), message: flow.failing!.error?.message ?? "" })}
@@ -71,7 +81,9 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
     </p>)}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {flows.error ? <p className="fl-error" role="alert">{errorText(flows.error)}</p> : !flows.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
-      : !list.length ? <p className="fl-empty">{t("flows.mine.empty")}</p> : <table className="fl-table">
+      : !list.length ? compact ? <p className="fl-empty">{t("flows.mine.empty")}</p>
+        : <div className="fl-page-empty"><h2>{t("flows.mine.empty")}</h2><p>{t("flows.mine.emptyHint")}</p>{createButton}</div>
+        : <table className="fl-table">
         <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t("flows.mine.on")}</th></tr></thead>
         <tbody>{list.map((flow) => {
           const manual = !flow.definition.schedule;
@@ -125,8 +137,14 @@ export function Activity({ compact }: { compact?: boolean }) {
   const locale = useLocale();
   const [flow, setFlow] = useState("");
   const [state, setState] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const flows = useLoaded(() => api.flows(), []);
   const runs = useLoaded(() => api.runs({ ...(flow ? { flow } : {}), ...(state ? { state } : {}), limit: compact ? 20 : 100 }), [flow, state, compact]);
+  const refresh = async () => {
+    setRefreshing(true);
+    try { await Promise.all([flows.reload(), runs.reload()]); }
+    finally { setRefreshing(false); }
+  };
   const names = useMemo(() => new Map((flows.value ?? []).map((entry) => [entry.id, entry.name])), [flows.value]);
   const row = (run: FlowRunSummary) => <tr key={run.id}>
     <td><a href={`#/flows/r/${run.id}`}>{run.name ?? names.get(run.flow) ?? t("flows.activity.deleted")}</a>{run.mode === "test" && <span className="fl-shared">{t("flows.run.test")}</span>}</td>
@@ -145,9 +163,15 @@ export function Activity({ compact }: { compact?: boolean }) {
         <option value="">{t("flows.activity.allStates")}</option>
         {STATES.map((each) => <option key={each} value={each}>{t(`flows.state.${each}`)}</option>)}
       </select>
+      <button type="button" className="fl-text-button" disabled={refreshing} onClick={refresh}>{t("flows.activity.refresh")}</button>
     </div>
     {runs.error ? <p className="fl-error" role="alert">{errorText(runs.error)}</p> : !runs.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
-      : !runs.value.length ? <p className="fl-empty">{t("flows.activity.empty")}</p> : <table className="fl-table">
+      : !runs.value.length ? <div className={compact ? "fl-empty" : "fl-page-empty"}>
+        <h2>{t(flow || state ? "flows.activity.noMatches" : "flows.activity.noActivity")}</h2>
+        {flow || state
+          ? <button type="button" className="fl-text-button" onClick={() => { setFlow(""); setState(""); }}>{t("flows.activity.clearFilters")}</button>
+          : <p>{t("flows.activity.emptyHint")}</p>}
+      </div> : <table className="fl-table">
         <thead><tr><th>{t("flows.mine.name")}</th><th>{t("flows.activity.state")}</th>{!compact && <th>{t("flows.activity.as")}</th>}<th>{t("flows.activity.when")}</th></tr></thead>
         <tbody>{runs.value.map(row)}</tbody>
       </table>}

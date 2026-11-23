@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { saved, startEmpty } from "./support/workspace";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { actions, menuItem, row, saved, side, startEmpty } from "./support/workspace";
 
 /*
  * The workspace on a phone (platform/client-core/src/formFactor.ts). Each Office editor registers Univer's mobile
@@ -16,7 +16,7 @@ for (const kind of kinds) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`/#/${kind}`);
-    await page.locator(".ph-template").first().click();
+    await page.getByRole("button", { name: /^Create new / }).tap();
     const shell = page.locator(".editor-shell.editor-mobile");
     await expect(shell).toBeVisible();
     await saved(page, 60_000);
@@ -31,14 +31,14 @@ for (const kind of kinds) {
 
 test("a PDF keeps the desktop editor, and a person can ask for the desktop arrangement", async ({ page }) => {
   await page.goto("/#/pdf");
-  await page.locator(".ph-template").first().click();
+  await page.getByRole("button", { name: /^Create new / }).tap();
   await expect(page.locator(".editor-shell.editor-desktop")).toBeVisible();
   await saved(page, 60_000);
   await expect(page.getByRole("menubar")).toBeVisible();
 
   // As Google's phone pages do, the account menu offers the desktop version; it is kept, and offered back.
   await page.goto("/#/sheet");
-  await expect(page.locator(".ph-template").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();
   await page.getByRole("button", { name: /^Account:/ }).click();
   await page.getByRole("button", { name: "Desktop version" }).click();
   await page.locator(".ph-template").first().click();
@@ -50,7 +50,111 @@ test("a PDF keeps the desktop editor, and a person can ask for the desktop arran
   await page.goto("/#/sheet");
   await expect(page.locator(".ph-template").first()).toBeVisible();
   await page.getByRole("button", { name: /^Account:/ }).click();
-  // The desktop arrangement is wider than the phone, so the menu is tapped where it is drawn rather than aimed at.
-  await page.getByRole("button", { name: "Mobile version" }).dispatchEvent("click");
+  await page.getByRole("button", { name: "Mobile version" }).tap();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("open-workspace:form-factor"))).toBeNull();
+});
+
+async function measure(page: Page, elements: Record<string, Locator>) {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const measurements: Record<string, unknown> = {};
+  for (const [name, locator] of Object.entries(elements)) {
+    await test.info().attach(`phone-${name}.png`, { body: await locator.screenshot(), contentType: "image/png" });
+    measurements[name] = await locator.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return { x, y, width, height, radius: style.borderRadius, padding: style.padding, color: style.color,
+        background: style.backgroundColor, font: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight };
+    });
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
+  await test.info().attach("phone-layout", { body: JSON.stringify(measurements, null, 2), contentType: "application/json" });
+}
+
+test("MW1 Drive searches, creates and opens a folder with one tap, and renames it from the file menu", async ({ page }) => {
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: "Main menu" });
+  const search = page.getByRole("searchbox", { name: "Search in Drive" });
+  const create = page.getByRole("button", { name: "New", exact: true });
+  const sample = row(page, "Project brief");
+  await expect(sample).toBeVisible();
+  await measure(page, { search: page.getByRole("search"), create, row: sample, actions: actions(page, "Project brief") });
+  await menu.tap();
+  const drawer = page.getByRole("dialog", { name: "Main menu" });
+  await expect(drawer).toBeVisible();
+  await measure(page, { drawer });
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.tap();
+  await side(page, "My files").tap();
+  await expect(drawer).toBeHidden();
+  await create.tap();
+  await menuItem(page, "New folder").tap();
+  await page.getByLabel("Name", { exact: true }).fill("Phone folder");
+  await page.getByRole("button", { name: "Create", exact: true }).tap();
+  const folder = row(page, "Phone folder");
+  await folder.tap();
+  await expect(page.getByRole("heading", { name: "Phone folder" })).toBeVisible();
+  await expect(page.getByText("No files here yet", { exact: true })).toBeVisible();
+  await search.fill("Phone folder");
+  await actions(page, "Phone folder").tap();
+  await measure(page, { menu: page.getByRole("menu", { name: "Actions", exact: true }) });
+  await menuItem(page, "Rename").tap();
+  await page.getByLabel("Name", { exact: true }).fill("Renamed by phone");
+  await page.getByRole("button", { name: "OK", exact: true }).tap();
+  await search.fill("Renamed by phone");
+  await expect(row(page, "Renamed by phone")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Renamed by phone" })).toBeVisible();
+});
+
+for (const [kind, sample, noun] of [["doc", "Project brief", "document"], ["sheet", "Roadmap", "spreadsheet"], ["slide", "Studio portfolio", "presentation"]]) {
+  test(`MW1 ${kind} home searches a real file and offers its menu, drawer, templates and New`, async ({ page }) => {
+    await page.goto(`/#/${kind}`);
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
+    const create = page.getByRole("button", { name: `Create new ${noun}` });
+    const file = page.getByRole("link", { name: new RegExp(`^Open .*${sample}`, "i") }).first();
+    await expect(file).toBeVisible();
+    await measure(page, { search: page.getByRole("search"), row: file, create });
+    await search.fill("no document with this title");
+    await expect(file).toBeHidden();
+    await search.fill(sample);
+    await expect(file).toBeVisible();
+    await page.getByRole("button", { name: "Clear search" }).tap();
+    await file.locator("..").getByRole("button", { name: /^Actions for / }).tap();
+    await page.getByRole("button", { name: "Rename", exact: true }).tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+    const menu = page.getByRole("button", { name: "Main menu" });
+    await menu.tap();
+    const drawer = page.getByRole("dialog", { name: "Main menu" });
+    await expect(drawer).toBeVisible();
+    await measure(page, { drawer });
+    await drawer.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(menu).toBeFocused();
+    await menu.tap();
+    await drawer.getByRole("button", { name: "Template gallery" }).tap();
+    await expect(page.getByRole("button", { name: new RegExp(`Blank ${noun}`, "i") })).toBeVisible();
+    await create.tap();
+    await saved(page, 60_000);
+  });
+}
+
+test("MW1 keeps a phone's layout choice across rotation and apart from the desktop choice", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await expect(page.locator(".ph-list-row").first()).toBeVisible();
+  await page.getByRole("button", { name: "Grid view" }).tap();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
+  await expect(page.locator(".ph-card").first()).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("radio", { name: "Grid layout" })).toBeChecked();
+  await page.getByRole("radio", { name: "List layout" }).tap();
+  await page.getByRole("button", { name: /^Account:/ }).tap();
+  await page.getByRole("button", { name: "Desktop version" }).tap();
+  await expect(page.getByRole("radio", { name: "Grid layout" })).toBeChecked();
+  await page.goto("/#/sheet");
+  await expect(page.locator(".ph-card").first()).toBeVisible();
+  await page.getByRole("button", { name: /^Account:/ }).tap();
+  await page.getByRole("button", { name: "Mobile version" }).tap();
+  await expect(page.locator(".ph-list-row").first()).toBeVisible();
 });

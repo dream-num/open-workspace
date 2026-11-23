@@ -1,4 +1,4 @@
-name: K3 public notification and device contracts
+name: T5 combined Office work and optional rendering
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8d033ff7c41de4380f502d70ed2a0ee5866e5792
+          ref: 657f62aa40fdcf3c80e654acba0928fed7f82d02
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 8d033ff7c41de4380f502d70ed2a0ee5866e5792
+      - run: test "$(git rev-parse HEAD)" = 657f62aa40fdcf3c80e654acba0928fed7f82d02
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/accounts.spec.ts
+        run: pnpm test:e2e tests/embedding.spec.ts tests/models.spec.ts tests/covers.spec.ts --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

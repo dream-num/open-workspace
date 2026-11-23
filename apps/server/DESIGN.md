@@ -4,6 +4,8 @@ The build starts with the repository's registered API and command-line entry poi
 
 The launcher provides defaults to the existing configuration service. The service selects SQLite, opens the chosen data directory and creates its normal secret key. Explicit environment and deployment settings continue to apply. An installation contains the source package version and its matching browser assets.
 
+The official headless factory has a type-only dependency on the optional cover renderer. A consuming npm application does not inherit the workspace’s pnpm override. The tarball therefore bundles the pinned factory code and its original metadata, applies that same single dependency removal to its staged manifest, and resolves its remaining SDK dependencies through npm.
+
 ## Acceptance
 
 - Build a tarball from a source archive, then install it into a fresh prefix using Node 22 and npm. Run from an unrelated directory. Request the page, its referenced scripts and the readiness endpoint. Restart with the same data directory and verify stored application data and its secret key.

@@ -68,6 +68,33 @@ try {
   if (dependencies["@univerjs-pro/exchange-node"]) {
     dependencies["@univerjs-pro/exchange-pdf-node-binding"] = versions.get("@univerjs-pro/exchange-pdf-node-binding");
   }
+  // A consuming npm install ignores this repository's pnpm overrides. Bundle the unmodified, pinned
+  // official factory code, and expose its normal SDK dependencies at the package root. Its optional covers
+  // runtime lives exclusively in services/covers and is never used by the API.
+  const factory = "@univer-cli/headless-univer";
+  const bundledDependencies = [];
+  if (dependencies[factory]) {
+    const source = join(root, "node_modules", factory);
+    const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
+    if (manifest.version !== dependencies[factory]) throw new Error("The installed headless factory does not match the workspace pin.");
+    const renderer = "@univer-cli/univer-render-runtime";
+    const overrides = await readFile(join(root, "pnpm-workspace.yaml"), "utf8");
+    if (!overrides.split("\n").some(line => line.trim() === JSON.stringify(factory + "@" + manifest.version + ">" + renderer) + ': "-"')) {
+      throw new Error("The default installation must match the workspace's headless renderer policy.");
+    }
+    const destination = join(temp, "node_modules", factory);
+    // Copy only published package contents. Its pnpm node_modules directory belongs to the dependency resolver.
+    await cp(source, destination, { recursive: true, dereference: true, filter: file => file === source || !relative(source, file).split(sep).includes("node_modules") });
+    for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
+      if (name !== renderer) dependencies[name] ??= versions.get(name) ?? version;
+    }
+    // Record the same dependency removal in the staged npm manifest, so its dependency graph remains complete.
+    // Keep the original release metadata for attribution and for comparing the packaging-only change.
+    await cp(join(source, "package.json"), join(destination, "upstream-package.json"));
+    delete manifest.dependencies[renderer];
+    await writeFile(join(destination, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+    bundledDependencies.push(factory);
+  }
   for (const asset of ["protocols/mcp/skills", "modules/automation/server/schema"]) {
     await cp(join(root, asset), join(temp, "runtime", asset), { recursive: true });
   }
@@ -78,7 +105,7 @@ try {
   const manifest = {
     name: source.name, version: main.version, description: source.description, engines: main.engines,
     type: "module", bin: source.bin, license: main.license,
-    dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => a.localeCompare(b))),
+    bundledDependencies, dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => a.localeCompare(b))),
   };
   await writeFile(join(temp, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   await rm(output, { recursive: true, force: true });

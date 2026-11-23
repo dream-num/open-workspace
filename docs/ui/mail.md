@@ -38,6 +38,31 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 | Fields | To: a row with the recipients field (14px/20px), Cc and Bcc at its right. Subject: 14px/20px. Body: from +16, 568px wide |
 | Bottom bar | Send 72×36 on `#0b57d0`, white 14px/500, radius 18px 0 0 18px, joined to a 33px arrow for send options. Then 20px icons 32px apart: formatting, Help me write, attach, link, emoji, Drive, photo, confidential mode, signature, more. Discard at the right |
 
+## Measured on 2026-11-23
+
+Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme. The reading pane was turned on to measure it and turned off again; Google's own welcome messages were opened. None of the account's content is recorded.
+
+### What Workspace adds
+
+| Part | Gmail in Google Workspace |
+| --- | --- |
+| App rail | A column 68px wide on `#e9eef6` at the far left, before Gmail's own navigation: Mail, Chat and Meet, each a 44×30 pill (radius 22px; the current one `#d3e3fd`) with an unread badge and a 500 12px/16px label under it, one every 64px |
+| Bar | After the search field: a status pill "● Active ▾", Help, Settings, a "Studio" button (Workspace Studio's flows), Ask Gemini, the launcher and the account |
+| Setup card | A new account sees a card at the top of the list: a 48px head on `#f0f4f9`, radius 16px 16px 0 0, "Gmail setup 25% complete" 500 14px/20px `#444746` with a progress ring and "Snooze"; then rows 64px high on `#f0f4f9`, radius 4px, 2px apart: a 40px tinted icon tile, the title 500 14px/20px `#1f1f1f` (with a "Required" chip, 500 12px/16px white on red, where it applies), a 14px/20px `#444746` line, the action as a 500 14px `#0b57d0` text button and ⋮; "Show less" at the end |
+| Share in chat | Under a conversation, after Reply and Forward: an emoji reaction button and "Share in chat" (144×36, outlined like Reply). The first time a blue tip points at it: 290×156 on `#1a73e8`, radius 8px, padding 16px 16px 8px, a 500 16px/24px white title, 14px/20px white text, "Got it" |
+
+### Quick settings, the reading pane, search and settings
+
+| Part | Gmail |
+| --- | --- |
+| Quick settings | The gear opens a panel 320px wide, white, radius 16px, a shadow, docked at the right under the bar; the list narrows. "Quick settings" and ×; "See all settings" as an outlined pill 288×36 (500 14px `#1a73e8`); "Manage this organization" 268×36; sections divided by 1px `#e5e5e5` with 500 12px `#444746` headings: Apps in Gmail (Chat and Meet, Customize), Density (Default, Comfortable, Compact as radios with 60×40 thumbnails, the chosen one outlined 2px `#1a73e8`), Theme, Inbox type (Default, Important first, Unread first, Starred first, Priority Inbox, Multiple Inboxes, some with "Customize"), Reading pane (No split, Right of inbox, Below inbox), Email threading (Conversation view) |
+| Turning the pane on | "To turn on reading pane, Dream Mail needs to reload" with Cancel and Reload; the reload goes through the loading screen: the M mark, a thin red progress line under it and "Google Workspace" |
+| Right of inbox | The list keeps 742px on the left with its 40px rows (sender and subject narrower, the snippet cut, the date kept); a 5px handle to drag the split; the conversation on the right, or "No conversations selected" centred in 14px with the footer links at the bottom. The selected row is `#d2e3fc`. The toolbar over the list carries the conversation's actions once one is selected (archive, report, delete, mark unread, snooze, add to Tasks, move, label, more), and a split toggle "▥ ▾" after the pager switches between no split, vertical and horizontal. In the pane the subject is 22px/28px with its label chip, print and open in a new window at the right; the header and body are as in the full view |
+| Row hover | The date gives way to quick actions as 20px icons: archive, delete, mark as read or unread, snooze |
+| Search, typing | The field turns white (720px, radius 24px, a shadow) with a panel under it, radius 0 0 8px 8px: a row of refinement chips (white, radius 8px, 1px `#444746`, 500 14px/18px `#444746`: Has attachment, Last 7 days, From me) above a 1px `#d9d9d9` line; a note that search history is on, with "Learn more"; as one types, matching messages (an envelope, the subject 14px/22px with the match in bold, sender and recipient in 12px, the time 12px `#5f6368`) and "All search results for "…"" with "Press ENTER" |
+| Search results | The query stays in the field with ×. Above the list a segmented control 265×32, white, radius 8px: Mail (chosen, 500 14px/18px `#041e49` on the tonal fill), Conversations, Spaces, since Workspace search also finds Chat; at the right "Showing most relevant ▾" (166×28 on `#f0f4f9`, radius 14px, 500 12px `#444746`), the pager and the split toggle. Each row shows its label chip ("Inbox", 12px/18px `#444746`, radius 4px) before the subject, and the matched words 700 on `#fde293` |
+| Settings | "See all settings" (`#settings/general`) inside the white panel: "Settings" 400 22px `#202124`; tabs 40px high with a shadow below: General, Labels, Inbox, Accounts, Filters and Blocked Addresses, Forwarding and POP/IMAP, Add-ons, Chat and Meet, Advanced, Offline, Themes (500 14px/40px `#202124`, the current one `#1a73e8`). Then the older form style: each setting's name 700 14px/20px `#202124` in a 285px column, padding 10px 0, a 1px `#e5e5e5` line below, "Learn more" in `#1155cc`, the controls at the right (selects, radios, checkboxes, 14px/20px). General: Language, Maximum page size, Undo Send, Default reply behavior, Hover actions, Send and Archive, Default text style, Images, Dynamic email, Grammar, Spelling, Autocorrect, Smart Compose, Smart Compose personalization, Conversation View, Nudges, Smart Reply, Preview Pane, Smart features, Google Workspace smart features, Desktop notifications, Stars, Keyboard shortcuts, Button labels, My picture, Create contacts for auto-complete, Signature, Personal level indicators, Snippets, Vacation responder |
+
 ## Not measured
 
-The reading pane beside the list, the settings, search results and a narrow window. Opening an unread conversation would have marked it read, so only a read one was opened.
+A narrow window, and the settings tabs other than General.

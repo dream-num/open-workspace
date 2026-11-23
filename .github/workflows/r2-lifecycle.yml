@@ -1,0 +1,41 @@
+name: Qualify the R2 call and device lifecycle
+on:
+  push:
+    branches: [verify/r2-device-lifecycle]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 62727df17ea86d68011ce4938d1af26280fe8853
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm build:render
+      - name: Exercise call grants, invitations, roster changes and the schema upgrade on both databases
+        run: node --experimental-strip-types --test apps/api/src/rtc-invitations.test.ts apps/api/src/rtc-grants.test.ts apps/api/src/meeting-permissions.test.ts platform/database/src/testing/rtc.test.ts
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only

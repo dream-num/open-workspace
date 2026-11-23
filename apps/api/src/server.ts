@@ -1,3 +1,4 @@
+import { KNOWLEDGE_REPOSITORY } from "@open-workspace/knowledge-server/repository";
 import { serveEmbedding } from "./embedding.ts";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { COLLABORATION } from "@open-workspace/office-server/collaboration";
@@ -263,6 +264,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(KNOWLEDGE_REPOSITORY, database.knowledge)
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
     .bind(COPILOT_REPOSITORY, database.copilot)

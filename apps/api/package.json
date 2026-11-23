@@ -23,6 +23,7 @@
     "@open-workspace/media-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
     "@open-workspace/minutes-server": "workspace:*",
+    "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",

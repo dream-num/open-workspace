@@ -1,0 +1,73 @@
+name: Six-source SQLite and PostgreSQL qualification
+on:
+  push:
+    branches: [verify/roadmap-six-with-meet-295]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [sqlite, postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: [5432:5432]
+        options: --shm-size=1g --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b9173bb3b4a4b828f277e7f17816907c32d6d0e3
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = b9173bb3b4a4b828f277e7f17816907c32d6d0e3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: pnpm build
+      - if: matrix.engine == 'postgres'
+        run: |
+          .github/scripts/start-seaweedfs.sh
+          createdb -h 127.0.0.1 -U workspace roadmap_e2e
+          createdb -h 127.0.0.1 -U workspace roadmap_e2e_accounts
+          echo WORKSPACE_DATABASE=postgres >> "$GITHUB_ENV"
+          echo WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/roadmap_e2e >> "$GITHUB_ENV"
+          echo WORKSPACE_STORAGE=s3 >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_ENDPOINT=http://127.0.0.1:8333 >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_BUCKET=workspace-e2e >> "$GITHUB_ENV"
+          echo PLAYWRIGHT_ACCOUNTS_S3_BUCKET=workspace-e2e-accounts >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_ACCESS_KEY_ID=workspace >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_SECRET_ACCESS_KEY=workspace-test-only >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_REGION=us-east-1 >> "$GITHUB_ENV"
+          echo WORKSPACE_S3_FORCE_PATH_STYLE=true >> "$GITHUB_ENV"
+        env:
+          PGPASSWORD: workspace
+      - name: Check ancestry, inherited Drive access, indexed source revisions and Meet invitations
+        env:
+          WORKSPACE_TEST_DATABASE_URL: ${{ matrix.engine == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+        run: >-
+          node --experimental-strip-types --test
+          platform/core/src/files.test.ts modules/drive/server/knowledge.test.ts
+          apps/api/src/knowledge.test.ts apps/api/src/team-drives.test.ts apps/api/src/rtc-invitations.test.ts
+      - name: Check Studio, Meet, populated Drive, language drafts and responsive client in Chromium
+        run: >-
+          pnpm test:e2e tests/flows.spec.ts tests/meet.spec.ts tests/team-drives.spec.ts
+          tests/language-and-region.spec.ts tests/agents.spec.ts tests/mobile.spec.ts --retries=0
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: six-source-browser-${{ matrix.engine }}
+          path: |
+            test-results
+            playwright-report
+          retention-days: 7

@@ -19,7 +19,7 @@ export interface CallMembership {
 }
 export interface CallAuthority {
   membership(workspace: string, call: string, user: string, context?: ExecutionContext): Promise<CallMembership | undefined>;
-  endpoint(workspace: string, call: string, endpoint: string): Promise<{ participant: string; active: boolean; publishes?: boolean } | undefined>;
+  endpoint(workspace: string, call: string, endpoint: string): Promise<{ participant: string; active: boolean; publishes?: boolean; connectionEpoch?: number } | undefined>;
   mediaObject(workspace: string, call: string, objectId: string): Promise<MediaObjectBinding | undefined>;
 }
 export interface RtcPermissions {

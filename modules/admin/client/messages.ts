@@ -1,5 +1,15 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.indexing.inherited": "Indexing is off for a containing folder, shared drive or the entire source.",
+  "admin.indexing.place": "Index content in {name}",
+  "admin.indexing.more": "Show more results",
+  "admin.indexing.noPlaces": "No matching folders or shared drives.",
+  "admin.indexing.find": "Find folders and shared drives",
+  "admin.indexing.folder": "Folder or shared drive name",
+  "admin.indexing.whole": "Index content from {source}",
+  "admin.indexing.source": "Content source",
+  "admin.indexing.title": "Content indexing",
+  "admin.module.drive": "Drive",
   "admin.noGroupAccess": "You do not have permission to open this Admin page.",
   "admin.groupHistory": "Policy history",
   "admin.noGroupHistory": "This group has no changes to this policy.",

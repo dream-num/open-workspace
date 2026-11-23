@@ -1,23 +1,28 @@
 import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { knowledgeCapabilities, knowledgeEmbeddingUse, type KnowledgeSearchInput } from "@open-workspace/core/knowledge";
+import { indexingTargetProperties, knowledgeCapabilities, knowledgeEmbeddingUse, type KnowledgeSearchInput } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
-import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { INDEXING_CONTROLS, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { KNOWLEDGE_REPOSITORY } from "./repository.ts";
+import { indexingControls } from "./controls.ts";
 import { knowledgeService } from "./service.ts";
 import { passageSources } from "./sources.ts";
 
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS], provides: [PASSAGE_SOURCES],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS],
+    events: [{ type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
+      type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
+    } }],
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
     models: [{ privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" }],
@@ -55,6 +60,12 @@ export const knowledge: ServerModule = {
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
     });
+    services.provide(INDEXING_CONTROLS, indexingControls(store, types, services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
+      await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
+      if (enabled) {
+        for (const [type, source] of types) if (source.module === target.module) await backfill(context.workspace, type, "scope:" + version);
+      }
+    }));
     services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes) => {
       const privacy = changes.find(change => change.key === "knowledge.privateEmbeddings");
       if (scope !== "organization" || !at.organization || !privacy) return;

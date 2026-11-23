@@ -52,7 +52,7 @@ function scenario(kind: "sqlite" | "postgres", title: string,
 
 for (const kind of ["sqlite", "postgres"] as const) {
   scenario(kind, "AT-10: Worktree is off by default, nothing discovers it, and the server refuses it", async (context, variables) => {
-    const { call, capability, mcp, person, app } = await accountsServer(context, variables);
+    const { call, capability, mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
     const ada = await person("ada", "admin");
     const assistant = await app("Ada's assistant", ada);
 

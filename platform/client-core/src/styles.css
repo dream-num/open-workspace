@@ -215,3 +215,8 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .ow-panel-close { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ow-panel-close:hover { background: var(--ow-color-state-hover); }
 .ow-panel-body { flex: 1; min-height: 0; overflow: auto; }
+
+.app-dialog.phone-drawer { inset: 0 auto 0 0; z-index: 101; translate: none; width: min(320px, calc(100vw - 48px)); max-height: 100dvh; padding: 0;
+  border-radius: 0 var(--ow-radius-16) var(--ow-radius-16) 0; }
+.phone-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 20px; }
+.phone-drawer-head button { display: grid; place-items: center; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; }

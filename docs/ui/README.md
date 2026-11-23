@@ -11,10 +11,10 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [menus/](menus/) | Each product's menus, entry by entry, against Google's |
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
-| [admin.md](admin.md) | The Admin console against Google's, not measured yet |
+| [admin.md](admin.md) | The Admin console against Google's, measured in Business Plus on 2026-11-23 |
 | [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
-| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
+| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md), [media.md](media.md) | Google's measures for products that are not built yet, for whoever builds them |
 
 ## What it follows
 

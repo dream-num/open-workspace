@@ -84,6 +84,41 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
   });
 
+  test("My flows opens the first draft and Activity refreshes runs without losing its filters", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 747 });
+    await page.goto("/#/flows/mine");
+    const nav = page.getByRole("navigation", { name: "Flows" });
+    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("width", "216px");
+    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("height", "44px");
+    await expect(page.getByRole("heading", { name: "No flows yet." })).toBeVisible();
+    await page.getByRole("button", { name: "Start from scratch" }).click();
+    await expect(page.getByRole("button", { name: "Choose a step" })).toBeVisible();
+    const draftId = new URL(page.url()).hash.split("/").at(-1)!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#/flows/activity");
+    const flowFilter = page.getByRole("combobox", { name: "Flow" });
+    await flowFilter.selectOption(draftId);
+
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("refresh", "Refresh fixture"),
+      do: [{ list: { call: "flowsfixture.chat.message.list:1@default", with: { space: "finance" } } }],
+    } });
+    const run = await capability<{ run: string }>(request, "automation.flow.run", { id: flow.id, mode: "test", revision: flow.draftRevision });
+    await expect.poll(async () => (await capability<{ state: string }>(request, "automation.run.get", { id: run.run })).state).toBe("done");
+
+    const state = page.getByRole("combobox", { name: "State" });
+    await state.selectOption("failed");
+    await expect(page.getByRole("heading", { name: "No runs match these filters." })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(state).toHaveValue("failed");
+    await expect(flowFilter).toHaveValue(draftId);
+    await expect(page.getByRole("heading", { name: "No runs match these filters." })).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.locator(`a[href="#/flows/r/${run.run}"]`)).toHaveText("Refresh fixture");
+    await flowFilter.selectOption(flow.id);
+    await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 390);
+  });
+
   test("a missing first action can be added from its card on desktop and a narrow screen", async ({ page, request }) => {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 1440 ? 747 : 844 });

@@ -45,6 +45,10 @@ The app is still compared only on the light theme at 1440px: the window cannot b
 | The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
 | The panel in every app | A 40 px round button by the apps launcher; a sheet 400 px wide from 64 px below the top to 8 px above the bottom, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
 
+The desktop Workspace navigation rail measures 256px at 1440×747. Its New flow button is 56×56 at (12, 88), and the active page link is 216×44 on `#c2e7ff`. My flows shows a 500 22px/28px empty-state heading and an action to start a draft. Studio offers templates there. Workspace keeps Discover, My flows and Activity as separate links. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
+
+At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
+
 The Workspace editor opens its existing typed variable choices in a searchable popover. It groups outputs by starter, earlier step or loop variable. Search can match an output's display name or reference, and choosing it inserts the same document expression used by the editor and verifier.
 
 At 1440×747 in light mode, the Workspace popover measured 320 px wide on `#f8fafd`, with a 272×32 px search field and 32 px output rows. The inserted chip measured 32 px high with a 12 px radius, `#c2e7ff` background and `#004a77` text. In Workspace touch Chromium it stayed 320 px wide at 390×844 and narrowed to 256 px at 320×640. Searching, selecting and loading the saved variable worked at the smaller sizes.

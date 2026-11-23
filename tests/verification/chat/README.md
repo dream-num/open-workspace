@@ -92,3 +92,27 @@ node measure.mts
 The browser should fetch a single entry script initially and a separate SDK chunk when Chat opens. The probe prints gzip byte counts. It measures the isolated fixture. The production Workspace entry-size measurement remains a separate integration check.
 
 The scratch directory holds generated keys, session state and build output. Keep those files local.
+
+## Recover a limited room timeline
+
+From the repository root, start the pinned Tuwunel in a disposable test directory using `WORKSPACE_TEST_MATRIX=tuwunel MATRIX_DATA=<temporary-directory> node tests/support/matrix.mjs`. Then run `node --experimental-strip-types tests/verification/chat/probe-provider-gap.mts` against that process. Set the same `PORT` and `MATRIX_JWT_KEY` in both terminals if overriding the fixture defaults. The production provider creates a private room, records a sync checkpoint, sends 425 messages and an edit without consuming updates, and verifies the next sync returns every event in order. Stop the fixture and remove its temporary data after the run.
+
+The same disposable fixture also supports `node --experimental-strip-types tests/verification/chat/probe-provider-retention.mts`. This probe reads 103 edits across pages, verifies an accepted edit transaction survives a fresh login on the same device, and replays a delayed edit after retention has redacted it. All three provider instances use synthetic identities in a new workspace.
+
+## Cold restore of the workspace and homeserver together
+
+Use a disposable local deployment with the released Tuwunel, a fresh workspace directory and a synthetic organization. Set `PORT` and `WORKSPACE_CHAT_MATRIX_URL` to the same loopback port and address in the fixture and probe. Start the fixture with `WORKSPACE_TEST_MATRIX=tuwunel MATRIX_DATA="$original/matrix" node tests/support/matrix.mjs`. For PostgreSQL, set `CHAT_PROBE_POSTGRES_URL` to a dedicated disposable loopback database. The default uses SQLite in `$original/workspace`.
+
+1. Run `node --experimental-strip-types tests/verification/chat/probe-workspace-restore.mts prepare "$original"`. The probe creates synthetic users, a space and a message through the HTTP capabilities, waits for the consumer and records the final checkpoint after shutting down the application. Keep its generated fixture receipt private.
+2. Stop the fixture and, for a PostgreSQL physical backup, cleanly stop the dedicated PostgreSQL server. Archive the complete workspace, homeserver data and receipt together with the dedicated PostgreSQL data directory if used. Extract the archive into a new directory and start the restored services from that directory. For a physical PostgreSQL restore, use the same PostgreSQL version.
+3. Run `node --experimental-strip-types tests/verification/chat/probe-workspace-restore.mts restore "$restored"`. It checks the exact saved checkpoint before the workspace starts, reads the original message and its text through the restored member session, checks that another organization member is refused, and sends a new message the original author can read.
+
+## Start the optional container service
+
+From the repository root, set the normal `POSTGRES_PASSWORD` and generate a deployment-specific `WORKSPACE_CHAT_MATRIX_JWT_KEY` using a cryptographically random secret. Keep both with the deployment's private configuration.
+
+```sh
+docker compose -f compose.yaml -f compose.chat.yaml --profile chat up -d
+```
+
+The profile uses the released Tuwunel v2.0.0 image, a private network shared with the workspace and a persistent `chat-data` volume. Only the workspace exposes its existing port. Keep the initial `WORKSPACE_CHAT_SERVER_NAME` (default `chat.internal`) and the JWT key with the other deployment configuration when restoring its data. Back up the workspace, PostgreSQL and Chat volumes at the same stopped point. A deployment using its existing homeserver can instead set its private URL and shared JWT configuration in Admin.

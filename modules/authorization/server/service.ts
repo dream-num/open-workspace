@@ -1,19 +1,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
-  accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, rank, settingOf,
+  accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { AccessList, Authorization, Placement, Reach, ResourceResolver } from "@open-workspace/server-core/authorization";
+import type { AccessList, Authorization, Placement, Reach, ResourceResolver, SubjectProvider } from "@open-workspace/server-core/authorization";
 import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
 
 /*
  * The decision (docs/design/permissions.md, section 6), for every module that registers a type of resource:
  *
- *   1. the subjects: the caller, their groups, and "members" unless they are a guest;
+ *   1. the subjects: the caller, their groups, "members" unless they are a guest, and the sets of people modules keep
+ *      that they are in, such as Chat's conversations (decision 0026), each with the highest role it may give them;
  *   2. the role: manager for the owner, else the highest any subject has on the resource or a folder above it;
  *      none, and the answer is that there is no such resource;
  *   3. the line: the action's fixed role, or the strictest of the setting on the resource, on the folders above it
@@ -61,6 +62,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const resolvers = new Map<string, ResourceResolver>();
   const transactionReads = new AsyncLocalStorage<true>();
   const readInTransaction = repository.withTransactionReads?.bind(repository);
+  const subjectProviders = new Map<string, SubjectProvider>();
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
   const resolver = (type: string) => {
@@ -70,20 +72,46 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   };
 
   async function subjectsOf(context: ExecutionContext): Promise<Subject[]> {
-    if (context.actor.kind === "system") return [];
-    const lookup = options.groupsOf(context.workspace, context.actor.id);
-    const groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
-    return [{ kind: "user", id: context.actor.id }, ...groups.map((id): Subject => ({ kind: "group", id })),
-      ...(context.role && context.role !== "guest" ? [{ kind: "members" } as Subject] : [])];
+    return (await subjectsWithCeilings(context)).subjects;
+  }
+  /** The caller's subjects, and the highest role a grant to each module's subject may give them. */
+  async function subjectsWithCeilings(context: ExecutionContext, kinds?: ReadonlySet<Subject["kind"]>): Promise<{ subjects: Subject[]; ceilings: Map<string, Role> }> {
+    const ceilings = new Map<string, Role>();
+    if (context.actor.kind === "system") return { subjects: [], ceilings };
+    let groups: string[] = [];
+    if (!kinds || kinds.has("group")) {
+      const lookup = options.groupsOf(context.workspace, context.actor.id);
+      groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
+    }
+    const provided: Subject[] = [];
+    for (const provider of subjectProviders.values()) {
+      if (kinds && !kinds.has(provider.kind)) continue;
+      const lookup = provider.of(context.workspace, context.actor.id, context);
+      const memberships = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
+      for (const { id, ceiling } of memberships) {
+        provided.push({ kind: provider.kind, id });
+        if (ceiling) ceilings.set(`${provider.kind}:${id}`, ceiling);
+      }
+    }
+    return {
+      subjects: [{ kind: "user", id: context.actor.id }, ...groups.map((id): Subject => ({ kind: "group", id })),
+        ...(context.role && context.role !== "guest" ? [{ kind: "members" } as Subject] : []), ...provided],
+      ceilings,
+    };
   }
 
   /** What is needed to decide about some resources: their grants and settings, and those of every folder above them. */
-  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>) {
+  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false) {
     const ids = [...new Set([...placements.keys(), ...[...placements.values()].flatMap((placement) => placement.parents)])];
     const defaultIds = [...new Set([...placements.values()].flatMap(({ boundary }) =>
       boundary?.creatorsManage ? boundary.creators?.map(({ resource }) => resource) ?? [] : []))];
-    const [grants, settings, subjects, policy, removed] = await Promise.all([
-      repository.grants(context.workspace, type, ids), repository.settings(context.workspace, type, ids), subjectsOf(context), options.policy(context.workspace),
+    const grantsForResources = repository.grants(context.workspace, type, ids);
+    // An ordinary read only needs memberships for subjects named on this resource or one of its parents.
+    const memberships = matchGrantedSubjects
+      ? grantsForResources.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
+      : subjectsWithCeilings(context);
+    const [grants, settings, { subjects, ceilings }, policy, removed] = await Promise.all([
+      grantsForResources, repository.settings(context.workspace, type, ids), memberships, options.policy(context.workspace),
       defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [],
     ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
@@ -91,7 +119,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       for (const row of rows) map.set(row.resource, [...map.get(row.resource) ?? [], row]);
       return map;
     };
-    return { grants: byResource(grants), settings: byResource(settings), subjects, policy, removed: byResource(removed), type };
+    return { grants: byResource(grants), settings: byResource(settings), subjects, ceilings, policy, removed: byResource(removed), type };
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
 
@@ -115,8 +143,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     for (const on of [id, ...placement.parents]) {
       for (const grant of grantsAt(on, placement, data)) {
         if (!data.subjects.some((subject) => sameSubject(subject, grant.subject))) continue;
-        const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" ? "group" : "members";
-        sources.push({ via, on, role: grant.role, subject: grant.subject });
+        const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" || isModuleSubject(grant.subject) ? "group" : "members";
+        // A set a module keeps may give a person less than the grant says, as a conversation gives a guest (CHAT-065).
+        const ceiling = isModuleSubject(grant.subject) ? data.ceilings.get(`${grant.subject.kind}:${grant.subject.id}`) : undefined;
+        sources.push({ via, on, role: ceiling && rank(ceiling) < rank(grant.role) ? ceiling : grant.role, subject: grant.subject });
       }
     }
     const role = sources.reduce<Role | undefined>((best, source) => higher(best, source.role), undefined);
@@ -206,12 +236,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const capabilitiesOf = (answers: AccessExplanation["actions"]) =>
     Object.fromEntries(Object.entries(capabilityOf).map(([name, action]) => [name, answers[action].allowed])) as unknown as FileCapabilities;
 
-  async function one(context: ExecutionContext, resource: ResourceRef) {
+  async function one(context: ExecutionContext, resource: ResourceRef, matchGrantedSubjects = false) {
     if (resource.workspace !== context.workspace) throw unknown();
     const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
     if (!placement) throw unknown();
     const placements = new Map([[resource.id, placement]]);
-    const data = await loaded(context, resource.type, placements);
+    const data = await loaded(context, resource.type, placements, matchGrantedSubjects);
     return { placement, data, decision: decide(context, resource.id, placement, data) };
   }
 
@@ -252,6 +282,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (!placement.boundary && subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+    if (isModuleSubject(subject)) {
+      const provider = subjectProviders.get(subject.kind);
+      if (!provider || !await provider.exists(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "There is no such group of people to share with.");
+    }
     if (placement.boundary?.permitsGrant && !await placement.boundary.permitsGrant(subject)) throw new WorkspaceError("forbidden", "The project's policy does not allow that sharing.");
   }
 
@@ -270,8 +304,13 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);
     },
+    registerSubjects(provider) {
+      if (!isModuleSubject({ kind: provider.kind, id: "" })) throw new Error(`A module's subjects are named <module>.<type>, not ${provider.kind}.`);
+      if (subjectProviders.has(provider.kind)) throw new Error(`Two modules provide the subjects ${provider.kind}.`);
+      subjectProviders.set(provider.kind, provider);
+    },
     async check(context, resource, action) {
-      const { decision } = await one(context, resource);
+      const { decision } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
       if (!answer.allowed) throw refusal(action, answer.limitedBy!);

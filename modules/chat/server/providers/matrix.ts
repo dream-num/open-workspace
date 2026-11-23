@@ -1,0 +1,392 @@
+import { createHash, createHmac } from "node:crypto";
+import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState } from "../provider.ts";
+
+/*
+ * The Matrix provider (decisions 0006 and 0039): an organization's conversations carried by a homeserver of its own,
+ * Tuwunel or one that keeps the same boundary, reached over the Matrix Client-Server API through matrix-js-sdk. The
+ * homeserver is private to the workspace: people never sign in to it, and their pages read and write through the Chat
+ * service, which applies the workspace's rules (DESIGN, Open).
+ *
+ * - Accounts: every person has an account made at their first JWT login (`org.matrix.login.jwt`), signed with the key
+ *   the homeserver shares with the workspace, so registration stays closed. The workspace's service account makes
+ *   every room and holds power 100 there.
+ * - Rooms are private, by invitation, with history visible from joining (`joined`) and guest access forbidden. Managers
+ *   have power 50, which inviting, removing, redacting and changing the room's state need; members and guests 0.
+ * - A message carries the workspace's own record of it under `org.openworkspace.message`: its id, its mentions by
+ *   person, its files and meeting card. Threads are `m.thread` relations, edits `m.replace`, reactions `m.annotation`.
+ * - What happened is read as the service account's sync, which a checkpoint in the workspace database resumes.
+ */
+
+export interface MatrixSettings {
+  /** The homeserver's address, reachable from the workspace server only. */
+  url: string;
+  /** The key the homeserver checks JWT logins with (`[global.jwt] key`). */
+  jwtKey: string;
+  issuer: string;
+  audience: string;
+}
+
+type Sdk = typeof import("matrix-js-sdk");
+let loaded: Promise<Sdk> | undefined;
+/** The SDK loads with the first organization that has a homeserver, not with the server. */
+const sdk = () => loaded ??= import("matrix-js-sdk");
+
+/** The key of the workspace's own record in a message's content. */
+export const RECORD = "org.openworkspace.message";
+/** How long a login's token is asked to last; an expired one is renewed with a new login. */
+const TOKEN_SECONDS = 60 * 60;
+/** The one device the workspace logs in as for each person. */
+const DEVICE = "OPENWORKSPACE";
+/** How long a request waits for the homeserver. The SDK's own timeout keeps a timer per request alive; this one does not. */
+const WAIT_MS = 15_000;
+const within = (milliseconds: number, signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(milliseconds), ...(signal ? [signal] : [])]);
+/** The SDK's request options with only a signal; its type asks for fields of RequestInit that a request may leave out. */
+const waiting = (abortSignal: AbortSignal) => ({ abortSignal }) as unknown as Parameters<InstanceType<Sdk["MatrixHttpApi"]>["request"]>[4];
+
+/** A localpart keeps lower-case letters, digits and dashes; anything else is `=` and its UTF-8 bytes in hex. */
+export const escapePart = (value: string) => [...Buffer.from(value, "utf8")]
+  .map((byte) => /[a-z0-9-]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `=${byte.toString(16).padStart(2, "0")}`).join("");
+export const unescapePart = (value: string) => Buffer.from(value.replace(/=([0-9a-f]{2})|./g, (match, hex: string | undefined) => hex ? String.fromCharCode(parseInt(hex, 16)) : match), "latin1").toString("utf8");
+/** The localpart of a person of an organization, and of the organization's service account. */
+export const personPart = (workspace: string, user: string) => `w.${escapePart(workspace)}.u.${escapePart(user)}`;
+export const servicePart = (workspace: string) => `w.${escapePart(workspace)}.service`;
+
+/** The workspace's id of a message that came from another Matrix client, the same from either way of learning of it. */
+const idOfEvent = (eventId: string) => `x${createHash("sha256").update(eventId).digest("base64url").slice(0, 26)}`;
+
+function token(settings: MatrixSettings, subject: string) {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const body = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: subject, iss: settings.issuer, aud: settings.audience, exp: Math.floor(Date.now() / 1000) + TOKEN_SECONDS })}`;
+  return `${body}.${createHmac("sha256", settings.jwtKey).update(body).digest("base64url")}`;
+}
+
+interface Session { userId: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
+interface MatrixEventJson { event_id: string; type: string; sender: string; room_id?: string; origin_server_ts: number; content: Record<string, unknown>; redacts?: string; state_key?: string }
+
+const errcodeOf = (error: unknown) => (error as { errcode?: string })?.errcode;
+const statusOf = (error: unknown) => (error as { httpStatus?: number })?.httpStatus;
+
+export function matrixProvider(settingsOf: (workspace: string) => Promise<MatrixSettings | undefined>): ChatProvider {
+  const sessions = new Map<string, Promise<Session>>();
+  const named = new Set<string>();
+  /** Event contents do not change once written, but for redaction, which the workspace's index knows of. */
+  const cache = new Map<string, ProviderEvent | null>();
+  const remember = (key: string, value: ProviderEvent | null) => {
+    cache.set(key, value);
+    if (cache.size > 5000) cache.delete(cache.keys().next().value!);
+  };
+
+  async function settings(workspace: string) {
+    const found = await settingsOf(workspace);
+    if (!found?.url || !found.jwtKey) throw new WorkspaceError("not_configured", "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat.");
+    return found;
+  }
+
+  function unreachable(error: unknown): never {
+    if (error instanceof WorkspaceError) throw error;
+    if (statusOf(error) === undefined || (statusOf(error) ?? 0) >= 500) throw new WorkspaceError("unavailable", "Chat's message server does not answer. Try again in a moment.");
+    throw error;
+  }
+
+  async function login(workspace: string, subject: string): Promise<Session> {
+    const { MatrixHttpApi, TypedEventEmitter, ClientPrefix, Method } = await sdk();
+    const found = await settings(workspace);
+    const anonymous = new MatrixHttpApi(new TypedEventEmitter(), { baseUrl: found.url, prefix: ClientPrefix.V3, onlyData: true });
+    const answer = await anonymous.request<{ user_id: string; access_token: string }>(Method.Post, "/login", undefined,
+      { type: "org.matrix.login.jwt", token: token(found, subject), device_id: DEVICE, initial_device_display_name: "Open Workspace" }, waiting(within(WAIT_MS))).catch(unreachable);
+    const http = new MatrixHttpApi(new TypedEventEmitter(), {
+      baseUrl: found.url, prefix: ClientPrefix.V3, onlyData: true, accessToken: answer.access_token, useAuthorizationHeader: true,
+    });
+    return { userId: answer.user_id, http: http as unknown as Session["http"] };
+  }
+
+  function session(workspace: string, subject: string) {
+    const key = `${workspace}\u0000${subject}`;
+    let found = sessions.get(key);
+    if (!found) {
+      found = login(workspace, subject);
+      sessions.set(key, found);
+      found.catch(() => sessions.delete(key));
+    }
+    return found;
+  }
+
+  /** A request as someone, logging in again once when the homeserver no longer knows their token. */
+  async function call<T>(workspace: string, subject: string, method: string, path: string, body?: unknown, query?: Record<string, string>,
+    options: { prefix?: string; waitMs?: number; abortSignal?: AbortSignal } = {}): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const { http } = await session(workspace, subject);
+      try {
+        return await http.authedRequest<T>(method, path, query, body, {
+          ...(options.prefix ? { prefix: options.prefix } : {}), abortSignal: within(options.waitMs ?? WAIT_MS, options.abortSignal),
+        });
+      } catch (error) {
+        if (attempt === 0 && errcodeOf(error) === "M_UNKNOWN_TOKEN") { sessions.delete(`${workspace}\u0000${subject}`); continue; }
+        if (options.abortSignal?.aborted && (error as Error)?.name === "AbortError") throw error;
+        unreachable(error);
+      }
+    }
+  }
+
+  const service = (workspace: string) => servicePart(workspace);
+  const person = (workspace: string, user: string) => personPart(workspace, user);
+  async function matrixId(workspace: string, subject: string) { return (await session(workspace, subject)).userId; }
+  /** The workspace's person a Matrix account is, or undefined for the service account and anyone else. */
+  function userOf(workspace: string, sender: string) {
+    const local = /^@([^:]+):/.exec(sender)?.[1] ?? "";
+    const prefix = `w.${escapePart(workspace)}.u.`;
+    return local.startsWith(prefix) ? unescapePart(local.slice(prefix.length)) : undefined;
+  }
+
+  async function ensure(workspace: string, member: ProviderMember) {
+    const subject = person(workspace, member.user);
+    const key = `${workspace}\u0000${subject}\u0000${member.name}`;
+    const { userId } = await session(workspace, subject);
+    if (!named.has(key)) {
+      // The name is for other Matrix clients and the homeserver's own tools; the workspace shows its own.
+      await call(workspace, subject, "PUT", `/profile/${encodeURIComponent(userId)}/displayname`, { displayname: member.name }).catch(() => undefined);
+      named.add(key);
+    }
+    return userId;
+  }
+
+  const levelOf = (role: ProviderMember["role"]) => role === "manager" ? 50 : 0;
+  const room = (id: string) => `/rooms/${encodeURIComponent(id)}`;
+
+  function contentOf(message: ProviderMessage, mentionIds: string[]) {
+    const record = {
+      id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files, ...(message.meeting ? { meeting: message.meeting } : {}),
+    };
+    return {
+      msgtype: "m.text", body: message.text, "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) }, [RECORD]: record,
+      ...(message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {}),
+    };
+  }
+
+  function messageOf(eventId: string, content: Record<string, unknown>, root?: string): ProviderMessage | undefined {
+    if (typeof content.body !== "string") return undefined;
+    const record = (content[RECORD] ?? {}) as Partial<ProviderMessage>;
+    return {
+      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: content.body, mentions: Array.isArray(record.mentions) ? record.mentions : [],
+      everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
+      ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}),
+    };
+  }
+
+  /** What a Matrix event is to the workspace, or undefined for what it does not follow: state, receipts, others' types. */
+  function eventOf(workspace: string, roomId: string, event: MatrixEventJson): ProviderEvent | undefined {
+    const base = { room: roomId, eventId: event.event_id, at: event.origin_server_ts, sender: userOf(workspace, event.sender) };
+    if (event.state_key !== undefined) return undefined;
+    const relates = event.content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string } | undefined;
+    if (event.type === "m.room.redaction") {
+      const target = event.redacts ?? (event.content.redacts as string | undefined);
+      return target ? { ...base, type: "redaction", target } : undefined;
+    }
+    if (event.type === "m.reaction") {
+      return relates?.rel_type === "m.annotation" && relates.event_id && relates.key ? { ...base, type: "reaction", target: relates.event_id, emoji: relates.key } : undefined;
+    }
+    if (event.type !== "m.room.message") return undefined;
+    if (relates?.rel_type === "m.replace" && relates.event_id) {
+      const message = messageOf(relates.event_id, (event.content["m.new_content"] ?? {}) as Record<string, unknown>);
+      return message ? { ...base, type: "edit", target: relates.event_id, message } : undefined;
+    }
+    const message = messageOf(event.event_id, event.content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
+    return message ? { ...base, type: "message", message } : undefined;
+  }
+
+  async function powerLevels(workspace: string, roomId: string, members: ProviderMember[]) {
+    const serviceId = await matrixId(workspace, service(workspace));
+    const current = await call<{ users?: Record<string, number> }>(workspace, service(workspace), "GET", `${room(roomId)}/state/m.room.power_levels/`);
+    // Earlier room versions list the creator explicitly. Newer rooms give the creator power implicitly.
+    const users: Record<string, number> = {};
+    if (current.users && Object.hasOwn(current.users, serviceId)) users[serviceId] = current.users[serviceId];
+    for (const member of members) {
+      const level = levelOf(member.role);
+      if (level) users[await matrixId(workspace, person(workspace, member.user))] = level;
+    }
+    const same = JSON.stringify(Object.entries(current.users ?? {}).sort()) === JSON.stringify(Object.entries(users).sort());
+    if (!same) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.power_levels/`, { ...current, users });
+  }
+
+  const provider: ChatProvider = {
+    async state(workspace): Promise<ProviderState> {
+      const found = await settingsOf(workspace).catch(() => undefined);
+      if (!found?.url || !found.jwtKey) return { configured: false, ready: false, reason: "No message server is set for Chat in this organization." };
+      try {
+        const { MatrixHttpApi, TypedEventEmitter, Method } = await sdk();
+        const http = new MatrixHttpApi(new TypedEventEmitter(), { baseUrl: found.url, prefix: "", onlyData: true });
+        await http.request(Method.Get, "/_matrix/client/versions", undefined, undefined, waiting(within(5_000)));
+        const about = await http.request<{ server?: { name?: string; version?: string } }>(Method.Get, "/_matrix/federation/v1/version", undefined, undefined, waiting(within(5_000)))
+          .catch(() => ({ server: undefined }));
+        await session(workspace, service(workspace));
+        return { configured: true, ready: true, ...(about.server?.name ? { server: about.server.name } : {}), ...(about.server?.version ? { version: about.server.version } : {}) };
+      } catch (error) {
+        return { configured: true, ready: false, reason: error instanceof WorkspaceError ? error.message : "The message server does not answer." };
+      }
+    },
+    async createRoom(workspace, conversation, members) {
+      await session(workspace, service(workspace));
+      const answer = await call<{ room_id: string }>(workspace, service(workspace), "POST", "/createRoom", {
+        preset: "private_chat", visibility: "private", ...(conversation.name ? { name: conversation.name } : {}),
+        ...(conversation.description ? { topic: conversation.description } : {}), is_direct: conversation.kind === "direct",
+        initial_state: [
+          { type: "m.room.history_visibility", state_key: "", content: { history_visibility: "joined" } },
+          { type: "m.room.guest_access", state_key: "", content: { guest_access: "forbidden" } },
+          { type: "org.openworkspace.conversation", state_key: "", content: { id: conversation.id, kind: conversation.kind } },
+        ],
+        power_level_content_override: { users_default: 0, events_default: 0, state_default: 50, invite: 50, kick: 50, ban: 50, redact: 50 },
+      });
+      await provider.setMembers(workspace, answer.room_id, members);
+      return answer.room_id;
+    },
+    async setMembers(workspace, roomId, members) {
+      const serviceId = await matrixId(workspace, service(workspace));
+      const joined = Object.keys((await call<{ joined: Record<string, unknown> }>(workspace, service(workspace), "GET", `${room(roomId)}/joined_members`)).joined);
+      const wanted = new Map<string, ProviderMember>();
+      for (const member of members) wanted.set(await ensure(workspace, member), member);
+      // Power first for those who stay, so that nobody removed holds power over the room while it changes.
+      await powerLevels(workspace, roomId, members);
+      for (const id of joined) {
+        if (id !== serviceId && !wanted.has(id)) await call(workspace, service(workspace), "POST", `${room(roomId)}/kick`, { user_id: id, reason: "No longer a member in the workspace." });
+      }
+      for (const [id, member] of wanted) {
+        if (joined.includes(id)) continue;
+        await call(workspace, service(workspace), "POST", `${room(roomId)}/invite`, { user_id: id });
+        await call(workspace, person(workspace, member.user), "POST", `/join/${encodeURIComponent(roomId)}`, {});
+      }
+    },
+    async setRoom(workspace, roomId, details) {
+      if (details.name !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.name/`, { name: details.name });
+      if (details.description !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.topic/`, { topic: details.description });
+    },
+    async send(workspace, roomId, sender, message, transaction) {
+      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
+      const content = contentOf(message, mentionIds);
+      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, content);
+      const at = Date.now();
+      remember(`${workspace}\u0000${answer.event_id}`, { room: roomId, eventId: answer.event_id, at, sender, type: "message", message });
+      return { eventId: answer.event_id, at };
+    },
+    async edit(workspace, roomId, sender, target, message, transaction) {
+      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
+      const { "m.relates_to": _thread, ...replacement } = contentOf(message, mentionIds) as Record<string, unknown>;
+      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
+        msgtype: "m.text", body: `* ${message.text}`, "m.new_content": replacement, "m.relates_to": { rel_type: "m.replace", event_id: target },
+      });
+      const at = Date.now();
+      // A retention worker may have already settled this transaction and redacted it.
+      cache.delete(`${workspace}\u0000${answer.event_id}`);
+      return { eventId: answer.event_id, at };
+    },
+    async react(workspace, roomId, user, target, emoji, transaction) {
+      const answer = await call<{ event_id: string }>(workspace, person(workspace, user), "PUT", `${room(roomId)}/send/m.reaction/${encodeURIComponent(transaction)}`,
+        { "m.relates_to": { rel_type: "m.annotation", event_id: target, key: emoji } });
+      return { eventId: answer.event_id, at: Date.now() };
+    },
+    async settleEdit(workspace, roomId, sender, target, transaction) {
+      // Matrix makes a PUT idempotent on (device, endpoint, transaction). If an edit was interrupted before Matrix
+      // accepted it, this harmless replacement takes its place. A delayed writer therefore cannot add text after cleanup.
+      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
+          msgtype: "m.notice", body: "", "m.new_content": { msgtype: "m.notice", body: "" },
+          "m.relates_to": { rel_type: "m.replace", event_id: target },
+        });
+      return answer.event_id;
+    },
+    async edits(workspace, roomId, target) {
+      const ids = new Set<string>();
+      const cursors = new Set<string>();
+      let from: string | undefined;
+      do {
+        const page: { chunk: { event_id: string }[]; next_batch?: string } =
+          await call(workspace, service(workspace), "GET", `${room(roomId)}/relations/${encodeURIComponent(target)}/m.replace`,
+            undefined, { limit: "100", ...(from ? { from } : {}) }, { prefix: "/_matrix/client/v1" });
+        for (const event of page.chunk) ids.add(event.event_id);
+        from = page.next_batch;
+        if (from && cursors.has(from)) throw new WorkspaceError("unavailable", "Chat's message server repeated its edit history page.");
+        if (from) cursors.add(from);
+      } while (from);
+      return [...ids];
+    },
+    async redact(workspace, roomId, target, reason) {
+      // The service account removes what the workspace decided may be removed: an author's own, or a manager's choice.
+      await call(workspace, service(workspace), "PUT", `${room(roomId)}/redact/${encodeURIComponent(target)}/${encodeURIComponent(`r-${target}`)}`, reason ? { reason } : {})
+        .catch((error: unknown) => { if (statusOf(error) !== 404 || errcodeOf(error) !== "M_NOT_FOUND") throw error; });
+      cache.delete(`${workspace}\u0000${target}`);
+    },
+    async read(workspace, roomId, eventIds) {
+      const found = new Map<string, ProviderEvent>();
+      const missing = eventIds.filter((id) => {
+        const cached = cache.get(`${workspace}\u0000${id}`);
+        if (cached) found.set(id, cached);
+        return cached === undefined;
+      });
+      // A few at a time: a page of a timeline asks for some dozens.
+      for (let start = 0; start < missing.length; start += 16) {
+        await Promise.all(missing.slice(start, start + 16).map(async (id) => {
+          try {
+            const event = await call<MatrixEventJson>(workspace, service(workspace), "GET", `${room(roomId)}/event/${encodeURIComponent(id)}`);
+            const read = eventOf(workspace, roomId, event) ?? null;
+            remember(`${workspace}\u0000${id}`, read);
+            if (read) found.set(id, read);
+          } catch (error) {
+            if (statusOf(error) === 404 || statusOf(error) === 403) return;
+            throw error;
+          }
+        }));
+      }
+      return found;
+    },
+    async search(workspace, rooms, term, next) {
+      if (!rooms.length || !term.trim()) return { hits: [] };
+      const answer = await call<{ search_categories: { room_events: { results?: { result: MatrixEventJson }[]; next_batch?: string } } }>(
+        workspace, service(workspace), "POST", "/search",
+        { search_categories: { room_events: { search_term: term, keys: ["content.body"], order_by: "recent", filter: { rooms, limit: 50 } } } },
+        next ? { next_batch: next } : undefined);
+      const events = answer.search_categories.room_events;
+      return {
+        hits: (events.results ?? []).map(({ result }) => ({ room: result.room_id ?? "", eventId: result.event_id })).filter((hit) => hit.room),
+        ...(events.next_batch ? { next: events.next_batch } : {}),
+      };
+    },
+    async revoke(workspace, user) {
+      const subject = person(workspace, user);
+      try {
+        await call(workspace, subject, "POST", "/logout/all", {});
+      } catch (error) {
+        // Organizations without a provider have no Chat session to revoke. Configured provider failures must be retried by the event queue.
+        if (!(error instanceof WorkspaceError && error.code === "not_configured")) throw error;
+      } finally {
+        sessions.delete(`${workspace}\u0000${subject}`);
+      }
+    },
+    async sync(workspace, since, timeoutMs, signal) {
+      const filter = {
+        room: { timeline: { limit: since ? 200 : 0 }, state: { lazy_load_members: true, types: [] }, ephemeral: { not_types: ["*"] }, account_data: { not_types: ["*"] } },
+        presence: { not_types: ["*"] }, account_data: { not_types: ["*"] },
+      };
+      const query: Record<string, string> = { timeout: String(since ? timeoutMs : 0), filter: JSON.stringify(filter), ...(since ? { since } : {}) };
+      const answer = await call<{ next_batch: string; rooms?: { join?: Record<string, { timeline?: RoomTimeline<MatrixEventJson> }> } }>(
+        workspace, service(workspace), "GET", "/sync", undefined, query, { waitMs: timeoutMs + WAIT_MS, ...(signal ? { abortSignal: signal } : {}) });
+      const events: ProviderEvent[] = [];
+      for (const [roomId, joined] of Object.entries(answer.rooms?.join ?? {})) {
+        const timeline = await roomTimeline(since, joined.timeline ?? {}, (from, to) =>
+          call<HistoryPage<MatrixEventJson>>(workspace, service(workspace), "GET", `${room(roomId)}/messages`, undefined,
+            { dir: "b", from, to, limit: "200" }, { abortSignal: signal }));
+        for (const event of timeline) {
+          const read = eventOf(workspace, roomId, event);
+          if (read) events.push(read);
+        }
+      }
+      return { events, next: answer.next_batch };
+    },
+    async close() {
+      sessions.clear();
+      cache.clear();
+    },
+  };
+  return provider;
+}

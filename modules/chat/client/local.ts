@@ -1,0 +1,71 @@
+import type { Mention } from "@open-workspace/chat-contracts";
+import type { Draft } from "./api";
+import type { ComposerDraft } from "./mentions";
+
+/*
+ * What this device keeps of Chat: unsent replies, so that coming back from a file restores what was being written
+ * (CHAT-043, CAT-12), and messages written while offline, sent once when the connection returns (CHAT-010, CAT-04).
+ * Kept in the browser's storage for this site; a message is sent with an id of its own, so the server posts it once
+ * however often it is tried.
+ */
+
+export type SavedDraft = ComposerDraft;
+export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
+export type ChatStorage = ReturnType<typeof chatStorage>;
+
+function read<T>(key: string): T | undefined {
+  try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return undefined; }
+}
+function write(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or off */ }
+}
+function remove(key: string) {
+  try { localStorage.removeItem(key); } catch { /* storage off */ }
+}
+
+/** Old unscoped drafts and messages have no known author and cannot safely be restored or sent. */
+export function chatStorage(workspace: string, user: string) {
+  const scope = JSON.stringify([workspace, user]);
+  const draftKey = (conversation: string, thread?: string) =>
+    `open-workspace.chat.draft.${scope}.${JSON.stringify([conversation, thread ?? ""])}`;
+  const prefix = `open-workspace.chat.pending.${scope}.`;
+  function all(): Pending[] {
+    const entries: Pending[] = [];
+    try {
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (!key?.startsWith(prefix)) continue;
+        const entry = read<Pending>(key);
+        if (entry && key === prefix + entry.id) entries.push(entry);
+      }
+    } catch { /* storage off */ }
+    return entries.sort((left, right) => left.at - right.at);
+  }
+
+  return {
+    scope, workspace, user,
+    drafts: {
+      get: (conversation: string, thread?: string) => read<SavedDraft>(draftKey(conversation, thread)),
+      set(conversation: string, thread: string | undefined, draft: SavedDraft) {
+        const key = draftKey(conversation, thread);
+        if (draft.text.trim()) write(key, draft);
+        else remove(key);
+      },
+      clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),
+    },
+    outbox: {
+      all,
+      of: (conversation: string, thread?: string) => all().filter((entry) => entry.conversation === conversation && entry.thread === thread),
+      put: (entry: Pending) => write(prefix + entry.id, entry),
+      // An authorized timeline or a successful retry may have already confirmed this send.
+      failed(id: string) {
+        const entry = read<Pending>(prefix + id);
+        if (entry) write(prefix + id, { ...entry, failed: true });
+      },
+      remove: (id: string) => remove(prefix + id),
+    },
+  };
+}
+
+/** An id for a message, made on this device: 8 to 64 letters, digits and dashes, as the server takes them. */
+export const messageId = () => `m-${crypto.randomUUID()}`;

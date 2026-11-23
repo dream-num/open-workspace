@@ -9,6 +9,7 @@ import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
+import { postgresChat } from "../postgres/chat.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
 import { postgresConfig } from "../postgres/config.ts";
@@ -22,6 +23,7 @@ import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
+import { sqliteChat } from "../sqlite/chat.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -101,6 +103,16 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  const chat = sqliteChat(database);
+  await chat.putConversation({
+    workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false,
+    settings: { membersMayAdd: false, everyone: "managers" }, createdBy: "u-ada", createdAt: now, changedAt: now, lastPosition: 1, lastActivityAt: now, version: 1,
+  });
+  await chat.putMember({ workspace: "default", conversation: "studio", user: "u-ada", role: "manager", state: "active", firstPosition: 1,
+    history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
+  await chat.putMessage({ workspace: "default", conversation: "studio", id: "report", eventId: "$report", position: await chat.nextPosition("default"),
+    thread: "", sender: "u-ada", sentAt: now, mentions: ["u-grace"], everyone: false, files: ["sheet"] });
+  await chat.putStream("default", "checkpoint", now);
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
     model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0,
@@ -178,6 +190,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
+    { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
+    { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
+    { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
+    { table: "chat_upload_folders", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -196,6 +212,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
   for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
+  const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
+  assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
+  assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
+  assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
+  assert.equal(await chatMoved.stream("default"), "checkpoint");
+  assert.equal(await chatMoved.nextPosition("default"), 2);
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];

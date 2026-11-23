@@ -209,7 +209,10 @@ export type FilesAccess = ReturnType<typeof filesAccess>;
 
 const subjectSchema: JsonSchema = {
   type: "object", required: ["kind"], additionalProperties: false,
-  properties: { kind: { enum: ["user", "group", "members"] }, id: { type: "string", description: "The user's or the group's id; none for members." } },
+  properties: {
+    kind: { type: "string", pattern: "^(user|group|members|[a-z][a-z0-9]*\\.[a-z][a-z0-9]*)$", description: "user, group, members, or a set of people a module keeps, such as chat.conversation (decision 0026)." },
+    id: { type: "string", description: "The user's, the group's or the set's id; none for members." },
+  },
 };
 const roleSchema: JsonSchema = { enum: [...roles] };
 const accessSchema: JsonSchema = {
@@ -244,7 +247,8 @@ export function accessCapabilities(authorization: Authorization): Capability[] {
   const subject = (value: { kind: string; id?: string }): Subject => {
     if (value.kind === "members") return { kind: "members" };
     if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
-    return { kind: value.kind as "user" | "group", id: value.id };
+    // A set of people a module keeps, such as a Chat conversation, is named <module>.<type> (decision 0026).
+    return { kind: value.kind as "user" | "group" | `${string}.${string}`, id: value.id };
   };
   const at = (context: ExecutionContext, file: string) => fileRef(context.workspace, file);
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });

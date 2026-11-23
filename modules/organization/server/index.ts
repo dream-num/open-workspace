@@ -125,10 +125,12 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     },
     async roles(workspace, userIds) {
       if (!userIds.length) return new Map();
-      const wanted = new Set(userIds);
-      return new Map((await repository.members(workspace))
-        .filter(({ userId, state }) => state === "active" && wanted.has(userId))
-        .map(({ userId, role }) => [userId, role]));
+      if (userIds.length === 1) {
+        const [user] = userIds;
+        const member = (await repository.membershipsOf(user)).find((entry) => entry.workspace === workspace && entry.state === "active");
+        return new Map(member ? [[user, member.role]] : []);
+      }
+      return new Map((await repository.activeRoles(workspace, userIds)).map(({ userId, role }) => [userId, role]));
     },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
       const join = async (workspace: string, as: WorkspaceRole, source: string) => {
@@ -174,8 +176,8 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
     async people(workspace, userIds) {
-      const wanted = new Set(userIds);
-      return (await repository.members(workspace)).filter((member) => wanted.has(member.userId))
+      if (!userIds.length) return [];
+      return (await repository.members(workspace, userIds))
         .map((member) => ({ id: member.userId, name: member.name, ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}) }));
     },
     async local(): Promise<WorkspaceSummary> {

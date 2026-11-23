@@ -1,4 +1,4 @@
-import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
+import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, ModuleSubjectKind, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
@@ -27,6 +27,23 @@ export interface AccessBoundary {
 /** Where a resource sits: who owns it and the folders above it, nearest first. */
 export interface Placement { owner: string; parents: string[]; boundary?: AccessBoundary }
 
+/**
+ * A set of people a module keeps, as a subject of grants (decision 0026): a grant to a Chat conversation reaches its
+ * members, and stops reaching whoever leaves it. The module answers who is in which; the authorization service asks
+ * when it decides, so a grant follows the membership as it is now.
+ */
+export interface SubjectProvider {
+  /** The subjects' kind, `<module>.<type>`, such as `chat.conversation`. */
+  kind: ModuleSubjectKind;
+  /**
+   * The subjects of this kind a person is in, each with the highest role a grant to it may give them where that is
+   * limited, as a guest's is by the organization's guest policy.
+   */
+  of(workspace: string, user: string, context: ExecutionContext): Promise<{ id: string; ceiling?: Role }[]>;
+  /** Whether a subject exists, for a grant that names it. */
+  exists(workspace: string, id: string): Promise<boolean>;
+}
+
 export interface ResourceResolver {
   /** `<module>.<type>`, such as `drive.file`. */
   type: string;
@@ -48,6 +65,8 @@ export interface Authorization {
   register(resolver: ResourceResolver): void;
   /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
+  /** Lets grants name the sets of people a module keeps. Optional, for implementations made before it. */
+  registerSubjects?(provider: SubjectProvider): void;
   /** Refuses unless the context may do the action: `not_found` without any role, `forbidden` below the line, with what drew it. */
   check(context: ExecutionContext, resource: ResourceRef, action: Action): Promise<Reach>;
   /**

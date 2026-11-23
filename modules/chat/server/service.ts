@@ -1,0 +1,1131 @@
+import { randomUUID } from "node:crypto";
+import {
+  chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
+  type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
+} from "@open-workspace/chat-contracts";
+import { MESSAGE_LIMIT, mentionsFit, snippet } from "@open-workspace/chat-contracts/text";
+import type { Role } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage } from "./provider.ts";
+import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
+import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
+import type { ChatSettings } from "./settings.ts";
+
+/*
+ * The Chat service: one implementation for the page and for programs (AGENTS.md). Every call names who is asking in
+ * its context, and every answer is what that person may see now: a conversation they are an active member of, what
+ * was written from the first message they were given, files as Drive resolves them for them (CHAT-002, CHAT-004,
+ * CHAT-040). What changes is carried to the provider first and recorded in the workspace's database after, in one
+ * transaction with its events; the provider's own stream brings anything that fell between the two (projection.ts).
+ */
+
+export interface ChatDeps {
+  repository: ChatRepository;
+  provider: ChatProvider;
+  settings: ChatSettings;
+  memberships?: Memberships;
+  documents?: Documents;
+  authorization?: Authorization;
+  events?: Events;
+  now?: () => number;
+}
+
+const notFound = () => new WorkspaceError("not_found", "There is no such conversation, or you are not in it.");
+const messageNotFound = () => new WorkspaceError("not_found", "There is no such message, or it is not one you may read.");
+const PAGE = 50;
+const MAX_PEOPLE = 50;
+
+export type Chat = ReturnType<typeof createChat>;
+
+export function createChat(deps: ChatDeps) {
+  const { repository, provider, settings, memberships, documents, authorization, events } = deps;
+  const now = deps.now ?? Date.now;
+  /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
+  const recent = new Map<string, number[]>();
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // People and who belongs.
+
+  async function guestRules(workspace: string): Promise<GuestRules & { domains: string[]; fileRole: Role }> {
+    return settings.guests(workspace);
+  }
+  /** The organization roles of these people who are active members now; guests too unless guests are off for Chat. */
+  async function rolesOf(workspace: string, users: string[]): Promise<Map<string, WorkspaceRole>> {
+    if (!users.length) return new Map();
+    const found = memberships?.roles ? await memberships.roles(workspace, users) : new Map(users.map((user) => [user, "member" as WorkspaceRole]));
+    if (!(await settings.guests(workspace)).allowed) for (const [user, role] of found) if (role === "guest") found.delete(user);
+    return found;
+  }
+  async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
+    const ids = [...new Set(users.filter(Boolean))];
+    if (!ids.length) return new Map();
+    const [people, roles] = await Promise.all([memberships?.people(workspace, ids) ?? [], memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>()]);
+    const found = new Map<string, ChatPerson>();
+    const profiles = new Map(people.map(person => [person.id, person]));
+    for (const id of ids) {
+      const person = profiles.get(id);
+      found.set(id, {
+        id, name: person?.name ?? (memberships ? "Former member" : id), ...(person?.email ? { email: person.email } : {}),
+        ...(person?.picture ? { picture: person.picture } : {}), ...(roles.get(id) === "guest" ? { external: true } : {}),
+      });
+    }
+    return found;
+  }
+  const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
+
+  /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
+  async function callerRole(context: ExecutionContext) {
+    const role = context.role;
+    if (role === "guest" && !(await settings.guests(context.workspace)).allowed) {
+      throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+    }
+    return role;
+  }
+
+  /** The conversation and the caller's membership, or not found: someone not in it learns nothing of it. */
+  async function within(context: ExecutionContext, id: string) {
+    const role = await callerRole(context);
+    const entry = await repository.conversationMembership(context.workspace, id, context.actor.id);
+    if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw notFound();
+    const { conversation, member } = entry;
+    if (role === "guest" && !admitsGuests(conversation)) throw notFound();
+    return { conversation, member, role };
+  }
+  function must(permission: Permission) {
+    if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);
+  }
+  async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
+    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace));
+  }
+  const room = (conversation: StoredConversation) => {
+    if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
+    return conversation.room;
+  };
+
+  /** The active members as the provider carries them over. */
+  async function providerMembers(workspace: string, members: StoredMember[]): Promise<ProviderMember[]> {
+    const active = members.filter((member) => member.state === "active");
+    const people = await peopleOf(workspace, active.map((member) => member.user));
+    return active.map((member) => ({ user: member.user, name: personOf(people, member.user).name, role: member.role }));
+  }
+
+  async function publish(context: ExecutionContext, type: string, data: Record<string, unknown>, subject: string) {
+    await events?.publish(context, type, data, { subject });
+  }
+  async function notice(store: ChatRepository, context: ExecutionContext, conversation: StoredConversation, value: Notice) {
+    const position = await store.nextPosition(context.workspace);
+    const id = randomUUID();
+    await store.putMessage({
+      workspace: context.workspace, conversation: conversation.id, id, eventId: `notice:${id}`, position, thread: "", sender: context.actor.id,
+      sentAt: now(), mentions: [], everyone: false, files: [], notice: value,
+    });
+    return position;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Views.
+
+  async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
+    if (!rows.length) return [];
+    const { workspace } = context;
+    const [unread, guests, history] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace)]);
+    const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
+    const everyone = new Set(memberLists.flat());
+    const roles = await rolesOf(workspace, [...everyone]);
+    const previews = [];
+    const profileIds = new Set<string>();
+    for (const [index, { conversation, member }] of rows.entries()) {
+      const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id);
+      const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
+      for (const user of shown) profileIds.add(user);
+      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
+        .find((entry) => !entry.notice) : undefined;
+      if (last && everyone.has(last.sender)) profileIds.add(last.sender);
+      previews.push({ conversation, member, members, shown, last });
+    }
+    const people = await peopleOf(workspace, [...profileIds]);
+    const views: ConversationView[] = [];
+    for (const { conversation, member, members, shown, last } of previews) {
+      const counts = unread.find((entry) => entry.conversation === conversation.id);
+      let lastView: ConversationView["last"];
+      if (last) {
+        const text = last.removedAt ? "" : await textOf(conversation, last).catch(() => "");
+        lastView = { id: last.id, sender: personOf(people, last.sender), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text) };
+      }
+      const reads = await repository.reads(workspace, context.actor.id, conversation.id);
+      views.push({
+        id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
+        people: shown.map((user) => personOf(people, user)), memberCount: members.length, role: member.role,
+        external: members.some(user => roles.get(user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
+        settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
+        unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
+        readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests), history,
+      });
+    }
+    return views;
+  }
+
+  /** The text a message has now: the edit in effect, or what was first written. */
+  async function textOf(conversation: StoredConversation, message: StoredMessage) {
+    const event = message.editEvent ?? message.eventId;
+    const read = (await provider.read(conversation.workspace, room(conversation), [event])).get(event);
+    return read && (read.type === "message" || read.type === "edit") ? read.message.text : "";
+  }
+
+  /** Drive's answer for one reader (CHAT-040, AUTH-13): a file they may open, one they may not, one in Trash or gone. */
+  async function cardsFor(context: ExecutionContext, files: string[]): Promise<Map<string, FileCard>> {
+    const cards = new Map<string, FileCard>();
+    for (const id of new Set(files)) {
+      if (!documents) { cards.set(id, { id, state: "restricted" }); continue; }
+      const caller = callerOf(context);
+      const can = await documents.capabilities(caller, id).catch(() => undefined);
+      const entry = await documents.entry(context.workspace, id);
+      if (!entry) { cards.set(id, { id, state: "deleted" }); continue; }
+      if (!can?.canRead) { cards.set(id, { id, state: "restricted" }); continue; }
+      const trashed = !(await documents.find(caller, id));
+      cards.set(id, {
+        id, state: trashed ? "trashed" : "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
+        ...(entry.size !== undefined ? { size: entry.size } : {}), canShare: Boolean(can.canShare),
+      });
+    }
+    return cards;
+  }
+
+  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
+    if (!stored.length) return [];
+    const { workspace } = context;
+    const readable = stored.filter((message) => !message.removedAt && !message.notice);
+    const contents = conversation.room
+      ? await provider.read(workspace, conversation.room, readable.map((message) => message.editEvent ?? message.eventId)).catch(() => new Map<string, ProviderEvent>())
+      : new Map<string, ProviderEvent>();
+    const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
+    const [threads, unread, follows, reactions] = await Promise.all([
+      repository.threads(workspace, conversation.id, roots, member.firstPosition),
+      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
+      repository.follows(workspace, context.actor.id, conversation.id),
+      repository.reactions(workspace, stored.map((message) => message.id)),
+    ]);
+    const people = await peopleOf(workspace, [
+      ...stored.map((message) => message.sender), ...threads.flatMap((thread) => thread.repliers),
+      ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
+    ]);
+    const cards = await cardsFor(context, readable.flatMap((message) => message.files));
+    return stored.map((message): ChatMessage => {
+      const content = contents.get(message.editEvent ?? message.eventId);
+      const record = content && (content.type === "message" || content.type === "edit") ? content.message : undefined;
+      const thread = threads.find((entry) => entry.root === message.id);
+      const own = unread.find((entry) => entry.root === message.id);
+      const following = follows.find((entry) => entry.thread === message.id);
+      const replies: ThreadState | undefined = message.thread || message.notice ? undefined : {
+        replies: thread?.replies ?? 0, unread: own?.unread ?? 0, mentions: own?.mentions ?? 0,
+        repliers: (thread?.repliers ?? []).map((user) => personOf(people, user)), ...(thread ? { lastAt: thread.lastAt } : {}),
+        following: Boolean(following?.following),
+      };
+      const grouped = new Map<string, string[]>();
+      for (const reaction of reactions.filter((entry) => entry.message === message.id)) grouped.set(reaction.emoji, [...grouped.get(reaction.emoji) ?? [], reaction.user]);
+      const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
+      return {
+        id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
+        sender: personOf(people, message.sender), sentAt: message.sentAt,
+        text: removed || !record ? "" : record.text, mentions: removed || !record ? [] : record.mentions.filter((mention) => message.mentions.includes(mention.user)),
+        everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => cards.get(id) ?? { id, state: "restricted" }),
+        ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
+        ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
+        reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
+        ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
+        ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
+      };
+    });
+  }
+
+  async function oneMessage(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string) {
+    const message = await repository.message(context.workspace, id);
+    if (!message || message.conversation !== conversation.id || message.position < member.firstPosition) throw messageNotFound();
+    return message;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Membership changes, carried to the provider before they are recorded.
+
+  async function carryMembers(conversation: StoredConversation, members: StoredMember[]) {
+    if (conversation.room) await provider.setMembers(conversation.workspace, conversation.room, await providerMembers(conversation.workspace, members));
+  }
+
+  /** The first position a person added now may read, by what they were given (CHAT-004). */
+  async function firstPositionFor(store: ChatRepository, conversation: StoredConversation, grant: HistoryGrant) {
+    if (grant.mode === "all") return 0;
+    if (grant.mode === "none") return (await store.nextPosition(conversation.workspace)) + 1;
+    // The last N messages of the main timeline, not counting the conversation's notices.
+    const wanted = grant.count ?? 1;
+    let counted = 0;
+    let before: number | undefined;
+    for (;;) {
+      const page = await store.timeline(conversation.workspace, conversation.id, { thread: "", from: 0, limit: 200, order: "desc", ...(before !== undefined ? { before } : {}) });
+      for (const message of page) {
+        if (message.notice) continue;
+        if (++counted === wanted) return message.position;
+      }
+      if (page.length < 200) return counted ? 0 : (await store.nextPosition(conversation.workspace)) + 1;
+      before = page[page.length - 1].position;
+    }
+  }
+
+  async function checkGuestDomain(workspace: string, user: string) {
+    const rules = await guestRules(workspace);
+    if (!rules.domains.length) return;
+    const [person] = await memberships?.people(workspace, [user]) ?? [];
+    const domain = domainOf(person?.email);
+    if (!domain || !rules.domains.includes(domain)) throw new WorkspaceError("forbidden", `Guests can be added only from ${rules.domains.join(", ")}.`);
+  }
+
+  async function addPeople(context: ExecutionContext, conversation: StoredConversation, people: string[], asked: HistoryGrant | undefined, role: ConversationRole = "member") {
+    const { workspace } = context;
+    const roles = await rolesOf(workspace, people);
+    const history = await settings.history(workspace);
+    const existing = await repository.members(workspace, conversation.id);
+    const added: { user: string; grant: HistoryGrant }[] = [];
+    for (const user of [...new Set(people)]) {
+      const theirs = roles.get(user);
+      if (!theirs) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+      if (existing.some((member) => member.user === user && member.state === "active")) continue;
+      if (theirs === "guest") {
+        if (!admitsGuests(conversation) || conversation.kind !== "space") throw new WorkspaceError("forbidden", "Only a space that allows guests can have guests (CHAT-062).");
+        await checkGuestDomain(workspace, user);
+      }
+      // Direct and new conversations give everything; a member added later gets what the one adding chose.
+      const policy = policyFor(history, theirs);
+      const chosen = conversation.lastPosition === 0 && !existing.length ? { mode: "all" as const } : chosenHistory(policy, asked);
+      if (typeof chosen === "string") throw new WorkspaceError("forbidden", chosen);
+      added.push({ user, grant: chosen });
+    }
+    if (!added.length) return [];
+    const at = now();
+    const firsts = new Map<string, number>();
+    await repository.atomically(async (store) => {
+      for (const { user, grant } of added) firsts.set(user, await firstPositionFor(store, conversation, grant));
+    });
+    const next: StoredMember[] = [...existing.filter((member) => !added.some((entry) => entry.user === member.user)), ...added.map(({ user, grant }): StoredMember => ({
+      workspace, conversation: conversation.id, user, role, state: "active", firstPosition: firsts.get(user)!, history: grant, addedBy: context.actor.id, addedAt: at,
+      notify: "default", muted: false, starred: false, changedAt: at,
+    }))];
+    await carryMembers(conversation, next);
+    await repository.atomically(async (store) => {
+      for (const { user, grant } of added) {
+        const member = next.find((entry) => entry.user === user)!;
+        await store.putMember(member);
+        await publish(context, "chat.member.added", { conversation: conversation.id, user, role, history: grant.mode, count: grant.count ?? null }, conversation.id);
+        await publish(context, "chat.membership.changed", { conversation: conversation.id, member: true }, user);
+      }
+      // One notice for the people added together with one grant: "Mei was added and can see the last 50 messages".
+      const groups = new Map<string, { grant: HistoryGrant; people: string[] }>();
+      for (const { user, grant } of added) {
+        const key = JSON.stringify(grant);
+        groups.set(key, { grant, people: [...groups.get(key)?.people ?? [], user] });
+      }
+      if (conversation.lastPosition || existing.length) {
+        for (const { grant, people: users } of groups.values()) await notice(store, context, conversation, { kind: "added", by: context.actor.id, people: users, history: grant });
+      }
+    });
+    return added;
+  }
+
+  async function removePerson(context: ExecutionContext, conversation: StoredConversation, user: string, reason: "left" | "removed" | "membership" | "guests_off") {
+    const { workspace } = context;
+    const members = await repository.members(workspace, conversation.id);
+    const target = members.find((member) => member.user === user && member.state === "active");
+    if (!target) return;
+    let next = members.map((member) => member.user === user ? { ...member, state: (reason === "left" ? "left" : "removed") as StoredMember["state"], changedAt: now() } : member);
+    // A space without a manager gets one: the earliest member who is not a guest (CHAT-003).
+    let promoted: StoredMember | undefined;
+    if (conversation.kind === "space" && !next.some((member) => member.state === "active" && member.role === "manager")) {
+      const roles = await rolesOf(workspace, next.filter((member) => member.state === "active").map((member) => member.user));
+      const candidate = next.filter((member) => member.state === "active" && roles.has(member.user) && roles.get(member.user) !== "guest").sort((left, right) => left.addedAt - right.addedAt)[0];
+      if (candidate) {
+        promoted = { ...candidate, role: "manager", changedAt: now() };
+        next = next.map((member) => member.user === candidate.user ? promoted! : member);
+      }
+    }
+    await carryMembers(conversation, next);
+    await repository.atomically(async (store) => {
+      await store.putMember(next.find((member) => member.user === user)!);
+      await publish(context, "chat.member.removed", { conversation: conversation.id, user, reason }, conversation.id);
+      await publish(context, "chat.membership.changed", { conversation: conversation.id, member: false }, user);
+      if (promoted) {
+        await store.putMember(promoted);
+        await publish(context, "chat.member.changed", { conversation: conversation.id, user: promoted.user, role: "manager" }, conversation.id);
+      }
+      await notice(store, context, conversation, reason === "left" ? { kind: "left", people: [user] } : { kind: "removed", by: context.actor.id, people: [user] });
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Sending, and what the provider gives back.
+
+  async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal) {
+    const { workspace } = conversation;
+    const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(async (store) => {
+      const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
+      return project(store, { events, roles, now }, fresh, event, context, removal);
+    });
+    if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
+      // Most space messages notify mentions and people who opted into All. Check just their organization roles before
+      // entering the writer. The projection reads the current recipients again under the lock.
+      const before = await repository.projectionMembers(workspace, conversation.id, event.message.mentions.map(mention => mention.user));
+      const checked = new Set(before.map(member => member.user));
+      const roles = await rolesOf(workspace, [...checked]);
+      const expanded = new Error("Chat notification recipients changed before projection.");
+      try {
+        return await apply(async (_workspace, users) => {
+          if (users.some(user => !checked.has(user))) throw expanded;
+          return roles;
+        });
+      } catch (error) {
+        if (error !== expanded) throw error;
+        // A member joined or changed preferences while roles were being read. Retry the normal full snapshot.
+      }
+    }
+    const roles = await rolesBefore(repository, rolesOf, workspace, event.type === "message" ? [conversation.id] : []);
+    return apply(roles);
+  }
+
+  function limitRate(context: ExecutionContext, perMinute: number) {
+    const key = `${context.workspace}\u0000${context.actor.id}`;
+    const at = now();
+    const kept = (recent.get(key) ?? []).filter((time) => time > at - 60_000);
+    if (kept.length >= perMinute) throw new WorkspaceError("rate_limited", `You can send up to ${perMinute} messages a minute. Wait a moment and send again.`);
+    kept.push(at);
+    recent.set(key, kept);
+  }
+
+  interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard }
+  async function checkDraft(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, draft: Draft) {
+    const text = draft.text ?? "";
+    const files = [...new Set(draft.files ?? [])];
+    if (!text.trim() && !files.length && !draft.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
+    if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
+    if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
+    const mentions = draft.mentions ?? [];
+    if (!mentionsFit(text, mentions)) throw new WorkspaceError("invalid_input", "A mention must point at its name in the text.");
+    if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
+    // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
+    for (const file of files) {
+      if (!documents || !await documents.allowed(callerOf(context), file, "read")) throw new WorkspaceError("forbidden", "You can only send files you can open.");
+    }
+    if (draft.meeting?.link && !/^(https:\/\/|#\/)/.test(draft.meeting.link)) throw new WorkspaceError("invalid_input", "A meeting's link is an https address or one of the workspace's.");
+    return { text, mentions, everyone: Boolean(draft.everyone), files, ...(draft.meeting ? { meeting: draft.meeting } : {}) };
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // What the capabilities call.
+
+  const service = {
+    repository,
+    rolesOf,
+    people: peopleOf,
+
+    async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) {
+      const role = await callerRole(context);
+      const memberships = (await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active");
+      const rows: { conversation: StoredConversation; member: StoredMember }[] = [];
+      for (const member of memberships) {
+        const conversation = await repository.conversation(context.workspace, member.conversation);
+        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
+        if (filter.kind && conversation.kind !== filter.kind) continue;
+        if (filter.starred && !member.starred) continue;
+        rows.push({ conversation, member });
+      }
+      const views = await conversationViews(context, rows);
+      return views.filter((view) => !filter.unread || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0)
+        .sort((left, right) => right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
+    },
+
+    async conversation(context: ExecutionContext, id: string) {
+      const { conversation, member } = await within(context, id);
+      return (await conversationViews(context, [{ conversation, member }]))[0];
+    },
+
+    async create(context: ExecutionContext, input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean; id?: string }) {
+      const { workspace } = context;
+      const role = await callerRole(context);
+      if (!conversationKinds.includes(input.kind)) throw new WorkspaceError("invalid_input", "A conversation is direct, group or space.");
+      const others = [...new Set(input.people.filter((user) => user !== context.actor.id))];
+      const roles = await rolesOf(workspace, others);
+      const missing = others.filter((user) => !roles.has(user));
+      if (missing.length) throw new WorkspaceError("invalid_input", "Everyone in a conversation must be in this organization.");
+      const guests = await guestRules(workspace);
+      const guestsAmong = others.filter((user) => roles.get(user) === "guest");
+      if (input.kind === "direct") {
+        if (others.length !== 1) throw new WorkspaceError("invalid_input", "A direct message is between you and one other person.");
+        if (role === "guest" && (!guests.directMessages || guestsAmong.length)) throw new WorkspaceError("forbidden", "Guests can't start direct messages here.");
+        if (guestsAmong.length && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+        const existing = await repository.direct(workspace, directKey(context.actor.id, others[0]));
+        if (existing && !existing.deletedAt) return service.conversation(context, existing.id);
+      }
+      if (input.kind === "group") {
+        if (others.length < 2) throw new WorkspaceError("invalid_input", "A group conversation has at least three people. For two, send a direct message.");
+        if (role === "guest" || guestsAmong.length) throw new WorkspaceError("forbidden", "A group conversation has no guests: make a space that allows guests (CHAT-062).");
+      }
+      const name = (input.name ?? "").trim();
+      if (input.kind === "space") {
+        if (!name) throw new WorkspaceError("invalid_input", "A space needs a name.");
+        if (name.length > 128) throw new WorkspaceError("invalid_input", "A space's name has at most 128 characters.");
+        if (role === "guest" && !guests.createSpaces) throw new WorkspaceError("forbidden", "Guests can't make spaces in this organization.");
+        if (guestsAmong.length && !input.allowsGuests) throw new WorkspaceError("forbidden", "To add guests, make a space that allows guests.");
+        if (input.allowsGuests && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+        for (const guest of guestsAmong) await checkGuestDomain(workspace, guest);
+      }
+      const at = now();
+      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
+      if (await repository.conversation(workspace, id)) return service.conversation(context, id);
+      const conversation: StoredConversation = {
+        workspace, id, kind: input.kind, name: input.kind === "space" ? name : "", ...(input.kind === "space" && input.description?.trim() ? { description: input.description.trim() } : {}),
+        allowsGuests: input.kind === "space" && Boolean(input.allowsGuests), discoverable: input.kind === "space" && Boolean(input.discoverable) && !input.allowsGuests,
+        settings: defaultSpaceSettings, ...(input.kind === "direct" ? { directKey: directKey(context.actor.id, others[0]) } : {}),
+        createdBy: context.actor.id, createdAt: at, changedAt: at, lastPosition: 0, lastActivityAt: at, version: 1,
+      };
+      const members: StoredMember[] = [context.actor.id, ...others].map((user) => ({
+        workspace, conversation: id, user, role: input.kind === "space" && user === context.actor.id ? "manager" : "member", state: "active", firstPosition: 0,
+        history: { mode: "all" }, addedBy: context.actor.id, addedAt: at, notify: "default", muted: false, starred: false, changedAt: at,
+      }));
+      conversation.room = await provider.createRoom(workspace, { id, kind: input.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}) },
+        await providerMembers(workspace, members));
+      await repository.atomically(async (store) => {
+        await store.putConversation(conversation);
+        for (const member of members) await store.putMember(member);
+        await publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, id);
+        for (const member of members) {
+          await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
+          await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
+        }
+        if (input.kind !== "direct") await notice(store, context, conversation, { kind: "created", by: context.actor.id });
+      });
+      return service.conversation(context, id);
+    },
+
+    async update(context: ExecutionContext, input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) {
+      const { conversation, member, role } = await within(context, input.conversation);
+      const may = await permissions(context, conversation, member);
+      let next: StoredConversation = { ...conversation };
+      const fields: string[] = [];
+      let notices: Notice[] = [];
+      if (input.space) {
+        if (conversation.kind !== "group") throw new WorkspaceError("invalid_input", "Only a group conversation can be made a space.");
+        if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't make a space.");
+        const name = (input.name ?? "").trim();
+        if (!name) throw new WorkspaceError("invalid_input", "A space needs a name.");
+        next = { ...next, kind: "space", name };
+        fields.push("kind", "name");
+        notices = [{ kind: "space", by: context.actor.id, name }];
+      } else if (input.name !== undefined) {
+        must(may.rename);
+        const name = input.name.trim();
+        if (!name || name.length > 128) throw new WorkspaceError("invalid_input", "A space's name has 1 to 128 characters.");
+        if (name !== conversation.name) {
+          next.name = name;
+          fields.push("name");
+          notices = [{ kind: "renamed", by: context.actor.id, name }];
+        }
+      }
+      if (input.description !== undefined) {
+        must(may.changeSettings);
+        next.description = input.description.trim() || undefined;
+        fields.push("description");
+      }
+      if (input.settings) {
+        must(may.changeSettings);
+        next.settings = { ...conversation.settings, ...input.settings };
+        fields.push("settings");
+      }
+      if (input.discoverable !== undefined) {
+        must(may.changeSettings);
+        if (input.discoverable && next.allowsGuests) throw new WorkspaceError("forbidden", "A space that allows guests cannot be found by browsing (CHAT-006).");
+        next.discoverable = input.discoverable;
+        fields.push("discoverable");
+      }
+      if (input.allowsGuests !== undefined && input.allowsGuests !== conversation.allowsGuests) {
+        must(may.changeSettings);
+        if (input.allowsGuests) throw new WorkspaceError("forbidden", "Whether a space allows guests is chosen when it is made, and can only be turned off (CHAT-062).");
+        const members = (await repository.members(context.workspace, conversation.id)).filter((entry) => entry.state === "active");
+        const roles = await rolesOf(context.workspace, members.map((entry) => entry.user));
+        if (members.some((entry) => roles.get(entry.user) === "guest")) throw new WorkspaceError("conflict", "Remove the space's guests before turning guests off.");
+        next.allowsGuests = false;
+        fields.push("allowsGuests");
+      }
+      if (!fields.length) return service.conversation(context, conversation.id);
+      next = { ...next, changedAt: now(), version: conversation.version + 1 };
+      if (next.room && (fields.includes("name") || fields.includes("description"))) {
+        await provider.setRoom(context.workspace, next.room, { ...(fields.includes("name") ? { name: next.name } : {}), ...(fields.includes("description") ? { description: next.description ?? "" } : {}) });
+      }
+      // A group made a space gives the one who made it its management (CHAT-003).
+      const promoted = input.space ? { ...member, role: "manager" as const, changedAt: now() } : undefined;
+      if (promoted) await carryMembers(next, (await repository.members(context.workspace, conversation.id)).map((entry) => entry.user === promoted.user ? promoted : entry));
+      await repository.atomically(async (store) => {
+        await store.putConversation(next);
+        if (promoted) await store.putMember(promoted);
+        await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields }, conversation.id);
+        for (const value of notices) await notice(store, context, next, value);
+      });
+      return service.conversation(context, conversation.id);
+    },
+
+    async remove(context: ExecutionContext, id: string, asAdministrator = false) {
+      const conversation = await repository.conversation(context.workspace, id);
+      if (!conversation || conversation.deletedAt) throw notFound();
+      if (!asAdministrator) {
+        const { member } = await within(context, id);
+        must((await permissions(context, conversation, member)).deleteSpace);
+      } else if (conversation.kind !== "space") throw new WorkspaceError("invalid_input", "Administrators delete spaces; direct and group conversations stay with their people.");
+      const members = (await repository.members(context.workspace, id)).filter((member) => member.state === "active");
+      if (conversation.room) await provider.setMembers(context.workspace, conversation.room, []).catch(() => undefined);
+      await repository.atomically(async (store) => {
+        await store.putConversation({ ...conversation, deletedAt: now(), changedAt: now(), version: conversation.version + 1 });
+        for (const member of members) {
+          await store.putMember({ ...member, state: "removed", changedAt: now() });
+          await publish(context, "chat.membership.changed", { conversation: id, member: false }, member.user);
+        }
+        await publish(context, "chat.conversation.deleted", { conversation: id }, id);
+      });
+      return { conversation: id, deleted: true };
+    },
+
+    async browse(context: ExecutionContext) {
+      const role = await callerRole(context);
+      if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't browse spaces (CHAT-064).");
+      const spaces = await repository.discoverable(context.workspace);
+      const mine = new Set((await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active").map((member) => member.conversation));
+      return Promise.all(spaces.map(async (space) => ({
+        id: space.id, name: space.name, ...(space.description ? { description: space.description } : {}), joined: mine.has(space.id),
+        memberCount: (await repository.members(context.workspace, space.id)).filter((member) => member.state === "active").length,
+      })));
+    },
+
+    async join(context: ExecutionContext, id: string) {
+      const role = await callerRole(context);
+      if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't join spaces by browsing (CHAT-064).");
+      const conversation = await repository.conversation(context.workspace, id);
+      if (!conversation || conversation.deletedAt || conversation.kind !== "space" || !conversation.discoverable) throw notFound();
+      await addPeople(context, conversation, [context.actor.id], undefined);
+      return service.conversation(context, id);
+    },
+
+    async leave(context: ExecutionContext, id: string) {
+      const { conversation, member } = await within(context, id);
+      must((await permissions(context, conversation, member)).leave);
+      await removePerson(context, conversation, context.actor.id, "left");
+      return { conversation: id, member: false };
+    },
+
+    async members(context: ExecutionContext, id: string) {
+      const { conversation } = await within(context, id);
+      const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");
+      const roles = await rolesOf(context.workspace, members.map((member) => member.user));
+      const people = await peopleOf(context.workspace, members.map((member) => member.user));
+      return members.filter((member) => roles.has(member.user)).map((member) => ({
+        ...personOf(people, member.user), role: member.role, addedAt: member.addedAt, history: member.history,
+      }));
+    },
+
+    async addMembers(context: ExecutionContext, input: { conversation: string; people: string[]; history?: HistoryGrant }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const may = await permissions(context, conversation, member);
+      const roles = await rolesOf(context.workspace, input.people);
+      if (input.people.some((user) => roles.get(user) === "guest")) must(may.addGuests);
+      if (input.people.some((user) => roles.get(user) !== "guest")) must(may.addMembers);
+      const added = await addPeople(context, conversation, input.people, input.history);
+      return { conversation: conversation.id, added: added.map(({ user, grant }) => ({ user, history: grant, describes: describeHistory(grant) })) };
+    },
+
+    async removeMember(context: ExecutionContext, input: { conversation: string; user: string }, asAdministrator = false) {
+      let conversation: StoredConversation;
+      if (asAdministrator) {
+        const found = await repository.conversation(context.workspace, input.conversation);
+        if (!found || found.deletedAt) throw notFound();
+        conversation = found;
+      } else {
+        const found = await within(context, input.conversation);
+        conversation = found.conversation;
+        if (input.user === context.actor.id) return service.leave(context, input.conversation);
+        must((await permissions(context, conversation, found.member)).removeMembers);
+      }
+      const target = await repository.member(context.workspace, conversation.id, input.user);
+      if (!target || target.state !== "active") throw new WorkspaceError("not_found", "That person is not in this conversation.");
+      await removePerson(context, conversation, input.user, "removed");
+      return { conversation: conversation.id, user: input.user, member: false };
+    },
+
+    async setRole(context: ExecutionContext, input: { conversation: string; user: string; role: ConversationRole }, asAdministrator = false) {
+      const conversation = await repository.conversation(context.workspace, input.conversation);
+      if (!conversation || conversation.deletedAt) throw notFound();
+      if (!asAdministrator) {
+        const { member } = await within(context, input.conversation);
+        must((await permissions(context, conversation, member)).manageRoles);
+      } else if (conversation.kind !== "space") throw new WorkspaceError("invalid_input", "Only a space has managers.");
+      const members = await repository.members(context.workspace, conversation.id);
+      const target = members.find((member) => member.user === input.user && member.state === "active");
+      if (!target) throw new WorkspaceError("not_found", "That person is not in this conversation.");
+      if (input.role === "manager" && (await rolesOf(context.workspace, [input.user])).get(input.user) === "guest") throw new WorkspaceError("forbidden", "A guest can't manage a space (CHAT-064).");
+      if (input.role === "member" && target.role === "manager" && members.filter((member) => member.state === "active" && member.role === "manager").length === 1) {
+        throw new WorkspaceError("conflict", "A space needs a manager. Make someone else a manager first.");
+      }
+      if (target.role === input.role) return { conversation: conversation.id, user: input.user, role: input.role };
+      const changed = { ...target, role: input.role, changedAt: now() };
+      await carryMembers(conversation, members.map((member) => member.user === input.user ? changed : member));
+      await repository.atomically(async (store) => {
+        await store.putMember(changed);
+        await publish(context, "chat.member.changed", { conversation: conversation.id, user: input.user, role: input.role }, conversation.id);
+      });
+      return { conversation: conversation.id, user: input.user, role: input.role };
+    },
+
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) {
+      await callerRole(context);
+      if (input.pausedUntil !== undefined) {
+        await repository.atomically(async (store) => {
+          await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > now() ? input.pausedUntil : undefined);
+          await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
+        });
+      }
+      if (input.conversation) {
+        const { member } = await within(context, input.conversation);
+        const changed: StoredMember = {
+          ...member, ...(input.starred !== undefined ? { starred: input.starred } : {}), ...(input.muted !== undefined ? { muted: input.muted } : {}),
+          ...(input.notify !== undefined ? { notify: input.notify } : {}), changedAt: now(),
+        };
+        await repository.atomically(async (store) => {
+          await store.putMember(changed);
+          await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
+        });
+      }
+      const pausedUntil = await repository.pausedUntil(context.workspace, context.actor.id);
+      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null };
+    },
+
+    async messages(context: ExecutionContext, input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
+      const thread = input.thread ?? "";
+      let root: ChatMessage | undefined;
+      if (thread) {
+        const stored = await repository.message(context.workspace, thread);
+        if (!stored || stored.conversation !== conversation.id || stored.thread) throw new WorkspaceError("not_found", "There is no such thread.");
+        // A root from before what the reader was given is not shown; its later replies are (CHAT-004).
+        if (stored.position >= member.firstPosition) [root] = await messageViews(context, conversation, member, [stored]);
+      }
+      let stored: StoredMessage[];
+      let older = false;
+      let newer = false;
+      const page = (query: { before?: number; after?: number; limit: number; order: "asc" | "desc" }) =>
+        repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, ...query });
+      if (input.around) {
+        const target = await oneMessage(context, conversation, member, input.around);
+        if (target.thread !== thread) throw messageNotFound();
+        const before = await page({ before: target.position, limit: Math.floor(limit / 2) + 1, order: "desc" });
+        const after = await page({ after: target.position, limit: Math.ceil(limit / 2) + 1, order: "asc" });
+        older = before.length > Math.floor(limit / 2);
+        newer = after.length > Math.ceil(limit / 2);
+        stored = [...before.slice(0, Math.floor(limit / 2)).reverse(), target, ...after.slice(0, Math.ceil(limit / 2) - 1)];
+      } else if (input.after !== undefined) {
+        const found = await page({ after: input.after, limit: limit + 1, order: "asc" });
+        newer = found.length > limit;
+        stored = found.slice(0, limit);
+        older = true;
+      } else {
+        const found = await page({ ...(input.before !== undefined ? { before: input.before } : {}), limit: limit + 1, order: "desc" });
+        older = found.length > limit;
+        stored = found.slice(0, limit).reverse();
+        newer = input.before !== undefined;
+      }
+      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: member.firstPosition };
+    },
+
+    async message(context: ExecutionContext, input: { conversation: string; message: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      return (await messageViews(context, conversation, member, [await oneMessage(context, conversation, member, input.message)]))[0];
+    },
+
+    /** Where a link leads now (CHAT-013, CHAT-044): the conversation, the thread and the message, each still there or not. */
+    async locate(context: ExecutionContext, input: { conversation: string; thread?: string; message?: string }) {
+      try {
+        await within(context, input.conversation);
+      } catch (error) {
+        if (error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden")) {
+          return { conversation: "unavailable" as const, thread: "unknown" as const, message: "unknown" as const, reason: "You no longer have access to this conversation, or it was deleted." };
+        }
+        throw error;
+      }
+      const { member } = await within(context, input.conversation);
+      const state = async (id?: string) => {
+        if (!id) return "none" as const;
+        const found = await repository.message(context.workspace, id);
+        if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return "missing" as const;
+        return found.removedAt ? "removed" as const : "ok" as const;
+      };
+      let thread = await state(input.thread);
+      // A removed root leaves a readable thread as long as a reply survives within this member's history.
+      if (thread === "removed" && input.thread) {
+        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], member.firstPosition);
+        if (replies.length) thread = "ok";
+      }
+      const message = await state(input.message);
+      const reason = thread === "missing" ? "That thread is no longer in the conversation."
+        : thread === "removed" && message !== "ok" ? "The message that started the thread was removed."
+        : message === "removed" ? "That message was removed." : message === "missing" ? "That message is no longer in the conversation." : undefined;
+      return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
+    },
+
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }) {
+      // Every active member admitted by within() may post, including a guest in a space that allows them.
+      const { conversation, member } = await within(context, input.conversation);
+      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
+      // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      const existing = await repository.message(context.workspace, id);
+      if (existing) {
+        if (existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        return service.message(context, { conversation: conversation.id, message: id });
+      }
+      limitRate(context, await settings.perMinute(context.workspace));
+      const draft = await checkDraft(context, conversation, member, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
+      let root: StoredMessage | undefined;
+      if (input.thread) {
+        root = await oneMessage(context, conversation, member, input.thread);
+        if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
+      }
+      const message: ProviderMessage = { id, ...draft, ...(root ? { root: root.eventId } : {}) };
+      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
+      await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "message", message });
+      return service.message(context, { conversation: conversation.id, message: id });
+    },
+
+    async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
+      if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
+      const draft = await checkDraft(context, conversation, member, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
+      const message: ProviderMessage = { id: stored.id, ...draft };
+      const transaction = `edit-${randomUUID()}`;
+      await repository.atomically(async (store) => {
+        const state = await store.editState(context.workspace, stored.id);
+        if (!state || state.retaining) throw messageNotFound();
+        await store.putEditState(context.workspace, stored.id, { ...state, pending: [...state.pending, transaction] });
+      });
+      const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, transaction);
+      const roles = await rolesBefore(repository, rolesOf, context.workspace, [conversation.id]);
+      await repository.atomically(async (store) => {
+        const state = await store.editState(context.workspace, stored.id);
+        if (!state || state.retaining) throw messageNotFound();
+        await project(store, { events, roles, now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
+          sender: context.actor.id, type: "edit", target: stored.eventId, message }, context);
+        await store.putEditState(context.workspace, stored.id, { ...state, pending: state.pending.filter((id) => id !== transaction) });
+      });
+      return service.message(context, { conversation: conversation.id, message: stored.id });
+    },
+
+    async removeMessage(context: ExecutionContext, input: { conversation: string; message: string }, asAdministrator = false) {
+      let conversation: StoredConversation;
+      let by: Removal;
+      let stored: StoredMessage;
+      if (asAdministrator) {
+        const found = await repository.conversation(context.workspace, input.conversation);
+        const message = found && await repository.message(context.workspace, input.message);
+        if (!found || !message || message.conversation !== found.id) throw messageNotFound();
+        conversation = found;
+        stored = message;
+        by = "administrator";
+      } else {
+        const found = await within(context, input.conversation);
+        conversation = found.conversation;
+        stored = await oneMessage(context, conversation, found.member, input.message);
+        const own = stored.sender === context.actor.id;
+        // The author removes their own; a space's managers remove anyone's (CHAT-003, CHAT-012).
+        if (!own && !(conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest")) {
+          throw new WorkspaceError("forbidden", "Only its author, or a manager of the space, removes a message.");
+        }
+        by = own ? "author" : "manager";
+      }
+      if (stored.notice) throw new WorkspaceError("invalid_input", "A notice of the conversation is not a message.");
+      if (stored.removedAt) return { conversation: conversation.id, message: stored.id, removed: true };
+      await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
+      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by);
+      return { conversation: conversation.id, message: stored.id, removed: true };
+    },
+
+    async react(context: ExecutionContext, input: { conversation: string; message: string; emoji: string; on: boolean }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
+      const emoji = input.emoji.trim();
+      if (!emoji || [...emoji].length > 8) throw new WorkspaceError("invalid_input", "A reaction is one emoji.");
+      const mine = (await repository.reactions(context.workspace, [stored.id])).find((entry) => entry.user === context.actor.id && entry.emoji === emoji);
+      if (input.on && !mine) {
+        const sent = await provider.react(context.workspace, room(conversation), context.actor.id, stored.eventId, emoji, `react-${stored.id}-${randomUUID()}`);
+        await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "reaction", target: stored.eventId, emoji });
+      } else if (!input.on && mine) {
+        await provider.redact(context.workspace, room(conversation), mine.eventId);
+        await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${mine.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: mine.eventId });
+      }
+      return service.message(context, { conversation: conversation.id, message: stored.id });
+    },
+
+    async read(context: ExecutionContext, input: { conversation: string; thread?: string; message?: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const thread = input.thread ?? "";
+      let position: number;
+      if (input.message) {
+        const stored = await oneMessage(context, conversation, member, input.message);
+        if (stored.thread !== thread) throw new WorkspaceError("invalid_input", thread ? "That message is not a reply in this thread." : "That message is in a thread: name the thread.");
+        position = stored.position;
+      } else {
+        const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, limit: 1, order: "desc" });
+        position = latest?.position ?? 0;
+      }
+      const moved = await repository.atomically(async (store) => {
+        const changed = await store.putRead({ workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now() });
+        if (changed) {
+          await store.readNotifications(context.workspace, context.actor.id, conversation.id, thread, position, now());
+          await publish(context, "chat.read.changed", { conversation: conversation.id, thread: thread || null }, context.actor.id);
+        }
+        return changed;
+      });
+      return { conversation: conversation.id, thread: thread || null, position, moved };
+    },
+
+    async unread(context: ExecutionContext) {
+      const views = await service.conversations(context);
+      const counted = views.filter((view) => !view.muted && (view.unread > 0 || view.threadUnread > 0));
+      return { conversations: counted.length, mentions: views.reduce((total, view) => total + view.mentions, 0), threads: views.reduce((total, view) => total + view.threadUnread, 0) };
+    },
+
+    async follow(context: ExecutionContext, input: { conversation: string; thread: string; following: boolean }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const root = await oneMessage(context, conversation, member, input.thread);
+      if (root.thread) throw new WorkspaceError("invalid_input", "Follow a thread by its first message.");
+      await repository.atomically(async (store) => {
+        await store.putFollow({ workspace: context.workspace, conversation: conversation.id, thread: root.id, user: context.actor.id, following: input.following, at: now() });
+        await publish(context, "chat.preference.changed", { conversation: conversation.id, thread: root.id }, context.actor.id);
+      });
+      return { conversation: conversation.id, thread: root.id, following: input.following };
+    },
+
+    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number }) {
+      const filter = input.filter ?? "all";
+      const limit = Math.min(input.limit ?? 30, 100);
+      const roots: { conversation: string; root: string }[] = [];
+      if (filter === "following") {
+        for (const follow of await repository.followed(context.workspace, context.actor.id, 200)) {
+          if (!input.conversation || follow.conversation === input.conversation) roots.push({ conversation: follow.conversation, root: follow.thread });
+        }
+      } else if (filter === "mentions") {
+        for (const message of await repository.mentioning(context.workspace, context.actor.id, { limit: 200 })) {
+          if (message.thread && (!input.conversation || message.conversation === input.conversation)) roots.push({ conversation: message.conversation, root: message.thread });
+        }
+      } else {
+        if (!input.conversation) throw new WorkspaceError("invalid_input", "Name the conversation, or filter by following or mentions.");
+        const { conversation, member } = await within(context, input.conversation);
+        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 500, order: "desc" });
+        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), member.firstPosition);
+        for (const stat of stats.sort((left, right) => right.lastPosition - left.lastPosition)) roots.push({ conversation: conversation.id, root: stat.root });
+      }
+      const seen = new Set<string>();
+      const out: ChatMessage[] = [];
+      for (const { conversation: id, root } of roots) {
+        if (seen.has(`${id}/${root}`) || out.length >= limit) continue;
+        seen.add(`${id}/${root}`);
+        try {
+          const { conversation, member } = await within(context, id);
+          const stored = await repository.message(context.workspace, root);
+          if (!stored || stored.position < member.firstPosition) continue;
+          out.push(...await messageViews(context, conversation, member, [stored]));
+        } catch (error) {
+          if (!(error instanceof WorkspaceError)) throw error;
+        }
+      }
+      return out;
+    },
+
+    async mentions(context: ExecutionContext, input: { before?: number; limit?: number }) {
+      const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const out: ChatMessage[] = [];
+      for (const message of found) {
+        try {
+          const { conversation, member } = await within(context, message.conversation);
+          out.push(...await messageViews(context, conversation, member, [message]));
+        } catch (error) {
+          if (!(error instanceof WorkspaceError)) throw error;
+        }
+      }
+      return out;
+    },
+
+    async notifications(context: ExecutionContext, input: { before?: number; limit?: number }): Promise<ChatNotification[]> {
+      await callerRole(context);
+      const found = await repository.notifications(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      // A notification of a conversation the person no longer reads says nothing more (CHAT-034).
+      const shown: ChatNotification[] = [];
+      for (const entry of found) {
+        const reachable = await within(context, entry.conversation).then(() => true, () => false);
+        if (!reachable) continue;
+        shown.push({ id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) });
+      }
+      return shown;
+    },
+
+    async notification(context: ExecutionContext, id: string) {
+      await callerRole(context);
+      const entry = await repository.notification(context.workspace, id);
+      if (!entry || entry.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such notification.");
+      const where = await service.locate(context, { conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message });
+      if (where.conversation !== "ok") throw new WorkspaceError("not_found", "This notification can no longer be opened.");
+      return { id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) };
+    },
+
+    async files(context: ExecutionContext, input: { conversation: string; before?: number; limit?: number }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const found = await repository.withFiles(context.workspace, conversation.id, { from: member.firstPosition, ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const cards = await cardsFor(context, found.flatMap((message) => message.files));
+      const people = await peopleOf(context.workspace, found.map((message) => message.sender));
+      return found.flatMap((message) => message.files.map((file) => ({
+        file: cards.get(file)!, message: message.id, ...(message.thread ? { thread: message.thread } : {}), sender: personOf(people, message.sender), sentAt: message.sentAt, position: message.position,
+      })));
+    },
+
+    /** Before a card is sent (CHAT-041, CHAT-063): who in the conversation cannot open each file, and whether the sender may grant it. */
+    async checkFiles(context: ExecutionContext, input: { conversation: string; files: string[] }) {
+      const { conversation } = await within(context, input.conversation);
+      const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active" && member.user !== context.actor.id);
+      const roles = await rolesOf(context.workspace, members.map((member) => member.user));
+      const people = await peopleOf(context.workspace, members.map((member) => member.user));
+      const cards = await cardsFor(context, input.files);
+      const out = [];
+      for (const file of [...new Set(input.files)]) {
+        const cannot: ChatPerson[] = [];
+        for (const member of members) {
+          if (!roles.has(member.user) || !documents) continue;
+          const theirs: ExecutionContext = { workspace: context.workspace, role: roles.get(member.user), actor: { id: member.user, name: personOf(people, member.user).name, kind: "person" }, scopes: ["read"], channel: context.channel, requestId: context.requestId };
+          if (!await documents.allowed(callerOf(theirs), file, "read")) cannot.push(personOf(people, member.user));
+        }
+        out.push({ file: cards.get(file)!, cannotOpen: cannot, canShare: Boolean(cards.get(file)?.canShare) });
+      }
+      return { conversation: conversation.id, external: members.some((member) => roles.get(member.user) === "guest"), files: out };
+    },
+
+    /** Grants files through Drive (CHAT-041): to the conversation, so access follows its membership, or to its members who cannot open them. */
+    async grantFiles(context: ExecutionContext, input: { conversation: string; files: string[]; to: "conversation" | "members"; role: Role }) {
+      const { conversation } = await within(context, input.conversation);
+      if (!authorization) throw new WorkspaceError("unsupported", "Sharing needs the authorization service, which this server does not run.");
+      if (!["viewer", "commenter", "editor"].includes(input.role)) throw new WorkspaceError("invalid_input", "Grant viewer, commenter or editor.");
+      const checked = await service.checkFiles(context, { conversation: conversation.id, files: input.files });
+      const granted: { file: string; to: string }[] = [];
+      for (const entry of checked.files) {
+        const resource = { workspace: context.workspace, type: "drive.file", id: entry.file.id };
+        if (input.to === "conversation") {
+          await authorization.grant(context, resource, { kind: CONVERSATION_SUBJECT, id: conversation.id } as never, input.role);
+          granted.push({ file: entry.file.id, to: `conversation:${conversation.id}` });
+        } else {
+          for (const person of entry.cannotOpen) {
+            await authorization.grant(context, resource, { kind: "user", id: person.id }, input.role);
+            granted.push({ file: entry.file.id, to: `user:${person.id}` });
+          }
+        }
+      }
+      return { conversation: conversation.id, granted };
+    },
+
+    /** The folder of the caller's Drive a file uploaded to this conversation goes to (CHAT-042), made when first needed. */
+    async uploadFolder(context: ExecutionContext, input: { conversation: string }) {
+      const { conversation } = await within(context, input.conversation);
+      if (!documents) throw new WorkspaceError("unsupported", "Uploading needs Drive, which this server does not run.");
+      const caller = callerOf(context);
+      const ensure = async (key: string, name: string, parentId: string | null) => {
+        const kept = await repository.uploadFolder(context.workspace, context.actor.id, key);
+        if (kept && await documents.find(caller, kept)) return kept;
+        const made = await documents.create(caller, { id: randomUUID(), kind: "folder", name, parentId }).catch((error: unknown) => {
+          if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Your organization doesn't let you keep files in Drive, so you can't upload here.");
+          throw error;
+        });
+        await repository.putUploadFolder(context.workspace, context.actor.id, key, made.id);
+        return made.id;
+      };
+      const top = await ensure("", "Chat", null);
+      const people = conversation.kind === "space" ? new Map() : await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
+        .filter((member) => member.state === "active" && member.user !== context.actor.id).map((member) => member.user));
+      const name = conversation.kind === "space" ? conversation.name : [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
+      return { conversation: conversation.id, folder: await ensure(conversation.id, name.slice(0, 200), top) };
+    },
+
+    /** Applies the retention settings of an organization (CHAT-071): removes for everyone what is older than kept. */
+    async retain(workspace: string) {
+      const { directDays, spaceDays } = await settings.retention(workspace);
+      let removed = 0;
+      for (const [kinds, days] of [[["direct", "group"], directDays], [["space"], spaceDays]] as const) {
+        // A sweep already started must finish even if the administrator subsequently extends the retention period.
+        const before = days ? now() - days * 24 * 60 * 60 * 1000 : 0;
+        for (;;) {
+          const expired = await repository.expired(workspace, [...kinds], before, 200);
+          if (!expired.length) break;
+          for (const message of expired) {
+            if (!message.notice) {
+              const conversation = await repository.conversation(workspace, message.conversation);
+              if (!conversation) throw notFound();
+              const roomId = room(conversation);
+              // The index only names the latest edit. Older edits, even of manually removed messages, can still hold text.
+              const state = await repository.atomically(async (store) => {
+                const fresh = await store.editState(workspace, message.id);
+                if (fresh && !fresh.retaining) await store.putEditState(workspace, message.id, { ...fresh, retaining: true });
+                return fresh;
+              });
+              if (!state) continue;
+              const edits = new Set<string>();
+              for (const transaction of state.pending) {
+                edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
+              }
+              for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
+              if (message.editEvent) edits.add(message.editEvent);
+              for (const event of [...edits, message.eventId]) {
+                await provider.redact(workspace, roomId, event, "Removed by the organization's retention policy.");
+              }
+            }
+            // A failed provider request leaves the index for the next pass. Overlapping workers report only the rows they removed.
+            removed += await repository.atomically(async (store) => {
+              const deleted = await store.deleteMessages(workspace, [message.id]);
+              for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
+                await events?.publish(systemContext(workspace), "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });
+              }
+              return deleted.length;
+            });
+          }
+          if (expired.length < 200) break;
+        }
+      }
+      return { removed };
+    },
+
+    /** Someone who left the organization, or a guest when guests are turned off, is out of every conversation (CHAT-005, CHAT-066). */
+    async forget(workspace: string, user: string, reason: "membership" | "guests_off") {
+      const context = systemContext(workspace);
+      for (const member of (await repository.memberships(workspace, user)).filter((entry) => entry.state === "active")) {
+        const conversation = await repository.conversation(workspace, member.conversation);
+        if (conversation && !conversation.deletedAt && conversation.kind !== "direct") await removePerson(context, conversation, user, reason);
+      }
+      await provider.revoke(workspace, user);
+    },
+
+    textOf,
+    messageViews,
+    within,
+  };
+  return service;
+}
+
+/** The resource types Chat registers, for the authorization service and the live channel. */
+export const chatResources = { conversation: CONVERSATION, inbox: INBOX };
+export { administers };

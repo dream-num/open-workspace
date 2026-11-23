@@ -1,12 +1,12 @@
 .lr-shell .ph-bar { background: var(--ow-color-surface-tonal); }
-.lr-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.lr-layout { display: grid; grid-template-columns: 240px minmax(0, 44rem); }
 .lr-nav { display: flex; flex-direction: column; align-self: start; gap: 8px; padding: 24px 0; }
 .lr-nav button {
   min-height: 40px; text-align: start; border: 0; border-radius: 0 20px 20px 0;
   background: transparent; padding-inline: 20px; color: var(--ow-color-on-surface-variant);
 }
 .lr-nav button:is(:hover, :focus-visible) { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.lr-settings { width: 100%; max-width: 44rem; padding: 24px clamp(16px, 7vw, 100px) 48px; }
+.lr-settings { max-width: 44rem; margin-inline: clamp(0px, calc(7vw - 16px), 84px); padding: 24px 16px 48px; }
 .lr-settings h1 { margin: 0 0 24px; font: var(--ow-font-weight-medium) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); }
 .lr-form { display: grid; gap: 12px; }
 .lr-field { display: grid; gap: 4px; scroll-margin-top: 80px; }
@@ -37,7 +37,7 @@
 @media (max-width: 720px) {
   .lr-layout { display: block; }
   .lr-nav { display: none; }
-  .lr-settings { padding: 16px 16px 32px; }
+  .lr-settings { margin-inline: 0; padding: 16px 16px 32px; }
 }
 
 .app-dialog.app-dialog.lr-chooser {

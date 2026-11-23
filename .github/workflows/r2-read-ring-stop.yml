@@ -1,0 +1,54 @@
+name: R2 stop every ringing device after a call notice is read
+on:
+  push:
+    branches: [verify/r2-read-ring-stop]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 82eed90cb156b9205fb6ebfa7d6e1f7d700698a4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 82eed90cb156b9205fb6ebfa7d6e1f7d700698a4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - name: Check the call push and repository contracts
+        run: node --experimental-strip-types --test --test-concurrency=1 modules/notifications/server/service.test.ts modules/notifications/server/memory.test.ts platform/database/src/sqlite/notifications.test.ts
+      - name: Check recipient scoping, read state, cleanup and repeated withdrawal on PostgreSQL
+        run: node --experimental-strip-types --test --test-name-pattern='a notification is kept as given|reading, unreading, removing and withdrawing|a device is kept by its token' platform/database/src/postgres/postgres.test.ts
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notification-stop-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

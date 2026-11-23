@@ -220,7 +220,10 @@ export function createCalls(options: CallsOptions): Calls {
     const { use, setting, list } = await resolve(id, context.workspace, needs);
     const refused = unavailable(use, setting, list.length);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
-    if (!options.policy) return { use, list };
+    if (!options.policy) {
+      if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
+      return { use, list };
+    }
     const allowed: Candidate[] = [];
     let last = "";
     for (const candidate of list) {
@@ -251,8 +254,28 @@ export function createCalls(options: CallsOptions): Calls {
 
   /** Makes the call on the provider, in the slot the queue gave it. */
   async function make(call: Call, candidate: Candidate, attempt: number, slot: AbortSignal): Promise<Attempted> {
-    const { connection, model } = candidate;
     const started = now();
+    // Source permissions and connection classification can change while the request waits in the queue.
+    if (call.embed?.authorize || call.use.declaration.privateConnectionSetting) {
+      try {
+        await call.embed?.authorize?.();
+        if (call.use.declaration.privateConnectionSetting) {
+          const { list } = await admitted(call.use.declaration.id, call.context);
+          const current = list.find(entry => entry.connection.id === candidate.connection.id && entry.model.model === candidate.model.model);
+          if (!current) {
+            const detail = "This connection is no longer allowed for the use.";
+            await record(call, candidate, attempt, started, "cancelled", detail);
+            return { ok: false, outcome: "failed", detail };
+          }
+          candidate = current;
+        }
+      } catch {
+        const detail = "The source or its model policy no longer permits this call.";
+        await record(call, candidate, attempt, started, "cancelled", detail);
+        return { ok: false, outcome: "cancelled", detail };
+      }
+    }
+    const { connection, model } = candidate;
     const until = rests.get(restKey({ connection: connection.id, model: model.model }));
     if (until && until > started) {
       const detail = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}.`;
@@ -285,7 +308,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
         await record(call, candidate, attempt, started, "done", undefined, { inputTokens: answer.inputTokens });
-        return { ok: true, result: { embeddings: answer.embeddings, usage: { inputTokens: answer.inputTokens } } };
+        return { ok: true, result: { embeddings: answer.embeddings, ...(call.embed!.includeSource ? { source: { connection: connection.id, model: model.model } } : {}), usage: { inputTokens: answer.inputTokens } } };
       }
       const input = call.generate!;
       const answer = await provider.generate(model.model, {

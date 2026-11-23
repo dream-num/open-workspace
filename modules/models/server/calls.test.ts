@@ -42,7 +42,7 @@ const uses = new Map([
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Pick<CallsOptions, "speechFor" | "streamWaitMs"> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Pick<CallsOptions, "speechFor" | "streamWaitMs" | "uses" | "policy"> = {}) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -157,6 +157,35 @@ test("a use without a model takes its kind's default; one turned off, without a 
   await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(64), mediaType: "audio/L16;rate=16000" } }, context), (error: WorkspaceError) => error.code === "not_configured");
   // A recording kept as a resource is read by the package that keeps recordings.
   await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { workspace: "default", type: "drive.file", id: "f1" } }, context), (error: WorkspaceError) => error.code === "unsupported");
+});
+
+test("a queued embedding rechecks the source and actual private connection before sending data", async () => {
+  const id = "knowledge.embedding", model = "text-embedding-3-small";
+  const { service, repository } = await setUp(undefined, undefined, {
+    uses: new Map([declared({ ...uses.get(id)!.declaration, privateConnectionSetting: "knowledge.privateEmbeddings" })]),
+    policy: { async refuses({ connection }) { return connection.private ? undefined : "Not private."; }, async spent() { return undefined; } },
+  });
+  const connection = (await repository.connection("c1"))!;
+  await repository.putConnection({ ...connection, private: true });
+  await repository.putDefault({ kind: "embedding", model: { connection: connection.id, model }, changedAt: 1, changedBy: "ada" });
+  const input = { use: id, values: ["Synthetic private passage"], includeSource: true as const };
+  await assert.rejects(service.embed({ ...input, authorize: async () => { throw new WorkspaceError("forbidden", "The source was withdrawn."); } }, context),
+    (error: WorkspaceError) => error.code === "unavailable");
+  assert.equal((await asked(model)).length, 0);
+  let reclassify!: () => void;
+  let queued!: () => void;
+  const entered = new Promise<void>(resolve => { queued = resolve; });
+  const held = new Promise<void>(resolve => { reclassify = resolve; });
+  const pending = service.embed({ ...input, authorize: async () => { queued(); await held; } }, context);
+  await entered;
+  await repository.putConnection({ ...connection, private: false });
+  reclassify();
+  await assert.rejects(pending, (error: WorkspaceError) => error.code === "unavailable");
+  assert.equal((await asked(model)).length, 0);
+  assert.equal((await repository.usage("default", { outcome: "cancelled", limit: 5 })).length, 2);
+  await repository.putConnection({ ...connection, private: true });
+  assert.deepEqual((await service.embed(input, context)).source, { model, connection: connection.id });
+  assert.equal((await asked(model)).length, 1);
 });
 
 test("a call that waits its turn longer than its use may goes on to the next model, and says so in usage", async () => {

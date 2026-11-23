@@ -51,7 +51,7 @@ export default {
   "meet.green.ask": "请求加入",
   "meet.green.otherWays": "其他加入方式",
   "meet.green.present": "演示",
-  "meet.green.presentWhy": "仅为演示而加入的功能稍后提供；请先加入，再在通话中演示。",
+  "meet.green.presentWhy": "此通话暂时无法使用屏幕共享。",
   "meet.green.cameraOff": "摄像头已关闭",
   "meet.green.microphone": "麦克风",
   "meet.green.camera": "摄像头",

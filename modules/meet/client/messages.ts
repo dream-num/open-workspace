@@ -49,7 +49,7 @@ export default {
   "meet.green.ask": "Ask to join",
   "meet.green.otherWays": "Other ways to join",
   "meet.green.present": "Present",
-  "meet.green.presentWhy": "Joining only to present comes later; join, then present from the call.",
+  "meet.green.presentWhy": "Screen sharing is unavailable for this call.",
   "meet.green.cameraOff": "Camera is off",
   "meet.green.microphone": "Microphone",
   "meet.green.camera": "Camera",

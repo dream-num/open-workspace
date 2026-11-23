@@ -19,6 +19,7 @@ import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/reposito
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
+import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
@@ -263,6 +264,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
+    .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(NOTIFICATIONS_REPOSITORY, database.notifications)
     .bind(BLOB_STORAGE, storage.stores)

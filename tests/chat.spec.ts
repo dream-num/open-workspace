@@ -403,6 +403,14 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   expect([kept.name, drive.find((file) => file.id === kept.parentId)?.name]).toEqual([`Files ${stamp}`, "Chat"]);
   await expect(message(timeline(grace), "Two more").getByRole("img", { name: /Pasted image/ })).toBeVisible();
 
+  // Independent requests from Grace's first upload must keep one room folder, including the parent Chat folder.
+  const prepared = await Promise.all(Array.from({ length: 8 }, () => call<{ folder: string }>(grace, "chat.upload.prepare", { conversation: room.id })));
+  expect(new Set(prepared.map((result) => result.folder)).size).toBe(1);
+  const personal = await (await grace.request.get(api("files"))).json() as typeof drive;
+  const graceFolder = personal.find((file) => file.id === prepared[0].folder)!;
+  expect(personal.filter((file) => file.name === "Chat" && file.parentId === null)).toHaveLength(1);
+  expect(personal.filter((file) => file.name === room.name && file.parentId === graceFolder.parentId)).toHaveLength(1);
+
   // Taken away in Drive: the card turns restricted, and the file does not open (CAT-18).
   await call(ada, "drive.access.revoke", { id: notes, subject: { kind: "chat.conversation", id: room.id } });
   await openConversation(grace, room.id);

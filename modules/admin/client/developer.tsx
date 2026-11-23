@@ -6,6 +6,8 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry, Channel } from "@open-workspace/core/capability";
 import { administers } from "@open-workspace/core/organization";
+import { DeveloperApps } from "./developer-apps";
+import { DeveloperEvents } from "./developer-events";
 import { Subscriptions } from "./developer-subscriptions";
 import "./developer.css";
 
@@ -78,8 +80,9 @@ export default function Developer({ route }: AdminPageProps) {
   const t = useT();
   const session = useSession();
   const principal = session?.principal;
-  const [section, subscription] = route.split("/");
-  const subscriptions = section === "subscriptions";
+  const [section, detail] = route.split("/");
+  const tabs = ["capabilities", "events", "apps", "subscriptions"];
+  const selected = tabs.includes(section) ? section : "capabilities";
   const workspace = `${principal?.user.id ?? ""}:${principal?.workspace?.id ?? ""}`;
   return <>
     <h1>{t("admin.admin.console.developers.name")}</h1>
@@ -87,10 +90,13 @@ export default function Developer({ route }: AdminPageProps) {
       : principal?.kind === "person" && (principal.scopes.includes("admin") || administers(principal.workspace?.role))
         ? <>
           <nav className="ad-developer-nav" aria-label={t("admin.admin.console.developers.name")}>
-            <a href={developerAddress} aria-current={!subscriptions ? "page" : undefined}>{t("admin.developer.capabilities")}</a>
-            <a href={`${developerAddress}/subscriptions`} aria-current={subscriptions ? "page" : undefined}>{t("admin.developer.subscriptions")}</a>
+            {tabs.map(tab => <a key={tab} href={tab === "capabilities" ? developerAddress : `${developerAddress}/${tab}`}
+              aria-current={selected === tab ? "page" : undefined}>{t(`admin.developer.${tab}`)}</a>)}
           </nav>
-          {subscriptions ? <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={subscription}/> : <Catalog key={workspace}/>}
+          {selected === "subscriptions" && <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={detail}/>}
+          {selected === "apps" && <DeveloperApps key={workspace} selected={detail} root={`${developerAddress}/apps`} workspace={principal.workspace?.id ?? ""} accounts={Boolean(session?.methods.some(method => method.start))}/>}
+          {selected === "events" && <DeveloperEvents key={workspace}/>}
+          {selected === "capabilities" && <Catalog key={workspace}/>}
         </>
         : <p className="ad-error" role="alert">{t("admin.notAdministrator")}</p>}
   </>;

@@ -327,6 +327,8 @@ export interface JoinGrantClaims {
   policy: number;
   /** The media binding for which this grant was issued. */
   epoch: number;
+  /** The endpoint session that requested this grant, when its authority versions connections. */
+  connectionEpoch?: number;
 }
 
 export const CALL_DEFAULTS = {
@@ -434,7 +436,7 @@ export const joinGrantSchema = {
   type: "object", required: ["v", "aud", "org", "call", "participant", "endpoint", "sub", "actions", "iat", "exp", "jti", "policy", "epoch"],
   properties: { v: { const: 1 }, aud: { const: JOIN_GRANT_AUDIENCE }, org: text, call: text, participant: text, endpoint: text, sub: text,
     actions: { type: "array", items: { enum: [...callActions] }, uniqueItems: true },
-    iat: { ...integer, minimum: 0 }, exp: { ...integer, minimum: 0 }, jti: text, policy: { ...integer, minimum: 0 }, epoch: { ...integer, minimum: 0 } },
+    iat: { ...integer, minimum: 0 }, exp: { ...integer, minimum: 0 }, jti: text, policy: { ...integer, minimum: 0 }, epoch: { ...integer, minimum: 0 }, connectionEpoch: { ...integer, minimum: 1 } },
 } as const;
 
 /** Control-plane records (RTC-015–017). Provider handles remain inside the server and never enter a join answer. */

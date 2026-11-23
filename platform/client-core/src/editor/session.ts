@@ -1,3 +1,4 @@
+import type { ComponentType } from "react";
 import type { EmbedMutation } from "@open-workspace/core/embedding";
 import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
@@ -117,11 +118,19 @@ export interface MountOptions {
 export type MountEditor<S = EditorSession> =
   (container: HTMLElement, file: WorkspaceFile, data: unknown, options: MountOptions) => Promise<S>;
 
+/** A product dialog can save the current editor before starting work on its server-side file. */
+export interface EditorDialogProps {
+  file: WorkspaceFile;
+  flush(): Promise<void>;
+  onClose(): void;
+}
+
 /** Application-level actions the menus can trigger; implemented once by the editor shell. */
 export interface AppActions {
   /** Starts a file of any kind an installed app makes, next to the open one. */
   newFile(kind: Kind): unknown;
   openFiles(): unknown;
+  openDialog(dialog: ComponentType<EditorDialogProps>): void;
   makeCopy(): unknown;
   rename(): void;
   /** Opens the dialog that moves the file to another folder or project. */

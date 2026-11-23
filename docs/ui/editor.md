@@ -83,3 +83,9 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 Someone who may only view sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; someone who may comment sees "Comment only" with a comment icon in the same pill. The name cannot be changed and Move is disabled. On a workspace server the editor itself follows the role through Univer's permission points: a viewer's canvas takes no edits, a commenter adds comments and nothing else. A change of role reaches an open editor within a few seconds without reopening it, and someone whose access is taken away sees "You no longer have access to this file" in place of the document. Google shows the same with its mode switch set to Viewing; the "Comment only" pill is not yet measured against Google.
 - The toolbar's remaining differences are listed in its section above.
 - Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.
+
+## Translate
+
+The Docs and Smart Docs Tools menu opens **Translate document**. The spreadsheet and presentation editors have corresponding Tools entries. On a phone, More actions in the editor header opens the same dialog. The form takes the translated copy's name, a target language tag and an optional organization glossary ID. It checks whether translation is available in the caller’s organization and saves pending editor changes before submitting the task. On completion the link opens the new file. The organization selects the translator in Admin.
+
+The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu inspection](menus/docs.md). The 2026-11-23 follow-up could not open the owner's authorized Chrome from this execution context. Its signed-in dialog still needs a live comparison at 1440×900 and 390×844.

@@ -38,4 +38,4 @@ A group in Google Groups is an address that reaches its members, with the conver
 
 ## What this application has today
 
-Groups as the directory has them: made and managed in Admin, with members and roles ([admin.md](admin.md#directory)), and used wherever people are chosen. None of the three things under "What it is for" exists here. A group's address, the conversations kept under it and the shared inbox would belong to mail ([modules/mail](../../modules/mail/README.md)); finding and joining groups to the directory people already see.
+Groups as the directory has them: made and managed in Admin, with members and roles ([admin.md](admin.md#directory)), and used wherever people are chosen. For people a group shows as a card wherever it is named (PEO-009 of the [requirements on people and mentions](../requirements-people-and-mentions.md)), not as an app. None of the three things under "What it is for" exists here. A group's address, the conversations kept under it and the shared inbox would belong to mail ([modules/mail](../../modules/mail/README.md)); finding and joining groups to the directory people already see.

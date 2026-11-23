@@ -1,6 +1,7 @@
 // The workspace's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.editorActions": "More actions",
   "workspace.embedConflict": "The file has changed. Reload to open the latest version.",
   "workspace.embedFiles": "Files",
   "workspace.embedHostRequired": "Open this file picker or editor from your company application.",

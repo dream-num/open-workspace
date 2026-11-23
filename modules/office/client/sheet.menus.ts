@@ -1,3 +1,4 @@
+import { translateEntry } from "./translation-entry";
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
@@ -368,6 +369,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
   const tools: MenuGroup<Context> = { id: "tools", label: "Tools", entries: [
     unavailable("tools.spelling", "Spelling", "unsupported"),
     unavailable("tools.notifications", "Notification settings", "server"),
+    translateEntry("sheet", "Translate spreadsheet"),
     unavailable("tools.accessibility", "Accessibility", "unsupported"),
   ] };
 

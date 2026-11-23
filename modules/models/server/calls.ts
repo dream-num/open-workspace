@@ -69,7 +69,7 @@ export const queueOf = (connection: string) => `models.${connection}`;
 export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
-type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult | string[] } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number };
+type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult | string[] } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; language?: string; hints?: string[] }
 interface Call {
@@ -261,6 +261,13 @@ export function createCalls(options: CallsOptions): Calls {
       await record(call, candidate, attempt, started, "rate_limited", detail);
       return { ok: false, outcome: "rate_limited", detail, retryAfterMs: until - started };
     }
+    if (call.translate?.authorize) {
+      try { await call.translate.authorize(); }
+      catch (error) {
+        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
+        return { ok: false, outcome: "cancelled", detail: "The translation was stopped before contacting the provider.", denied };
+      }
+    }
     const preset = presetOf(connection.preset);
     const address = connection.address ?? preset?.address;
     if (!preset || !address) {
@@ -353,6 +360,7 @@ export function createCalls(options: CallsOptions): Calls {
       settle(outcome);
       if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
         : "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
+      if (outcome.denied) return { sent: false };
       // The task fails as the call did, so the queue counts a service out of reach, and the person's task says why.
       throw new WorkspaceError(outcome.outcome === "rate_limited" ? "rate_limited" : "unavailable", outcome.detail);
     });
@@ -420,6 +428,7 @@ export function createCalls(options: CallsOptions): Calls {
       for (let waited = 0; ; waited += 1) {
         const outcome = await attempt(current, candidate, index);
         if (outcome.ok) return outcome.result;
+        if (outcome.denied) throw outcome.denied;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);

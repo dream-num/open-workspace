@@ -115,6 +115,53 @@ test.describe("Flows in a workspace of one's own", () => {
     }
   });
 
+  test("the variable picker searches and inserts only outputs available to the selected step", async ({ page, request }) => {
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 747 : width === 390 ? 844 : 640 });
+      const definition = invoices("table");
+      definition.do = [definition.do[0],
+        { notify: { call: "flowsfixture.chat.message.send:1@default", with: { space: "finance" }, export: exported("notify") } }];
+      const flow = await capability<Flow>(request, "automation.flow.create", { definition });
+      await page.goto(`/#/flows/f/${flow.id}`);
+      await page.locator('[data-pointer="/do/1/notify"]').click();
+      const panel = page.getByRole("complementary", { name: "Step" });
+      const field = panel.locator(".fl-field").filter({ has: page.getByRole("textbox", { name: "text", exact: true }) });
+      const insert = field.getByRole("button", { name: "Insert a variable" });
+      await insert.click();
+      const picker = page.getByRole("dialog", { name: "Insert a variable" });
+      const search = picker.getByRole("searchbox", { name: "Search variables" });
+      await expect(search).toBeFocused();
+      const bounds = await picker.boundingBox();
+      expect(bounds).toBeTruthy();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      if (width === 1440) {
+        await expect(picker).toHaveCSS("width", "320px");
+        await expect(search).toHaveCSS("width", "272px");
+        await expect(search).toHaveCSS("height", "32px");
+      }
+      await search.fill("notify");
+      await expect(picker.getByRole("status")).toHaveText("No matching variables");
+      await page.keyboard.press("Escape");
+      await expect(insert).toBeFocused();
+      await insert.click();
+      await expect(search).toHaveValue("");
+      await picker.locator("summary").filter({ hasText: /^read$/ }).click();
+      await expect(picker.getByRole("button", { name: "read › from", exact: true })).toBeVisible();
+      await search.fill("SUBJECT");
+      const subject = picker.getByRole("button", { name: "read › subject", exact: true });
+      await subject.focus();
+      await page.keyboard.press("Enter");
+      await expect(picker).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "Remove read › subject" })).toBeVisible();
+      await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+      await page.reload();
+      await page.locator('[data-pointer="/do/1/notify"]').click();
+      await expect(panel.getByRole("button", { name: "Remove read › subject" })).toBeVisible();
+      await expect(page.locator("html")).toHaveJSProperty("scrollWidth", width);
+    }
+  });
+
   test("FAT-03, FAT-04: steps are added at a + and dragged to another; what no longer fits is flagged on its card, and the flow stays off", async ({ page, request }) => {
     const table = await capability<{ id: string }>(request, "flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount"] });
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: invoices(table.id) });

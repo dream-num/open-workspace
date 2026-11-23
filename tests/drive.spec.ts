@@ -5,6 +5,14 @@ import { navigation, side, cell, row, actions, menuItem, SERVER, menu, startEmpt
 // Drive in the browser: folders, uploads, previews, projects, Trash, and where the files are kept.
 test.beforeEach(startEmpty);
 
+test("keeps shared drive creation unavailable when the connected server cannot confirm the session", async ({ page }) => {
+  await page.route("**/workspace-api/session", route => route.fulfill({ status: 503 }));
+  await page.goto("/#/projects");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await expect(menuItem(page, "New folder")).toBeVisible();
+  await expect(menuItem(page, "New shared drive")).toHaveCount(0);
+});
+
 test("organizes local files across folders, search, recent, and trash", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();

@@ -242,7 +242,8 @@ export function Drive({ route, files }: AppPageProps) {
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
   const principal = session?.principal;
-  const mayCreateDrive = session === null || (principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write"));
+  const mayCreateDrive = session === null ? !sharingHere()
+    : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
   const notAllowed = t("drive.askForAccess");
   const [sharing, setSharing] = useState<string>();

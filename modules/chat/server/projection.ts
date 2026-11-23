@@ -48,10 +48,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const { workspace } = conversation;
   const publish = async (type: string, data: Record<string, unknown>, subject: string) => { await deps.events?.publish(context, type, data, { subject }); };
   if (event.type === "message") {
-    const known = await store.messageByEvent(workspace, event.eventId);
-    if (known) return undefined;
-    // A message sent again under the same id is the same message, whichever event the provider made of it.
-    if (await store.message(workspace, event.message.id)) return undefined;
+    if (await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
     const sender = event.sender ?? "";

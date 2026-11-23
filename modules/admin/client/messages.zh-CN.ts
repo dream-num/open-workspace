@@ -6,6 +6,8 @@ export default {
   "admin.previewGroupPolicy": "预览",
   "admin.previewValue": "保存后生效的值：{value}",
   "admin.groupPolicies": "群组政策",
+  "admin.setting.knowledge.privateEmbeddings.label": "知识嵌入仅使用私有模型",
+  "admin.setting.knowledge.privateEmbeddings.description": "仅将索引文本和语义搜索查询发送到标记为私有的连接。",
   "admin.setting.copilot.agentExternalActions.label": "智能体在工作区外的操作",
   "admin.setting.copilot.agentExternalActions.description": "选择智能体在工作区外执行操作时应遵循的规则：禁止、先询问或允许。",
   "admin.setting.copilot.agentExternalActions.option.forbidden": "禁止",

@@ -9,6 +9,7 @@
     "./api": "./src/api.ts",
     "./call": "./src/call.ts",
     "./call-artifacts": "./src/call-artifacts.ts",
+    "./call-invitations": "./src/call-invitations.ts",
     "./capability": "./src/capability.ts",
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",

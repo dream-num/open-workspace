@@ -171,6 +171,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
+    { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

@@ -22,6 +22,7 @@ export function verifyGrant(grant: string, key: string, now: number, lifetime: n
   if (!claims || claims.v !== 1 || claims.aud !== JOIN_GRANT_AUDIENCE ||
       ![claims.org, claims.call, claims.participant, claims.endpoint, claims.sub, claims.jti].every(id => typeof id === "string" && id.length > 0) ||
       ![claims.iat, claims.exp, claims.policy, claims.epoch].every(value => Number.isSafeInteger(value) && value >= 0) ||
+      (claims.connectionEpoch !== undefined && (!Number.isSafeInteger(claims.connectionEpoch) || claims.connectionEpoch < 1)) ||
       claims.iat > now || claims.exp <= now || claims.exp <= claims.iat || claims.exp - claims.iat > lifetime ||
       !Array.isArray(claims.actions) || !claims.actions.every(action => callActions.includes(action))) throw invalid();
   return claims;

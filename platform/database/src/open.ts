@@ -1,3 +1,6 @@
+import type { RtcRepository } from "@open-workspace/rtc-server/repository";
+import { postgresRtc } from "./postgres/rtc.ts";
+import { sqliteRtc } from "./sqlite/rtc.ts";
 import type { KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
 import { sqliteKnowledge } from "./sqlite/knowledge.ts";
@@ -83,6 +86,7 @@ export interface WorkspaceDatabase {
   models: ModelsRepository;
   /** The Sites' drafts, versions, releases and proposals (S1). */
   sites: SitesRepository;
+  rtc: RtcRepository;
   /** Copilot's conversations and their runs (C1). */
   copilot: CopilotRepository;
   /** What each person is told, their choices per app and the phones push reaches (K3). */
@@ -121,7 +125,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -139,7 +143,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

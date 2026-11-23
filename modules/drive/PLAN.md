@@ -50,3 +50,7 @@ Proves: DRV-02, including immediate revocation and retaining files when a member
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## MW1: phone file lists
+
+The phone scenarios use the same file and folder APIs as the desktop. They exercise search, folder creation, single-tap opening, renaming from the file menu and persistence after reload in [the mobile tests](../../tests/mobile.spec.ts). The signed-in Google Drive comparison is tracked in [the phone measurements](../../docs/ui/drive.md#on-a-phone).

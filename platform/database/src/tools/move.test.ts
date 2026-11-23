@@ -1,3 +1,5 @@
+import { sqliteMeet } from "../sqlite/meet.ts";
+import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,6 +144,9 @@ async function seeded(context: TestContext) {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  const meet = sqliteMeet(database);
+  await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
   database.close();
   return { directory, now };
 }
@@ -172,6 +177,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -209,6 +215,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());

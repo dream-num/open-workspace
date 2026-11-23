@@ -1,0 +1,85 @@
+import { expect, test } from "@playwright/test";
+import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+test("a meeting link opens a device-free lobby on a phone and the host can leave the call", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const host = pages[0];
+  try {
+    await host.setViewportSize({ width: 390, height: 844 });
+    await visit(host, "#/meet");
+    await expect(host.locator(".meet-phone")).toBeVisible();
+    const create = host.getByRole("button", { name: "New meeting", exact: true });
+    await create.click();
+    await host.keyboard.press("Escape");
+    await expect(create).toBeFocused();
+    await create.click();
+    await host.getByRole("menuitem", { name: "Create a meeting for later" }).click();
+    const link = host.getByRole("dialog");
+    await expect(link.getByTestId("meeting-link")).toContainText(/#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
+    await link.getByRole("button", { name: "Join now" }).click();
+    await expect(host.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+    await host.getByRole("button", { name: "Join now" }).click();
+    await expect(host.getByTestId("tile")).toBeVisible();
+    await host.getByRole("button", { name: "Leave call" }).click();
+    await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+    expect(await host.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally { await closeAccounts(pages); }
+});
+
+test("a removed member loses the roster and the same meeting code opens a fresh session", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, member] = pages;
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    const { join } = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    await call(host, "meet.message.post", { call: join.call.id, text: "First in-call message" });
+    await member.getByRole("button", { name: "In-call messages" }).click();
+    await expect(member.getByText("First in-call message", { exact: true })).toBeVisible();
+    await member.getByRole("textbox", { name: "Send a message" }).fill("Second in-call message");
+    await member.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(member.getByText("Second in-call message", { exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Close", exact: true }).click();
+    await member.getByRole("button", { name: "Raise hand" }).click();
+    await expect(member.getByRole("button", { name: "Lower hand" })).toBeVisible();
+
+    const storage = await member.evaluate(() => Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint.")));
+    expect(storage).toBeDefined();
+    const roster = await call<{ participants: { id: string; user: { name: string } }[] }>(host, "rtc.call.get", { call: join.call.id });
+    const participant = roster.participants.find(person => person.user.name === "Ada Lovelace")!;
+    await call(host, "rtc.participant.remove", { call: join.call.id, participant: participant.id });
+    await expect(member.getByRole("heading", { name: "You no longer have access to this call" })).toBeVisible();
+    await expect(member.getByTestId("tile")).toHaveCount(0);
+    await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);
+
+    await call(host, "rtc.call.end", { call: join.call.id });
+    const next = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
+    expect(next.join.call.id).not.toBe(join.call.id);
+    await member.evaluate(([key, value]) => sessionStorage.setItem(key, value), storage!);
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    expect(await member.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).call, storage![0])).toBe(next.join.call.id);
+  } finally { await closeAccounts(pages); }
+});
+
+test("the caller and the invited person enter a direct call and another member sees the refusal", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [caller, invitee, other] = pages;
+  try {
+    await visit(caller, "#/meet/calls");
+    await caller.getByRole("checkbox", { name: "Choose Ada Lovelace" }).check();
+    await caller.getByRole("button", { name: "Call", exact: true }).click();
+    await expect(caller.getByRole("button", { name: "Leave call" })).toBeVisible();
+    await visit(invitee, "#/meet");
+    await invitee.getByRole("alertdialog").getByRole("button", { name: "Accept" }).click();
+    await expect(invitee.getByTestId("tile")).toHaveCount(2);
+    await visit(other, new URL(caller.url()).hash);
+    await expect(other.getByRole("heading", { name: "You can't join this call" })).toBeVisible();
+    await expect(other.getByTestId("tile")).toHaveCount(0);
+    await invitee.getByRole("button", { name: "Leave call" }).click();
+    await expect(caller.getByTestId("tile")).toHaveCount(0);
+  } finally { await closeAccounts(pages); }
+});

@@ -37,4 +37,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Nothing of Meet's own yet; the open points of calls are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)
+- Live lobby and in-call reference measurements and the media transport are pending. Further open points are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)

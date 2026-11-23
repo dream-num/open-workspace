@@ -21,8 +21,9 @@ import { token } from "./module.ts";
 export interface CallOriginRules {
   /** The origin type, starting with the module's id: `meet.meeting`, `chat.conversation`. */
   type: string;
-  /** Answers someone who asks to join a call of this origin, by the origin's rules as they are now (RTC-022). */
-  admit(context: ExecutionContext, origin: CallOrigin, call: CallView): Promise<AdmissionDecision>;
+  /** Answers using the origin's current rules. RTC supplies this actor's recorded admission, or "invited"
+   * while validating a proposed invitation in the same transaction. Origin rules must not re-enter call authorization. */
+  admit(context: ExecutionContext, origin: CallOrigin, call: CallView, admission?: ParticipantView["admission"]): Promise<AdmissionDecision>;
   /** A title for the call, when the call has none of its own: the meeting's or the conversation's name. */
   title?(workspace: string, origin: CallOrigin): Promise<string | undefined>;
 }

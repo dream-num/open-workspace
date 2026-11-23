@@ -1,4 +1,4 @@
-name: F1 home and Activity qualification
+name: F1 flow variable picker qualification
 on:
   push:
     branches: [verify/f1-studio-home]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7e0727038f5bd5644c2879d2d00fe750e3d4c8e1
+          ref: bc211178cc563a4286ae3e1d26d9b31c19934ac8
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 7e0727038f5bd5644c2879d2d00fe750e3d4c8e1
+      - run: test "$(git rev-parse HEAD)" = bc211178cc563a4286ae3e1d26d9b31c19934ac8
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

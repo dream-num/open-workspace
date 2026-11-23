@@ -16,7 +16,7 @@ Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, 
 | New button | At (16, 72), 56px high, radius 16px, white with a shadow, 24px icon, text 14px/500 | The same |
 | Navigation | Entries 224×32, fully rounded; 20px icon at x=34, text at x=68; 16px between groups. Current entry on `#c2e7ff` with text `#004a77` | The same. Entries: Home, Shared drives, My files, Shared with me, Recent, Starred, Trash, Storage. Computers and Spam have nothing behind them and do not appear |
 | Storage | A 4px bar and "used of total" | The same, from the browser's `navigator.storage.estimate()` |
-| Content panel | A white panel from (257, 64), radius 16px | The same. Google has a 56px side panel on the right; here the panel's right margin is 16px |
+| Content panel | A white panel from (257, 64), radius 16px | The desktop grid reserves Google's measured 56px right column, with 8px between it and the content panel. At 1440×747 the panel starts at (257, 64) and ends at x=1376. The existing app panel controls are in the header |
 | Title row | 64px high, title 24px/32px, text at x=277. On the right a segmented list and grid switch, 55×32 each, the chosen one on `#c2e7ff` with a check | The same. Inside a folder the title is a breadcrumb. No details panel button |
 | Filter row | Chips 32px high, radius 8px, border `#747775`, 14px/500, 8px apart | Type and Modified. People and Source do not appear |
 | Selection toolbar | Replaces the filter row; 40px high, `#f0f4f9`, radius 28px, 32px icon buttons | The same: clear selection, count, share (one file, on a workspace server), download, move, move to Trash, more. A button the person may not use is disabled and says why. No Copy link button |

@@ -1,39 +1,67 @@
-name: KG1 native pgvector and sqlite-vec storage
+name: KG1 Drive and Office source integration on both databases
 on:
   push:
     branches: [verify/roadmap-packages]
 permissions:
   contents: read
 jobs:
-  storage:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     services:
       postgres:
-        image: pgvector/pgvector:pg15
+        image: postgres:15
         env:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
           POSTGRES_DB: workspace
-        ports: ['5432:5432']
+        ports:
+          - 5432:5432
         options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2c3999d4df6bfbed60bf76c37fa79674f9b63075
+          ref: 1013357514180e19a39c6222c7a8d3cbd5c513f1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 1013357514180e19a39c6222c7a8d3cbd5c513f1
       - run: pnpm install --frozen-lockfile
-      - name: Check pgvector presence and the native distance operator
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - name: Create fresh databases for the SeaweedFS browser suite
         run: |
-          psql "$WORKSPACE_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector' -c "SELECT extname,extversion FROM pg_extension WHERE extname='vector'" -c "SELECT '[1,0]'::vector <=> '[0,1]'::vector"
+          createdb -h 127.0.0.1 -U workspace n1_e2e
+          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
         env:
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-      - name: Exercise repository ranking, change generations, rollback, revocation and database migration
-        run: node --experimental-strip-types --test platform/database/src/knowledge.test.ts platform/database/src/tools/move.test.ts
+          PGPASSWORD: workspace
+      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
+        run: pnpm test:e2e tests/programs.spec.ts --retries=0
         env:
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-          WORKSPACE_TEST_REQUIRE_PGVECTOR: '1'
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roadmap-integration-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

@@ -8,6 +8,7 @@ import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Collaboration } from "../collaboration.ts";
 import { resumeTool, type Checkpoint } from "./recovery.ts";
+import { visibleFile } from "./session.ts";
 
 interface Invocation { input: Record<string, unknown>; channel: ExecutionContext["channel"] }
 
@@ -53,8 +54,11 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     if (!tool) throw new WorkspaceError("invalid_input", "Choose an installed headless Office document tool.");
     const { refusal } = await registry.check(capability, input, caller);
     if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
-    if (typeof input.id === "string" && !await documents.allowed(callerOf(caller), input.id, tool.definition.kind === "query" ? "read" : "edit")) {
-      throw new WorkspaceError("forbidden", "You do not have the access this document tool requires.");
+    if (typeof input.id === "string") {
+      await visibleFile(documents, caller, input.id);
+      if (tool.definition.kind === "command" && !await documents.allowed(callerOf(caller), input.id, "edit")) {
+        throw new WorkspaceError("forbidden", "Editing this document requires edit access.");
+      }
     }
     if (capability === "office.document.create" && typeof input.folder === "string" && !await documents.allowed(callerOf(caller), input.folder, "create_child")) {
       throw new WorkspaceError("forbidden", "You cannot create a document in this folder.");

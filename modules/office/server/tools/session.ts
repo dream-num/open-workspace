@@ -60,13 +60,19 @@ export async function onLatest<Result>(change: () => Promise<Result>): Promise<R
   }
 }
 
+/** Missing and inaccessible workspace files have the same capability refusal. */
+export async function visibleFile(documents: Documents, context: ExecutionContext, id: string) {
+  const file = await documents.find(callerOf(context), id);
+  if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+  return file;
+}
+
 export function unitSessions(options: { documents: Documents; collaboration: Collaboration | undefined; license: string }) {
   const { documents, collaboration, license } = options;
 
   /** The file a call was pointed at, if the caller may read it and it is of a kind the tool works on. */
   async function fileOf(context: ExecutionContext, given: string, ...wanted: string[]) {
-    const file = await documents.find(callerOf(context), given);
-    if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+    const file = await visibleFile(documents, context, given);
     if (!wanted.includes(file.kind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
     return file;
   }

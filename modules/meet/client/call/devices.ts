@@ -34,25 +34,14 @@ export const audioConstraints = (microphone?: string): MediaTrackConstraints => 
   ...(microphone ? { deviceId: { exact: microphone } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true,
 });
 
-/**
- * Asks for the microphone and the camera, each on its own, so that one refused or missing still lets the other work.
- * Answers the stream with what was given, and what went wrong with each.
- */
-export async function capture(options: { audio: boolean; video: boolean; microphone?: string; camera?: string; facing?: "user" | "environment" }) {
-  const stream = new MediaStream();
-  const problems: { audio?: DeviceProblem; video?: DeviceProblem } = {};
-  if (!navigator.mediaDevices?.getUserMedia) return { stream, problems: { audio: "unsupported" as const, video: "unsupported" as const } };
-  if (options.audio) {
-    try {
-      for (const track of (await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(options.microphone) })).getAudioTracks()) stream.addTrack(track);
-    } catch (error) { problems.audio = problemOf(error); }
+/** Capture one device so that changing cameras never reopens a stopped microphone. */
+export async function capture(constraints: MediaStreamConstraints): Promise<{ stream?: MediaStream; problem?: DeviceProblem }> {
+  if (!navigator.mediaDevices?.getUserMedia) return { problem: "unsupported" };
+  try {
+    return { stream: await navigator.mediaDevices.getUserMedia(constraints) };
+  } catch (error) {
+    return { problem: problemOf(error) };
   }
-  if (options.video) {
-    try {
-      for (const track of (await navigator.mediaDevices.getUserMedia({ video: videoConstraints(options.camera, options.facing) })).getVideoTracks()) stream.addTrack(track);
-    } catch (error) { problems.video = problemOf(error); }
-  }
-  return { stream, problems };
 }
 
 /** Calls `changed` when a device is plugged in or out. */

@@ -17,7 +17,7 @@ export const actions = (page: Page, name: string) => page.getByLabel(`Actions fo
 export const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 // The end-to-end tests run with the workspace server, which is where the files are then kept.
 export const SERVER = "http://127.0.0.1:3010";
-export const saved = (page: Page, timeout?: number) => expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout });
+export const saved = (page: Page, timeout?: number) => expect(page.locator(".save-status")).toContainText("Saved to Drive", { timeout });
 /** Each case starts from a workspace without files; its browser then moves in the sample files it starts with. */
 export const startEmpty = async ({ request }: { request: APIRequestContext }) => { expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204); };
 

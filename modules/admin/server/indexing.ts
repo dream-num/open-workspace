@@ -1,0 +1,32 @@
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { indexingTargetProperties, indexingStateSchema, type IndexingTarget } from "@open-workspace/core/knowledge";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { IndexingControls } from "@open-workspace/server-core/knowledge";
+
+const object = (properties: Record<string, JsonSchema>, required: string[] = []) => ({ type: "object" as const, properties, required, additionalProperties: false });
+const base = { version: 1, module: "admin", execution: "inline", idempotent: true, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, openWorld: false } as const;
+const read = { ...base, kind: "query", effect: "none", requires: { scopes: ["read"] } } as const;
+const text = { type: "string" } as const;
+
+export function indexingCapabilities(controls: IndexingControls | undefined): Capability[] {
+  if (!controls) return [];
+  const entry = <T>(definition: CapabilityDefinition, run: (input: T, context: ExecutionContext) => unknown): Capability =>
+    ({ definition, run: run as Capability["run"] });
+  return [
+    entry({ ...read, id: "admin.indexing.modules", description: "Lists the installed content sources whose indexing this organization can control.",
+      input: object({}), output: { type: "array", items: object({ module: text, placeTypes: { type: "array", items: text } }, ["module", "placeTypes"]) } },
+    (_input, context) => controls.modules(context)),
+    entry<IndexingTarget>({ ...read, id: "admin.indexing.get", description: "Reads one indexing switch, its effective state including parent scopes, and the version for editing.",
+      input: object(indexingTargetProperties, ["module"]), output: indexingStateSchema }, controls.inspect),
+    entry<IndexingTarget & { enabled: boolean; expectedVersion: number; expectedWorkspace: string }>({ ...base, kind: "command", effect: "write", requires: { scopes: ["write"] },
+      id: "admin.indexing.change", description: "Changes indexing for one module or place. Turning it off removes its indexed text and vectors immediately.",
+      input: object({ ...indexingTargetProperties, enabled: { type: "boolean" }, expectedVersion: { type: "integer", minimum: 0 }, expectedWorkspace: { type: "string", minLength: 1 } },
+        ["module", "enabled", "expectedVersion", "expectedWorkspace"]), output: indexingStateSchema },
+    (input, context) => {
+      if (input.expectedWorkspace !== context.workspace) throw new WorkspaceError("conflict", "The active organization changed. Reload its settings.");
+      return controls.change({ module: input.module, ...(input.place ? { place: input.place } : {}) }, input.enabled, input.expectedVersion, context);
+    }),
+  ];
+}

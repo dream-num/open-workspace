@@ -11,7 +11,7 @@ Asked whether this project may use that registry, the owner of the project decid
 ## Decision
 
 1. **Every dependency comes from a public registry, at a released version.** No private or insider registry, no pre-release or development build, no copy of an unpublished package kept in the repository.
-2. **Univer stays as it is**: one exact public version for all `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages, 1.5.2 today.
+2. **Univer stays as it is**: one exact public version for all `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages. The initial version was 1.5.2. The current pin is in the [package manifest](../../package.json).
 3. **What exists only unpublished is built here on the public interface, or waits.** The binding between a site and a sheet is built here, on Univer's public API. The pages of the owner's `workspace-dev` repository are the reference for how it should work. A reference is read for its design; it is not a dependency.
 4. **The contract is ours either way.** `DataBinding` and `BindingProvider` are this project's ([design/sites.md](../design/sites.md)). If Univer publishes its binding SDK as a release, using it behind that contract is a new record.
 

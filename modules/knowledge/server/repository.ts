@@ -42,7 +42,12 @@ export interface KnowledgeRepository {
   /** Candidate scores descend, with passage ID ascending as a stable tie-break. No unfiltered count is returned. */
   search(query: IndexQuery): Promise<IndexCandidate[]>;
   /** Disabling a scope removes its indexed passages atomically, including their vectors. */
-  setEnabled(scope: IndexScope, enabled: boolean): Promise<void>;
+  scopeState(scope: IndexScope): Promise<{ enabled: boolean; version: number }>;
+  setEnabled(scope: IndexScope, enabled: boolean, options?: {
+    expectedVersion: number;
+    /** Publish the change or schedule recovery in the same transaction as discarding indexed content. */
+    onChanged(version: number): Promise<void>;
+  }): Promise<void>;
   /** Whether the module and all the places containing this resource allow indexing. */
   enabled(workspace: string, module: string, places: readonly ResourceRef[]): Promise<boolean>;
 }

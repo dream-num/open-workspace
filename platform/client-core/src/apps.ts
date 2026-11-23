@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
+import type { FileCapabilities } from "@open-workspace/core/access";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
@@ -67,6 +68,8 @@ export interface FileKind {
   View?: ComponentType<FileViewProps>;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileKind;
+  /** Capabilities the editor reads only when mounted. A change reopens it after flushing the old session. */
+  mountCapabilities?: (keyof FileCapabilities)[];
   /** False for a kind that people do not start from nothing, as an upload. */
   creatable?: boolean;
   /**

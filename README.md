@@ -1,6 +1,6 @@
 # Open Workspace
 
-A browser workspace for organizing local files and working with documents, smart docs, spreadsheets, presentations, smart tables, whiteboards and PDFs. The seven editors use Univer Office SDK **1.5.2** and the same workspace catalog. Their menus follow Google Workspace; [docs/ui/menus](docs/ui/menus) records each entry.
+A browser workspace for organizing local files and working with documents, smart docs, spreadsheets, presentations, smart tables, whiteboards and PDFs. The seven editors use Univer Office SDK **1.6.0** and the same workspace catalog. Their menus follow Google Workspace; [docs/ui/menus](docs/ui/menus) records each entry.
 
 The project is growing from this suite into a platform that other clients, storage and services plug into; [docs/architecture.md](docs/architecture.md) describes where it is going and what exists today, and [docs/README.md](docs/README.md) lists every document.
 
@@ -55,7 +55,7 @@ The server keeps its data in SQLite in the data directory (`WORKSPACE_DATA`, `.d
 
 ### On a phone
 
-The page has a phone arrangement: on a narrow screen every editor but PDF opens in Univer's mobile interface, and the account menu offers the desktop version. Native iOS and Android apps are planned in repositories of their own; [docs/design/clients.md](docs/design/clients.md) says what they speak to the server.
+The page has a phone arrangement: on a narrow screen every editor opens in Univer's mobile interface, and the account menu offers the desktop version. Native iOS and Android apps are planned in repositories of their own; [docs/design/clients.md](docs/design/clients.md) says what they speak to the server.
 
 ### Running it in a container
 

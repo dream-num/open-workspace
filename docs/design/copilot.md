@@ -156,8 +156,8 @@ the person's access at this moment (authorization, W5)
 
 ## 11. Its face and its name
 
-[Decision 0043](../decisions/0043-agent-faces-and-names.md).
+[Decision 0043](../decisions/0043-agent-faces-and-names.md) for names, [decision 0058](../decisions/0058-the-agents-face-is-gaze-and-alive.md) for the face.
 
-- **Pictures.** Drawn on the server with `@dicebear/core` from five CC0 styles of `@dicebear/styles`: `pixelbot`, `voxel-bot`, `critters`, `thumbs` and `clay`, seeded with the agent's id; drawing again picks a new seed. The SVG is kept with the agent, like an uploaded picture, and is never fetched from an outside service. An organization limits the styles, adds its own pictures or turns uploads off.
+- **The face.** One style for every agent, Gaze of `@dicebear/styles` (CC0), drawn with `@dicebear/core` from the agent's id, on the server for the still picture and in the page for the living one. It is never fetched from an outside service, and nobody restyles it or uploads another.
 - **Names.** Twelve per language in the Copilot catalogs (English: Mochi, Pixel, Nova, Atlas, Juniper, Echo, Orbit, Sage, Biscuit, Comet, Kiwi, Tofu), replaced or extended by the organization, checked against the directory so that no agent takes a member's name, and shown with whose agent it is.
-- **Alive on the page.** A ring around the picture follows the agent's state, idle, thinking, working, waiting for its person, stopped, failed, in the header button, the panel and the Agent page; with reduced motion it changes color only.
+- **Alive on the page.** A face component of the client core moves it with `awesome-agent-avatars` (MIT), loaded apart from the first script, from the agent's state: idle, listening, thinking, speaking, searching, reading, working, waiting for its person, finished, failed, asleep. Its eyes follow the pointer; the reactions to a click or a drag are on in the first run and the panel and off in lists. In the header button, the panel, the Agent page, mentions and lists it is the same face at its size; in mail, notifications and exports, and with reduced motion, it is the still picture.

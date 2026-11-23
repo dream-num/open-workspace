@@ -1,6 +1,6 @@
 # 0018 Models: one module, configured in Admin, by use
 
-Date: 2026-11-21. Status: accepted; point 7, and the place of machine translation services in points 2 and 3, superseded by [decision 0053](0053-automatic-translation-and-dedicated-services.md).
+Date: 2026-11-21. Status: accepted; point 7, and the place of machine translation services in points 2 and 3, superseded by [decision 0053](0053-automatic-translation-and-dedicated-services.md); a default model making every use work, in point 2, superseded by [decision 0054](0054-ai-features-are-turned-on.md).
 
 ## Context
 

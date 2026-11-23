@@ -9,6 +9,7 @@ import { postgresMeet } from "./postgres/meet.ts";
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
+import type { ChatRepository } from "@open-workspace/chat-server/repository";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
@@ -30,6 +31,7 @@ import { postgresAccounts } from "./postgres/accounts.ts";
 import { postgresApps } from "./postgres/apps.ts";
 import { postgresAccess } from "./postgres/access.ts";
 import { postgresAutomation } from "./postgres/automation.ts";
+import { postgresChat } from "./postgres/chat.ts";
 import { postgresCollaboration } from "./postgres/collaboration.ts";
 import { postgresConfig } from "./postgres/config.ts";
 import { postgresCopilot } from "./postgres/copilot.ts";
@@ -49,6 +51,7 @@ import { sqliteAccounts } from "./sqlite/accounts.ts";
 import { sqliteApps } from "./sqlite/apps.ts";
 import { sqliteAccess } from "./sqlite/access.ts";
 import { sqliteAutomation } from "./sqlite/automation.ts";
+import { sqliteChat } from "./sqlite/chat.ts";
 import { sqliteCollaboration } from "./sqlite/collaboration.ts";
 import { sqliteConfig } from "./sqlite/config.ts";
 import { sqliteCopilot } from "./sqlite/copilot.ts";
@@ -88,6 +91,8 @@ export interface WorkspaceDatabase {
   access: AccessRepository;
   /** Connections to model providers, their models, each organization's uses and usage (A1). */
   models: ModelsRepository;
+  /** Conversations, their members and the index of messages (M1); the messages are the homeserver's. */
+  chat: ChatRepository;
   /** The Sites' drafts, versions, releases and proposals (S1). */
   sites: SitesRepository;
   rtc: RtcRepository;
@@ -129,7 +134,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -147,7 +152,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

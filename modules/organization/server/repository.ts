@@ -16,6 +16,8 @@ export interface MembershipOf { workspace: string; name: string; role: Workspace
 /** An invitation with what its invited person is shown of it. */
 export interface InvitationFor extends Invitation { workspaceName: string; invitedByName: string }
 
+export type ActiveMemberRole = Pick<Member, "userId" | "role">;
+
 export interface OrganizationRepository {
   /** Lets designated reads join the active database transaction. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
@@ -32,7 +34,9 @@ export interface OrganizationRepository {
   membershipsOf(userId: string): Promise<MembershipOf[]>;
   member(workspace: string, userId: string): Promise<Member | undefined>;
   /** The organization's members with their names and addresses, by name. */
-  members(workspace: string): Promise<Member[]>;
+  members(workspace: string, userIds?: string[]): Promise<Member[]>;
+  /** Only the active roles of the requested users. Callers look them up by user ID. */
+  activeRoles(workspace: string, userIds: string[]): Promise<ActiveMemberRole[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
   putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number): Promise<void>;
   removeMember(workspace: string, userId: string): Promise<void>;

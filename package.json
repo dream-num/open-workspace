@@ -209,6 +209,7 @@
     "libsql": "0.5.29",
     "sqlite-vec": "0.1.9",
     "lucide-react": "0.577.0",
+    "matrix-js-sdk": "45.1.0",
     "openid-client": "6.9.0",
     "pg": "8.23.1",
     "react": "19.2.4",

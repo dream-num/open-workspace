@@ -151,6 +151,48 @@ test("postgres: repository transactions use read committed regardless of the ses
   assert.equal(await repository.atomically((store) => store.isolation()), "read committed");
 });
 
+test("postgres: queued repository writers leave connections for readers, and close drains accepted work", { timeout: 15_000 }, async (context) => {
+  const url = await server.database();
+  const database = await openPostgres(url, workspaceMigrations, { max: 2 });
+  opened.push(database);
+  const files = postgresFiles(database);
+  const accounts = postgresAccounts(database);
+  let release!: () => void;
+  let started!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  context.signal.addEventListener("abort", release, { once: true });
+  const first = files.atomically(async () => { started(); await hold; });
+  await ready;
+  const failed = assert.rejects(accounts.atomically(async () => { throw new Error("discard this write"); }), /discard this write/);
+  const next = files.atomically(store => store.put("default", "me", { id: "kept", name: "Kept", kind: "folder", parentId: null, createdAt: 1, modifiedAt: 1 }));
+  try {
+    assert.deepEqual(await files.list("default", "me"), []);
+    const closed = database.close();
+    await assert.rejects(files.atomically(store => store.list("default", "me")), /closing/);
+    release();
+    await Promise.all([first, failed, next, closed]);
+    await assert.rejects(database.pool.query("SELECT 1"));
+    const reopened = await openPostgres(url, workspaceMigrations);
+    opened.push(reopened);
+    assert.deepEqual((await postgresFiles(reopened).list("default", "me")).map(file => file.id), ["kept"]);
+  } finally { release(); }
+});
+
+test("postgres: independent pools on one database keep the advisory lock and another database can write", { timeout: 15_000 }, async () => {
+  const url = await server.database();
+  const [first, second, other] = await Promise.all([openPostgres(url, workspaceMigrations), openPostgres(url, workspaceMigrations), fresh()]);
+  opened.push(first, second);
+  const stores = [postgresFiles(first), postgresFiles(second)];
+  await stores[0].put("default", "me", { id: "counter", name: "Counter", kind: "folder", parentId: null, createdAt: 1, modifiedAt: 1, size: 0 });
+  await Promise.all(Array.from({ length: 8 }, (_, i) => stores[i % 2].atomically(async (store) => {
+    const [counter] = await store.list("default", "me");
+    await postgresAccounts(other).atomically(inside => inside.countSignedIn());
+    await store.put("default", "me", { ...counter, size: counter.size! + 1 });
+  })));
+  assert.equal((await stores[0].list("default", "me"))[0].size, 8);
+});
+
 test("postgres: the steps run once, also when two servers start on one database at the same moment", async () => {
   const url = await server.database();
   const [first, second] = await Promise.all([openPostgres(url, workspaceMigrations), openPostgres(url, workspaceMigrations)]);

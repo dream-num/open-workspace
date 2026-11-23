@@ -146,6 +146,7 @@ Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A packa
 - **Stay close to the main line.** Bring your branch up to date at least once a day and merge in small pieces. `pnpm verify` is the judge: nothing red is merged, and whoever breaks the main line repairs it before anything else.
 - **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
 - **A question goes to a person, not into the code.** A choice the documents do not settle is asked on the package's issue, labeled `question`, or written under "Open" in the design. It is not decided silently in an implementation; work that does not depend on it goes on.
+- **A number is not a question.** A duration, a limit, a size or a count the documents leave open takes a published default of the industry, Google Workspace's first, then Microsoft's, named with its source where it is written down, and is a setting administrators change.
 - **The pull request is the handover.** Its description is the handover below, with the requirement ids and the acceptance scenarios it passes. CI must pass. It is reviewed, before it is merged, by someone who did not build it, an agent or a person, against the scenarios; the reviewer runs what CI cannot, such as a look at the screen against the Google product. It is merged without squashing, so its commits, each doing one thing, stay as they are.
 
 Brief for handing a package to an agent:

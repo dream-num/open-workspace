@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
+import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+
+/*
+ * What every store of Chat's does, run against each: memory here (memory.test.ts), SQLite and PostgreSQL in
+ * platform/database. The organization `default` exists in each, and so does `other`.
+ */
+
+const conversation = (id: string, change: Partial<StoredConversation> = {}): StoredConversation => ({
+  workspace: "default", id, kind: "space", name: id, allowsGuests: false, discoverable: false, settings: defaultSpaceSettings,
+  createdBy: "ada", createdAt: 1, changedAt: 1, lastPosition: 0, lastActivityAt: 1, version: 1, ...change,
+});
+const member = (conversationId: string, user: string, change: Partial<StoredMember> = {}): StoredMember => ({
+  workspace: "default", conversation: conversationId, user, role: "member", state: "active", firstPosition: 0, history: { mode: "all" },
+  addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1, ...change,
+});
+const message = (id: string, position: number, change: Partial<StoredMessage> = {}): StoredMessage => ({
+  workspace: "default", conversation: "c1", id, eventId: `$${id}`, position, thread: "", sender: "ada", sentAt: position * 10,
+  mentions: [], everyone: false, files: [], ...change,
+});
+
+export function chatRepositoryContract(name: string, make: () => ChatRepository | Promise<ChatRepository>) {
+  test(`${name}: conversations are kept, a direct message is found by its people, and only discoverable spaces are offered`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1", { description: "Plans", room: "!r1", settings: { membersMayAdd: false, everyone: "managers" } }));
+    await store.putConversation(conversation("d1", { kind: "direct", name: "", directKey: "ada|grace" }));
+    await store.putConversation(conversation("s1", { discoverable: true, name: "Beta" }));
+    await store.putConversation(conversation("s2", { discoverable: true, name: "Alpha" }));
+    await store.putConversation(conversation("s3", { discoverable: true, allowsGuests: true }));
+    await store.putConversation(conversation("o1", { workspace: "other" }));
+    assert.deepEqual(await store.conversation("default", "c1"), conversation("c1", { description: "Plans", room: "!r1", settings: { membersMayAdd: false, everyone: "managers" } }));
+    assert.equal(await store.conversation("other", "c1"), undefined);
+    assert.equal((await store.direct("default", "ada|grace"))?.id, "d1");
+    assert.equal((await store.conversationByRoom("default", "!r1"))?.id, "c1");
+    assert.equal(await store.conversationByRoom("other", "!r1"), undefined);
+    await assert.rejects(store.putConversation(conversation("d2", { kind: "direct", directKey: "ada|grace" })));
+    assert.deepEqual((await store.discoverable("default")).map((entry) => entry.id), ["s2", "s1"]);
+    await store.putConversation(conversation("s1", { discoverable: true, deletedAt: 5 }));
+    assert.deepEqual((await store.allConversations("default", 2)).map((entry) => entry.id), ["c1", "d1"]);
+    assert.deepEqual((await store.allConversations("default", 5, "d1")).map((entry) => entry.id), ["s2", "s3"]);
+    assert.deepEqual(await store.workspaces(), ["default", "other"]);
+  });
+
+  test(`${name}: members keep their role, state, history and preferences`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1", { changedAt: 15 }));
+    await store.putMember(member("c1", "ada", { role: "manager" }));
+    await store.putMember(member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
+    assert.deepEqual(await store.member("default", "c1", "grace"), member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
+    await store.putMember(member("c1", "ada", { role: "manager", state: "left", changedAt: 3 }));
+    assert.deepEqual((await store.members("default", "c1")).map((entry) => `${entry.user} ${entry.state}`), ["ada left", "grace active"]);
+    assert.deepEqual((await store.memberships("default", "grace")).map((entry) => entry.conversation), ["c1"]);
+    assert.deepEqual(await store.memberships("other", "grace"), []);
+    await store.putMember(member("c1", "zoe", { addedAt: 1 }));
+    await store.putMember(member("c1", "bea", { addedAt: 1 }));
+    assert.deepEqual(await store.activeMemberIds("default", "c1", true), ["bea", "zoe", "grace"]);
+    assert.deepEqual(await store.activeMemberIds("other", "c1", true), []);
+    await store.putConversation(conversation("c1", { workspace: "other" }));
+    await store.putMember(member("c1", "lin", { workspace: "other" }));
+    const room = await store.conversation("default", "c1");
+    const grace = await store.member("default", "c1", "grace");
+    assert.deepEqual(await store.conversationMembership("default", "c1", "grace"), { conversation: room, member: grace });
+    assert.equal((await store.conversationMembership("default", "c1", "ada"))?.member.state, "left");
+    assert.equal(await store.conversationMembership("other", "c1", "grace"), undefined);
+    assert.equal(await store.conversationMembership("default", "c1", "lin"), undefined);
+  });
+
+  test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    for (const user of ["ordinary", "mentioned", "subscribed", "muted", "removed"]) {
+      await store.putMember(member("c1", user, {
+        notify: ["subscribed", "muted", "removed"].includes(user) ? "all" : "default",
+        muted: user === "muted", state: user === "removed" ? "removed" : "active",
+      }));
+    }
+    const users = async (selected?: string[]) => (await store.projectionMembers("default", "c1", selected)).map(entry => entry.user).sort();
+    assert.deepEqual((await store.activeMemberIds("default", "c1")).sort(), ["mentioned", "muted", "ordinary", "subscribed"]);
+    assert.deepEqual(await users(), ["mentioned", "muted", "ordinary", "subscribed"]);
+    assert.deepEqual(await users(["mentioned", "muted", "removed", "unknown"]), ["mentioned", "muted", "subscribed"]);
+    assert.deepEqual(await users([]), ["subscribed"]);
+    assert.deepEqual(await users(["mentioned", ...Array.from({ length: 600 }, (_, i) => "unknown-" + i)]), ["mentioned", "subscribed"]);
+    assert.deepEqual(await store.projectionMembers("other", "c1", ["mentioned"]), []);
+  });
+
+  test(`${name}: positions rise, messages are indexed by id and event, and timelines page in order`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    const positions = await store.atomically(async (inside) => [await inside.nextPosition("default"), await inside.nextPosition("default")]);
+    assert.ok(positions[1] > positions[0]);
+    for (let index = 1; index <= 5; index++) await store.putMessage(message(`m${index}`, index, { files: index === 2 ? ["f1", "f2"] : [] }));
+    await store.putMessage(message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
+    await store.putMessage(message("r2", 7, { thread: "m2", removedAt: 8, removedBy: "author" }));
+    await store.putMessage(message("n1", 8, { eventId: "notice:n1", notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
+    assert.deepEqual(await store.message("default", "r1"), message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
+    assert.equal((await store.messageByEvent("default", "$m3"))?.id, "m3");
+    assert.equal(await store.hasMessage("default", "m3", "$new-event"), true);
+    assert.equal(await store.hasMessage("default", "new-id", "$m3"), true);
+    assert.equal(await store.hasMessage("default", "new-id", "$new-event"), false);
+    assert.equal(await store.hasMessage("other", "m3", "$m3"), false);
+    assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id), ["m1", "m4"]);
+    await store.putMessage(message("m3", 3, { editedAt: 31, editEvent: "$m3-edit" }));
+    assert.deepEqual((await store.messagesByEvents("default", ["$m3-edit"])).map((entry) => entry.id), ["m3"]);
+    await assert.rejects(store.putMessage(message("x", 9, { eventId: "$m1" })));
+    const page = (query: Partial<Parameters<ChatRepository["timeline"]>[2]>) =>
+      store.timeline("default", "c1", { thread: "", from: 0, limit: 10, order: "desc", ...query }).then((found) => found.map((entry) => entry.id));
+    assert.deepEqual(await page({}), ["n1", "m5", "m4", "m3", "m2", "m1"]);
+    assert.deepEqual(await page({ before: 4, limit: 2 }), ["m3", "m2"]);
+    assert.deepEqual(await page({ after: 2, order: "asc", limit: 2 }), ["m3", "m4"]);
+    assert.deepEqual(await page({ from: 3, before: 6 }), ["m5", "m4", "m3"]);
+    assert.deepEqual(await page({ from: 3, after: 1, before: 5, order: "asc" }), ["m3", "m4"]);
+    assert.deepEqual(await page({ from: 3, after: 3, before: 5 }), ["m4"]);
+    assert.deepEqual(await page({ from: 3, after: 4, before: 5 }), []);
+    assert.deepEqual(await page({ thread: "m2", order: "asc" }), ["r1", "r2"]);
+    assert.deepEqual(await store.threads("default", "c1", ["m2", "m3"], 0), [{ root: "m2", replies: 1, lastAt: 60, lastPosition: 6, repliers: ["grace"] }]);
+    assert.deepEqual((await store.withFiles("default", "c1", { from: 0, limit: 5 })).map((entry) => entry.files), [["f1", "f2"]]);
+    assert.deepEqual(await store.editState("default", "m1"), { retaining: false, pending: [] });
+    await store.putEditState("default", "m1", { retaining: true, pending: ["edit-1"] });
+    await store.putMessage(message("m1", 1));
+    assert.deepEqual(await store.editState("default", "m1"), { retaining: true, pending: ["edit-1"] });
+    assert.deepEqual((await store.deleteMessages("default", ["m1", "r1"])).map((entry) => entry.id).sort(), ["m1", "r1"]);
+    assert.deepEqual(await store.deleteMessages("default", ["m1", "r1"]), []);
+    assert.equal(await store.editState("default", "m1"), undefined);
+    assert.equal(await store.message("default", "m1"), undefined);
+    assert.deepEqual((await store.expired("default", ["space"], 45, 10)).map((entry) => entry.id), ["m2", "m3", "m4"]);
+    assert.deepEqual((await store.expired("default", ["direct", "group"], 45, 10)), []);
+    assert.deepEqual(await store.stats("default"), { conversations: 1, messages: 4 });
+  });
+
+  test(`${name}: simultaneous acknowledgements advance a read position once`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace"));
+    const marker = { workspace: "default", conversation: "c1", user: "grace", thread: "", position: 20 };
+    const attempts = await Promise.all(Array.from({ length: 12 }, (_, at) => store.putRead({ ...marker, at })));
+    assert.equal(attempts.filter(Boolean).length, 1);
+    assert.equal(await store.putRead({ ...marker, position: 19, at: 30 }), false);
+    assert.deepEqual(await store.reads("default", "grace", "c1"), [{ ...marker, at: attempts.indexOf(true) }]);
+  });
+
+  test(`${name}: unread counts keep the main timeline, mentions and followed threads apart`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putConversation(conversation("c2"));
+    await store.putMember(member("c1", "ada"));
+    await store.putMember(member("c1", "grace", { firstPosition: 2 }));
+    await store.putMember(member("c2", "grace", { state: "left" }));
+    await store.putMessage(message("m1", 1));
+    await store.putMessage(message("m2", 2));
+    await store.putMessage(message("m3", 3, { mentions: ["grace"] }));
+    await store.putMessage(message("m4", 4, { sender: "grace" }));
+    await store.putMessage(message("m5", 5, { removedAt: 6, removedBy: "author" }));
+    await store.putMessage(message("r1", 6, { thread: "m2" }));
+    await store.putMessage(message("r2", 7, { thread: "m2", mentions: ["grace"] }));
+    await store.putMessage(message("r3", 8, { thread: "m3" }));
+    await store.putMessage(message("x1", 9, { conversation: "c2" }));
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "m2", user: "grace", following: true, at: 1 });
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "m3", user: "grace", following: false, at: 1 });
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 2, mentions: 2, threadUnread: 1 }]);
+    assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m2", "m3"], 2), [{ root: "m2", unread: 2, mentions: 1 }, { root: "m3", unread: 1, mentions: 0 }]);
+    // Reading the main timeline leaves the thread's replies unread (CHAT-030).
+    assert.equal(await store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread: "", position: 5, at: 10 }), true);
+    assert.equal(await store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread: "", position: 4, at: 11 }), false);
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 0, mentions: 1, threadUnread: 1 }]);
+    await store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread: "m2", position: 6, at: 12 });
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 0, mentions: 1, threadUnread: 1 }]);
+    await store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread: "m2", position: 7, at: 13 });
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 0, mentions: 0, threadUnread: 0 }]);
+    assert.deepEqual((await store.reads("default", "grace", "c1")).map((entry) => `${entry.thread}:${entry.position}`).sort(), [":5", "m2:7"]);
+    assert.deepEqual((await store.mentioning("default", "grace", { limit: 10 })).map((entry) => entry.id), ["r2", "m3"]);
+    assert.deepEqual((await store.followers("default", "c1", "m2")).map((entry) => entry.user), ["grace"]);
+    assert.deepEqual((await store.follows("default", "grace", "c1")).map((entry) => `${entry.thread} ${entry.following}`).sort(), ["m2 true", "m3 false"]);
+    assert.deepEqual((await store.followed("default", "grace", 10)).map((entry) => entry.thread), ["m2"]);
+  });
+
+  test(`${name}: unread broadcasts and personal mentions use each timeline's own read and membership floor`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace", { firstPosition: 10 }));
+    const both = { everyone: true, mentions: ["grace"] };
+    await store.putMessage(message("before-join", 9, both));
+    await store.putMessage(message("first-visible", 10, both));
+    await store.putMessage(message("own", 11, { ...both, sender: "grace" }));
+    await store.putMessage(message("notice", 12, { ...both, notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
+    await store.putMessage(message("root", 13, { ...both, removedAt: 14, removedBy: "author" }));
+    await store.putMessage(message("broadcast-reply", 14, { thread: "root", everyone: true }));
+    await store.putMessage(message("named-reply", 15, { thread: "root", mentions: ["grace"] }));
+    await store.putMessage(message("named-main", 16, { mentions: ["grace", "grace"] }));
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "root", user: "grace", following: true, at: 1 });
+    const counts = async (unread: number, mentions: number, threadUnread: number) => {
+      assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread, mentions, threadUnread }]);
+    };
+    const read = (thread: string, position: number) => store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread, position, at: position });
+    await counts(2, 4, 1);
+    await read("", 10);
+    await counts(1, 3, 1);
+    await read("root", 14);
+    await counts(1, 2, 1);
+    await read("", 16);
+    await counts(0, 1, 1);
+    // A personal mention becoming a broadcast stays one mention; a removed reply counts toward neither total.
+    await store.putMessage(message("named-reply", 15, { thread: "root", ...both }));
+    await counts(0, 1, 1);
+    await store.putMessage(message("named-reply", 15, { thread: "root", ...both, removedAt: 17 }));
+    await counts(0, 0, 0);
+  });
+
+  test(`${name}: reactions, notifications, pauses, the provider's place and upload folders are kept`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMessage(message("m1", 1));
+    const reaction = { workspace: "default", conversation: "c1", message: "m1", user: "grace", emoji: "\u{1F44D}", eventId: "$e1", at: 5 };
+    await store.putReaction(reaction);
+    await store.putReaction({ ...reaction, eventId: "$e2", at: 6 });
+    await store.putReaction({ ...reaction, user: "ada", eventId: "$e3", at: 7 });
+    assert.deepEqual((await store.reactions("default", ["m1"])).map((entry) => entry.eventId), ["$e2", "$e3"]);
+    assert.deepEqual(await store.reactionByEvent("default", "$e3"), { ...reaction, user: "ada", eventId: "$e3", at: 7 });
+    await store.removeReaction("default", "$e3");
+    assert.equal(await store.reactionByEvent("default", "$e3"), undefined);
+    const notification = { workspace: "default", id: "n1", user: "grace", conversation: "c1", thread: "", message: "m1", position: 1, reason: "mention" as const, at: 10 };
+    await store.putNotification(notification);
+    await store.putNotification({ ...notification, id: "n2", thread: "m1", position: 3, at: 11 });
+    assert.deepEqual((await store.notifications("default", "grace", { limit: 5 })).map((entry) => entry.id), ["n2", "n1"]);
+    await store.readNotifications("default", "grace", "c1", "", 2, 20);
+    assert.deepEqual(await store.notification("default", "n1"), { ...notification, readAt: 20 });
+    assert.equal((await store.notification("default", "n2"))?.readAt, undefined);
+    assert.equal(await store.pausedUntil("default", "grace"), undefined);
+    await store.putPause("default", "grace", 500);
+    assert.equal(await store.pausedUntil("default", "grace"), 500);
+    await store.putPause("default", "grace", undefined);
+    assert.equal(await store.pausedUntil("default", "grace"), undefined);
+    await store.putStream("default", "s10", 1);
+    await store.putStream("default", "s12", 2);
+    assert.equal(await store.stream("default"), "s12");
+    assert.equal(await store.stream("other"), undefined);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "folder-1", undefined), true);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "other", undefined), false);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "other", "missing"), false);
+    assert.equal(await store.uploadFolder("default", "grace", "c1"), "folder-1");
+    assert.equal(await store.uploadFolder("default", "ada", "c1"), undefined);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "replacement", "folder-1"), true);
+    assert.equal(await store.uploadFolder("default", "grace", "c1"), "replacement");
+  });
+
+  test(`${name}: a transaction keeps all of its changes or none`, async () => {
+    const store = await make();
+    await assert.rejects(store.atomically(async (inside) => {
+      await inside.putConversation(conversation("c9"));
+      throw new Error("stop");
+    }));
+    assert.equal(await store.conversation("default", "c9"), undefined);
+    await store.atomically(async (inside) => {
+      await inside.putConversation(conversation("c9"));
+      await inside.putMember(member("c9", "ada"));
+    });
+    assert.equal((await store.member("default", "c9", "ada"))?.state, "active");
+  });
+}

@@ -1,0 +1,367 @@
+import { conversationKinds, historyModes, notifyLevels, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
+import type { Role } from "@open-workspace/core/access";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ChatProvider } from "./provider.ts";
+import type { ChatRepository } from "./repository.ts";
+import type { SearchInput } from "./search.ts";
+import type { Chat } from "./service.ts";
+import type { ChatSettings } from "./settings.ts";
+
+/*
+ * What a person can do in Chat, a program can do: every action is a capability, served over HTTP, to MCP clients, on
+ * the command line and to flows, by the same implementation the page calls (AGENTS.md, Done means 3; AGF-001). The
+ * administration of Chat is served over HTTP and the command line, and over MCP where an organization opens it.
+ */
+
+// ---------------------------------------------------------------------------------------------------------------
+// Schemas.
+
+const string = (description: string): JsonSchema => ({ type: "string", description });
+const conversationId = string("The conversation, as chat.conversation.list or chat.conversation.create gives it.");
+const messageId = string("The message, as chat.message.list gives it.");
+const person: JsonSchema = {
+  type: "object", required: ["id", "name"],
+  properties: { id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" }, external: { type: "boolean", description: "A guest of the organization." } },
+};
+const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
+const history: JsonSchema = {
+  type: "object", required: ["mode"], description: "How much of what was written before someone added may read: none, the last `count` messages, or all.",
+  properties: { mode: { type: "string", enum: [...historyModes] }, count: { type: "integer", minimum: 1 } },
+};
+const policy: JsonSchema = {
+  type: "object", required: ["offers", "mode", "count", "maxCount", "locked"],
+  properties: { offers: { type: "array", items: { type: "string" } }, mode: { type: "string" }, count: { type: "integer" }, maxCount: { type: "integer" }, locked: { type: "boolean" } },
+};
+const conversation: JsonSchema = {
+  type: "object", required: ["id", "kind", "name", "people", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
+  properties: {
+    id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
+    description: { type: "string" }, people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
+    role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
+    allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" } } },
+    starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+    unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
+    mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
+    last: { type: "object", properties: { id: { type: "string" }, sender: person, sentAt: { type: "integer" }, snippet: { type: "string" } } },
+    may: { type: "object", description: "What the caller may do here, each with its reason when not.", additionalProperties: permission },
+    history: { type: "object", properties: { member: policy, guest: policy } },
+  },
+};
+const fileCard: JsonSchema = {
+  type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
+  properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" } },
+};
+const mention: JsonSchema = {
+  type: "object", required: ["user", "start", "length"], description: "A person mentioned by id, and where their name is in the text, in UTF-16 code units.",
+  properties: { user: { type: "string" }, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } },
+};
+const meeting: JsonSchema = { type: "object", description: "A meeting card: its title and the link that joins it.", properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" } } };
+const message: JsonSchema = {
+  type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
+  properties: {
+    id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
+    position: { type: "integer" }, sender: person, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`." },
+    mentions: { type: "array", items: mention }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting,
+    edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
+    reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
+    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
+    notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given.", properties: { kind: { type: "string" } } },
+    unavailable: { type: "boolean" },
+  },
+};
+const notification: JsonSchema = {
+  type: "object", required: ["id", "conversation", "message", "reason", "at", "read"],
+  properties: { id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] }, at: { type: "integer" }, read: { type: "boolean" } },
+};
+const object = (properties: Record<string, JsonSchema>, required: string[] = []) => ({ type: "object" as const, additionalProperties: false, properties, required });
+
+// ---------------------------------------------------------------------------------------------------------------
+
+type Input = Record<string, unknown>;
+const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
+
+export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository }): Capability[] {
+  // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
+  const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
+    ? { state: "ready" as const }
+    : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
+  const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+    definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
+  });
+  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+    definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
+  });
+  const administrative = (definition: Omit<CapabilityDefinition, keyof typeof base | "requires" | "channels" | "leftOut" | "administrative">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+    definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
+    run: (input, context) => {
+      if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators manage Chat.");
+      return run(input, context);
+    },
+  });
+  const id = (input: Input, name = "conversation") => String(input[name]);
+
+  return [
+    {
+      // Asked before anything else, so it answers where Chat is not set up as well (AT-20).
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "chat.status.get",
+        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, and what to do when not.",
+        input: object({}), output: { type: "object", required: ["configured", "ready"], properties: { configured: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } } },
+      },
+      run: async (_input: Input, context: ExecutionContext) => {
+        const state = await deps.provider.state(context.workspace);
+        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}) };
+      },
+    },
+    query({
+      id: "chat.conversation.list", description: "Lists the caller's direct messages, group conversations and spaces, most recent first, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
+      input: object({ kind: { type: "string", enum: [...conversationKinds] }, unread: { type: "boolean", description: "Only conversations with something unread." }, starred: { type: "boolean", description: "Only starred conversations." } }),
+      output: { type: "array", items: conversation },
+    }, (input, context) => chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean })),
+    query({
+      id: "chat.conversation.get", description: "Reads one conversation the caller is in: its kind, name, people, unread state, settings, and what the caller may do there with the reasons. Takes an id from chat.conversation.list.",
+      input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
+    }, (input, context) => chat.conversation(context, id(input))),
+    query({
+      id: "chat.conversation.browse", description: "Lists the spaces of the organization a member may find and join, with whether the caller is in each. Guests cannot browse. Join one with chat.conversation.join.",
+      input: object({}), output: { type: "array", items: { type: "object", required: ["id", "name", "joined", "memberCount"], properties: { id: { type: "string" }, name: { type: "string" }, description: { type: "string" }, joined: { type: "boolean" }, memberCount: { type: "integer" } } } },
+    }, (_input, context) => chat.browse(context)),
+    command({
+      id: "chat.conversation.create", idempotent: false,
+      description: "Starts a conversation: a direct message with one person (the existing one if there is one), a group conversation with two or more, or a named space whose maker manages it. A space may allow the organization's guests, chosen now. People are user ids from organization.member.list.",
+      input: object({
+        kind: { type: "string", enum: [...conversationKinds] }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
+        name: { type: "string", description: "A space's name." }, description: { type: "string", description: "What a space is for." },
+        allowsGuests: { type: "boolean", description: "Whether a space admits the organization's guests. Only chosen when it is made." },
+        discoverable: { type: "boolean", description: "Whether members of the organization can find and join the space. Not with guests." },
+        id: { type: "string", description: "An id of the caller's choosing, so that asking twice makes one conversation." },
+      }, ["kind", "people"]),
+      output: conversation,
+    }, (input, context) => chat.create(context, input as never)),
+    command({
+      id: "chat.conversation.update", idempotent: true,
+      description: "Changes a space's name, description or settings (who may add people, who may mention everyone), whether it can be found, or turns guests off once none remain; or makes a group conversation a space with a name. Managers only, never guests.",
+      input: object({
+        conversation: conversationId, name: { type: "string" }, description: { type: "string" },
+        settings: { type: "object", additionalProperties: false, properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string", enum: ["members", "managers"] } } },
+        discoverable: { type: "boolean" }, allowsGuests: { type: "boolean", description: "Only false: a space's guests are chosen when it is made." },
+        space: { type: "boolean", description: "Makes a group conversation a space named `name`." },
+      }, ["conversation"]),
+      output: conversation,
+    }, (input, context) => chat.update(context, input as never)),
+    command({
+      id: "chat.conversation.delete", idempotent: true, effect: "destructive",
+      description: "Deletes a space for everyone, with its messages: its managers only. Files sent in it stay in their owners' Drives. Direct and group conversations are left, not deleted.",
+      input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
+    }, (input, context) => chat.remove(context, id(input))),
+    command({
+      id: "chat.conversation.join", idempotent: true,
+      description: "Joins a space the organization's members can find, with the earlier history the organization gives new members. Find spaces with chat.conversation.browse. Guests cannot join this way.",
+      input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
+    }, (input, context) => chat.join(context, id(input))),
+    command({
+      id: "chat.conversation.leave", idempotent: true,
+      description: "Leaves a group conversation or a space: its messages and notifications stop reaching the caller. A space left without a manager gets its earliest member who is not a guest.",
+      input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "member"], properties: { conversation: { type: "string" }, member: { type: "boolean" } } },
+    }, (input, context) => chat.leave(context, id(input))),
+    query({
+      id: "chat.member.list", description: "Lists the people of a conversation the caller is in, with each one's role, whether they are a guest (external), and the earlier history they were given.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, addedAt: { type: "integer" }, history } } },
+    }, (input, context) => chat.members(context, id(input))),
+    command({
+      id: "chat.member.add", idempotent: true,
+      description: "Adds people of the organization to a group conversation or a space, giving them none, the last N, or all of the earlier messages, within what the organization allows; guests only to a space that allows them. Answers who was added with what.",
+      input: object({ conversation: conversationId, people: { type: "array", items: { type: "string" }, minItems: 1, description: "User ids from organization.member.list." }, history }, ["conversation", "people"]),
+      output: { type: "object", required: ["conversation", "added"], properties: { conversation: { type: "string" }, added: { type: "array", items: { type: "object", properties: { user: { type: "string" }, history, describes: { type: "string" } } } } } },
+    }, (input, context) => chat.addMembers(context, input as { conversation: string; people: string[]; history?: HistoryGrant })),
+    command({
+      id: "chat.member.remove", idempotent: true,
+      description: "Removes someone from a group conversation or a space: new messages stop reaching them at once, and its links and notifications refuse them. In a space, managers only.",
+      input: object({ conversation: conversationId, user: string("Who to remove, by user id.") }, ["conversation", "user"]),
+      output: { type: "object", required: ["conversation"], properties: { conversation: { type: "string" }, user: { type: "string" }, member: { type: "boolean" } } },
+    }, (input, context) => chat.removeMember(context, input as { conversation: string; user: string })),
+    command({
+      id: "chat.member.update", idempotent: true,
+      description: "Makes a member of a space a manager, or a manager a member again. Managers only; a guest cannot manage, and a space keeps at least one manager.",
+      input: object({ conversation: conversationId, user: string("Whose role, by user id."), role: { type: "string", enum: ["member", "manager"] } }, ["conversation", "user", "role"]),
+      output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
+    }, (input, context) => chat.setRole(context, input as { conversation: string; user: string; role: "member" | "manager" })),
+    command({
+      id: "chat.preference.update", idempotent: true,
+      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; or a pause of every Chat notification until a time (null ends it).",
+      input: object({
+        conversation: conversationId, starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+        pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
+      }),
+      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] } } },
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
+    query({
+      id: "chat.message.list", description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
+      input: object({
+        conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
+        after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
+      }, ["conversation"]),
+      output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
+    }, (input, context) => chat.messages(context, input as never)),
+    query({
+      id: "chat.message.get", description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]), output: message,
+    }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
+    query({
+      id: "chat.message.locate", description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
+      input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
+    }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
+    query({
+      id: "chat.message.search", description: "Searches the messages of the conversations the caller reads, by words, and optionally one conversation, a sender, and dates. Only what the caller may read now is returned; `cursor` reads on.",
+      input: object({
+        query: { type: "string", minLength: 1 }, conversation: conversationId, sender: string("Only messages by this user id."),
+        after: { type: "integer", description: "Sent at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Sent before this time." },
+        cursor: string("Where the previous answer said to go on."), limit: { type: "integer", minimum: 1, maximum: 50 },
+      }, ["query"]),
+      output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
+    }, (input, context) => deps.search(context, input as unknown as SearchInput)),
+    command({
+      id: "chat.message.send", idempotent: true,
+      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with mentions by user id, everyone where allowed, Drive files as cards and a meeting card. The same `id` posts once, however often it is sent.",
+      input: object({
+        conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: string("The root of the thread to reply in."),
+        mentions: { type: "array", items: mention }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
+        files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
+        id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
+        expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
+        expectedUser: string("Refuse if the signed-in person changed since the message was composed."),
+      }, ["conversation"]),
+      output: message,
+    }, (input, context) => {
+      if ((input.expectedWorkspace !== undefined && input.expectedWorkspace !== context.workspace)
+        || (input.expectedUser !== undefined && input.expectedUser !== context.actor.id)) {
+        throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
+      }
+      return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
+    }),
+    command({
+      id: "chat.message.edit", idempotent: true,
+      description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by user id and place in the new text.",
+      input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mention }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
+      output: message,
+    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean })),
+    command({
+      id: "chat.message.remove", idempotent: true, effect: "destructive",
+      description: "Removes a message for everyone, leaving \"message removed\" in its place so that a thread under it stays readable. Its author, or a manager of the space. Files it carried stay in Drive.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: { type: "object", required: ["conversation", "message", "removed"], properties: { conversation: { type: "string" }, message: { type: "string" }, removed: { type: "boolean" } } },
+    }, (input, context) => chat.removeMessage(context, input as { conversation: string; message: string })),
+    command({
+      id: "chat.reaction.add", idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
+      input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
+    }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: true })),
+    command({
+      id: "chat.reaction.remove", idempotent: true, description: "Takes back the caller's emoji reaction to a message. Answers the message with its reactions.",
+      input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
+    }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: false })),
+    command({
+      id: "chat.read.mark", idempotent: true,
+      description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow.",
+      input: object({ conversation: conversationId, thread: string("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
+    }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
+    query({
+      id: "chat.unread.get", description: "Counts what is unread for the caller across Chat: conversations with unread messages or followed threads, each once and muted ones not; unread mentions; followed threads with unread replies.",
+      input: object({}), output: { type: "object", required: ["conversations", "mentions", "threads"], properties: { conversations: { type: "integer" }, mentions: { type: "integer" }, threads: { type: "integer" } } },
+    }, (_input, context) => chat.unread(context)),
+    command({
+      id: "chat.thread.follow", idempotent: true, description: "Follows or unfollows a thread by its root message: its new replies notify a follower and mark the conversation with a thread badge.",
+      input: object({ conversation: conversationId, thread: string("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
+      output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
+    }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
+    query({
+      id: "chat.thread.list", description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows or whose replies mention them.",
+      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+      output: { type: "array", items: message },
+    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number })),
+    query({
+      id: "chat.mention.list", description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
+      input: object({ before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }), output: { type: "array", items: message },
+    }, (input, context) => chat.mentions(context, input as { before?: number; limit?: number })),
+    query({
+      id: "chat.notification.list", description: "Lists the caller's Chat notifications, newest first: direct messages, mentions, followed replies, and messages where they chose All, each with whether it was read. Only those the caller can still open.",
+      input: object({ before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }), output: { type: "array", items: notification },
+    }, (input, context) => chat.notifications(context, input as { before?: number; limit?: number })),
+    query({
+      id: "chat.notification.get", description: "Opens one of the caller's notifications: answers where it leads if they may still read it, and refuses with nothing more if not (CHAT-034). Takes an id from chat.notification.list or a chat.notification.created event.",
+      input: object({ notification: string("The notification's id.") }, ["notification"]), output: notification,
+    }, (input, context) => chat.notification(context, id(input, "notification"))),
+    query({
+      id: "chat.file.list", description: "Lists the Drive files sent in a conversation, newest first, each resolved for the caller and linked to the message that sent it.",
+      input: object({ conversation: conversationId, before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["conversation"]),
+      output: { type: "array", items: { type: "object", required: ["file", "message"], properties: { file: fileCard, message: { type: "string" }, thread: { type: "string" }, sender: person, sentAt: { type: "integer" }, position: { type: "integer" } } } },
+    }, (input, context) => chat.files(context, input as { conversation: string; before?: number; limit?: number })),
+    query({
+      id: "chat.file.check", description: "Before sending Drive files to a conversation: says which of its members cannot open each, whether the caller may share each, and whether guests are in it, so access can be granted with chat.file.grant.",
+      input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 } }, ["conversation", "files"]),
+      output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" } } } } } },
+    }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] })),
+    command({
+      id: "chat.file.grant", idempotent: true,
+      description: "Shares Drive files through Drive with a conversation, so that access follows its membership and ends for whoever leaves, or with its present members who cannot open them, with the role given. A guest gets no more than the guest policy allows.",
+      input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 }, to: { type: "string", enum: ["conversation", "members"] }, role: { type: "string", enum: ["viewer", "commenter", "editor"] } }, ["conversation", "files", "to", "role"]),
+      output: { type: "object", required: ["conversation", "granted"], properties: { conversation: { type: "string" }, granted: { type: "array", items: { type: "object", properties: { file: { type: "string" }, to: { type: "string" } } } } } },
+    }, (input, context) => chat.grantFiles(context, input as { conversation: string; files: string[]; to: "conversation" | "members"; role: Role })),
+    command({
+      id: "chat.upload.prepare", idempotent: true,
+      description: "Gives the folder of the caller's Drive where files uploaded to a conversation are kept, a folder for Chat with one per conversation, making them when needed. Upload into it through Drive, then send the file with chat.message.send.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "folder"], properties: { conversation: { type: "string" }, folder: { type: "string" } } },
+    }, (input, context) => chat.uploadFolder(context, { conversation: id(input) })),
+
+    // Administration (CHAT-072): conversations and their members without their messages, the provider's state, and
+    // the few changes an administrator makes, each audited by the pipeline.
+    administrative({
+      id: "chat.admin.overview.get", kind: "query", effect: "none", idempotent: true, audited: true,
+      description: "For the organization's administrators: whether Chat's message server is set and answers, which server and version, how many conversations and messages it holds, and when the last backup was made.",
+      input: object({}),
+      output: { type: "object", required: ["provider", "conversations", "messages"], properties: { provider: { type: "object", properties: { configured: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" }, server: { type: "string" }, version: { type: "string" } } }, conversations: { type: "integer" }, messages: { type: "integer" }, lastBackup: { type: ["integer", "null"] } } },
+    }, async (_input, context) => ({ provider: await deps.provider.state(context.workspace), ...await deps.repository.stats(context.workspace), lastBackup: null })),
+    administrative({
+      id: "chat.admin.conversation.list", kind: "query", effect: "none", idempotent: true, audited: true,
+      description: "For the organization's administrators: the conversations of the organization with their kind, name and members with roles, never their messages; `after` pages on from an id.",
+      input: object({ after: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 200 } }),
+      output: { type: "array", items: { type: "object", required: ["id", "kind", "name", "members"], properties: { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, allowsGuests: { type: "boolean" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" }, members: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, external: { type: "boolean" } } } } } } },
+    }, async (input, context) => {
+      const found = await deps.repository.allConversations(context.workspace, Number(input.limit ?? 100), input.after as string | undefined);
+      return Promise.all(found.map(async (entry) => {
+        const members = (await deps.repository.members(context.workspace, entry.id)).filter((member) => member.state === "active");
+        const people = await chat.people(context.workspace, members.map((member) => member.user));
+        const roles = await chat.rolesOf(context.workspace, members.map((member) => member.user));
+        return {
+          id: entry.id, kind: entry.kind, name: entry.name, allowsGuests: entry.allowsGuests, createdAt: entry.createdAt, lastActivityAt: entry.lastActivityAt,
+          members: members.filter((member) => roles.has(member.user)).map((member) => ({ id: member.user, name: people.get(member.user)?.name ?? member.user, role: member.role, external: roles.get(member.user) === "guest" })),
+        };
+      }));
+    }),
+    administrative({
+      id: "chat.admin.member.remove", kind: "command", effect: "write", idempotent: true,
+      description: "For the organization's administrators: removes someone from a space or group conversation, as its managers would, without reading its messages.",
+      input: object({ conversation: conversationId, user: string("Who to remove.") }, ["conversation", "user"]),
+      output: { type: "object", required: ["conversation"], properties: { conversation: { type: "string" }, user: { type: "string" }, member: { type: "boolean" } } },
+    }, (input, context) => chat.removeMember(context, input as { conversation: string; user: string }, true)),
+    administrative({
+      id: "chat.admin.manager.add", kind: "command", effect: "write", idempotent: true,
+      description: "For the organization's administrators: gives a space a manager from among its members who are not guests, as when a space lost its managers.",
+      input: object({ conversation: conversationId, user: string("The member to make a manager.") }, ["conversation", "user"]),
+      output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
+    }, (input, context) => chat.setRole(context, { conversation: id(input), user: String(input.user), role: "manager" }, true)),
+    administrative({
+      id: "chat.admin.conversation.delete", kind: "command", effect: "destructive", idempotent: true,
+      description: "For the organization's administrators: deletes a space for everyone, with its messages. Files sent in it stay in their owners' Drives.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
+    }, (input, context) => chat.remove(context, id(input), true)),
+  ];
+}

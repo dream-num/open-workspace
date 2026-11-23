@@ -1,0 +1,71 @@
+import { CONVERSATION, CONVERSATION_SUBJECT, INBOX } from "@open-workspace/chat-contracts";
+import { rank, roles, type Role } from "@open-workspace/core/access";
+import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import type { ChatRepository } from "./repository.ts";
+import { admitsGuests } from "./rules.ts";
+import type { ChatSettings } from "./settings.ts";
+
+/*
+ * Chat's resources as the authorization service knows them (CHAT-002, AUTH-13), which is what the live channel asks
+ * before it sends anyone an event (K2):
+ *
+ * - a conversation is read by its active members, and by a guest only where guests may be while the organization
+ *   lets guests use Chat; nobody else learns it exists;
+ * - a person's inbox, their read positions, notifications and preferences, is theirs alone (CHAT-081);
+ * - a conversation is a subject of grants (decision 0026): a file granted to it reaches its members, a guest no
+ *   further than the organization's guest policy, and stops reaching whoever leaves (CHAT-041, CHAT-065).
+ */
+
+export function registerChatAccess(authorization: Authorization | undefined, repository: ChatRepository, settings: ChatSettings,
+  rolesOf: (workspace: string, users: string[]) => Promise<Map<string, string>>) {
+  if (!authorization) return;
+  const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
+
+  authorization.register({
+    type: CONVERSATION,
+    async resolve(workspace, ids, context) {
+      const user = context.actor.id;
+      const role = (await rolesOf(workspace, [user])).get(user);
+      const placements = new Map<string, Placement>();
+      for (const id of ids) {
+        const conversation = await repository.conversation(workspace, id);
+        if (!conversation || conversation.deletedAt) continue;
+        const member = await repository.member(workspace, id, user);
+        const reads = member?.state === "active" && role !== undefined && (role !== "guest" || admitsGuests(conversation));
+        placements.set(id, reads
+          ? { owner: conversation.createdBy, parents: [], boundary: { id, role: member!.role === "manager" ? "manager" : "editor" } }
+          : hidden(id));
+      }
+      return placements;
+    },
+  });
+
+  authorization.register({
+    type: INBOX,
+    async resolve(_workspace, ids, context) {
+      return new Map(ids.map((id) => [id, id === context.actor.id && context.actor.kind !== "system"
+        ? { owner: id, parents: [], boundary: { id, role: "viewer" as Role } } : hidden(id)]));
+    },
+  });
+
+  authorization.registerSubjects?.({
+    kind: CONVERSATION_SUBJECT,
+    async of(workspace, user) {
+      const role = (await rolesOf(workspace, [user])).get(user);
+      if (!role) return [];
+      const ceiling = role === "guest" ? (await settings.guests(workspace)).fileRole : undefined;
+      const out: { id: string; ceiling?: Role }[] = [];
+      for (const member of await repository.memberships(workspace, user)) {
+        if (member.state !== "active") continue;
+        const conversation = await repository.conversation(workspace, member.conversation);
+        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
+        out.push({ id: conversation.id, ...(ceiling && rank(ceiling) < rank(roles[roles.length - 1]) ? { ceiling } : {}) });
+      }
+      return out;
+    },
+    async exists(workspace, id) {
+      const conversation = await repository.conversation(workspace, id);
+      return Boolean(conversation && !conversation.deletedAt);
+    },
+  });
+}

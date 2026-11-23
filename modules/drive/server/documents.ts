@@ -42,11 +42,23 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (stored && stored.kind !== "snapshot") throw new CatalogError(`${file.name} has not been converted yet. Open it in its editor once.`);
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
-    create: async (caller, file, content, initialize) => {
+    create: async (caller, file, content, initialize, derived) => {
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
+        if (derived) {
+          await access.checkMove(store, caller, derived.source, file.parentId, ["duplicate"]);
+          const previous = await derived.previous();
+          if (previous) {
+            await access.checkMove(store, caller, previous, null, ["read"]);
+            const catalog = await store.catalog(workspace);
+            const existing = catalog.find(entry => entry.id === previous);
+            if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous copy is unavailable.");
+            const { owner: _owner, ownerName: _name, ...entry } = existing;
+            return entry;
+          }
+        }
         const made = planCreate(await store.catalog(workspace), file, now);
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);

@@ -67,6 +67,7 @@ function SettingsView() {
   async function changePreference(app: string, value: { inApp?: boolean; push?: boolean }) {
     if (!preferences || savingPreference) return;
     const before = preferences;
+    setMessage(undefined);
     setSavingPreference(true);
     setPreferences({ ...before, apps: before.apps.map((entry) => entry.app === app
       ? { ...entry, ...value, ...(value.inApp === false ? { push: false } : {}) } : entry) });

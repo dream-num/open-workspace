@@ -50,8 +50,7 @@ test("a PDF keeps the desktop editor, and a person can ask for the desktop arran
   await page.goto("/#/sheet");
   await expect(page.locator(".ph-template").first()).toBeVisible();
   await page.getByRole("button", { name: /^Account:/ }).click();
-  // The desktop arrangement is wider than the phone, so the menu is tapped where it is drawn rather than aimed at.
-  await page.getByRole("button", { name: "Mobile version" }).dispatchEvent("click");
+  await page.getByRole("button", { name: "Mobile version" }).tap();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("open-workspace:form-factor"))).toBeNull();
 });
 

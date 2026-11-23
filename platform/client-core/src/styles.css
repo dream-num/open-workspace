@@ -76,7 +76,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); }
 .popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
 .popover.account.open > .popover-trigger { background: var(--ow-color-state-active); }
-.popover.account .popover-items { width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-popup); }
+.popover.account .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-popup); }
 .account-panel { display: flex; flex-direction: column; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
 .popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin: 8px -8px 4px 0; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
 .account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }

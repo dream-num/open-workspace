@@ -269,4 +269,10 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-thread .wide { display: none; }
   .ch-side { position: absolute; inset: 0; z-index: 5; }
   .ch-conversation-tools { gap: 0; }
+  /* Keep space names readable when its existing controls need a second row. */
+  .ch-conversation-head[data-kind="space"] {
+    flex-wrap: wrap; height: auto; min-height: var(--ow-control-height-64); gap: 0 8px; padding: 4px 12px;
+  }
+  .ch-conversation-head[data-kind="space"] .ch-conversation-title { flex-basis: 12ch; }
+  .ch-conversation-head[data-kind="space"] .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
 }

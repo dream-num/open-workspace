@@ -298,7 +298,7 @@ function Chat({ call }: { call: string }) {
   const read = useCallback(() => { void callCapability<{ messages: Message[] }>("meet.message.list", { call }).then((answer) => setMessages(answer.messages), () => undefined); }, [call]);
   useEffect(read, [read]);
   useLiveEvents([MEET_EVENTS.messagePosted], useCallback((event: EventEnvelope) => { if (event.subject === call) read(); }, [call, read]), read);
-  useEffect(() => end.current?.scrollIntoView?.({ block: "end" }), [messages]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [messages]);
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!text.trim()) return;

@@ -35,6 +35,13 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     await visit(member, `#/meet/${meeting.code}`);
     await member.getByRole("button", { name: "Join now" }).click();
     await expect(member.getByTestId("tile")).toHaveCount(2);
+    await call(host, "meet.message.post", { call: join.call.id, text: "First in-call message" });
+    await member.getByRole("button", { name: "In-call messages" }).click();
+    await expect(member.getByText("First in-call message", { exact: true })).toBeVisible();
+    await member.getByRole("textbox", { name: "Send a message" }).fill("Second in-call message");
+    await member.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(member.getByText("Second in-call message", { exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Close", exact: true }).click();
     await member.getByRole("button", { name: "Raise hand" }).click();
     await expect(member.getByRole("button", { name: "Lower hand" })).toBeVisible();
 

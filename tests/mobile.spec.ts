@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { actions, menuItem, row, saved, side, startEmpty } from "./support/workspace";
 
 /*
@@ -28,7 +29,7 @@ for (const kind of kinds) {
   });
 }
 
-test("MW2 opens PDF pages and returns to their overview on a phone", async ({ page }) => {
+test("MW2 edits a PDF on a phone and restores its pages after reopening", async ({ page }) => {
   await page.goto("/#/pdf");
   await page.getByRole("button", { name: /^Create new / }).tap();
   const shell = page.locator(".editor-shell.editor-pdf.editor-mobile");
@@ -42,6 +43,38 @@ test("MW2 opens PDF pages and returns to their overview on a phone", async ({ pa
   await expect(shell.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
   await shell.getByRole("button", { name: "Page preview", exact: true }).tap();
   await expect(overview).toBeVisible();
+  await shell.getByRole("button", { name: "Organize pages", exact: true }).tap();
+  await overview.getByRole("button", { name: "Insert blank page" }).tap();
+  await expect(overview.getByRole("checkbox", { name: "Page 2", exact: true })).toBeVisible();
+  await saved(page, 60_000);
+  await page.reload();
+  await saved(page, 60_000);
+  await expect(overview.getByRole("button", { name: "Page 2", exact: true })).toBeVisible();
+});
+
+test("MW2 opens the read-only PDF viewer without printing for a restricted reader", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [, owner, reader] = accounts;
+  const file = await make(owner, "pdf", "Restricted phone PDF");
+  try {
+    const readerId = (await (await reader.request.get(api("session"))).json()).principal.user.id;
+    await call(owner, "drive.access.grant", { id: file, subject: { kind: "user", id: readerId }, role: "viewer" });
+    const { settings } = await call<{ settings: { key: string; version: number }[] }>(owner, "drive.access.get", { id: file });
+    await call(owner, "drive.access.settings.update", {
+      id: file, key: "take_out", value: "editor", expectedVersion: settings.find(setting => setting.key === "take_out")!.version,
+    });
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await visit(reader, `#/file/${file}`);
+    const shell = reader.locator(".editor-shell.editor-pdf.editor-mobile");
+    await expect(shell.locator('[data-pdf-readonly="true"]')).toBeVisible({ timeout: 60_000 });
+    await expect(shell.getByRole("button", { name: "Organize pages", exact: true })).toHaveCount(0);
+    await shell.getByRole("button", { name: /^Zoom .*%/ }).click();
+    await expect(shell.getByText("Fit width", { exact: true })).toBeVisible();
+    await expect(shell.getByText("Print", { exact: true })).toHaveCount(0);
+  } finally {
+    await remove(owner, file);
+    await closeAccounts(accounts);
+  }
 });
 
 test("a person can ask for the desktop arrangement on a phone", async ({ page }) => {

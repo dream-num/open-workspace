@@ -9,7 +9,7 @@
 | Office dialog | A production browser opened the new copy on both databases. The [editor guide](../../docs/ui/editor.md#translate) records the desktop and phone measurements. |
 | Chat action | The [combined qualification](https://github.com/dream-num/open-workspace/actions/runs/45089173140) ran the M1 client with the A3 server. All three browser cases passed on each database, including the real translation action at both sizes. See the [measured Open Workspace controls](../../docs/ui/chat-translation.md). |
 
-The AI-07 provider runs use local HTTP stand-ins with synthetic accounts and keys. Capturing the signed-in Google Docs dialog and Google Chat message menu, and comparing their computed styles at 1440×900 and 390×844, remain open in [#34](https://github.com/dream-num/open-workspace/issues/34).
+The AI-07 provider runs use local HTTP stand-ins with synthetic accounts and keys. The signed-in Google Docs dialog ([editor guide](../../docs/ui/editor.md#translate)) and Google Chat's translation ([chat guide](../../docs/ui/chat.md)) are measured at the desktop width; neither product has a page for a phone browser, so the phone width follows [decision 0062](../../docs/decisions/0062-phone-layouts-follow-the-design-standard.md).
 
 ## A5: automatic translation
 

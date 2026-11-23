@@ -146,7 +146,7 @@ Read from the signed-in Google Drive and Google Docs in a Chrome window of 1440�
 | Navigation | Entries 224×32, fully rounded, 14px/20px; current entry `#c2e7ff` | The same |
 | Title | 24px/32px at x 277, y 83 | The same; the title is a 40px button that starts at x 261 |
 | Filter chips | 32px high, radius 8px, 1px `#747775`, 500 14px/16px `#444746` | The same |
-| Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The same shapes; 271px wide, since the panel has no 56px side column on the right |
+| Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The desktop grid reserves 56px on the right. Four cards fit at 258.5px each (259px rounded), down from 270.5px (271px rounded). Folder tiles remain 48px high and file cards remain square |
 | Menu | 320px wide, `#f0f4f9`, radius 4px, 8px padding; entries 32px, padding 6px 12px; 20px icon at +12 in `#444746`; label 14px/20px at +48; shortcut 500 11px/16px `#444746`; separator `#e1e3e1` with 8px above and below | The same; the separator is a 1px line |
 | Dialog | 405px wide, white, radius 28px; title 24px/32px with padding 24px 24px 16px; a 56px outlined field whose focus border is 3px `#0b57d0`, radius 4px; 40px text buttons, radius 20px, padding 0 12px, label 500 14px/20px `#0b57d0`; scrim `rgb(0 0 0 / .32)` | The same geometry. Text buttons were 400 `#1f1f1f` on the baseline and 500 `#0b57d0` with the Drive button fix in #248. The focus border is 1px plus a 2px inset ring |
 | Snackbar | 457×68, `#1f1f1f`, radius 2px, white 14px/20px | Not used |

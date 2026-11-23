@@ -29,7 +29,7 @@ jobs:
               for (const [name,version] of Object.entries(manifest[group] || {})) {
                 if (!name.startsWith('@univer') || version !== '1.5.2') continue;
                 sdk.add(name);
-                manifest[group][name] = '1.6.1';
+                manifest[group][name] = '1.6.0';
               }
             }
             fs.writeFileSync(file, JSON.stringify(manifest,null,2)+'\n');
@@ -41,11 +41,11 @@ jobs:
             return [name, ['1.6.0','1.6.1'].filter(version=>metadata.versions[version]?.dist?.integrity)];
           })));
           fs.writeFileSync('sdk-versions.json',JSON.stringify(result,null,2));
-          const missing=Object.entries(result).filter(([,xs])=>!xs.includes('1.6.1'));
-          console.log(Object.keys(result).length+' direct SDK package names; missing 1.6.1:', missing);
+          const missing=Object.entries(result).filter(([,xs])=>!xs.includes('1.6.0'));
+          console.log(Object.keys(result).length+' direct SDK package names; missing 1.6.0:', missing);
           if(missing.length) process.exitCode=1;
           JS
-          sed -i 's/headless-univer@1.5.2/headless-univer@1.6.1/' pnpm-workspace.yaml
+          sed -i 's/headless-univer@1.5.2/headless-univer@1.6.0/' pnpm-workspace.yaml
       - name: Resolve pinned release
         run: |
           pnpm install --lockfile-only --no-frozen-lockfile
@@ -61,5 +61,5 @@ jobs:
       - name: Check released runtime, types and workspace
         run: |
           pnpm install --frozen-lockfile
-          node -e 'for (const [name,e] of [["pdfs-ui","UniverPdfsMobileUIPlugin"],["pdfs-print","UniverPdfsMobilePrintPlugin"]]) { const fs=require("node:fs"); const p=require.resolve("@univerjs-pro/"+name+"/package.json"); const m=require(p);const d=require("node:path").resolve(require("node:path").dirname(p),m.types); if(!fs.readFileSync(d,"utf8").includes(e)) throw Error(d+" missing "+e);console.log(name,m.version,e); }'
+          node -e 'for (const [name,e] of [["pdfs-ui","UniverPdfsMobileUIPlugin"],["pdfs-print","UniverPdfsMobilePrintPlugin"]]) { const fs=require("node:fs"); const p=require("node:path").join(process.cwd(),"node_modules","@univerjs-pro",name,"package.json"); const m=require(p);const d=require("node:path").resolve(require("node:path").dirname(p),m.types); if(!fs.readFileSync(d,"utf8").includes(e)) throw Error(d+" missing "+e);console.log(name,m.version,e); }'
           pnpm check

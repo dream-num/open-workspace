@@ -262,6 +262,16 @@ From [the requirements on Flows](requirements-flows.md), [design/automation.md](
 | F3 | Durable runs: waits, approvals, schedules with G4's zones, resuming from a failed step; organization flows with service principals | `modules/automation` | F1, G4 | Scenarios of its own for EVT-04 | planned |
 | F4 | Starters and steps from smart tables; outside connections and callbacks (X6); agents over A2A | `modules/automation` | F3, X1 | AGT-10, AGT-11 | planned |
 
+## The first run
+
+From [the requirements on installing, the first run and the first day](requirements-first-run.md) and [decision 0057](decisions/0057-first-run-led-by-the-agent.md): set-up pages that follow what was installed and are led by the agent, then a first day that shows by doing.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| FR1 | The set-up pages: choices in the terminal, a step per installed module declared in its manifest, the administrator and the organization, models kept once they answered, the few features, the list of what is left in Admin, every step a capability | the installer, `platform/server-core`, `platform/client-core`, identity, models, admin | N0, A6; the open point on accounts | SUT-01 to SUT-04, SUT-06, SUT-10, SUT-11 | planned |
+| FR2 | The agent in the set-up: its introduction in conversation, proactive mode and skills offered, the set-up tab with Admin's settings as context and its three prompts | `modules/copilot`, admin | FR1, C1, WA1; WA6 for skills | SUT-05, SUT-07 | planned |
+| FR3 | The first day: the agent's first message with real work, the welcome mail, inviting a partner and their short first run, the samples with the living list, the first act on its own, later members | `modules/copilot`, mail, organization, drive | FR2, WA2; the mail server for SUT-08 | SUT-08, SUT-09 | planned |
+
 ## People and mentions
 
 From [the requirements on people and mentions](requirements-people-and-mentions.md) and [decision 0030](decisions/0030-people-and-mentions.md): one directory, one person card and one @ picker that every app uses, as it uses authorization.

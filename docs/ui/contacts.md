@@ -29,6 +29,24 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | A contact | A snackbar "New contact created" with Undo. Back at the top left; star, "Edit" filled 74×40 `#0b57d0`, delete and ⋮ at the top right; the 162px picture (a letter on a muted colour, with a small + for a photo) and the name 400 28px/36px `#1f1f1f`; quick actions as 40px round tonal buttons (`#c2e7ff` with `#001d35`, grey when unavailable) labelled under each in 500 11px/16px: Email, Schedule, Chat, Video; "+ Label"; a "Contact details" card 520px wide on `#f0f4f9`, radius 16px, padding 16px, title 500 16px/20px, rows with icons: the address as a `#0b57d0` link, "Add phone number", "Add birthday" |
 | Merge & fix | The entry in the column carries a red count (24×20, `#b3261e`, radius 12px, 500 12px/16px white). The page: "Easy ways to fix up your contacts" (500 16px/24px) with an illustration; the fixes as rows 372×85 (the chosen one `#c2e7ff`): "Merge duplicates" 16px/24px and "1 person with duplicate listings" 14px/20px `#444746`. On the right "Merge duplicates (1)" 400 22px/28px `#444746` and "Merge all" filled 109×40 `#0b57d0`; each suggestion is a card 574×138, white, radius 16px, 1px `#747775`, with the duplicates side by side (a 32px letter avatar, the name 500 16px/24px, the address 14px/20px), "Dismiss" as a text button and "Merge" tonal 97×40 `#c2e7ff`. After merging: a snackbar "<name> has been merged" with Undo; the card turns `#f0f4f9` with the merged contact (both addresses) and "View"; the fix reads "No one with duplicate listings" with a check |
 
+### The rest, read later the same day
+
+At 1770×1033 CSS pixels. Nothing was saved or imported.
+
+| Part | Google Contacts |
+| --- | --- |
+| A row under the pointer | A drag handle and a checkbox take the picture's place; a copy icon follows the address; at the end a star, a pencil ("Edit contact") and ⋮: Print, Export, Hide from contacts, Delete |
+| Selection | A bar over the list: a select for All or None, Save contact, Merge, Manage labels, Send email, and More (Print, Export, Delete) |
+| List header | Print, Export and "List settings" (Display density, Change column order) as icons at the right |
+| Edit | The form of a new contact, filled: First name and Last name (an arrow opens the other name fields), Company and Job title, each address with a label and "Add email", a phone with a country select and "Add phone", "Add address", the birthday as month, day and an optional year, Notes; "Show more" adds significant date, website, related person and custom field. Save stays grey until something changes |
+| Export | A dialog 348×396, radius 28px: which contacts, and the format as radio buttons: Google CSV, CSV for Outlook only, vCard for Android or iOS; Cancel and Export |
+| Import | A dialog 450×352, radius 28px: "To get started, select a file. Use a CSV or vCard format or our template", "Select file" filled, a line on syncing a phone's contacts, Cancel and Import, grey until a file is chosen |
+| Create label | A dialog 368×240, radius 28px: one outlined field "New label", Cancel and Save |
+| Other contacts | People one has written to and not saved. The same table without Print; a row offers Send email, Copy email, Add to favorites and "Save contact" |
+| Frequent | "Frequently contacted": saved and unsaved people in one table |
+| Trash | A note that contacts stay 30 days, with "Empty Trash now"; the columns Name, "Why in Trash?" ("Merged with duplicate contact") and Date deleted; a row offers Recover |
+| Directory | Not offered in this organization's Contacts: the colleague appears under Other contacts and Frequent only |
+
 ## Not measured
 
-Editing an existing contact (the same form), Import, Other contacts, labels, and a narrow window.
+A narrow window, a contact with every kind of field filled, and the printed list.

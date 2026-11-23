@@ -43,7 +43,13 @@ Read in the owner's Business Plus test organization at a viewport of 1440×747 (
 | Replies | Under a message with replies, "1 reply · Now" in 500 12px/16px `#5e5e5e`. Reply in thread splits the content into two white panes on a `#f0f4f9` frame (radius 28px): the conversation (555px) and the thread, whose header is "Thread" 22px/24px, a "Following ▾" chip 107×24 (radius 12px, `#c2e7ff`), the same tools, full screen and close; the root message, "1 reply", the replies and its own "Reply" composer |
 | Composer | A 32×48 "+" pill on `#c2e7ff` in `#004a77` (Google Workspace tools), then a pill 740×64, radius 28px, holding a 14px/20px field ("History is on") and Formatting, Emoji, GIF or sticker, Upload file and Recording; at the end Schedule send ▾ and Send, grey until there is text |
 
-Not measured yet: a direct message, mentions and the unread marks in the drawer from another person, search results, Translate on a message in another language, the pop-up window and the narrow layout.
+### Search, measured on 2026-11-23
+
+| Part | Google Chat |
+| --- | --- |
+| Search | Typing in "Search chat" offers one row under the field ("<words> · Search all results", Enter). The results page (`/app/search?q=…`) has filter chips 32px high, white, radius 8px, 1px `#c4c7c5`, 500 14px/18px `#444746`: From ▾, Said in ▾, Date ▾, Has file ▾, Has link, Mentions me, and "✓ Only conversations I'm in" chosen (`#d3e3fd`, `#0842a0`); a banner 68px high on `#d3e3fd`, radius 16px, "Get answers from Gemini" with "Try it out" filled `#0b57d0` and ×; "Conversations" 400 24px/32px with "Most relevant ▾" at the right; each result a row 59px high (hover `#e2ebf9`, radius 8px): the space's tile, its name 500 14px/20px, the message 14px/20px with the match highlighted in yellow, the time at the right |
+
+Not measured yet: a direct message, mentions and the unread marks in the drawer from another person, Translate on a message in another language, the pop-up window (it opens a separate browser window) and the narrow layout.
 
 ## Translate
 

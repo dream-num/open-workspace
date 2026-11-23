@@ -1,3 +1,4 @@
+import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type { User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
 
@@ -86,6 +87,8 @@ export interface AppsRepository {
   putGrant(grant: AppGrant): Promise<void>;
   /** A person's grants that stand, with their apps. */
   grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient }[]>;
+  /** Active grants to one app in this organization, ordered by grant ID. Includes former members. */
+  grantsIn(workspace: string, app: string, after: string, limit: number): Promise<OrganizationAppGrant[]>;
   /** Takes the grant back, and every token made from it. */
   revokeGrant(id: string, now: number): Promise<void>;
 

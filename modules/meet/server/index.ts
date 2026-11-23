@@ -1,15 +1,76 @@
+import { CALL_RESOURCE } from "@open-workspace/core/call";
+import type { ConfigScope } from "@open-workspace/core/configuration";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
+import { CALLS } from "@open-workspace/server-core/calls";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { meetCapabilities } from "./capabilities.ts";
+import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
+import { createMeetService } from "./service.ts";
 
 /*
- * Meetings with audio, video and screen sharing.
- *
- * Planned: the plan is in ../README.md, and the server lists the module without starting it until its first work
- * package gives it something to do. That package removes `state`, names in the manifest what the module needs and
- * provides, declares its settings and capabilities, and writes `start`.
+ * Meet (R2; docs/requirements-rtc-meet.md, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057). Meetings with a link and
+ * calls from Meet's Calls, held on the RTC module's calls: Meet decides who comes into its meetings and keeps the
+ * meeting, its code and the chat of each call; RTC runs the call and its media. The interface follows Google Meet
+ * (modules/meet/client).
  */
+
+const organization = { scopes: ["organization"] as ConfigScope[], version: 1, effect: "live" as const };
+const settings: ServerConfigDefinition[] = [
+  { ...organization, key: "meet.defaultAccess", type: "enum", options: [...meetingAccess], default: "trusted", label: "Meeting access",
+    description: "Who joins a new meeting without a host letting them in. Trusted, Google Meet's default for an organization: its members, and people invited; others ask." },
+  { ...organization, key: "meet.guests", type: "boolean", default: true, narrows: true, label: "Guests in meetings",
+    description: "Whether the organization's guests may ask to join its meetings. Turned off, no meeting lets them in." },
+];
+
+const events: EventDefinition[] = [
+  { type: "meet.meeting.created", version: 1, description: "A meeting was made, with its code.", resource: "meet.meeting",
+    data: { type: "object", properties: { meeting: { type: "string" }, code: { type: "string" } }, required: ["meeting"] } },
+  { type: "meet.meeting.changed", version: 1, description: "A meeting's title, schedule, access, guests or people changed.", resource: "meet.meeting",
+    data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
+  { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
+    data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
+];
+
 export const meet: ServerModule = {
-  manifest: { id: "meet", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
-  start() {
-    throw new Error("meet is planned and not built yet.");
+  manifest: {
+    id: "meet", version: "0.1.0", platform: PLATFORM_API,
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION],
+    configuration: settings, events,
+  },
+  async start(_context, services) {
+    const configuration = services.get(CONFIGURATION);
+    const calls = services.get(CALLS);
+    const repository = services.get(MEET_REPOSITORY);
+    // Who reads a meeting, for the live channel: the people it names. Anyone else has only its code.
+    services.find(AUTHORIZATION)?.register({
+      type: "meet.meeting",
+      async resolve(workspace, ids, context) {
+        const placements = new Map<string, Placement>();
+        for (const id of ids) {
+          const meeting = await repository.meeting(workspace, id);
+          const user = context.actor.id;
+          if (meeting && (meeting.host === user || meeting.cohosts.includes(user) || meeting.invitees.includes(user))) {
+            placements.set(id, { owner: meeting.host, parents: [], boundary: { id, role: "viewer" } });
+          }
+        }
+        return placements;
+      },
+    });
+    const service = createMeetService({
+      repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
+      async defaults(workspace) {
+        return {
+          access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
+          guests: await configuration.value<boolean>("meet.guests", placesOf(workspace)) ?? true,
+        };
+      },
+    });
+    for (const rules of service.rules) calls.origin(rules);
+    return { capabilities: meetCapabilities(service) };
   },
 };

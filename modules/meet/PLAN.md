@@ -13,7 +13,7 @@ Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for 
 3. Hosts and co-hosts, and their controls through `rtc.participant.*`
 4. The interface that follows Google Meet, measured in [ui/meet.md](../../docs/ui/meet.md), and its phone part
 
-Proves: RAT-05, RAT-07, RAT-33, RAT-34.
+The home and phone layout, device-free admission, raising a hand and leaving use the installed Meet and RTC services. Access loss clears the displayed roster. Reusing a meeting code starts the next session with its own endpoint. Participants can share a meeting link or choose invitees before starting a group call; adding someone to a running call remains unavailable. Real-media calling and live lobby/control measurements remain open for RAT-07, RAT-33 and RAT-34. Recurring meeting acceptance remains open for RAT-05.
 
 ## R5 to R7: A meeting's records
 

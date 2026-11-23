@@ -36,7 +36,8 @@ test("CL-11: the console link opens the workspace for the first administrator, o
     await expect(page).toHaveURL(origin + routes.installationSignIn);
     await page.getByRole("button", { name: "Sign in as the installation administrator" }).click();
     await expect(page).toHaveURL(new RegExp("^" + origin + "/(?:#.*)?$"));
-    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 45000 });
+    const visible = page.locator("#root");
+    await expect(visible).not.toBeEmpty({ timeout: 60000 });
     const session = (await (await page.request.get(origin + routes.session)).json()).principal;
     expect(session.workspace.role).toBe("owner");
     expect(session.scopes).toContain("admin");

@@ -34,6 +34,8 @@ for (const database of ["sqlite", "postgres"] as const) {
       method: "POST", headers: { "content-type": "application/json", connection: "close", origin: from }, body: JSON.stringify({ token }),
     });
     try {
+      const earlyWorker = await compose({ ...config, worker: "only" });
+      await earlyWorker.close();
       const link = await start();
       assert.ok(link);
       const token = link.hash.slice(1);

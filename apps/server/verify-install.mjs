@@ -16,11 +16,12 @@ const address = "http://127.0.0.1:" + port;
 
 let sessionCookie;
 
-async function start() {
+async function start(recover = false) {
   const command = executable ? process.execPath : "npx";
   const args = executable ? [executable] : ["--yes", "@open-workspace/server"];
+  if (recover) args.push("start", "--login-link");
   const child = spawn(command, args, {
-    cwd: data, env: { ...process.env, WORKSPACE_DATA: data, PORT: String(port) },
+    cwd: data, env: { ...process.env, WORKSPACE_DATA: data, PORT: String(port), ...(recover && { WORKSPACE_AUTH: "local" }) },
     detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -38,8 +39,8 @@ async function start() {
       if (child.exitCode !== null || child.signalCode) throw new Error("Installed server exited: " + log.replace(/#[A-Za-z0-9_-]{43}/gu, "#[redacted]"));
       const response = await fetch(address + "/workspace-api/health/ready").catch(() => undefined);
       if (response?.ok && (await response.json()).ready) {
-        if (sessionCookie) return stop;
-        const match = /Set up the first administrator: (http:\/\/[^\s]+)/u.exec(log);
+        if (sessionCookie && !recover) return stop;
+        const match = (recover ? /Local administrator sign-in: (http:\/\/[^\s]+)/u : /Set up the first administrator: (http:\/\/[^\s]+)/u).exec(log);
         if (match) {
           const link = new URL(match[1]);
           assert.equal(link.origin, address);
@@ -95,6 +96,9 @@ try {
   const saved = (await invoke("drive.file.list", {})).find(entry => entry.id === file.id);
   assert.equal(saved?.name, file.name);
   assert.deepEqual(await readFile(keyPath), key);
+  await stop();
+  stop = await start(true);
+  assert.ok((await invoke("drive.file.list", {})).some(entry => entry.id === file.id));
   console.log("Node " + process.version + " installed server, page assets, Drive persistence and secret-key reuse passed.");
 } finally {
   if (stop) await stop();

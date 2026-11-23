@@ -15,7 +15,9 @@ if (command === "start" || command.startsWith("--")) {
   if (values.help) {
     console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.");
   } else {
-    if (!process.env.WORKSPACE_AUTH) process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
+    if (!process.env.WORKSPACE_AUTH || (process.env.WORKSPACE_AUTH.trim() === "local" && values["login-link"])) {
+      process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
+    }
     process.env.WORKSPACE_DATA = resolve(values.data ?? process.env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace"));
     if (values.port !== undefined) {
       if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");

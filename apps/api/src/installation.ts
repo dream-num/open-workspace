@@ -32,7 +32,7 @@ form.addEventListener("submit", async event => {
 });`;
 const csp = "default-src 'none'; script-src 'sha256-" + createHash("sha256").update(script).digest("base64") + "'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
-export async function installationSignIn(config: Config, repository: AccountsRepository, existingLocalOwner: boolean, installation?: { loginLink: boolean }) {
+export async function installationSignIn(config: Config, repository: AccountsRepository, installation?: { loginLink: boolean }) {
   const host = config.host === "::1" ? "[::1]" : config.host;
   const status = await repository.atomically(async store => {
     const owner = await store.userOf(issuer, LOCAL_USER);
@@ -41,7 +41,12 @@ export async function installationSignIn(config: Config, repository: AccountsRep
     if (!owner && (await store.countSignedIn() || administrators.some(entry => entry.email !== installationAdministrator))) {
       throw new SettingError("This database already has accounts. Start with the original deployment authentication settings.");
     }
-    if (!owner && !reserved && (!installation || existingLocalOwner)) return;
+    if (!owner && !reserved && (!installation || await store.hasUser(LOCAL_USER))) {
+      // The source API commits its original local user under the same lock as an installed first-admin reservation.
+      // A standalone worker neither accepts HTTP nor chooses an anonymous mode on behalf of an empty deployment.
+      if (config.worker !== "only") await store.putUser({ id: LOCAL_USER, name: "Local user" }, Date.now());
+      return;
+    }
     const page = new URL(config.url ?? "http://" + host + ":" + config.port);
     if (!loopback.has(host) || !loopback.has(page.hostname) || !["http:", "https:"].includes(page.protocol)) {
       throw new SettingError("First installation sign-in requires a loopback address. Configure OIDC for a shared installation.");

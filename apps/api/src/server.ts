@@ -140,7 +140,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
   const setup = config.auth === "local"
-    ? await installationSignIn(config, database.accounts, Boolean(await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)), installation)
+    ? await installationSignIn(config, database.accounts, installation)
       .catch(async (error: unknown) => { await closeData(); throw error; }) : undefined;
   const accounts = setup ? accountModule(setup.sessions) : standardAccounts;
   const hasAccounts = config.auth !== "local" || Boolean(setup);
@@ -289,8 +289,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // That person is a member like any other, so the organization's pages list them as its owner. When the
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
-    await database.accounts.putUser({ id: LOCAL_USER, name: "Local user" }, now);
-    if (!await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
+    if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
   } else loaded.push(accounts);
 
   const app = fastify({

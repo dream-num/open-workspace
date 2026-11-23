@@ -47,7 +47,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
-    "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
+    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
     "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",

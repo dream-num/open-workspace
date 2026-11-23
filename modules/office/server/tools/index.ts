@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { savedResult, submitToolChange } from "./recovery.ts";
+import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
@@ -62,7 +65,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS], events: Object.values(officeEvents) },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS], events: Object.values(officeEvents) },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -112,15 +115,15 @@ export const office: ServerModule = {
         const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
         const owner = callerOf(context);
         // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-        if (rows === undefined && present(text) === undefined) return documents.create(owner, file);
+        if (rows === undefined && present(text) === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
         return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
           if (kind === "sheet") {
             const workbook = openWorkbook(api, file.id, title, undefined);
             await writeRows(api, workbook, undefined, "A1", rows);
-            return documents.create(owner, file, { snapshot: workbook.save(), preview: sheetPreview(workbook) });
+            return documents.create(owner, file, { snapshot: workbook.save(), preview: sheetPreview(workbook) }, (entry) => savedResult(entry.id, entry));
           }
           const snapshot = (kind === "smartdoc" ? await newSmartDocument(api, file.id, title, String(text)) : newDocument(api, file.id, title, String(text))).save();
-          return documents.create(owner, file, { snapshot, preview: docPreview(snapshot) });
+          return documents.create(owner, file, { snapshot, preview: docPreview(snapshot) }, (entry) => savedResult(entry.id, entry));
         });
       }),
       capability<{ id: string; sheet?: string; range?: string }>({
@@ -197,8 +200,9 @@ export const office: ServerModule = {
             await replaceContent(api, document, next);
           });
           const changes = ofUnit(mutations, file.id);
-          if (changes.length) await collaboration.submit(owner, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind });
-          return textOf(document.save());
+          const output = textOf(document.save());
+          if (changes.length) await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
+          return output;
         });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await documents.read(owner, file.id);
@@ -214,15 +218,21 @@ export const office: ServerModule = {
           }
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
-          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision,
-            (entry) => changed(context, "office.doc.write", entry, contentRevision(entry)));
-          return textOf(snapshot);
+          const output = textOf(snapshot);
+          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision, async (entry) => {
+            await savedResult(entry.id, output);
+            await changed(context, "office.doc.write", entry, contentRevision(entry));
+          });
+          return output;
         }));
       }),
     ];
 
-    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+    const all = [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events,
-    })] };
+    })];
+    const registry = services.find(CAPABILITIES);
+    const tasks = services.find(TASKS);
+    return { capabilities: registry && tasks ? queuedTools(all, registry, tasks, documents, collaboration) : all };
   },
 };

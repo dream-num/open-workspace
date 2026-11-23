@@ -37,12 +37,11 @@ const definitions = {
   list: {
     ...query, id: "notifications.notification.list",
     description: "Lists the caller's notifications, newest first, each written in the caller's language and time zone, with how many are unread in all. Pass `next` as `before` to read on. Mark them with notifications.notification.read.",
-    input: object({
+    input: { ...object({
       limit: { type: "integer", minimum: 1, maximum: 100, description: "How many to answer with; 20 unless said." }, before: { type: "string", description: "The id of a notification: answer the ones older than it." },
       unread: { type: "boolean", description: "Only the unread ones." }, app: { type: "string", description: "Only those of one app, such as chat." },
-    }),
+    }), examples: [{ limit: 5, unread: true }] },
     output: answer({ notifications: { type: "array", items: notification }, unread, next: { type: "string" } }, ["notifications", "unread"]),
-    examples: [{ summary: "The five newest unread notifications", input: { limit: 5, unread: true } }],
   },
   count: {
     ...query, id: "notifications.notification.count",
@@ -88,19 +87,18 @@ const definitions = {
   register: {
     ...command, id: "notifications.device.register", idempotent: true,
     description: "Registers the device an app runs on for push notifications, with the token its push service gave the app; registering a token again renews it. The device belongs to the caller, and to the mobile app's OAuth grant: the grant taken back, it gets nothing. notifications.status.get says which services are set up.",
-    input: object({
+    input: { ...object({
       service: { type: "string", enum: [...pushServices], description: "apns for iOS; fcm for Android with Google's messaging; the phone maker's service where that is not available." },
       token: { type: "string", minLength: 8, maxLength: 4096, description: "The device token or registration id the service gave the app." },
       voipToken: { type: "string", minLength: 8, maxLength: 4096, description: "iOS: the PushKit token, for calls reported to CallKit. Leave it out where the app may not use CallKit." },
       appId: { type: "string", minLength: 1, maxLength: 255, description: "The app's bundle id or package name." },
       name: { type: "string", maxLength: 120, description: "What the person calls the device." }, environment: { type: "string", enum: ["production", "development"], description: "iOS: development for a build that uses Apple's sandbox." },
-    }, ["service", "token", "appId"]),
+    }, ["service", "token", "appId"]), examples: [{ service: "apns", token: "device-token", voipToken: "voip-token", appId: "org.example.workspace", name: "Grace's iPhone" }] },
     output: device,
-    examples: [{ summary: "An iPhone that takes calls through CallKit", input: { service: "apns", token: "5f1c…device token", voipToken: "9a02…PushKit token", appId: "org.example.workspace", name: "Grace's iPhone" } }],
   },
   revoke: {
-    ...command, id: "notifications.device.revoke", idempotent: true, errors: ["not_found"],
-    description: "Stops push notifications to one of the caller's devices, by the id notifications.device.list gives: nothing more is sent to it until its app registers again. Answers the device as it is now.",
+    ...command, id: "notifications.device.revoke", idempotent: true,
+    description: "Stops push notifications to one of the caller's devices, by the id notifications.device.list gives: nothing more is sent to it until its app registers again. Answers the device as it is now. A device outside the caller’s own list returns not_found.",
     input: object({ device: { type: "string", description: "The device, as notifications.device.list gives it." } }, ["device"]),
     output: device,
   },

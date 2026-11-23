@@ -1,3 +1,5 @@
+import { sqliteMeet } from "../sqlite/meet.ts";
+import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,6 +119,9 @@ async function seeded(context: TestContext) {
     profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
     steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
   });
+  const meet = sqliteMeet(database);
+  await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
   database.close();
   return { directory, now };
 }
@@ -143,6 +148,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
     { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
+    { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -173,6 +179,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
+  assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());

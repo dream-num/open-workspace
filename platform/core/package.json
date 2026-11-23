@@ -20,6 +20,7 @@
     "./extensions": "./src/extensions.ts",
     "./files": "./src/files.ts",
     "./group-administration": "./src/group-administration.ts",
+    "./meeting-code": "./src/meeting-code.ts",
     "./license": "./src/license.ts",
     "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",

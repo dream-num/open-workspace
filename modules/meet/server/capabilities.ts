@@ -1,0 +1,149 @@
+import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema } from "@open-workspace/core/call";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { JoinCall } from "@open-workspace/core/call-invitations";
+import { meetingAccess, type MeetingRecord } from "./repository.ts";
+import type { MeetService } from "./service.ts";
+
+/*
+ * What programs, flows and the page can do in Meet (section 10): make and change meetings, start and join the call a
+ * meeting is held in, look up the times it was held, call people from Meet's Calls, and write in a call's chat. The
+ * call itself, once joined, is the RTC module's: leaving, ending, host controls are rtc.* capabilities.
+ */
+
+const write = { channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, openWorld: false, kind: "command", execution: "inline" } as const;
+const read = { channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, openWorld: false, kind: "query", effect: "none", idempotent: true, execution: "inline" } as const;
+const device = {
+  ...write, channels: ["http", "mcp", "cli"],
+  leftOut: { automation: "Joining a meeting opens a device's session with audio and video, which a flow does not have; a flow makes the meeting and sends its link." },
+} as const;
+const text = { type: "string" } as const;
+const meetingSchema = {
+  type: "object", required: ["id", "code", "link", "host", "cohosts", "invitees", "timeZone", "access", "guests", "createdAt", "revision", "you"],
+  properties: {
+    id: { type: "string", description: "The meeting's id." }, code: { type: "string", description: "The code people join with, abc-defg-hij." },
+    link: { type: "string", description: "Where the page opens it, under the workspace's address." }, title: text,
+    host: { type: "object", properties: { id: text, name: text } }, cohosts: { type: "array", items: text }, invitees: { type: "array", items: text },
+    start: { type: "integer" }, end: { type: "integer" }, timeZone: text, recurrence: text, access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
+    createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
+    call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" } } },
+  },
+} as const;
+const messageSchema = {
+  type: "object", required: ["id", "call", "author", "text", "at"],
+  properties: { id: text, call: text, author: { type: "object", properties: { id: text, name: text } }, text, at: { type: "integer" } },
+} as const;
+const fields = {
+  title: { type: "string", maxLength: 200, description: "What the meeting is about." },
+  start: { type: "integer", description: "When it is scheduled, in milliseconds since 1970; left out for an instant meeting." },
+  end: { type: "integer", description: "When it is scheduled to end, in milliseconds since 1970." },
+  timeZone: { type: "string", description: "Its own time zone, an IANA name such as Europe/Paris; the organizer's when left out." },
+  recurrence: { type: "string", maxLength: 500, description: "How it repeats, as an iCalendar rule such as FREQ=WEEKLY;BYDAY=MO. Each time it is held is a call of its own." },
+  access: { enum: [...meetingAccess], description: "open: anyone in the organization with the link joins; trusted: members join and others ask; restricted: only people invited join and others ask." },
+  guests: { type: "boolean", description: "Whether the organization's guests may ask to join." },
+  invitees: { type: "array", maxItems: 200, items: { type: "string" }, description: "User ids of members invited by name, who join without asking." },
+  cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
+} as const;
+const which = {
+  meeting: { type: "string", description: "The meeting's id, from meet.meeting.list or meet.meeting.create." },
+  code: { type: "string", description: "Its code, abc-defg-hij, or the link that ends in it." },
+} as const;
+const joinFields = {
+  clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, handover: { type: "boolean" },
+  endpoint: { type: "string", description: "Your endpoint in its call from an earlier join, to come back after a refresh." },
+} as const;
+const one = (key: string, schema: unknown) => ({ type: "object", required: [key], properties: { [key]: schema } });
+type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts">>;
+const joining = ({ clientKind, mode, handover, endpoint }: JoinCall): JoinCall =>
+  ({ ...(clientKind ? { clientKind } : {}), ...(mode ? { mode } : {}), ...(handover ? { handover } : {}), ...(endpoint ? { endpoint } : {}) });
+
+export function meetCapabilities(service: MeetService): Capability[] {
+  const create: Capability<MeetingInput> = {
+    definition: {
+      ...write, id: "meet.meeting.create", version: 1, module: "meet", effect: "write", idempotent: false,
+      description: "Makes a meeting with a link, for now or for later, and answers it with its code. The caller hosts it; who joins without asking follows its access, and the people invited and co-hosts by name. Start its call with meet.session.create, or let the first person who joins start it.",
+      input: { type: "object", additionalProperties: false, properties: fields }, output: one("meeting", meetingSchema),
+    },
+    run: async (input, context) => ({ meeting: await service.create(context, input) }),
+  };
+  const get: Capability<{ meeting?: string; code?: string }> = {
+    definition: {
+      ...read, id: "meet.meeting.get", version: 1, module: "meet",
+      description: "Answers a meeting by its code, as anyone with its link may, or by its id, as the people it names may: its title, host, schedule, access, and the call that holds it now with that call's id.",
+      input: { type: "object", additionalProperties: false, properties: which }, output: one("meeting", meetingSchema),
+    },
+    run: async (input, context) => ({ meeting: await service.get(context, input) }),
+  };
+  const list: Capability<{ limit?: number }> = {
+    definition: {
+      ...read, id: "meet.meeting.list", version: 1, module: "meet",
+      description: "Lists the meetings you host, co-host or were invited to, newest first, each with its code, schedule and whether its call runs now.",
+      input: { type: "object", additionalProperties: false, properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
+      output: one("meetings", { type: "array", items: meetingSchema }),
+    },
+    run: async ({ limit }, context) => ({ meetings: await service.list(context, limit ?? 50) }),
+  };
+  const update: Capability<MeetingInput & { meeting: string; expectedRevision?: number }> = {
+    definition: {
+      ...write, id: "meet.meeting.update", version: 1, module: "meet", effect: "write", idempotent: true,
+      description: "Changes a meeting, as its host or a co-host: title, schedule, access, guests, who is invited and, for the host, who co-hosts. Narrower rules apply to its running call at once: whoever they no longer let in is removed.",
+      input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, expectedRevision: { type: "integer", description: "The revision it was read at; a later change refuses this one." }, ...fields } },
+      output: one("meeting", meetingSchema),
+    },
+    run: async ({ meeting, expectedRevision, ...change }, context) => ({ meeting: await service.update(context, meeting, change, expectedRevision) }),
+  };
+  const start: Capability<{ meeting?: string; title?: string }> = {
+    definition: {
+      ...write, id: "meet.session.create", version: 1, module: "meet", effect: "write", idempotent: true,
+      description: "Starts a meeting's call now, or answers the one that runs: with no meeting named, makes an instant meeting hosted by the caller first. Each time a meeting is held is a call of its own. Join it with meet.session.join.",
+      input: { type: "object", additionalProperties: false, properties: { meeting: which.meeting, title: fields.title } },
+      output: { type: "object", required: ["meeting", "call"], properties: { meeting: meetingSchema, call: callViewSchema } },
+    },
+    run: (input, context) => service.startSession(context, input),
+  };
+  const join: Capability<JoinCall & { meeting?: string; code?: string }> = {
+    definition: {
+      ...device, id: "meet.session.join", version: 1, module: "meet", effect: "write", idempotent: false,
+      description: "Asks to join a meeting by its code or id, starting its call when nobody is in it yet. The meeting's rules decide: you come in, wait for a host, or are refused. Once in, the answer has the join grant and the signaling address for the device's media, as rtc.call.join gives them.",
+      input: { type: "object", additionalProperties: false, properties: { ...which, ...joinFields } },
+      output: { type: "object", required: ["meeting", "join"], properties: { meeting: meetingSchema, join: joinAnswerSchema } },
+    },
+    run: ({ meeting, code, ...options }, context) => service.join(context, { ...(meeting ? { meeting } : {}), ...(code ? { code } : {}) }, joining(options)),
+  };
+  const sessions: Capability<{ meeting: string; limit?: number }> = {
+    definition: {
+      ...read, id: "meet.session.list", version: 1, module: "meet",
+      description: "Lists the times a meeting was held, newest first: each a call with its own id, start and end. For the people the meeting names.",
+      input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, limit: { type: "integer", minimum: 1, maximum: 100 } } },
+      output: one("calls", { type: "array", items: callViewSchema }),
+    },
+    run: async ({ meeting, limit }, context) => ({ calls: await service.sessions(context, meeting, limit ?? 20) }),
+  };
+  const call: Capability<{ users: string[] }> = {
+    definition: {
+      ...write, id: "meet.call.start", version: 1, module: "meet", effect: "write", idempotent: false,
+      description: "Calls people from Meet's Calls: one person rings as a direct call, several as a group call. Each must be a member of your organization. Answers the call; join it with rtc.call.join, and they answer with rtc.call.answer.",
+      input: { type: "object", required: ["users"], additionalProperties: false, properties: { users: { type: "array", minItems: 1, maxItems: 15, items: { type: "string" }, description: "User ids of members to ring." } } },
+      output: one("call", callViewSchema),
+    },
+    run: async ({ users }, context) => ({ call: await service.callPeople(context, users) }),
+  };
+  const post: Capability<{ call: string; text: string }> = {
+    definition: {
+      ...write, id: "meet.message.post", version: 1, module: "meet", effect: "write", idempotent: false,
+      description: "Writes a message in the chat of a call you are in, which the others in it see at once. Messages stay with that call: people who join later see them, and nobody outside it does.",
+      input: { type: "object", required: ["call", "text"], additionalProperties: false, properties: { call: { type: "string" }, text: { type: "string", minLength: 1, maxLength: 4_000 } } },
+      output: one("message", messageSchema),
+    },
+    run: async ({ call: id, text: body }, context) => ({ message: await service.post(context, id, body) }),
+  };
+  const messages: Capability<{ call: string }> = {
+    definition: {
+      ...read, id: "meet.message.list", version: 1, module: "meet",
+      description: "Lists the messages written in the chat of a call you are or were in, oldest first. The call's id comes from meet.session.join or rtc.call.list.",
+      input: { type: "object", required: ["call"], additionalProperties: false, properties: { call: { type: "string" } } },
+      output: one("messages", { type: "array", items: messageSchema }),
+    },
+    run: async ({ call: id }, context) => ({ messages: await service.messages(context, id) }),
+  };
+  return [create, get, list, update, start, join, sessions, call, post, messages] as unknown as Capability[];
+}

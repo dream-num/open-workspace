@@ -1,8 +1,10 @@
 # Models: connections, uses, policies and private models
 
-Status: design, accepted as the target on 2026-11-21 ([decision 0018](../decisions/0018-models.md)). A1 is built: sections 1 to 6 without policies and budgets, which are A2's ([modules/models](../../modules/models/README.md)). Answers AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05 and NFR-02 of the [requirements](../requirements.md), GLB-054 to GLB-057 of the [globalization requirements](../requirements-globalization.md), and RTC-043 and RTC-046 of the [requirements on calls](../requirements-rtc-meet.md).
+Status: design, accepted as the target on 2026-11-21 ([decision 0018](../decisions/0018-models.md)); automatic translation and dedicated services added on 2026-11-23 ([decision 0053](../decisions/0053-automatic-translation-and-dedicated-services.md)). A1 is built: sections 1 to 6 without policies and budgets, which are A2's ([modules/models](../../modules/models/README.md)). Answers AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05 and NFR-02 of the [requirements](../requirements.md), GLB-054 to GLB-057 of the [globalization requirements](../requirements-globalization.md), CHAT-016 of the [requirements on Chat](../requirements-chat.md), and RTC-043 and RTC-046 of the [requirements on calls](../requirements-rtc-meet.md).
 
 Every part of the workspace that asks a model for something, Copilot, translation, transcription, minutes, writing help in the editors, search, flows, Sites, asks one module, `models`. An administrator connects the services the company uses, a cloud provider, a relay such as OpenRouter, or its own model servers, and chooses in Admin which model serves which use, with fallbacks, limits and budgets. Nothing that uses a model holds a key or knows which provider answers.
+
+The configuration has two layers. The models are configured once, as connections and the models they offer. Each feature then takes one of them for each of its uses. A service that belongs to one feature only, as a machine translation service does, is configured with that feature (section 1, "Dedicated services").
 
 ## 1. Four things an administrator manages
 
@@ -13,7 +15,21 @@ Every part of the workspace that asks a model for something, Copilot, translatio
 | Use | One place in one module that needs a model, declared in that module's manifest | What it needs, a model and its fallbacks, whether it is on, its own limits |
 | Policy | What the organization allows | The models allowed, where data may go, budgets and quotas, whether people choose their own model |
 
-**Kinds of connection.** Presets fill in the address and the model list: OpenAI, Anthropic, Google Gemini, Azure OpenAI, Amazon Bedrock, OpenRouter, DeepSeek, Alibaba Qwen (Bailian), ByteDance Doubao (Volcengine Ark), Zhipu GLM, Moonshot Kimi, MiniMax; a model server of the company's own (vLLM, SGLang, Ollama, Xinference, or this project's optional `services/llm`); any other service with an OpenAI-compatible API; and, for translation, the machine translation services DeepL, Google Cloud Translation, Microsoft Translator, Baidu Translate and Volcengine Translate. A model list is fetched from the connection where it publishes one (`/v1/models`), and the capabilities come from a catalog the module keeps, which an administrator may correct.
+**Kinds of connection.** Presets fill in the address and the model list: OpenAI, Anthropic, Google Gemini, Azure OpenAI, Amazon Bedrock, OpenRouter, DeepSeek, Alibaba Qwen (Bailian), ByteDance Doubao (Volcengine Ark), Zhipu GLM, Moonshot Kimi, MiniMax; a model server of the company's own (vLLM, SGLang, Ollama, Xinference, or this project's optional `services/llm`); and any other service with an OpenAI-compatible API. A model list is fetched from the connection where it publishes one (`/v1/models`), and the capabilities come from a catalog the module keeps, which an administrator may correct.
+
+**Dedicated services.** Some services do one job for one feature and offer no model that another use could take: the machine translation services DeepL, Google Cloud Translation, Microsoft Translator, Baidu Translate and Volcengine Translate are the first. They are not connections of AI models and appear on none of its lists.
+
+| | A connection of AI models | A dedicated service |
+| --- | --- | --- |
+| Declared by | The `models` module's presets | The feature's module, in its manifest: the kinds of service its uses accept |
+| Configured in | Admin › Apps › AI models › Connections | The feature's own page in Admin, for translation Admin › Apps › Translation |
+| Taken by | Any use whose needs its models meet | The uses of that feature only |
+| Holds | Kind, address, key, region, whether data leaves the company, retention, limits | The same |
+| Called through | `ModelService` | `ModelService` |
+
+What a call passes through does not differ: the key is a sealed secret that is never read back, the policy and the budget are checked, the call waits in the service's queue, a failure goes to the use's fallback, and usage is recorded under the use. A use of a feature with a dedicated service chooses between that service and a model, and may name the other as its fallback. The adapters stay inside the `models` module, so that no feature holds a key or names a provider.
+
+A service that uses of several modules can take, as a speech model is taken by Copilot, Chat and transcription, is a model and stays a connection.
 
 ## 2. Uses are declared by the modules
 
@@ -23,7 +39,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 | --- | --- |
 | `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision`, `copilot.voice` (speech to text, streaming preferred), `copilot.speech` (reading answers aloud, later), `copilot.autonomous` (the Workspace Agent's proactive runs, tools) |
 | `chat` | `chat.voice` (speech to text, streaming preferred), `chat.voiceMessage` (transcripts of voice messages, later) |
-| `translation` | `translation.document`, `translation.message`, `translation.caption` (later) |
+| `translation` | `translation.document`, `translation.message` (automatic translation in Chat, and messages a program names), `translation.caption` (later); each takes a model or the translation service |
 | `transcription` | `transcription.speech`, `transcription.speakers` |
 | `minutes` | `minutes.summary` (structured output) |
 | `office` | `office.writing` (Docs and Slides), `office.formula` (explaining and writing formulas), `office.data` (analysis in Sheets and smart tables) |
@@ -34,7 +50,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 
 Each use needs some capabilities (`minutes.summary` needs structured output; `knowledge.embedding` needs embeddings), and Admin offers only the models that have them.
 
-**Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model, a translation service. A use that is not assigned takes its kind's default, so that one connection and five defaults make every use work, and assigning one by one is only for exceptions.
+**Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model. A use that is not assigned takes its kind's default, so that one connection and four defaults make every use work, and assigning one by one is only for exceptions. Translation's uses are of the text kinds: without an assignment and without a translation service, `translation.document` takes the capable model and `translation.message` the fast one.
 
 **Fallbacks.** A use has a model and an ordered list of fallbacks. A request goes to the next when the current one is unavailable, fails, times out, or is rate-limited past the use's waiting budget. A fallback must satisfy the same policy: a request that may not leave the company never falls back to an outside service.
 
@@ -91,11 +107,13 @@ Following where Google's Admin console keeps its generative AI settings, under A
 | --- | --- |
 | Connections | Each connection with its kind, region, whether data leaves the company, health and errors. Adding one: pick a preset, enter the key or the address, test the connection (an action of its own, ADM-05), and the models are fetched |
 | Models | The models of every connection, turned on or off, with their names, capabilities, prices and whether they are private |
-| Uses | Every module that declared uses, each use with its model, fallbacks, switch and limits; the defaults by kind at the top |
+| Uses | Every module that declared uses, each use with its model, fallbacks, switch and limits; the defaults by kind at the top. A use whose feature has a dedicated service shows it as one more choice, with a link to the feature's page |
 | Policies | The models allowed, where data may go, budgets and quotas by organization, person and use, whether people choose their own model, and how long prompts may be kept for diagnosis |
 | Usage | Calls, tokens, cost, failures and waiting, by module, use, person and model, over time |
 
 The connection's key is shown only as set or not set. Changing a use or a policy names the version it was read at, like every setting.
+
+A feature with a dedicated service has a page of its own beside this one. **Admin › Apps › Translation** shows: automatic translation in Chat, with the value in effect, its source and its lock; the translator of each use, a model or the translation service, with its fallback; the translation service, added from a preset with its key and region, tested like a connection, its key shown only as set or not set; and the organization's glossaries.
 
 ## 7. Private models
 
@@ -106,13 +124,25 @@ A company that keeps its data on its own machines has two ways, and they can be 
 
 ## 8. Translation
 
-Translating is always something a person or a flow asks for; nothing is translated by itself (GLB-006). The `translation` module offers it, and each of its uses chooses a language model or a machine translation service:
+The `translation` module offers two things, and each of its uses takes a language model or the translation service of section 1. Neither changes what a person wrote (GLB-006).
 
-- **Documents.** A document, sheet or presentation is translated through Univer's content, so formatting, formulas and layout stay; the result is a new file or a new version, never a silent change.
-- **Messages and captions.** A chat message is translated for the reader who asks, and the original stays.
-- **Glossaries.** An organization's terms, shared with the glossary of the interface's own translations (GLB-023), go to both kinds of service where they accept one.
+**Documents, when asked.** A person or a flow asks for a document, sheet or presentation in another language. It is translated through Univer's content, so formatting, formulas and layout stay; the result is a new file or a new version, never a silent change.
 
-Machine translation is cheaper and faster for volume; a language model is better at tone and terms. Both are connections, and a use may have one as its fallback for the other.
+**Messages in Chat, automatically, for the reader who turned it on** (CHAT-016, [decision 0053](../decisions/0053-automatic-translation-and-dedicated-services.md)), as Google Chat does ([ui/chat.md](../ui/chat.md#with-a-second-person-measured-on-2026-11-23)).
+
+| Setting | Level | Value | Default |
+| --- | --- | --- | --- |
+| `translation.automatic` | Deployment, then organization, then person | On or off; the deployment and the organization each give the default for the level below and may lock it | Off |
+
+- **What a reader sees.** With the setting on, a message in a language other than the reader's interface language shows translated in its place. Under it a control shows the original and names its language, and shows the translation again. The reader's own messages, code, mentions and links are not translated. Previews in lists, in Mentions, in search results and in notifications stay as written. The default client has no action that translates one message.
+- **Who sees it.** Only that reader. The message as posted, what others see, the search index and events do not change. Access to the message is checked when the translation is asked for, when the call is admitted to its queue and when the answer is given.
+- **How it is asked.** The page names the messages it shows to `translation.message.translate`, several at once; the translator detects each one's language and answers with the translation and the language found, or says the message needs none. A program calls the same capability for messages it may read.
+- **What is kept.** A translation is kept with the message's revision, the target language and the glossary's version, so that a second reader of the same language costs no second call; it is served only after that reader's own access check. Editing or removing the message removes it, and it is never kept longer than the message (CHAT-071).
+- **When it cannot be done.** No translator configured, the use turned off, a policy that keeps the conversation's data from the translator, or a budget reached: the original shows, and the setting says why once, not on every message.
+
+**Glossaries.** An organization's terms, shared with the glossary of the interface's own translations (GLB-023), go to both kinds of translator where they accept one.
+
+Machine translation is cheaper and faster for volume, which automatic translation is; a language model is better at tone and terms. A use may have one as its fallback for the other.
 
 ## 9. Where it runs, and what it costs
 
@@ -126,6 +156,7 @@ Calls that a person waits for, Copilot or writing help, go out from `api` machin
 | A2 | Policies and budgets: models allowed by organization, people choosing their own, where data may go by region and owner, budgets and quotas, prompts kept for diagnosis | A1, W4, W5, G9 |
 | A3 | Translation: the module and its uses, documents through Univer's content, messages, glossaries; the machine translation services | A1, T1 |
 | A4 | Private models: the preset for model servers of the company's own, and `services/llm` on node-llama-cpp | A1, N0 |
+| A5 | Automatic translation in Chat: the setting at three levels, the translated message with its original, kept translations; dedicated services, with the machine translation services moved to Admin › Apps › Translation | A3, M1 |
 
 Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design/voice-input.md](voice-input.md#10-packages)), flows' AI steps and search build on A1.
 
@@ -139,6 +170,7 @@ Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design
 | AI-06 | A person picks their own Copilot model, then the organization removes it from the allowed list | The person's choice falls back to the organization's, and says so | A2 |
 | AI-07 | A document is translated by a language model, then by DeepL | Formatting and formulas stay; the result is a new file or version; the glossary's terms are used | A3 |
 | AI-08 | `open-workspace add llm` on a machine without a GPU | A private connection appears with its models; `copilot.fast` works through it offline | A4 |
+| AI-09 | DeepL is added in Admin › Apps › Translation and chosen for `translation.message`, with a language model as its fallback; then DeepL fails | It is on no list of AI models and no other module's use can take it; its key is never shown again; the fallback answers under the same policy; usage records both under the use | A5 |
 
 ## Open
 

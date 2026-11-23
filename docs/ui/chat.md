@@ -77,9 +77,14 @@ Not measured yet: the pop-up window (it opens a separate browser window) and the
 
 ## Translate
 
-In a workspace with both Chat and Translation enabled, focus or hover over a text message to reveal **Message actions**, then choose **Translate message**. The result appears beneath that message for the requesting reader. **Hide translation** dismisses it. An edit clears the earlier result, and a failed provider request offers a retry while keeping the original message visible.
+Two ways, both for the reader alone (CHAT-016, [decision 0053](../decisions/0053-automatic-translation-and-dedicated-services.md)):
 
-Google Chat, read on 2026-11-23 with a second account writing Chinese, has no such action: its hover bar and More menu offer no Translate, and translation is one setting for every incoming message ("Automatic translation" under "With a second person" above). What this application takes from it is the place and look of the result's control, a text button under the bubble with the translate icon in the link colour, and that only the requesting reader sees the result; the per-message action is this application's own. The comparison at 390×844 is still open.
+- **Automatically**, as Google Chat does. The switch is in Chat's settings under "Message & Media", off by default, and shows its source and lock when an administrator set it. A message in another language then shows translated, with a text button under the bubble, the translate icon and "View original (<language>)" in the link colour, which swaps to the original and reads "Show translation". The measures are Google's, in the rows "Automatic translation" and "Settings" under "With a second person" above.
+- **By hand**, which Google Chat does not offer. Focusing or hovering a message that is not shown translated reveals **Message actions** with **Translate message**; the result appears for the requesting reader with the same control, an edit clears it, and a failed request offers a retry. Its measures are in [chat-translation.md](chat-translation.md).
+
+Where no administrator configured a translation service or a model, neither the action nor the switch is shown. Previews on Home, in Mentions and in notifications stay as written. The comparison at 390×844 is still open.
+
+**Today.** A3 built the action, with **Hide translation** to dismiss its result. The switch, the shared control and hiding both without a translator are A5.
 
 ## Notifications
 

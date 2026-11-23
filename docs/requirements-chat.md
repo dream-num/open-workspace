@@ -1,13 +1,15 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.1
-Date: 2026-11-21
+Version: 1.2
+Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
 Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: a file uploaded from a device is kept in the sender's Drive and sent as a card, and the first release admits the organization's guests. The draft's own order and acceptance are kept; what it left open is filled in here and marked as a proposal where the owner has not decided. The design is [modules/chat/DESIGN.md](../modules/chat/DESIGN.md), the steps [modules/chat/PLAN.md](../modules/chat/PLAN.md), and the choices with alternatives [decision 0006](decisions/0006-chat-and-meet-built-here.md) and [decision 0026](decisions/0026-chat-files-and-guests.md).
 
 Version 1.1, of the same day, records the owner's further answers: a person added to a conversation brings in as many earlier messages as the one adding chooses, within what the organization's administrators set; the figures of section 4 hold, as settings administrators control where they are limits, and are proven by load tests; a file can be granted to a conversation from the first release.
+
+Version 1.2, of 2026-11-23, adds CHAT-016 with CAT-44 to CAT-46 from the owner's statements of that day, made after Google Chat was read with a second account writing in another language ([ui/chat.md](ui/chat.md#with-a-second-person-measured-on-2026-11-23)): translation in Chat is automatic, as Google's is, off by default, and set by the deployment's administrators, an organization's administrators and each person; a reader can still translate one message by hand; an administrator chooses the translator, which may be a model, and without one nothing is offered ([decision 0053](decisions/0053-automatic-translation-and-dedicated-services.md)).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -91,6 +93,9 @@ Quoting a message, previews of links where the organization allows them, a messa
 
 **CHAT-015 P0 Safe content**
 Formatting is rendered from a fixed set, never as HTML from the sender. Links show their destination. The organization may block file types and set the largest message and upload (CHAT-042). Sending is rate-limited per person and per app.
+
+**CHAT-016 P1 Automatic translation**
+A reader can have messages written in another language shown in their own. It is one setting, off by default, which the deployment's administrators, an organization's administrators and each person set, each within what the level above allows (CFG-04). While it is on, such a message shows translated, with a control under it that shows the original and names its language. A reader can also translate one message by hand from its actions, whether the setting is on or off. Only that reader sees a translation, and the message as posted never changes (GLB-006). Previews in lists and in notifications stay as written. An administrator chooses the translator, a model or a translation service ([design/models.md](design/models.md#8-translation)); where none is configured, neither the action nor the setting is shown.
 
 ### 3.3 Threads
 
@@ -271,7 +276,7 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 | --- | --- |
 | Verification of the provider | CAT-01 to CAT-06 |
 | First release | CAT-10 to CAT-33 |
-| After the first release | CAT-40 to CAT-43 |
+| After the first release | CAT-40 to CAT-46 |
 | GitHub and app events | CAT-50 to CAT-56 |
 | Agent tasks | CAT-60 to CAT-66 |
 
@@ -311,6 +316,9 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CAT-41 | A retention period passes | Messages older than it are gone for everyone, as the policy says |
 | CAT-42 | An administrator opens the Admin page | Conversations and members, no message text; the provider's state; settings with their sources |
 | CAT-43 | A meeting card is sent | It starts or joins the meeting where Meet provides it |
+| CAT-44 | A person turns automatic translation on, and a colleague writes in another language | The message shows in the reader's language with a control naming the original's language, which shows the original and the translation again; a reader who left it off sees the message as written; the preview in the list and the notification are as written; an edit replaces the translation. With it off, the message's actions offer "Translate message", and the result shows under the message for that reader only |
+| CAT-45 | Automatic translation at its three levels | Off for everyone until someone turns it on; an organization turns it on as its members' default, and a member turns it off for themselves; the organization locks it off, and a member's switch is disabled with the reason; the deployment locks it off, and the organization's setting is refused with the reason |
+| CAT-46 | No translation service is configured and no model serves the use, or the use is turned off | No message shows a translate action and Chat's settings show no automatic translation; the capability answers that translation is not configured; once an administrator configures a translator, both appear |
 | CAT-50 | GitHub delivers the same pull request event twice | One message |
 | CAT-51 | A delivery with a bad signature, from an unapproved repository, or for an unapproved conversation | Nothing is posted |
 | CAT-52 | The grant is taken back before a retry | The retry posts nothing |
@@ -331,6 +339,7 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | This supplement | Main requirements and others |
 | --- | --- |
 | CHAT-002, CHAT-005, CHAT-040 to CHAT-044 | AUTH-13, MOD-05, COM-03; [design/permissions.md](design/permissions.md) |
+| CHAT-016 | CFG-04, GLB-006, AG-05; the translation module and its translator ([design/models.md](design/models.md#8-translation), [decision 0053](decisions/0053-automatic-translation-and-dedicated-services.md)) |
 | CHAT-060 to CHAT-066 | The organization's guests (W4), sharing outside and guest policy (AUTH, design/permissions.md) |
 | CHAT-033, CHAT-034 | The live channel (K2), notifications and push (K3), G7 |
 | CHAT-070 | AUTH-09, COM-08 |

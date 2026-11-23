@@ -1,7 +1,7 @@
-name: Profile private knowledge searches on one PostgreSQL database
+name: Compare first and repeated authenticated lexical searches
 on:
   push:
-    branches: [verify/kg1-authorization-profile]
+    branches: [verify/kg1-warm-lexical-profile]
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,8 @@ jobs:
           echo "KG_RESULT_DIR=$RUNNER_TEMP/knowledge-profile" >> "$GITHUB_ENV"
           echo "KG_CONNECTION=$RUNNER_TEMP/knowledge-profile-connection" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/knowledge-profile"
-          git fetch --no-tags origin f951d2d4863c3755b6a55d1349b885669317452d d15598bf4db58f761e0cb11035a6964a4a24219b 2960daf85f16c9fc535610669e1e02c2bd65e1ca
-          git checkout --detach f951d2d4863c3755b6a55d1349b885669317452d
+          git fetch --no-tags origin 5d53740402a12313f988d30b3218d8905bd9f97e ef3d19cfbca2e3b8962c15ecf6081ad344fe2d6b
+          git checkout --detach 5d53740402a12313f988d30b3218d8905bd9f97e
           cp "$RUNNER_TEMP/profile-seed.mjs" scripts/kg1-profile-seed.tmp.mjs
           cp "$RUNNER_TEMP/profile-requests.mjs" scripts/kg1-profile-requests.tmp.mjs
       - uses: pnpm/action-setup@v4
@@ -41,23 +41,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Seed 300000 real passages across 10000 Drive documents
         run: node --experimental-strip-types --test scripts/kg1-profile-seed.tmp.mjs
-      - name: Measure baseline, ranking, ancestry, and both changes
+      - name: Measure first and repeated requests on the same rows and real sessions
         shell: bash
         run: |
-          for variant in baseline ranking ancestry combined; do
-            git restore --source=f951d2d4863c3755b6a55d1349b885669317452d platform/database/src/knowledge.ts platform/core/src/files.ts
-            if [[ "$variant" == ranking || "$variant" == combined ]]; then
-              git show d15598bf4db58f761e0cb11035a6964a4a24219b:platform/database/src/knowledge.ts > platform/database/src/knowledge.ts
+          for variant in original optimized; do
+            if [[ "$variant" == optimized ]]; then
+              git restore --source=ef3d19cfbca2e3b8962c15ecf6081ad344fe2d6b \
+                platform/database/src/knowledge.ts platform/database/src/postgres/knowledge.ts
             fi
-            if [[ "$variant" == ancestry || "$variant" == combined ]]; then
-              git show 2960daf85f16c9fc535610669e1e02c2bd65e1ca:platform/core/src/files.ts > platform/core/src/files.ts
-            fi
-            echo "$variant ranking $(git hash-object platform/database/src/knowledge.ts) ancestry $(git hash-object platform/core/src/files.ts)"
             KG_DIAG_VARIANT="$variant" node --experimental-strip-types --test scripts/kg1-profile-requests.tmp.mjs
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: knowledge-private-query-profile
+          name: knowledge-warm-lexical-profile
           path: ${{ runner.temp }}/knowledge-profile
           if-no-files-found: warn

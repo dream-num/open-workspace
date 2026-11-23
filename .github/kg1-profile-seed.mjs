@@ -174,6 +174,6 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
   const seedSeconds = Math.round((performance.now() - started) / 1000);
   const answers = expected(templates);
 
-  await writeFile(process.env.KG_RESULT_DIR+"/oracle.json",JSON.stringify([4,5,6].map(i=>[queries[i].name,queries[i].query,queries[i].user,answers[i]])));
+  await writeFile(process.env.KG_RESULT_DIR+"/oracle.json",JSON.stringify(queries.map((q,i)=>[q.name,q.query,q.user,answers[i]])));
   await writeFile(process.env.KG_CONNECTION, url, {mode: 0o600});
 });

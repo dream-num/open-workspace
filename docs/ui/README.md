@@ -140,7 +140,7 @@ Read from the signed-in Google Drive and Google Docs in a Chrome window of 1440�
 
 | Part | Google | This application |
 | --- | --- | --- |
-| Page | `#f8fafd` behind a white content panel from (257, 63), radius 16px 16px 0 0, which runs to the bottom of the window | The same colors and position (y 64). The panel has radius 16px on all four corners and stops 16px above the bottom |
+| Page | `#f8fafd` behind a white content panel from (257, 63), radius 16px 16px 0 0, which runs to the bottom of the window | The panel starts at (257, 64) with the same colors. Its upper corners have a 16px radius and its square lower corners reach the bottom of the viewport |
 | Search | 834×48 at (256, 7), `#e9eef6`, radius 28px; input 16px/24px | The same; y 8 |
 | New | 101×56 at (16, 71), white, radius 16px, padding 18px 20px 18px 16px; shadow `0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)` | The same dimensions. The label was 400 on the baseline and 500 with the [Drive button fix](https://github.com/dream-num/open-workspace/pull/248). |
 | Navigation | Entries 224×32, fully rounded, 14px/20px; current entry `#c2e7ff` | The same |

@@ -48,8 +48,14 @@ test("CL-11: the console link opens the workspace for the first administrator, o
     expect((await (await page.request.get(origin + routes.session)).json()).principal).toBeNull();
   } finally {
     child.kill("SIGTERM");
-    await ended;
-    await postgres?.stop();
-    await rm(data, { recursive: true, force: true });
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 10000);
+    try {
+      // Windows terminates a child sent SIGTERM; POSIX runs the server's graceful shutdown handler.
+      expect(await ended).toEqual(process.platform === "win32" ? [null, "SIGTERM"] : [0, null]);
+    } finally {
+      clearTimeout(deadline);
+      await postgres?.stop();
+      await rm(data, { recursive: true, force: true });
+    }
   }
 });

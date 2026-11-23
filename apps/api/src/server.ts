@@ -6,6 +6,7 @@ import { checkExtensionId, extensionInstallations } from "@open-workspace/server
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
@@ -303,6 +304,22 @@ export async function compose(config: Config, available: ServerModule[] = instal
       const given = request.headers["x-request-id"];
       return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
     },
+  });
+  // A browser may open a TCP connection before it chooses a resource. Node's HTTP
+  // keep-alive cleanup starts only after a request and can leave that connection open.
+  const sockets = new Set<Socket>();
+  let drainingHttp = false;
+  app.server.on("connection", (socket) => {
+    if (drainingHttp) {
+      socket.destroy();
+      return;
+    }
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  app.addHook("preClose", async () => {
+    drainingHttp = true;
+    for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
   });
   app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
   // Keep the content hostname reserved even when this installation omits the Sites module.

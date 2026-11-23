@@ -153,6 +153,15 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Gemini app | A settings page that only governs gemini.google.com: Status; User access (everyone regardless of license, off); Apps (Workspace apps on, Classroom and other Google apps off); conversation history (on, kept 18 months) and management (temporary chats, deleting conversations); Sharing (conversations through Drive, Gems, skills); Avatar in Gemini. Generative AI holds Gemini app, Gemini Enterprise, Gemini in Workspace, Gemini Notebook and Gemini reports |
 | Billing | Subscriptions, Payment accounts, Buy or upgrade, User upgrade settings. Subscriptions: a dismissible promotion on light green, radius 16px, then a "Subscriptions" card with "Buy or upgrade" filled `#0b57d0` and a table: Name ↑ with the product mark, Status, Licenses ("2 assigned"), Payment plan, Payment due |
 
+### Data, Chrome browser and Gemini reports
+
+| Part | Google |
+| --- | --- |
+| Data | Overview, Compliance › (Guides & resources, Data regions, Client-side encryption), Data import & export › (Data Migration, Data Export, Google Takeout). The overview states who owns the data and that it is not used for ads, then cards for data regions, client-side encryption and the import and export tools, each with "Get started" |
+| Data regions | A settings page (breadcrumb Data › Compliance › Data regions › Region) with one card, "Region": "Data at rest — Region for storing data at rest: No preference". Opened: a note that region policies cover only some core services; a warning box 676×62 on `#fef7e0`, radius 4px, 1px `#fcc934`, 14px/20px `#424242` with an amber icon, saying a region may cost users some experience; the radios No preference, United States and Europe; a line that changes take time, with links to their status and to the audit; CANCEL and SAVE. This is the reference for `modules/region` |
+| Chrome browser | Until Chrome Enterprise is enabled, one card: "Enable Chrome Enterprise and get actionable insights", with Chrome Enterprise Core (policies across systems, insights, extensions, integrations) and Chrome Security insights (connectors, security event logging, data scanning) as two white cards, and "Enable" |
+| Gemini reports | Org-level usage and User-level usage. In Business Plus both say "Report not available": the edition does not include Gemini reports. The page keeps its heading ("Gemini for Workspace usage report", with the spark), an illustration and an information strip that reports refresh daily |
+
 ### Security, Rules and Storage
 
 | Part | Google |

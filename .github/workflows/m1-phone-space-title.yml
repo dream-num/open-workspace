@@ -1,0 +1,79 @@
+name: M1 phone space title
+on:
+  push:
+    branches: [verify/m1-phone-space-title]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: before
+            commit: 748564ea7b1321013bbe59a8dfd2501e7f540a43
+          - version: after
+            commit: be3a781889f00169f0dc7cecce4217c9ce01f01e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Measure actual Chat header with a populated test space
+        env:
+          WORKSPACE_TEST_MATRIX: tuwunel
+        run: |
+          cat > tests/header-measure.spec.ts <<'TS'
+          import { test, expect } from "@playwright/test";
+          import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+          import { mkdirSync, writeFileSync } from "node:fs";
+          test("measure a populated space header in the built client", async ({ browser }) => {
+            const pages = await prepareAccounts(browser, "Grace Hopper");
+            try {
+              const [owner, member] = pages;
+              const person = (await (await member.request.get(api("session"))).json()).principal.user.id;
+              const room = await call<{id:string}>(owner, "chat.conversation.create", { kind:"space", name:"Design review", people:[person] });
+              await call(owner, "chat.message.send", {conversation:room.id, text:"Review the space header"});
+              mkdirSync("header-results", {recursive:true});
+              const results = [];
+              for (const [width,height] of [[1440,747],[390,844],[320,844],[600,800]]) {
+                await owner.setViewportSize({width,height});
+                await visit(owner, "#/chat/c/"+room.id);
+                const header=owner.locator(".ch-conversation-head");
+                await expect(header).toBeVisible();
+                if (width >= 900) await expect(header.getByRole("heading",{ name:"Design review" })).toBeVisible();
+                await expect(owner.getByRole("log",{name:"Messages"}).getByText("Review the space header")).toBeVisible();
+                const stats=await header.evaluate(el=>{
+                  const avatar=el.querySelector(".ch-avatar.space")!, title=el.querySelector("h1")!, back=el.querySelector(".ch-back")!;
+                  const rect=(e:Element)=>{const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height}};
+                  const controls=[...el.querySelectorAll("a[href],button")].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const r=e.getBoundingClientRect();return {name:e.getAttribute("aria-label"),rect:rect(e),hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}});
+                  return {controls,header:rect(el), border:getComputedStyle(el).borderBottom, title:rect(title),titleSize:getComputedStyle(title).fontSize, tile:rect(avatar), tileRadius:getComputedStyle(avatar).borderRadius, tileColor:getComputedStyle(avatar).backgroundColor, back:rect(back), contentOverflow:document.documentElement.scrollWidth-innerWidth};
+                });
+                results.push({width,height,...stats});console.log("HEADER_SAMPLE",JSON.stringify({width,height,...stats}));
+                await header.screenshot({path:"header-results/header-"+width+".png"});
+              }
+              writeFileSync("header-results/measurements.json",JSON.stringify(results,null,2));console.log("HEADER_GEOMETRY",JSON.stringify(results));
+            } finally { await closeAccounts(pages); }
+          });
+          TS
+          pnpm test:e2e tests/header-measure.spec.ts --workers=1 --retries=0
+      - if: matrix.version == 'after'
+        name: Exercise the actual two-account mobile thread and menu
+        run: pnpm test:e2e tests/chat.spec.ts --grep CAT-01 --workers=1 --retries=0
+        env:
+          WORKSPACE_TEST_MATRIX: tuwunel
+      - if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-header-${{ matrix.version }}
+          path: header-results
+          retention-days: 14

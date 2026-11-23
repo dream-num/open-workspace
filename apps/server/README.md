@@ -2,7 +2,7 @@
 
 This package assembles the API process, CLI and browser assets for an installation with Node.js and npm. The package is built from the checkout. It uses the same modules and configuration as the source and container entry points.
 
-**Today.** The package builder emits JavaScript for the installed API and CLI, includes the web and rendering pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults.
+**Today.** The package builder emits JavaScript for the installed API and CLI, includes the web and rendering pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
 
 Build from the repository root with the package manager pinned in the root manifest:
 

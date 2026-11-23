@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { homedir } from "node:os";
+import { readFile } from "node:fs/promises";
+import { loadLicense, saveLicense } from "./license.mjs";
+import { announceReady, manageService } from "./service.mjs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -7,15 +10,17 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const [command = "start"] = args;
+const dataPath = value => resolve(value ?? process.env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace"));
 if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({
     args: command === "start" ? args.slice(1) : args,
-    options: { data: { type: "string" }, port: { type: "string" }, help: { type: "boolean", short: "h" } },
+    options: { data: { type: "string" }, port: { type: "string" }, service: { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]");
   } else {
-    process.env.WORKSPACE_DATA = resolve(values.data ?? process.env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace"));
+    process.env.WORKSPACE_DATA = dataPath(values.data);
+    await loadLicense(process.env.WORKSPACE_DATA, process.env);
     if (values.port !== undefined) {
       if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");
       process.env.PORT = values.port;
@@ -29,7 +34,32 @@ if (command === "start" || command.startsWith("--")) {
     const { secretKey } = await import("../runtime/platform/server-core/src/config/secrets.js");
     secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
     await import("../runtime/apps/api/src/main.js");
+    if (values.service) {
+      const { realpath } = await import("node:fs/promises");
+      const release = resolve(await realpath(root), "../../..");
+      await announceReady(process.env.WORKSPACE_DATA, release, process.env.HOST ?? "127.0.0.1", Number(process.env.PORT ?? 3010));
+    }
   }
+} else if (command === "license" && args[1] === "set") {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, file: { type: "string" } } });
+  if (!values.file && process.stdin.isTTY) throw new Error("Supply --file FILE or pipe the license JSON to standard input.");
+  const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
+  await saveLicense(dataPath(values.data), input);
+  console.log("Deployment license stored. Restart the workspace server to apply it.");
+} else if (command === "service" && args[1] === "install") {
+  const { values } = parseArgs({ args: args.slice(2), options: {
+    data: { type: "string" }, user: { type: "string" }, port: { type: "string" }, "env-file": { type: "string" },
+  } });
+  const data = values.data ?? process.env.WORKSPACE_DATA;
+  await manageService("install", {
+    package: root, data: data ? resolve(data) : undefined, user: values.user, port: values.port,
+    envFile: values["env-file"] && resolve(values["env-file"]),
+  });
+  console.log("Open Workspace service installed.");
+} else if (command === "upgrade") {
+  parseArgs({ args: args.slice(1), options: {} });
+  await manageService("upgrade", { package: "@open-workspace/server@latest" });
+  console.log("Open Workspace service upgraded.");
 } else {
   await import("../runtime/apps/cli/src/main.js");
 }

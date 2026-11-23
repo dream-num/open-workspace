@@ -30,7 +30,7 @@ jobs:
           pnpm build
           pnpm --filter @open-workspace/server run build
           npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
-          cp apps/server/verify-install.mjs "$RUNNER_TEMP/server-package"
+          cp apps/server/verify-{install,service}.mjs "$RUNNER_TEMP/server-package"
       - uses: actions/upload-artifact@v4
         with:
           name: server-install
@@ -121,4 +121,5 @@ jobs:
           }
           check(tree.dependencies);
           JS
+          WORKSPACE_FIXTURE_SERVICE_MODULE="$(dirname "$(realpath "$installed")")/service.mjs" node verify-service.mjs
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/workspace node verify-install.mjs

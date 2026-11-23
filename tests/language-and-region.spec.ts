@@ -17,13 +17,29 @@ test("saves independent language, format and zone preferences, and follows the d
   const suggestions = [initial.uiLocale, initial.timeZone].some((field) => field.version === 0 && !field.locked);
   await expect(page.getByRole("button", { name: "Use device suggestions" })).toHaveCount(suggestions ? 1 : 0);
   const language = page.getByLabel("Interface language");
-  await expect(language).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(language).toHaveCSS("background-color", "rgb(233, 238, 246)");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await expect(language).toHaveCSS("background-color", "rgb(32, 33, 36)");
-  await expect(language).toHaveCSS("border-top-color", "rgb(103, 106, 110)");
+  await expect(language).toHaveCSS("background-color", "rgb(53, 54, 58)");
+  await expect(language).toHaveCSS("height", "52px");
   await page.evaluate(() => { delete document.documentElement.dataset.theme; });
-  await language.selectOption("zh-CN");
-  await page.getByLabel("Format region").fill("de-DE");
+  await language.click();
+  const chooser = page.getByRole("dialog", { name: "Choose a language" });
+  await expect(chooser.getByRole("button", { name: "Save" })).toBeDisabled();
+  const search = chooser.getByRole("searchbox", { name: "Search languages" });
+  await expect(search).toBeFocused();
+  await expect(chooser).toHaveCSS("width", "560px");
+  await expect(search).toHaveCSS("height", "56px");
+  await search.fill("no such language");
+  await expect(chooser.getByRole("status")).toHaveText("No matching languages");
+  await search.fill("Chinese");
+  await chooser.getByRole("button", { name: "简体中文" }).click();
+  await chooser.getByRole("button", { name: "Cancel" }).click();
+  await expect(language).toHaveText("English");
+  await language.click();
+  await chooser.getByRole("button", { name: "简体中文" }).click();
+  await chooser.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  await page.getByLabel("Format region", { exact: true }).selectOption("de-DE");
   await page.getByLabel("Time zone", { exact: true }).fill("Asia/Tokyo");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
@@ -56,6 +72,51 @@ test("saves independent language, format and zone preferences, and follows the d
   await page.getByRole("button", { name: "Regional example 的操作" }).click();
   await page.getByRole("menuitem", { name: "文件夹信息" }).click();
   await expect(page.getByRole("dialog", { name: "Regional example" })).toContainText("创建时间");
+});
+
+test("personal settings use the measured field size and keep section navigation keyboard accessible", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 747 });
+  await page.goto("/#/settings");
+  const nav = page.getByRole("navigation", { name: "Language and region" });
+  await expect(nav.getByRole("button", { name: "Time zone" })).toBeEnabled();
+  await nav.getByRole("button", { name: "Time zone" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#settings-timeZone")).toBeFocused();
+  await expect(nav).toHaveCSS("width", "240px");
+  await expect(page.getByLabel("Interface language")).toHaveCSS("width", "352px");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCSS("border-radius", "20px");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav).toBeHidden();
+  await expect(page.getByLabel("Time zone", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("keeps custom formatting tags across reloads and the chooser within a phone viewport", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/settings");
+  const language = page.getByLabel("Interface language");
+  await language.click();
+  const chooser = page.getByRole("dialog", { name: "Choose a language" });
+  await expect(chooser).toBeVisible();
+  const rect = await chooser.boundingBox();
+  expect(rect!.x).toBeGreaterThanOrEqual(0);
+  expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+  await expect(chooser).toBeHidden();
+  await expect(language).toBeFocused();
+  const region = page.getByLabel("Format region", { exact: true });
+  await region.selectOption("");
+  const custom = page.getByRole("textbox", { name: "Custom format region (BCP 47)" });
+  await custom.fill("en-NZ");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Preferences saved.");
+  await page.reload();
+  await expect(custom).toHaveValue("en-NZ");
+  await region.selectOption("fr-FR");
+  await expect(custom).toBeHidden();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Preferences saved.");
+  expect((await preferences(request)).context.formatLocale).toBe("fr-FR");
 });
 
 test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {

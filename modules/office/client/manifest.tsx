@@ -13,7 +13,7 @@ import { Thumbnail } from "./Thumbnail";
  * (registry.ts) at that moment; the home pages are the platform's page for apps that make files.
  */
 
-type Product = { name: string } & Pick<FileKind, "label" | "plural" | "title" | "color" | "icon" | "frame" | "margins" | "cover" | "converts" | "convertsOnUpload">;
+type Product = { name: string } & Pick<FileKind, "label" | "plural" | "title" | "color" | "icon" | "frame" | "margins" | "cover" | "converts" | "convertsOnUpload" | "mountCapabilities">;
 
 const spreadsheets = ["xlsx", "xls", "csv", "tsv"];
 
@@ -46,7 +46,7 @@ const products: Record<OfficeKind, Product> = {
     name: "Whiteboard", label: "Whiteboard", plural: "Whiteboards", title: "Untitled whiteboard", color: "#e8710a", icon: Whiteboard,
     frame: "sheet", cover: { unit: "board", whole: true, ownBackground: true },
   },
-  pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, converts: ["pdf"] },
+  pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, converts: ["pdf"], mountCapabilities: ["canEdit", "canPrint"] },
 };
 
 // The editors share one set of messages under `office.*`: the names of the apps, their files and templates, and

@@ -18,7 +18,7 @@ test("PowerPoint reopens each slide's ordered placeholders, paragraphs and other
   const [title, body] = layout.elementOrder.map((id) => layout.elements[id]);
   const box = { id: "caption", type: PageElementTypeEnum.Text as const, text: "Free text", transform: { left: 12, top: 15, width: 150, height: 40 } };
   const shape = { id: "rectangle", type: PageElementTypeEnum.Shape as const, transform: { left: 20, top: 30, width: 90, height: 50 },
-    shapeData: { shapeType: ShapeTypeEnum.Rect, shapeText: { text: "Shape label" } } };
+    shapeData: { shapeType: ShapeTypeEnum.Rect as const, shapeText: { text: "Shape label" } } };
   const ordered = [{ ...title, text: "Quarterly plan" }, shape, applySlideElementPlainText(body, "First line\nSecond line")!, box];
   page.elements = Object.fromEntries(ordered.map((item) => [item.id, item]));
   page.elementOrder = ordered.map((item) => item.id);

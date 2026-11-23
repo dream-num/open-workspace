@@ -38,6 +38,7 @@ test("MW2 edits a PDF on a phone and restores its pages after reopening", async 
   await expect(page.getByRole("menubar")).toBeHidden();
   const overview = shell.locator('[data-pdf-page-overview="true"]');
   await expect(overview).toBeVisible();
+  await measure(page, { pdfOverview: overview, pdfPage: overview.getByRole("button", { name: "Page 1", exact: true }) });
   await overview.getByRole("button", { name: "Page 1", exact: true }).tap();
   await expect(overview).toBeHidden();
   await expect(shell.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
@@ -52,25 +53,45 @@ test("MW2 edits a PDF on a phone and restores its pages after reopening", async 
   await expect(overview.getByRole("button", { name: "Page 2", exact: true })).toBeVisible();
 });
 
-test("MW2 opens the read-only PDF viewer without printing for a restricted reader", async ({ browser }) => {
+test("MW2 applies PDF editing and printing changes while the phone viewer stays open", async ({ browser }) => {
+  test.setTimeout(150_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [, owner, reader] = accounts;
-  const file = await make(owner, "pdf", "Restricted phone PDF");
+  const file = await make(owner, "pdf", "Shared phone PDF");
   try {
     const readerId = (await (await reader.request.get(api("session"))).json()).principal.user.id;
-    await call(owner, "drive.access.grant", { id: file, subject: { kind: "user", id: readerId }, role: "viewer" });
+    const grant = (role: "editor" | "viewer") => call(owner, "drive.access.grant", { id: file, subject: { kind: "user", id: readerId }, role });
+    await grant("editor");
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await visit(reader, `#/file/${file}`);
+    const shell = reader.locator(".editor-shell.editor-pdf.editor-mobile");
+    const organize = shell.getByRole("button", { name: "Organize pages", exact: true });
+    const overview = shell.locator('[data-pdf-page-overview="true"]');
+    const readonly = shell.locator('[data-pdf-readonly="true"]');
+    await expect(organize).toBeVisible({ timeout: 60_000 });
+    await organize.click();
+    await overview.getByRole("button", { name: "Insert blank page" }).click();
+    await expect(overview.getByRole("checkbox", { name: "Page 2", exact: true })).toBeVisible();
+    await saved(reader, 60_000);
+
+    await grant("viewer");
+    await expect(readonly).toBeVisible({ timeout: 30_000 });
+    await expect(organize).toHaveCount(0);
+    const zoom = shell.getByRole("button", { name: /^Zoom .*%/ });
+    await zoom.click();
+    await expect(reader.getByText("Print", { exact: true })).toBeVisible();
+
     const { settings } = await call<{ settings: { key: string; version: number }[] }>(owner, "drive.access.get", { id: file });
     await call(owner, "drive.access.settings.update", {
       id: file, key: "take_out", value: "editor", expectedVersion: settings.find(setting => setting.key === "take_out")!.version,
     });
-    await reader.setViewportSize({ width: 390, height: 844 });
-    await visit(reader, `#/file/${file}`);
-    const shell = reader.locator(".editor-shell.editor-pdf.editor-mobile");
-    await expect(shell.locator('[data-pdf-readonly="true"]')).toBeVisible({ timeout: 60_000 });
-    await expect(shell.getByRole("button", { name: "Organize pages", exact: true })).toHaveCount(0);
-    await shell.getByRole("button", { name: /^Zoom .*%/ }).click();
-    await expect(shell.getByText("Fit width", { exact: true })).toBeVisible();
-    await expect(shell.getByText("Print", { exact: true })).toHaveCount(0);
+    await expect(reader.getByText("Fit width", { exact: true })).toBeHidden({ timeout: 30_000 });
+    await zoom.click();
+    await expect(reader.getByText("Fit width", { exact: true })).toBeVisible();
+    await expect(reader.getByText("Print", { exact: true })).toHaveCount(0);
+    await grant("editor");
+    await expect(organize).toBeVisible({ timeout: 30_000 });
+    await expect(overview.getByRole("button", { name: "Page 2", exact: true })).toBeVisible();
   } finally {
     await remove(owner, file);
     await closeAccounts(accounts);

@@ -13,6 +13,13 @@ const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[]) => createHash(
 export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources): IndexedSource {
   return {
     module: "drive",
+    indexingPlace: { type: FILE_RESOURCE_TYPE, async ancestors(place) {
+      if (!current(place, place.workspace)) return undefined;
+      const files = await store.catalog(place.workspace);
+      const folder = files.find(file => file.id === place.id);
+      if (!folder || !isContainer(folder.kind) || isTrashed(files, folder)) return undefined;
+      return ancestry(files, folder).map(parent => fileRef(place.workspace, parent.id));
+    } },
     events: ["files.file.created", "files.file.saved", "files.file.changed", "files.file.deleted", "files.file.transferred"],
     async existing(workspace, after, limit) {
       const ids = (await store.catalog(workspace)).map(file => file.id).filter(id => !after || id > after).sort();

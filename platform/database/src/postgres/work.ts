@@ -22,7 +22,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
   return repositoryOf<TaskRepository>(database, {
     async add(on, task) {
-      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(25)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING`, taskValues(task));
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
@@ -58,6 +58,10 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     async take(on, id, owner, now, leaseUntil) {
       await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
         [owner, leaseUntil, now, id]);
+    },
+    async saveCheckpoint(on, id, owner, now, value) {
+      const changed = await on.query("UPDATE tasks SET checkpoint = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 AND lease_until >= $4 AND cancel_requested = 0", [json(value), id, owner, now]);
+      return (changed.rowCount ?? 0) > 0;
     },
     async renew(on, id, owner, leaseUntil) {
       const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;

@@ -31,7 +31,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       for await (const item of blobs.list()) listed.push(item);
       return listed;
     };
-    let api = await compose(config("off"));
+    let api = await compose(config("embedded"));
     const pgClient = url ? new pg.Client({ connectionString: url }) : undefined;
     const sqlite = url ? undefined : new DatabaseSync(join(data, "workspace.sqlite"));
     await pgClient?.connect();
@@ -105,7 +105,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await copies()).length, 1);
 
       await api.close();
-      api = await compose(config("off", "files,office,organization,admin"));
+      api = await compose(config("embedded", "files,office,organization,admin"));
       const offline = await ok("office.document.create", { kind: "doc", name: "Snapshot", text: "Initial" });
       await failEvent("changed");
       const fallback = { id: offline.id, text: "Append once" };

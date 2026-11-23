@@ -65,3 +65,17 @@ test("the same command sent twice with one Idempotency-Key is done once", async 
   const other = await request.post(api("drive.folder.create"), { headers: { "Idempotency-Key": key }, data: { name: "Something else" } });
   expect([other.status(), (await other.json()).code]).toEqual([409, "conflict"]);
 });
+
+test("Admin reports show the document tool and its bounded worker queue", async ({ page, request }) => {
+  const create = await request.post(api("office.document.create"), { data: { kind: "doc", name: "Budget notes", text: "Draft" } });
+  expect(create.ok()).toBeTruthy();
+  const { id } = await create.json();
+  const append = await request.post(api("office.doc.write"), { data: { id, text: "Recorded" } });
+  expect(await append.json()).toBe("Draft\nRecorded");
+  await page.goto("/#/admin");
+  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Tasks", exact: true }).click();
+  const tasks = page.getByRole("table", { name: "Tasks" });
+  await expect(tasks.getByRole("row").filter({ hasText: "office.doc.write" }).first()).toContainText("Done");
+  const queues = page.getByRole("table", { name: "Queues" });
+  await expect(queues.getByRole("row").filter({ hasText: "office-headless" })).toContainText("1 at once, 1 per organization");
+});

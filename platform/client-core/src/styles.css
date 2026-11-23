@@ -21,6 +21,7 @@ body { margin: 0; }
 
 /* A file cover fills the width of its frame from the top; a taller page is cut off at the bottom, as in Drive.
    A slide or a board is shown whole instead, on the color of its own edge. */
+.file-cover-icon { display: grid; width: 100%; height: 100%; place-items: center; }
 img.file-cover { display: block; width: 100%; height: auto; background: var(--ow-color-paper); }
 img.file-cover.whole { height: 100%; object-fit: contain; }
 

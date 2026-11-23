@@ -103,6 +103,16 @@ export type CoverUnit = (typeof coverUnits)[number];
 /** Sent with a cover when only part of the picture is the cover: `left,top,width,height` in pixels. */
 export const COVER_CROP = "X-Cover-Crop";
 
+/** HTTP endpoints of the optional renderer, relative to WORKSPACE_COVERS_URL (T5). */
+export const coverServiceRoutes = {
+  ready: "health/ready",
+  render: (unit: CoverUnit) => `cover/${unit}`,
+} as const;
+
+/** The renderer distinguishes missing assets and a missing browser from a healthy deployment. */
+export type CoverServiceStatus = { ready: true } | { ready: false; reason: "page" | "browser" };
+
+
 /** Says what a file's content is: `snapshot` is an editor's JSON, `bytes` a file as it was uploaded. */
 export const CONTENT_KIND = "X-Content-Kind";
 export type ContentKind = "snapshot" | "bytes";
@@ -191,8 +201,8 @@ export interface ModuleStatus {
     licensed: boolean;
     exportQuota: { limit: number | null; remaining: number | null } | null;
   };
-  /** Whether covers can be drawn: that needs the render page built (`page`) and a Chromium browser (`browser`). */
-  covers: { ready: boolean; reason?: "page" | "browser" };
+  /** The optional renderer can be absent or temporarily unreachable. */
+  covers: { ready: boolean; reason?: "page" | "browser" | "unconfigured" | "unavailable" };
   /** Present when the server keeps the file catalog and the content, so the page stores nothing itself. */
   files: { ready: boolean };
   /** The deployment's public language choices for the sign-in page. */

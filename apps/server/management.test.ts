@@ -60,6 +60,55 @@ for (const platform of ["linux", "darwin"]) test(platform + " service stages a p
   assert.ok(calls.every(([name]) => name !== process.execPath));
 });
 
+test("launchd restores the loaded definition, data and port after a failed reinstall", async context => {
+  const directory = await mkdtemp(join(tmpdir(), "workspace-launchd-reinstall-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const definition = join(directory, "daemon.plist");
+  let loaded: string | undefined, failure: string | undefined;
+  const checks: string[] = [];
+  const host = { platform: "darwin", directory, definition, user: "workspace",
+    async run(command: string, args: string[]) {
+      if (command !== "launchctl") return { stdout: "" };
+      const [operation] = args;
+      if (operation === failure) {
+        failure = undefined;
+        throw new Error("Failed " + operation);
+      }
+      if (operation === "bootout") {
+        assert.ok(loaded, "cannot unload an unknown label");
+        loaded = undefined;
+      } else if (operation === "bootstrap") {
+        assert.equal(loaded, undefined, "label already loaded");
+        loaded = await readFile(definition, "utf8");
+      } else assert.fail("unexpected launchctl " + operation);
+      return { stdout: "" };
+    },
+    async check(_host: unknown, data: string, release: string) {
+      checks.push(data);
+      assert.equal(await readlink(join(directory, "current")), release);
+      assert.ok(loaded?.includes(data));
+      if (data === "/srv/second") {
+        assert.ok(loaded?.includes("<string>4502</string>"));
+        throw new Error("Failed readiness");
+      }
+      assert.ok(loaded?.includes("<string>4501</string>"));
+    },
+  };
+  await manageService("install", { package: "fixture", data: "/srv/first", port: "4501" }, host);
+  const prior = await readlink(join(directory, "current"));
+  const priorDefinition = loaded;
+  for (const stage of ["bootout", "bootstrap", "readiness"]) {
+    checks.length = 0;
+    failure = stage;
+    await assert.rejects(manageService("install", { package: "fixture", data: "/srv/second", port: "4502" }, host), { message: "Failed " + stage });
+    assert.equal(loaded, priorDefinition);
+    assert.equal(await readFile(definition, "utf8"), priorDefinition);
+    assert.equal(await readlink(join(directory, "current")), prior);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, "service.json"), "utf8")), { data: "/srv/first" });
+    assert.equal(checks.at(-1), "/srv/first");
+  }
+});
+
 test("a system service keeps argument boundaries and rejects control characters", () => {
   const args = ["/opt/node", '/a b/$name/%u/"quoted"', "--data", "/x & <y>"];
   const unit = serviceDefinition("linux", args, "workspace");

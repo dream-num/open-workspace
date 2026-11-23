@@ -131,6 +131,7 @@ export async function manageService(action, options, host = hostService()) {
   const lock = new Database(join(directory, "service-lock.sqlite"));
   const stateFile = join(directory, "service.json");
   let release, old, saved, data, priorDefinition, written = false, switched = false;
+  let previousUnloaded = false, candidateLoaded = false;
   try {
     lock.exec("BEGIN IMMEDIATE");
     try { saved = JSON.parse(await readFile(stateFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -165,14 +166,18 @@ export async function manageService(action, options, host = hostService()) {
       await host.run("systemctl", ["enable", "open-workspace.service"]);
       await restart(host);
     } else {
-      if (old) await host.run("launchctl", ["bootout", "system/" + name]);
+      if (old) {
+        await host.run("launchctl", ["bootout", "system/" + name]);
+        previousUnloaded = true;
+      }
       await host.run("launchctl", ["bootstrap", "system", host.definition]);
+      candidateLoaded = true;
     }
     await (host.check ?? checkService)(host, data, release);
     if (action === "install") await writeDefinition({ definition: stateFile }, JSON.stringify({ data }));
   } catch (error) {
     if (switched && !old && host.platform === "linux") await host.run("systemctl", ["disable", "--now", "open-workspace.service"]);
-    if (switched && !old && host.platform === "darwin") await host.run("launchctl", ["bootout", "system/" + name]).catch(() => {});
+    if (candidateLoaded) await host.run("launchctl", ["bootout", "system/" + name]);
     if (switched && old) await point(directory, old);
     if (written) {
       if (priorDefinition) await writeDefinition(host, priorDefinition);
@@ -181,8 +186,8 @@ export async function manageService(action, options, host = hostService()) {
     }
     if (switched && !old) await rm(join(directory, "current"), { force: true });
     if (switched && old) {
-      if (host.platform === "darwin" && written) await host.run("launchctl", ["bootstrap", "system", host.definition]);
-      else await restart(host);
+      if (previousUnloaded) await host.run("launchctl", ["bootstrap", "system", host.definition]);
+      else if (host.platform === "linux" || action === "upgrade") await restart(host);
       if (saved?.data) await (host.check ?? checkService)(host, saved.data, old);
     }
     if (release) await rm(release, { recursive: true, force: true });

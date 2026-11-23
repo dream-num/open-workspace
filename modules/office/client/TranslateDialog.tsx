@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { Availability, CatalogEntry } from "@open-workspace/core/capability";
-import { finished, type TaskHandle, type TaskView } from "@open-workspace/core/task";
+import { finished, type TaskView } from "@open-workspace/core/task";
 import { translationCapabilities, type TranslateDocumentInput } from "@open-workspace/core/translation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { EditorDialogProps } from "@open-workspace/client-core/editor/session";
@@ -22,6 +22,7 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
   const [availability, setAvailability] = useState<Availability>();
   const [starting, setStarting] = useState(false);
   const submitting = useRef(false);
+  const lastSubmission = useRef<{ payload: string; key: string } | undefined>(undefined);
   const [task, setTask] = useState<TaskView>();
   const [taskId, setTaskId] = useState<string>();
   const [error, setError] = useState("");
@@ -51,7 +52,8 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
         if (!active) return;
         setError("");
         setTask(view);
-        if (!finished(view.state)) timer = window.setTimeout(poll, 1000);
+        if (finished(view.state)) lastSubmission.current = undefined;
+        else timer = window.setTimeout(poll, 1000);
       } catch (cause) {
         if (active) setError(messageOf(cause));
       }
@@ -79,8 +81,12 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
       const input: TranslateDocumentInput = { id: file.id, to };
       if (name.trim()) input.name = name.trim();
       if (glossary.trim()) input.glossary = glossary.trim();
-      const handle = await callCapability<TaskHandle>(capability, input);
-      setTaskId(handle.task);
+      // An interrupted response can leave a live task. The same request resumes that task.
+      const payload = JSON.stringify(input);
+      if (lastSubmission.current?.payload !== payload) lastSubmission.current = { payload, key: crypto.randomUUID() };
+      const created = await callCapability<TaskView>(capability, input, { idempotencyKey: lastSubmission.current.key });
+      setTask(created);
+      setTaskId(created.id);
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
@@ -97,7 +103,7 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
   const title = file.kind === "sheet" ? "office.translation.sheet" : file.kind === "slide" ? "office.translation.slide" : "office.translation.document";
   return <Dialog className="office-translation" title={t(title)} onClose={() => { if (!submitting.current) onClose(); }}>
     {taskId ? <>
-      {done ? <p role="status"><a href={`#/file/${encodeURIComponent(output.id!)}`} >{output.name || t("office.translation.open")}</a></p>
+      {done ? <p role="status"><a href={`#/file/${encodeURIComponent(output.id!)}`}>{output.name || t("office.translation.open")}</a></p>
         : failure ? <p role="alert">{task.error?.message ?? t("office.translation.stopped")}</p>
           : <p role="status">{task?.waitingFor ?? t("office.translation.progress")}</p>}
       {error && <p role="alert">{error}</p>}

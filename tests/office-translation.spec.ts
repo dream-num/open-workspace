@@ -16,12 +16,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     let configured = false;
     let complete = false;
     const calls: object[] = [];
+    const queued = new Set<string>();
     await page.route("**/workspace-api/capabilities", route => route.fulfill({ json: [{
       id, availability: configured ? { state: "ready" } : { state: "not_configured", reason: "Choose a translator in Admin." },
     }] }));
     await page.route("**/workspace-api/capabilities/translation.document.create", route => {
       calls.push(route.request().postDataJSON());
-      return route.fulfill({ json: { task: "translate-test", state: "queued" } });
+      const key = route.request().headers()["idempotency-key"];
+      expect(key).toBeTruthy();
+      queued.add(key);
+      if (calls.length === 1) return route.abort("connectionreset");
+      return route.fulfill({ json: { id: "translate-test", state: "queued" } });
     });
     await page.route("**/workspace-api/capabilities/workspace.task.get", route => route.fulfill({
       json: complete ? { id: "translate-test", state: "done", output: created } : { id: "translate-test", state: "running" },
@@ -57,8 +62,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await test.info().attach("translation-dialog-layout", { contentType: "application/json", body: JSON.stringify({ viewport, ...layout }) });
     await test.info().attach("translation-dialog", { contentType: "image/png", body: await dialog.screenshot() });
     await submit.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await submit.click();
     await expect(dialog.getByRole("status")).toContainText("Translating");
-    expect(calls).toEqual([{ id: source.id, to: "fr", name: "Notes de voyage", glossary: "travel" }]);
+    const input = { id: source.id, to: "fr", name: "Notes de voyage", glossary: "travel" };
+    expect(calls).toEqual([input, input]);
+    expect(queued.size).toBe(1);
     complete = true;
     const link = dialog.getByRole("link", { name: "Notes de voyage" });
     await expect(link).toHaveAttribute("href", `#/file/${created.id}`);

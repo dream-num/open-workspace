@@ -138,3 +138,83 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.replace(elsewhere, await repository.begin(elsewhere), index(elsewhere, "b", "elsewhere", [1, 0], [])), false);
   });
 }
+
+test("postgres: warm lexical pages observe another server's publications and indexing switches", async context => {
+  const pg = await startTestPostgres();
+  const url = await pg.database();
+  const readDb = await openPostgres(url, workspaceMigrations);
+  const writeDb = await openPostgres(url, workspaceMigrations);
+  context.after(async () => { await Promise.all([readDb.close(), writeDb.close()]); await pg.stop(); });
+  const reader = postgresKnowledge(readDb);
+  const writer = postgresKnowledge(writeDb);
+  const sent = context.mock.method(readDb.pool, "query");
+  const ranks = () => sent.mock.calls.filter(call => String(call.arguments[0]).includes("first_hits AS MATERIALIZED")).length;
+  const query = { workspace: "default", words: ["fox"], limit: 20 };
+  await publish(writer, index(file, "a", "fox"));
+  const first = await reader.search(query);
+  first[0].cursor.id = "changed by caller";
+  first[0].passage.text = "changed by caller";
+  const [again] = await reader.search(query);
+  assert.deepEqual([again.cursor.id, again.passage.text, ranks()], ["a", "fox", 1]);
+  const second = { ...file, id: "second" };
+  const reservation = await writer.begin(second);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a"]);
+  const empty = { ...query, words: ["otter"] };
+  assert.deepEqual(await reader.search(empty), []);
+  assert.equal(await writer.replace(second, reservation, index(second, "b", "fox otter")), true);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a", "b"]);
+  assert.deepEqual((await reader.search(empty)).map(hit => hit.cursor.id), ["b"]);
+  const module = { workspace: "default", module: "drive" };
+  await assert.rejects(writer.setEnabled(module, false, { expectedVersion: 0, async onChanged() { throw Error("rollback"); } }), /rollback/);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a", "b"]);
+  // Earlier PostgreSQL servers lock the epoch by writing its existing generation during publication.
+  // Rewrite a passage with the same ID under that protocol, as can happen during a rolling upgrade.
+  const legacy = await writeDb.pool.connect();
+  try {
+    await legacy.query("BEGIN");
+    await legacy.query("UPDATE knowledge_epochs SET generation=generation WHERE workspace_id=$1", [query.workspace]);
+    await legacy.query("UPDATE knowledge_passages SET words=$2, passage=jsonb_set(passage::jsonb,'{text}',to_jsonb($2::text))::text WHERE workspace_id=$1 AND id='a'", [query.workspace, "lynx"]);
+    await legacy.query("COMMIT");
+  } finally { legacy.release(); }
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["b"]);
+  await writer.setEnabled(module, false);
+  assert.deepEqual(await reader.search(query), []);
+  assert.deepEqual(await reader.search(query), []);
+});
+
+test("postgres: a returning concurrent lexical hit keeps the page cache bounded", async context => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  context.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const repository = postgresKnowledge(db);
+  const search = (i: number) => repository.search({workspace: "default", words: ["bounded" + i], limit: 10});
+  const original = db.pool.query;
+  let rankCalls = 0;
+  let pauseNextRead: (() => Promise<void>) | undefined;
+  context.mock.method(db.pool, "query", function (this: typeof db.pool, ...args: unknown[]) {
+    const answer = Reflect.apply(original, this, args);
+    const sql = String(args[0]);
+    if (sql.includes("first_hits AS MATERIALIZED")) rankCalls++;
+    if (pauseNextRead && sql.includes("AS requested(id,position)")) {
+      const pause = pauseNextRead;
+      pauseNextRead = undefined;
+      return Promise.resolve(answer).then(async result => { await pause(); return result; });
+    }
+    return answer;
+  });
+  for (let i = 0; i < 128; i++) await search(i);
+  let arrived!: () => void;
+  let resume!: () => void;
+  const waiting = new Promise<void>(resolve => { arrived = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  pauseNextRead = async () => { arrived(); await release; };
+  const hit = search(0);
+  await waiting;
+  try { await search(128); } finally { resume(); }
+  await hit;
+  assert.equal(rankCalls, 129);
+  // The delayed hit became most-recently used after another request evicted it. Refreshing it
+  // must now evict the next oldest page instead of retaining all 129 entries.
+  await search(1);
+  assert.equal(rankCalls, 130);
+});

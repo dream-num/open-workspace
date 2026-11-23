@@ -64,6 +64,10 @@ async function compile(path) {
 
 try {
   for (const entry of ["apps/api/src/main.ts", "apps/cli/src/main.ts"]) await compile(join(root, entry));
+  // Exchange loads its native PDF binding at runtime when the PDF adapter is registered.
+  if (dependencies["@univerjs-pro/exchange-node"]) {
+    dependencies["@univerjs-pro/exchange-pdf-node-binding"] = versions.get("@univerjs-pro/exchange-pdf-node-binding");
+  }
   for (const asset of ["protocols/mcp/skills", "modules/automation/server/schema"]) {
     await cp(join(root, asset), join(temp, "runtime", asset), { recursive: true });
   }

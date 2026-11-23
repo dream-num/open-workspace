@@ -22,6 +22,8 @@ if (command === "start" || command.startsWith("--")) {
     }
     process.env.WORKSPACE_WEB_ROOT ??= join(root, "web");
     process.env.WORKSPACE_RENDER_PAGE ??= join(root, "render");
+    const { secretKey } = await import("../runtime/platform/server-core/src/config/secrets.js");
+    secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
     await import("../runtime/apps/api/src/main.js");
   }
 } else {

@@ -136,7 +136,7 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 
 ## Models
 
-From [design/models.md](design/models.md) and [decision 0018](decisions/0018-models.md): one `models` module calls every model, by use; an administrator connects providers, relays and the company's own model servers in Admin › Apps › AI models and assigns models per use, with fallbacks, policies and budgets; translation and an optional local model service build on it.
+From [design/models.md](design/models.md) and [decision 0018](decisions/0018-models.md): one `models` module calls every model, by use; an administrator connects providers, relays and the company's own model servers in Admin › Apps › AI models and assigns models per use, with fallbacks, policies and budgets; translation and an optional local model service build on it. By [decision 0053](decisions/0053-automatic-translation-and-dedicated-services.md), Chat translates automatically for the reader who turned it on, and the machine translation services are configured with the translation feature.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -144,6 +144,7 @@ From [design/models.md](design/models.md) and [decision 0018](decisions/0018-mod
 | A2 | Policies and budgets: models allowed per organization, people choosing their own, where data may go by region and by private or outside, budgets and quotas, prompts kept for diagnosis | `modules/models`, region | A1, W4, W5, G9 | AI-04 to AI-06 | planned |
 | A3 | Translation of Office files and visible Chat messages with the organization’s models and glossary | translation, office, models | A1, T1 | AI-07 | in progress. SQLite and PostgreSQL exercise a language model and the DeepL protocol with synthetic providers. The Office dialog opens a translated copy. The [M1 integration](https://github.com/dream-num/open-workspace/actions/runs/45089173140) passed the reader-only Chat action on both databases at desktop and phone sizes. Signed-in Google Docs and Chat measurements at both sizes remain open ([acceptance](../modules/translation/PLAN.md), [#34](https://github.com/dream-num/open-workspace/issues/34)). |
 | A4 | Private models: the preset for model servers of the company's own, and the optional service `services/llm` on node-llama-cpp with its catalog | `modules/models`, `services/llm` | A1, N0 | AI-08 | planned |
+| A5 | Automatic translation in Chat ([plan](../modules/translation/PLAN.md#a5-automatic-translation)): `translation.automatic` at the deployment, the organization and the person, off by default; the translated message with its original in place of the action on one message; kept translations; dedicated services, with the machine translation services configured in Admin › Apps › Translation | translation, chat, models, admin | A3, M1 | CAT-44, CAT-45, AI-09 | planned |
 
 ## Voice input
 

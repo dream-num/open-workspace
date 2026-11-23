@@ -11,6 +11,7 @@ export default {
   "admin.setting.copilot.agentExternalActions.option.forbidden": "Forbidden",
   "admin.setting.copilot.agentExternalActions.option.ask": "Ask first",
   "admin.setting.copilot.agentExternalActions.option.allowed": "Allowed",
+  "admin.module.knowledge": "Knowledge",
   "admin.module.models": "Models",
   "admin.deploymentLanguages": "Deployment language and region",
   "admin.organizationLanguages": "Organization language and region",

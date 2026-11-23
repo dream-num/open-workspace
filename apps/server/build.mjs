@@ -72,28 +72,30 @@ try {
   // official factory code, and expose its normal SDK dependencies at the package root. Its optional covers
   // runtime lives exclusively in services/covers and is never used by the API.
   const factory = "@univer-cli/headless-univer";
+  const renderer = "@univer-cli/univer-render-runtime";
   const bundledDependencies = [];
-  if (dependencies[factory]) {
-    const source = join(root, "node_modules", factory);
+  const overrides = await readFile(join(root, "pnpm-workspace.yaml"), "utf8");
+  // npm hoists the Markdown facade outside a bundled factory unless both SDK entry points travel together.
+  for (const name of [factory, "@univer-cli/doc-markdown-facade"]) {
+    if (!dependencies[name]) continue;
+    const source = join(root, "node_modules", name);
     const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
-    if (manifest.version !== dependencies[factory]) throw new Error("The installed headless factory does not match the workspace pin.");
-    const renderer = "@univer-cli/univer-render-runtime";
-    const overrides = await readFile(join(root, "pnpm-workspace.yaml"), "utf8");
-    if (!overrides.split("\n").some(line => line.trim() === JSON.stringify(factory + "@" + manifest.version + ">" + renderer) + ': "-"')) {
-      throw new Error("The default installation must match the workspace's headless renderer policy.");
-    }
-    const destination = join(temp, "node_modules", factory);
-    // Copy only published package contents. Its pnpm node_modules directory belongs to the dependency resolver.
+    if (manifest.version !== dependencies[name]) throw new Error("The installed SDK version does not match the workspace pin: " + name);
+    const destination = join(temp, "node_modules", name);
     await cp(source, destination, { recursive: true, dereference: true, filter: file => file === source || !relative(source, file).split(sep).includes("node_modules") });
-    for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
-      if (name !== renderer) dependencies[name] ??= versions.get(name) ?? version;
+    if (name === factory) {
+      if (!overrides.split("\n").some(line => line.trim() === JSON.stringify(factory + "@" + manifest.version + ">" + renderer) + ': "-"')) {
+        throw new Error("The default installation must match the workspace's headless renderer policy.");
+      }
+      // Keep the original release metadata and record the workspace's single dependency removal in the staged graph.
+      await cp(join(source, "package.json"), join(destination, "upstream-package.json"));
+      delete manifest.dependencies[renderer];
+      await writeFile(join(destination, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
     }
-    // Record the same dependency removal in the staged npm manifest, so its dependency graph remains complete.
-    // Keep the original release metadata for attribution and for comparing the packaging-only change.
-    await cp(join(source, "package.json"), join(destination, "upstream-package.json"));
-    delete manifest.dependencies[renderer];
-    await writeFile(join(destination, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
-    bundledDependencies.push(factory);
+    for (const [dependency, version] of Object.entries(manifest.dependencies ?? {})) {
+      dependencies[dependency] ??= versions.get(dependency) ?? version;
+    }
+    bundledDependencies.push(name);
   }
   for (const asset of ["protocols/mcp/skills", "modules/automation/server/schema"]) {
     await cp(join(root, asset), join(temp, "runtime", asset), { recursive: true });

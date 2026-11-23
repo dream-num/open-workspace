@@ -67,6 +67,8 @@ try {
     assert.ok((await asset.arrayBuffer()).byteLength > 0);
   }
   const file = await invoke("drive.folder.create", { name: "Installation acceptance" });
+  const document = await invoke("office.document.create", { kind: "smartdoc", name: "Installed SDK", text: "# Installation proof" });
+  assert.match(await invoke("office.doc.read", { id: document.id }), /Installation proof/u);
   const keyPath = join(data, "secret.key");
   const key = await readFile(keyPath);
   assert.equal(Buffer.from(key.toString().trim(), "base64").length, 32);

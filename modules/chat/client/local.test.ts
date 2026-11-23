@@ -39,8 +39,11 @@ test("only the composing person in the same organization restores drafts and que
   const restored = chatStorage("acme", "ada");
   assert.deepEqual(restored.drafts.get("space", "root"), draft);
   assert.deepEqual(restored.outbox.of("space", "root"), [entry]);
+  restored.outbox.failed(entry.id);
+  assert.deepEqual(restored.outbox.of("space", "root"), [{ ...entry, failed: true }]);
   restored.drafts.clear("space", "root");
   restored.outbox.remove(entry.id);
+  ada.outbox.failed(entry.id); // The original send failed after the timeline had confirmed it.
   assert.deepEqual(ada.outbox.all(), []);
   assert.equal(ada.drafts.get("space", "root"), undefined);
 });

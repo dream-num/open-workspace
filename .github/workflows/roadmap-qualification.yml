@@ -1,4 +1,4 @@
-name: Windows catalog and repository qualification
+name: A3 Office worker with translation documentation and optional previews
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c30ea56b1aee56071e8881330ecad891aa2b2b3f
+          ref: 10464d8b780eaac9d157faed0f603145bf3e5df6
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = c30ea56b1aee56071e8881330ecad891aa2b2b3f
+      - run: test "$(git rev-parse HEAD)" = 10464d8b780eaac9d157faed0f603145bf3e5df6
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -38,20 +38,30 @@ jobs:
           WORKSPACE_TEST_S3_BUCKET: workspace-contract
           WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
-  messages-windows:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: c30ea56b1aee56071e8881330ecad891aa2b2b3f
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Read the real Windows checkout and verify nonempty catalogs
-        shell: pwsh
+      - name: Create fresh databases for the SeaweedFS browser suite
         run: |
-          $result = node scripts/messages.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Output $result
-          if ($result -notmatch 'Messages hold: [1-9][0-9]* in English, [1-9][0-9]* named in code') { throw 'Missing English catalogs or named messages' }
+          createdb -h 127.0.0.1 -U workspace n1_e2e
+          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
+        run: pnpm test:e2e tests/translation*.spec.ts --retries=0
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roadmap-integration-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

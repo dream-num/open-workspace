@@ -1,4 +1,4 @@
-name: K3 notifications worker and actual browser
+name: K3 final notification capability schemas and worker
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c33fbc6fc731a8d01e20cdbd64aadbf7c29c4d00
+          ref: e2c312051be9d4546ffd764db1c964727f2db880
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = c33fbc6fc731a8d01e20cdbd64aadbf7c29c4d00
+      - run: test "$(git rev-parse HEAD)" = e2c312051be9d4546ffd764db1c964727f2db880
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

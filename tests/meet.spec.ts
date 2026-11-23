@@ -57,3 +57,22 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     expect(await member.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).call, storage![0])).toBe(next.join.call.id);
   } finally { await closeAccounts(pages); }
 });
+
+test("the caller and the invited person enter a direct call and another member sees the refusal", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [caller, invitee, other] = pages;
+  try {
+    await visit(caller, "#/meet/calls");
+    await caller.getByRole("checkbox", { name: "Choose Ada Lovelace" }).check();
+    await caller.getByRole("button", { name: "Call", exact: true }).click();
+    await expect(caller.getByRole("button", { name: "Leave call" })).toBeVisible();
+    await visit(invitee, "#/meet");
+    await invitee.getByRole("alertdialog").getByRole("button", { name: "Accept" }).click();
+    await expect(invitee.getByTestId("tile")).toHaveCount(2);
+    await visit(other, new URL(caller.url()).hash);
+    await expect(other.getByRole("heading", { name: "You can't join this call" })).toBeVisible();
+    await expect(other.getByTestId("tile")).toHaveCount(0);
+    await invitee.getByRole("button", { name: "Leave call" }).click();
+    await expect(caller.getByTestId("tile")).toHaveCount(0);
+  } finally { await closeAccounts(pages); }
+});

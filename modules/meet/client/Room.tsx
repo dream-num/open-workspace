@@ -14,8 +14,12 @@ import { go } from "./Meet";
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
 
 export default function Room(props: Props) {
-  const principal = useSession()?.principal;
-  const scope = JSON.stringify([principal?.workspace?.id, principal?.user.id, props.kind, props.id]);
+  const session = useSession();
+  const t = useT();
+  if (session === undefined) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
+  const principal = session?.principal;
+  if (!principal?.workspace) return <Ended title={t("meet.ended.failed")}/>;
+  const scope = JSON.stringify([principal.workspace.id, principal.user.id, props.kind, props.id]);
   return <ScopedRoom key={scope} {...props} storageKey={`meet.endpoint.${scope}`}/>;
 }
 

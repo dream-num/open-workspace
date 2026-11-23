@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -22,6 +24,51 @@ function settings(context: TestContext, env: Record<string, string>) {
   // Documents are worked on in this thread: a worker still loading when the test ends would take Node down (exchange.ts).
   return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...env });
 }
+
+test("shutdown releases a browser preconnection and lets an active HTTP response finish", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
+  let preconnectionClosed: Promise<unknown>;
+  server.app.get("/draining", async () => {
+    await preconnectionClosed;
+    return "finished";
+  });
+  const origin = await server.app.listen({ host: "127.0.0.1", port: 0 });
+  const idle = connect(Number(new URL(origin).port), "127.0.0.1");
+  let draining: Promise<void> | undefined;
+  try {
+    await once(idle, "connect");
+    preconnectionClosed = once(idle, "close", { signal: AbortSignal.timeout(5000) });
+    const started = once(server.app.server, "request");
+    const response = fetch(origin + "/draining", { headers: { connection: "close" } });
+    await started;
+    draining = server.close();
+    assert.equal(await (await response).text(), "finished");
+  } finally {
+    idle.destroy();
+    await (draining ?? server.close());
+  }
+});
+
+test("a browser preconnection that arrives while a module drains cannot delay shutdown", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
+  const incoming = new Socket();
+  let port: number;
+  server.app.addHook("preClose", async () => {
+    const accepted = once(server.app.server, "connection");
+    incoming.connect(port, "127.0.0.1");
+    await accepted;
+  });
+  port = Number(new URL(await server.app.listen({ host: "127.0.0.1", port: 0 })).port);
+  let expired = false;
+  const deadline = setTimeout(() => { expired = true; incoming.destroy(); }, 5000);
+  try {
+    await server.close();
+    assert.equal(expired, false, "The server must close connections accepted during its shutdown hooks.");
+  } finally {
+    clearTimeout(deadline);
+    incoming.destroy();
+  }
+});
 
 test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async (context) => {
   const endpoint = "http://127.0.0.1:1";

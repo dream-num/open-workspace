@@ -1,10 +1,57 @@
 import { expect, test } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
-test("a meeting link opens a device-free lobby on a phone and the host can leave the call", async ({ browser }) => {
+test("the phone lobby shows when an active camera or microphone stops", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const phone = pages[0];
+  try {
+    await phone.setViewportSize({ width: 390, height: 844 });
+    // The browser owns the tracks and emits ended when their test sources close.
+    await phone.addInitScript(() => {
+      type GeneratedTrack = MediaStreamTrack & { writable: WritableStream };
+      const Generator = (window as unknown as {
+        MediaStreamTrackGenerator: new (init: { kind: "video" | "audio" }) => GeneratedTrack;
+      }).MediaStreamTrackGenerator;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async (constraints: MediaStreamConstraints) => {
+        const kind = constraints.video ? "video" : "audio";
+        const track = new Generator({ kind });
+        const writer = track.writable.getWriter();
+        document.documentElement.dataset[kind] = track.id;
+        if (typeof constraints.video === "object") {
+          document.documentElement.dataset.facing = String(constraints.video.facingMode);
+        }
+        window.addEventListener(`finish-${kind}`, () => { if (track.readyState === "live") void writer.close(); }, { once: true });
+        return new MediaStream([track]);
+      } });
+    });
+    const { meeting } = await call<{ meeting: { link: string } }>(phone, "meet.meeting.create", {});
+    await visit(phone, meeting.link);
+    await phone.getByRole("button", { name: "Turn on camera" }).click();
+    await expect(phone.locator("video.mg-self")).toBeVisible();
+    await expect(phone.locator("html")).toHaveAttribute("data-facing", "user");
+    await phone.getByRole("button", { name: "Switch camera" }).click();
+    await expect(phone.locator("html")).toHaveAttribute("data-facing", "environment");
+    await phone.getByRole("button", { name: "Turn on microphone" }).click();
+    await expect(phone.locator("html")).toHaveAttribute("data-audio", /.+/);
+    await phone.evaluate(() => { window.dispatchEvent(new Event("finish-video")); });
+    await expect(phone.getByText("The camera stopped. Turn it off and on to retry.")).toBeVisible();
+    await expect(phone.locator("video.mg-self")).toHaveCount(0);
+    await phone.evaluate(() => { window.dispatchEvent(new Event("finish-audio")); });
+    await expect(phone.getByText("The microphone stopped. Turn it off and on to retry.")).toBeVisible();
+    await phone.getByRole("button", { name: "Turn off camera" }).click();
+    await phone.getByRole("button", { name: "Turn on camera" }).click();
+    await expect(phone.locator("video.mg-self")).toBeVisible();
+    await expect(phone.getByText("The camera stopped. Turn it off and on to retry.")).toHaveCount(0);
+    await expect(phone.getByText("The microphone stopped. Turn it off and on to retry.")).toBeVisible();
+  } finally { await closeAccounts(pages); }
+});
+
+test("a phone opens a device-free lobby, rotates and returns to the same call endpoint", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const host = pages[0];
   try {
+    const device = await host.context().newCDPSession(host);
+    await device.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await host.setViewportSize({ width: 390, height: 844 });
     await visit(host, "#/meet");
     await expect(host.locator(".meet-phone")).toBeVisible();
@@ -20,6 +67,21 @@ test("a meeting link opens a device-free lobby on a phone and the host can leave
     await expect(host.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
     await host.getByRole("button", { name: "Join now" }).click();
     await expect(host.getByTestId("tile")).toBeVisible();
+    const endpoint = await host.evaluate(() => {
+      const entry = Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint."));
+      if (!entry) throw new Error("Missing meeting endpoint");
+      return JSON.parse(entry[1]) as { call: string; endpoint: string };
+    });
+    await host.setViewportSize({ width: 844, height: 390 });
+    await expect(host.locator(".meet-phone")).toBeVisible();
+    await device.send("Page.setWebLifecycleState", { state: "frozen" });
+    await device.send("Page.setWebLifecycleState", { state: "active" });
+    await host.setViewportSize({ width: 390, height: 844 });
+    await host.getByRole("button", { name: "Raise hand" }).click();
+    await expect(host.getByRole("button", { name: "Lower hand" })).toBeVisible();
+    const state = await call<{ participants: { endpoints: { id: string }[] }[] }>(host, "rtc.call.get", { call: endpoint.call });
+    expect(state.participants).toHaveLength(1);
+    expect(state.participants[0].endpoints.map(item => item.id)).toEqual([endpoint.endpoint]);
     await host.getByRole("button", { name: "Leave call" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     expect(await host.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

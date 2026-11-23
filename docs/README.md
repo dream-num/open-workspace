@@ -80,6 +80,7 @@ Decisions so far:
 | [0052](decisions/0052-notifications-rendered-per-reader.md) | A notification is kept as a message id with typed parameters and rendered for whoever reads it; told once by a business key; two ways in, listened events and a port; push providers on Node's own HTTP and crypto, credentials as secret settings, a device bound to its app's grant |
 | [0053](decisions/0053-automatic-translation-and-dedicated-services.md) | Chat translates automatically for the reader who turned it on, as Google's does: one setting at three levels, off by default; the action on one message stays, and neither shows without a translator; a service that belongs to one feature, as a machine translation service does, is configured with that feature and still called through `models` |
 | [0054](decisions/0054-ai-features-are-turned-on.md) | Configuring a model turns nothing on: each AI feature is off until an administrator turns it on and confirms its model; a kind's default is a proposal; the quick set-up is a shortcut through the same list; a deployment keeps what it uses |
+| [0055](decisions/0055-connections-to-outside-services.md) | Connections to outside services are personal or the organization's, with MCP servers as the general connector; administrators approve connectors by audience; a tool is a write unless it says it only reads; flows, Copilot and the agent use them, each person through their own |
 
 ## Rules
 

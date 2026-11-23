@@ -8,6 +8,7 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 export function sqliteFiles(database: SqliteDatabase): FilesRepository {
   const list = database.prepare("SELECT * FROM files WHERE workspace_id = ? AND owner = ?");
   const catalog = database.prepare(catalogQuery("?"));
+  const related = database.prepare(catalogQuery("?1", "SELECT value FROM json_each(?2)"));
   // An entry is replaced only within its organization, and keeps its owner.
   const put = database.prepare(`
     INSERT INTO files (${fileColumns.join(", ")}) VALUES (${fileColumns.map(() => "?").join(", ")})
@@ -67,7 +68,10 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       `).run(JSON.stringify(drive.settings), JSON.stringify(drive.locks), workspace, drive.id, drive.settingsVersion).changes > 0;
     },
     list: (workspace, owner) => (list.all(workspace, owner) as FileRow[]).map(fileEntry),
-    catalog: (workspace) => (catalog.all(workspace) as (FileRow & { owner_name: string | null })[]).map(ownedEntry),
+    catalog: (workspace, ids) => {
+      const rows = ids ? related.all(workspace, JSON.stringify(ids)) : catalog.all(workspace);
+      return (rows as (FileRow & { owner_name: string | null })[]).map(ownedEntry);
+    },
     put: (workspace, owner, file) => void put.run(...fileValues(workspace, owner, file)),
     taken: (ids) => ids.filter((id) => taken.get(id)),
     setOwner: (workspace, id, owner) => setOwner.run(owner, workspace, id).changes > 0,

@@ -29,20 +29,22 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | Steps shown | Each answer starts with "Model thoughts ▾" (the spark, 700 12px/16px `#444746`, a 24px chevron). Opened, it lists the steps: a heading 700 12px/16px `#1f1f1f` ("Analyzing document and planning steps") and a paragraph 12px/16px `#444746` each |
 | The answer | 14px/24px `#1f1f1f`, bullets with bold lead-ins, often a closing question; under it thumbs up, thumbs down and ⋮ (24px, `#444746`). A source is cited as a file chip in the text: `#e9eef6`, radius 8px, padding 0 8px, the file's icon and name in 14px/16.8px |
 
-Against what Copilot draws below (chosen before this reading): Gemini's panel is 412px wide where Copilot's is 360px, is a card with radius 16px and a 1px `#e1e3e1` border rather than a flat column, puts its suggestions at the bottom over the composer, squares the top right corner of the person's bubble at 4px as Copilot does, and shows its steps folded under "Model thoughts" where Copilot shows each call as a row.
+Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The panel starts below Workspace’s 60px editor header. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
+
+This layout applies to the Docs desktop editor at widths of at least 1024px. Smaller windows, Sheets, Slides, other apps and standalone Copilot use their existing layouts.
 
 ## Not measured
 
-Gemini's side panel in Sheets and Slides, which looked the same from the button; the panel's history (≡) and its settings.
+The narrow Docs panel, the Sheets and Slides panels, history (≡) and settings still need a signed-in comparison.
 
-## What Copilot draws (C1, 2026-11-22)
+## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.
 
 | Part | Copilot | From |
 | --- | --- | --- |
 | Header button | 40×40 round icon button before the apps launcher, in every app's header and the editor's; `#444746` on hover `rgb(68 71 70 / 8%)`, pressed `#c2e7ff` with `#004a77` | Google's header buttons; the glyph is Material Symbols' `smart_toy`, not Gemini's spark, which is Google's mark |
-| Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen: Gemini's side panel in the editors is not measured. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
+| Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
 | What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |
 | Greeting | 24px/32px/500 Google Sans in `#0b57d0`, then "How can I help?" 16px/24px/500 `#444746` | Gemini's greeting (24px/32px/500) |

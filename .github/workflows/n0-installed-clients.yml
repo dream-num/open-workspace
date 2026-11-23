@@ -1,0 +1,143 @@
+name: N0 installed CLI, MCP and asset verification
+on:
+  push:
+    branches: [verify/n0-installed-clients]
+permissions:
+  contents: read
+jobs:
+  installed-clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: df1408fd3789e7bb352a712d10679593d8b227f1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build and pack the exact PR head
+        run: |
+          test "$(git rev-parse HEAD)" = df1408fd3789e7bb352a712d10679593d8b227f1
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm --filter @open-workspace/server run build
+          mkdir "$RUNNER_TEMP/server-tarball"
+          npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-tarball"
+      - name: Install locally in a new npm prefix
+        run: npm install --prefix "$RUNNER_TEMP/server-prefix" --no-audit --no-fund "$RUNNER_TEMP"/server-tarball/*.tgz
+      - name: Sign in using the installed executable and compare all browser assets on two databases
+        working-directory: ${{ runner.temp }}
+        run: |
+          cat > "$RUNNER_TEMP/installed-clients.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { execFile, spawn } from 'node:child_process';
+          import { mkdtemp, realpath, readdir, readFile, rm } from 'node:fs/promises';
+          import { tmpdir } from 'node:os';
+          import { dirname, extname, join } from 'node:path';
+          import { once } from 'node:events';
+          import { createInterface } from 'node:readline';
+          import { createServer } from 'node:net';
+          import { setTimeout as wait } from 'node:timers/promises';
+          import { promisify } from 'node:util';
+          
+          const bin = await realpath(process.argv[2]);
+          const execute = promisify(execFile);
+          const root = dirname(dirname(bin));
+          const data = await mkdtemp(join(tmpdir(), 'installed-clients-'));
+          const socket = createServer();
+          socket.listen(0,'127.0.0.1');
+          await once(socket,'listening');
+          const port = socket.address().port;
+          await new Promise(resolve => socket.close(resolve));
+          const origin = 'http://127.0.0.1:' + port;
+          const env = { ...process.env, WORKSPACE_SERVER:origin, WORKSPACE_URL:origin, XDG_CONFIG_HOME:join(data,'cli-config'), WORKSPACE_DATA:data, PORT:String(port) };
+          let service, exited, output = '', login, loginExit;
+          async function start() {
+            output = '';
+            service = spawn(process.execPath, [bin,'start'], {env,cwd:data,stdio:['ignore','pipe','pipe']});
+            exited = once(service,'exit');
+            for (const stream of [service.stdout,service.stderr]) stream.on('data', b => { output=(output+b).slice(-20000); });
+            for (let attempt=0; attempt<400; attempt++) {
+              assert.equal(service.exitCode,null,'server exited');
+              const health=await fetch(origin+'/workspace-api/health/ready').catch(()=>null);
+              if (health?.ok && (await health.json()).ready) return;
+              await wait(150);
+            }
+            throw Error('Readiness deadline exceeded');
+          }
+          async function stop() {
+            if (service?.exitCode===null && service.signalCode===null) service.kill();
+            if(exited) await exited;
+          }
+          const cli=async args => (await execute(process.execPath,[bin,...args],{env,cwd:data,timeout:30000})).stdout;
+          const verifySkills=async token => {
+            const response=await fetch(origin+'/workspace-api/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'skills/list',params:{}})});
+            assert.equal(response.status,200);
+            const result=await response.json();
+            assert.deepEqual(result.result.skills.map(s=>s.frontmatter.name).sort(),['core','documents','sheets']);
+            const core=JSON.parse(await cli(['skills','get','core','--json']));
+            assert.equal(core.name,'core');
+            assert.match(core.text,/drive/i);
+          };
+          try {
+            await start();
+            const setup=/Set up the first administrator: (http:\/\/[^\s]+)/u.exec(output);
+            assert.ok(setup,'console setup link missing');
+            const link=new URL(setup[1]);
+            assert.equal(link.origin,origin);
+            const claimed=await fetch(origin+link.pathname,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({token:link.hash.slice(1)})});
+            assert.equal(claimed.status,204);
+            const cookie=claimed.headers.get('set-cookie').split(';')[0];
+            login=spawn(process.execPath,[bin,'login','--scope','read'],{env,cwd:data,stdio:['ignore','pipe','pipe']});
+            loginExit=once(login,'exit');
+            const timeout=setTimeout(()=>login.kill(),30000);
+            try {
+              let approved=false;
+              for await (const line of createInterface({input:login.stdout})) {
+                const match=/enter the code ([A-Z0-9-]+)/u.exec(line);
+                if (!match) continue;
+                const confirmation=await fetch(origin+'/workspace-api/oauth/consent',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({userCode:match[1],approve:true})});
+                assert.equal(confirmation.status,200);
+                approved=true;
+              }
+              assert.ok(approved);
+              assert.equal((await loginExit)[0],0);
+            } finally {clearTimeout(timeout);}
+            const {accessToken}=JSON.parse(await readFile(join(env.XDG_CONFIG_HOME,'open-workspace','cli.json'),'utf8'));
+            await verifySkills(accessToken);
+            const counts={};
+            for (const asset of await readdir(join(root,'web'),{recursive:true})) {
+              if (!/\.(?:html|js|mjs|css|woff2?|ttf|otf)$/iu.test(asset)) continue;
+              const response=await fetch(new URL(asset,origin));
+              assert.equal(response.status,200,asset);
+              const digest=value=>createHash('sha256').update(value).digest('hex');
+              assert.equal(digest(Buffer.from(await response.arrayBuffer())),digest(await readFile(join(root,'web',asset))),asset);
+              const ext=extname(asset);counts[ext]=(counts[ext]??0)+1;
+            }
+            assert.ok(counts['.html']>=3 && counts['.js']>0 && counts['.css']>0 && counts['.woff2']>0);
+            await stop();
+            await start();
+            await verifySkills(accessToken);
+            console.log(JSON.stringify({database:env.WORKSPACE_DATABASE??'sqlite',node:process.version,assets:counts,authenticatedCLI:true,MCPskills:3,restarted:true}));
+          } finally {
+            if (login?.exitCode===null && login.signalCode===null) login.kill();
+            if (loginExit) await loginExit;
+            await stop();
+            await rm(data,{recursive:true,force:true});
+          }
+          JS
+          node installed-clients.mjs "$RUNNER_TEMP/server-prefix/node_modules/.bin/open-workspace"
+          WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace node installed-clients.mjs "$RUNNER_TEMP/server-prefix/node_modules/.bin/open-workspace"

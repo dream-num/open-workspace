@@ -21,7 +21,8 @@ const config = (() => {
     stop(error);
   }
 })();
-const server = await compose(config).catch((error: unknown) => {
+const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
+const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined).catch((error: unknown) => {
   if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);
   throw error;
 });

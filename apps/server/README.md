@@ -16,3 +16,7 @@ npm pack ./apps/server/dist
 On the target machine, install the resulting tarball with npm and run `open-workspace start` through its installed bin. The package reads ordinary server settings, including database, authentication and worker configuration. Its other CLI commands use the same executable. Optional document cover rendering runs in the separately installed covers service, selected with `WORKSPACE_COVERS_URL`.
 
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
+
+On a fresh local installation, open the first-administrator link printed in the server terminal and confirm sign-in. It expires after ten minutes and can be used once. A session lasts thirty days and survives a restart. To sign in from a new browser, restart the local service in the foreground with `open-workspace start --login-link` and the same data settings. That link signs in to the existing installation account. The terminal, MCP and other apps can sign in using their ordinary OAuth grants after the browser session is established.
+
+First setup listens on loopback. Existing local deployments and deployments that explicitly select an authentication mode retain their configured behavior. OIDC deployments use their configured identity provider and verified administrator address.

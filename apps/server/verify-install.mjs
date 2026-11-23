@@ -14,6 +14,8 @@ const port = probe.address().port;
 await new Promise(resolve => probe.close(resolve));
 const address = "http://127.0.0.1:" + port;
 
+let sessionCookie;
+
 async function start() {
   const command = executable ? process.execPath : "npx";
   const args = executable ? [executable] : ["--yes", "@open-workspace/server"];
@@ -33,18 +35,35 @@ async function start() {
   try {
     const end = Date.now() + 120000;
     while (Date.now() < end) {
-      if (child.exitCode !== null || child.signalCode) throw new Error("Installed server exited: " + log);
+      if (child.exitCode !== null || child.signalCode) throw new Error("Installed server exited: " + log.replace(/#[A-Za-z0-9_-]{43}/gu, "#[redacted]"));
       const response = await fetch(address + "/workspace-api/health/ready").catch(() => undefined);
-      if (response?.ok && (await response.json()).ready) return stop;
+      if (response?.ok && (await response.json()).ready) {
+        if (sessionCookie) return stop;
+        const match = /Set up the first administrator: (http:\/\/[^\s]+)/u.exec(log);
+        if (match) {
+          const link = new URL(match[1]);
+          assert.equal(link.origin, address);
+          const token = link.hash.slice(1);
+          async function redeem() {
+            return fetch(address + link.pathname, { method: "POST", headers: { origin: address, "content-type": "application/json" }, body: JSON.stringify({ token }) });
+          }
+          const accepted = await redeem();
+          assert.equal(accepted.status, 204);
+          sessionCookie = accepted.headers.get("set-cookie")?.split(";")[0];
+          assert.ok(sessionCookie);
+          assert.equal((await redeem()).status, 410);
+          return stop;
+        }
+      }
       await wait(200);
     }
-    throw new Error("Installed server did not become ready: " + log);
+    throw new Error("Installed server did not become ready: " + log.replace(/#[A-Za-z0-9_-]{43}/gu, "#[redacted]"));
   } catch (error) { await stop(); throw error; }
 }
 
 async function invoke(name, body) {
   const response = await fetch(address + "/workspace-api/capabilities/" + name, {
-    method: "POST", headers: { "content-type": "application/json", origin: address }, body: JSON.stringify(body),
+    method: "POST", headers: { "content-type": "application/json", origin: address, cookie: sessionCookie }, body: JSON.stringify(body),
   });
   const json = await response.json();
   assert.equal(response.status, 200, JSON.stringify(json));

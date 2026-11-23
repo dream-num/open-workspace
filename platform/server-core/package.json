@@ -30,6 +30,7 @@
     "./host": "./src/host.ts",
     "./idempotency": "./src/idempotency.ts",
     "./identity": "./src/identity.ts",
+    "./knowledge": "./src/knowledge.ts",
     "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",
     "./memberships": "./src/memberships.ts",

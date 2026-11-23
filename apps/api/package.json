@@ -17,6 +17,7 @@
     "@open-workspace/database": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
+    "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/localization-server": "workspace:*",
     "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/media-server": "workspace:*",

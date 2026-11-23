@@ -142,6 +142,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

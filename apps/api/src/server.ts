@@ -28,6 +28,7 @@ import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/rep
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { createResultStore, loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
+import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -255,6 +256,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(EVENTS, events)
     .bind(AUDIT_LOG, database.work.audit)
     .bind(JOIN_GRANT_USES, database.work.idempotency)
+    .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)

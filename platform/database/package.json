@@ -43,6 +43,7 @@
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "@open-workspace/sites-contracts": "workspace:*",
     "@open-workspace/sites-server": "workspace:*"

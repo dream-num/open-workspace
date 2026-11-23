@@ -1,0 +1,80 @@
+name: Qualify MW1 phone file journeys
+on:
+  push:
+    branches: [verify/mw1-t5]
+permissions:
+  contents: read
+concurrency:
+  group: qualification-mw1-t5
+  cancel-in-progress: true
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
+      - name: Phone journeys with SQLite and PostgreSQL
+        shell: bash
+        run: |
+          failed=0
+          for db in sqlite postgres; do
+            WORKSPACE_DATABASE="$db" WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace pnpm test:e2e tests/mobile.spec.ts tests/design-tokens.spec.ts --grep 'MW1|a PDF|resolves its design tokens' --retries=0 --reporter=list,json > "$db.log" 2>&1 || failed=1
+            tail -20 "$db.log"
+            mv test-results "results-$db"
+          done
+          exit "$failed"
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-measurements
+          path: |
+            results-*
+            *.log
+          retention-days: 7
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm build:render
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only

@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Collaboration } from "../collaboration.ts";
+import { savedResult, submitToolChange } from "./recovery.ts";
 import { keepResources, withUniver } from "./headless.ts";
 
 /*
@@ -59,13 +60,19 @@ export async function onLatest<Result>(change: () => Promise<Result>): Promise<R
   }
 }
 
+/** Missing and inaccessible workspace files have the same capability refusal. */
+export async function visibleFile(documents: Documents, context: ExecutionContext, id: string) {
+  const file = await documents.find(callerOf(context), id);
+  if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+  return file;
+}
+
 export function unitSessions(options: { documents: Documents; collaboration: Collaboration | undefined; license: string }) {
   const { documents, collaboration, license } = options;
 
   /** The file a call was pointed at, if the caller may read it and it is of a kind the tool works on. */
   async function fileOf(context: ExecutionContext, given: string, ...wanted: string[]) {
-    const file = await documents.find(callerOf(context), given);
-    if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+    const file = await visibleFile(documents, context, given);
     if (!wanted.includes(file.kind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
     return file;
   }
@@ -83,7 +90,7 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
       const { result, mutations } = await recorded(api, () => work(api, unit));
       const changes = ofUnit(mutations, file.id);
       if (!capability || !changes.length) return { result };
-      return { result, revision: await collaboration.submit(owner, file.id, changes, revision, { capability, kind: file.kind }) };
+      return { result, revision: await submitToolChange(collaboration, context, file.id, changes, revision, { capability, kind: file.kind }, result) };
     });
     return onLatest(() => withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       // Read here, once it is this call's turn, so that it sees what the call before it saved.
@@ -91,7 +98,10 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
       const unit = await kind.open(api, file, before);
       const { result, mutations } = await recorded(api, () => work(api, unit));
       if (!capability || !ofUnit(mutations, file.id).length) return { result };
-      const saved = await documents.save(owner, file.id, { snapshot: keepResources(kind.save(unit), before), preview: kind.preview(unit) }, revision, onSaved);
+      const saved = await documents.save(owner, file.id, { snapshot: keepResources(kind.save(unit), before), preview: kind.preview(unit) }, revision, async (entry) => {
+        await savedResult(entry.id, result);
+        await onSaved?.(entry);
+      });
       return { result, revision: contentRevision(saved) };
     }));
   }

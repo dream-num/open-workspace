@@ -10,6 +10,12 @@ Needs: W7 of `platform/server-core`.
 
 Proves: AT-21.
 
+## T5: Queued Office work and standalone worker recovery
+
+The Exchange and headless document tools use separate queues and retain the original caller. A replacement worker reclaims an expired lease. Headless SDK writes retain the original mutation batch, submission identity and result; snapshot changes and their recovery receipt share a transaction.
+
+The worker-only process keeps polling while previous leases expire. On both supported databases the [restart test](../api/src/office-worker-restart.test.ts) kills an Office export worker, starts another worker, then downloads the completed XLSX from the original task.
+
 ## X1: Outside deliveries
 
 Needs: X1 of `platform/server-core`.

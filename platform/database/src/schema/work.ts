@@ -93,6 +93,11 @@ export const workMigrations: Migration[] = [{
   name: "service and resource attribution for audited operations",
   sqlite: "ALTER TABLE audit_log ADD COLUMN operation TEXT;",
   postgres: "ALTER TABLE audit_log ADD COLUMN operation TEXT;",
+}, {
+  id: 162,
+  name: "worker-owned task recovery checkpoints",
+  sqlite: "ALTER TABLE tasks ADD COLUMN checkpoint TEXT;",
+  postgres: "ALTER TABLE tasks ADD COLUMN checkpoint TEXT;",
 }];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -101,16 +106,16 @@ const present = <T>(value: T | null): T | undefined => value === null ? undefine
 
 export interface TaskRow {
   id: string; workspace_id: string; kind: string; queue: string; priority: number; state: string; input: string; output: string | null; error: string | null;
-  attempts: number; max_attempts: number; run_after: number; lease_until: number | null; lease_owner: string | null; idempotency_key: string | null;
+  checkpoint: string | null; attempts: number; max_attempts: number; run_after: number; lease_until: number | null; lease_owner: string | null; idempotency_key: string | null;
   actor: string; scopes: string; request_id: string; correlation_id: string; waiting_for: string | null; cancel_requested: number | boolean;
   created_at: number; started_at: number | null; ended_at: number | null; grant_id?: string | null;
 }
-export const taskColumns = "id, workspace_id, kind, queue, priority, state, input, output, error, attempts, max_attempts, run_after, lease_until, lease_owner, idempotency_key, actor, scopes, request_id, correlation_id, waiting_for, cancel_requested, created_at, started_at, ended_at, grant_id";
+export const taskColumns = "id, workspace_id, kind, queue, priority, state, input, output, error, attempts, max_attempts, run_after, lease_until, lease_owner, idempotency_key, actor, scopes, request_id, correlation_id, waiting_for, cancel_requested, created_at, started_at, ended_at, grant_id, checkpoint";
 export const taskValues = (task: TaskRecord) => [
   task.id, task.workspace, task.kind, task.queue, task.priority === "interactive" ? 0 : 1, task.state, json(task.input) ?? "null", json(task.output), json(task.error),
   task.attempts, task.maxAttempts, task.runAfter, task.leaseUntil ?? null, task.leaseOwner ?? null, task.idempotencyKey ?? null,
   json({ ...task.actor, localization: task.localization }), json(task.scopes), task.requestId, task.correlationId, task.waitingFor ?? null, task.cancelRequested ? 1 : 0,
-  task.createdAt, task.startedAt ?? null, task.endedAt ?? null, task.grantId ?? null,
+  task.createdAt, task.startedAt ?? null, task.endedAt ?? null, task.grantId ?? null, json(task.checkpoint),
 ];
 export function taskRow(row: TaskRow): TaskRecord {
   const { localization, ...actor } = JSON.parse(row.actor) as Actor & Pick<TaskRecord, "localization">;
@@ -121,7 +126,7 @@ export function taskRow(row: TaskRow): TaskRecord {
     cancelRequested: Boolean(row.cancel_requested), createdAt: row.created_at,
   };
   const optional = {
-    output: parsed(row.output), error: parsed<TaskRecord["error"]>(row.error), leaseUntil: present(row.lease_until), leaseOwner: present(row.lease_owner),
+    checkpoint: parsed(row.checkpoint), output: parsed(row.output), error: parsed<TaskRecord["error"]>(row.error), leaseUntil: present(row.lease_until), leaseOwner: present(row.lease_owner),
     idempotencyKey: present(row.idempotency_key), waitingFor: present(row.waiting_for), startedAt: present(row.started_at), endedAt: present(row.ended_at),
     grantId: present(row.grant_id ?? null),
   };

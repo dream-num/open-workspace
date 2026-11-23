@@ -54,6 +54,12 @@ export function memoryTasks(): TaskRepository {
       task.leaseUntil = leaseUntil;
       return { held: true, cancelRequested: task.cancelRequested };
     },
+    async saveCheckpoint(id, owner, now, value) {
+      const task = tasks.get(id);
+      if (!task || task.state !== "running" || task.leaseOwner !== owner || (task.leaseUntil ?? 0) < now || task.cancelRequested) return false;
+      task.checkpoint = structuredClone(value);
+      return true;
+    },
     async finish(id, owner, { state, output, error, at }) {
       const task = tasks.get(id);
       if (!task || task.state !== "running" || task.leaseOwner !== owner) return false;

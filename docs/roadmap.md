@@ -14,7 +14,7 @@ The integration in #137 moved C1, X3, X5 and X7 from planned into implementation
 
 | Package | What it delivered |
 | --- | --- |
-| Editors and Drive | Seven editors on Univer in one editor shell, Drive, product home pages, templates, import and export of Office files, covers drawn on the server |
+| Editors and Drive | Seven editors on Univer in one editor shell, Drive, product home pages, templates, import and export of Office files, covers from an optional service |
 | Platform and apps | The page as a platform with apps installed by manifest; the server as modules; boundary rules checked by `pnpm check` |
 | Server on Fastify | Routes with schemas, OpenAPI at `/workspace-api/openapi.json` |
 | Files on the server | Catalog, content and uploads in SQLite and on disk, behind a repository interface; a browser's files move over on first contact |
@@ -87,7 +87,7 @@ Still open from before and independent of the list above:
 | T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | done. Ten shared capabilities, queued exports to Drive and recoverable Office events ([acceptance](../modules/office/T1-acceptance.md), [#157](https://github.com/dream-num/open-workspace/pull/157)) |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
 | T3 | Opening a file does not save it. A spreadsheet works its formulas out again when it opens and reported that as an edit, so the page saved it: the file's date moved when it was only looked at, and with the file open in two tabs the first could not save. A change now counts from the moment the person has done something on the page | editor shell | done |
-| T5 | Heavy parts of today under [decision 0016](decisions/0016-heavy-work-optional-and-queued.md): conversion and the document tools onto W14's queue, the headless Chromium that draws covers into an optional service, so the main install carries no browser | office module, `services/` | planned |
+| T5 | Heavy parts of today under [decision 0016](decisions/0016-heavy-work-optional-and-queued.md): conversion and the document tools onto W14's queue, the headless Chromium that draws covers into an optional service, so the main install carries no browser | office module, `services/` | done. Optional covers, Drive icon fallback, queued conversions and document tools have independent SQLite and PostgreSQL coverage, including worker restart. See the [acceptance record](../modules/office/T5-acceptance.md). |
 | T6 | End-to-end cases that stand alone: the cases on the server with accounts open the organization and sign people in themselves, so the suite can be split into shards that run side by side on CI | tests | done. Every spec passed alone, and three shards passed twice on SQLite and PostgreSQL locally and in CI. |
 | T4 | A menu used while a spreadsheet is still opening no longer leaves it deaf to typing. The shell made the editor `inert` while a menu was open, the SDK's one claim on the keyboard failed against that and was not made again. The shell now asks the editor to hold back, through the SDK's own switch, and uses `inert` only for an editor that cannot | editor shell, office app | done |
 

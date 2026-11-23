@@ -138,8 +138,9 @@ export function Workspace() {
   const shown = app ?? homeApp();
   const refused = off(shown);
   if (refused) return refused;
+  // A dedicated mobile page has its own component type. A shared page keeps its state on resize.
   const Page = pageFor(shown, form);
   return <><Suspense fallback={<main className="message" role="status"/>}>
-    <Page key={`${shown.id}:${form}`} app={shown} route={route} files={all}/>
+    <Page key={shown.id} app={shown} route={route} files={all}/>
   </Suspense><PanelHost/></>;
 }

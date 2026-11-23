@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import { installationAdministrator } from "./installation.ts";
 import { readConfig, type Config } from "@open-workspace/server-core/config";
 
 /*
@@ -22,7 +23,7 @@ export async function nameFirstAdministrator(config: Config, address: string): P
   const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl });
   try {
     return await database.accounts.atomically(async (store) => {
-      if ((await store.administrators()).length) throw new Refused("This workspace has an administrator already. Others are added in Admin, by an administrator.");
+      if ((await store.administrators()).some(entry => entry.email !== installationAdministrator)) throw new Refused("This workspace has an administrator already. Others are added in Admin, by an administrator.");
       await store.addAdministrator(email, Date.now());
       return `${email} is the workspace's first administrator from the moment they sign in with that address, verified by the provider.`;
     });

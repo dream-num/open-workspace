@@ -51,19 +51,30 @@ class Refused extends Error {
  * to is the organization module's to say (MEMBERSHIPS); a server started without it puts everyone in its first
  * organization as a member, as a deployment was before it had organizations.
  */
-export const identity: ServerModule = {
-  manifest: {
-    id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS], provides: [IDENTITY],
-    configuration: appSettings, events: [organizationGrantRevoked],
-  },
-  start(context, services) {
-    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
-      apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS),
-    });
-    services.provide(IDENTITY, signIn.identity);
-    return signIn.serve(context);
-  },
-};
+export function accountModule(installation?: InstallationSessions): ServerModule {
+  return {
+    manifest: {
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS], provides: [IDENTITY],
+      configuration: appSettings, events: [organizationGrantRevoked],
+    },
+    start(context, services) {
+      const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
+        apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS), installation,
+      });
+      services.provide(IDENTITY, signIn.identity);
+      return signIn.serve(context);
+    },
+  };
+}
+
+export const identity = accountModule();
+
+/** An installation may supply its own console sign-in route while sharing standard sessions and OAuth. */
+export interface InstallationSessions {
+  origin: string;
+  cookie: string;
+  sessionId(token: string): string;
+}
 
 /** Everyone in the first organization, for a server started without the organization module. */
 const everyoneInFirst: Memberships = {
@@ -81,26 +92,28 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
-  if (config.auth !== "oidc") {
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; installation?: InstallationSessions } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
+  const installation = extra.installation;
+  if (!installation && config.auth !== "oidc") {
     throw new SettingError(planned.includes(config.auth)
       ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
       : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local" or "oidc".`);
   }
-  if (!config.url || !URL.canParse(config.url)) {
+  if (!installation && (!config.url || !URL.canParse(config.url))) {
     throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.");
   }
   const { issuer, clientId, clientSecret, name, domains } = config.oidc;
-  if (!issuer || !URL.canParse(issuer) || !clientId) {
+  if (!installation && (!issuer || !URL.canParse(issuer) || !clientId)) {
     throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace.");
   }
-  const page = new URL(config.url);
-  const providers: SignInProvider[] = [oidcProvider({ issuer, clientId, clientSecret, name })];
+  const page = new URL(installation?.origin ?? config.url!);
+  const providers: SignInProvider[] = installation ? [] : [oidcProvider({ issuer: issuer!, clientId: clientId!, clientSecret, name })];
 
   // Over HTTPS the names carry `__Host-`: the browser then takes such a cookie only from this very host, so a
   // neighboring site cannot plant one.
   const secure = page.protocol === "https:";
-  const sessionCookie = secure ? "__Host-ow_session" : "ow_session";
+  const sessionCookie = installation?.cookie ?? (secure ? "__Host-ow_session" : "ow_session");
+  const sessionId = installation?.sessionId ?? hash;
   const attemptCookie = secure ? "__Host-ow_sign_in" : "ow_sign_in";
 
   /**
@@ -148,7 +161,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
-    const holder = token ? await repository.session(hash(token), Date.now()) : undefined;
+    const holder = token ? await repository.session(sessionId(token), Date.now()) : undefined;
+    if (installation && holder && !(await memberships.of(holder.user.id)).length) {
+      await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
+    }
     return holder && token ? { ...holder, token } : undefined;
   }
   async function principalOf(holder: SessionHolder) {
@@ -165,7 +181,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
   const apps = extra.apps && appsServer({ page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, holderOf });
 
-  const methods = () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
+  const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
   const identity: Identity = {
     async identify(request) {
       if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
@@ -249,7 +265,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         const workspace = (await memberships.of(holder.user.id)).find((entry) => entry.id === request.body.workspace);
         if (!workspace) return reply.code(403).send({ message: "You are not an active member of that organization." });
-        await repository.setSessionWorkspace(hash(holder.token), workspace.id);
+        await repository.setSessionWorkspace(sessionId(holder.token), workspace.id);
         return reply.send(workspace);
       });
 
@@ -259,7 +275,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
         try {
           const joined = await memberships.answer(holder, request.params.id, accept, Date.now());
           // Someone who accepts goes to work in the organization they joined.
-          if (joined) await repository.setSessionWorkspace(hash(holder.token), joined.id);
+          if (joined) await repository.setSessionWorkspace(sessionId(holder.token), joined.id);
           return reply.send({ workspace: joined ?? null });
         } catch (error) {
           if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
@@ -277,14 +293,14 @@ export function accounts(config: Config, repository: AccountsRepository, members
       app.post(routes.signOut, { schema: { summary: "Sign out", description: "Ends the caller's session.", tags: ["identity"] } }, async (request, reply) => {
         if (foreign(request.raw)) return reply.code(403).send({ message: "Only the workspace's own page can sign someone out." });
         const token = readCookie(request.headers.cookie, sessionCookie);
-        if (token) await repository.removeSession(hash(token));
+        if (token) await repository.removeSession(sessionId(token));
         return reply.header("Set-Cookie", cookie(sessionCookie, "", { seconds: 0, secure })).code(204).send();
       });
 
       apps?.serve(app);
       return {
         capabilities: extra.apps ? appCapabilities(extra.apps, extra.events) : [],
-        notes: () => [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
+        notes: () => installation ? [] : [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
       };
     },
   };

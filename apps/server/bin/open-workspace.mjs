@@ -10,11 +10,12 @@ const [command = "start"] = args;
 if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({
     args: command === "start" ? args.slice(1) : args,
-    options: { data: { type: "string" }, port: { type: "string" }, help: { type: "boolean", short: "h" } },
+    options: { data: { type: "string" }, port: { type: "string" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.");
   } else {
+    if (!process.env.WORKSPACE_AUTH) process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
     process.env.WORKSPACE_DATA = resolve(values.data ?? process.env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace"));
     if (values.port !== undefined) {
       if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");

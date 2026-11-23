@@ -17,12 +17,12 @@ jobs:
           POSTGRES_DB: workspace
         ports:
           - 5432:5432
-        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+        options: --shm-size=1g --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
-      - run: test "$(git rev-parse HEAD)" = 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+          ref: f951d2d4863c3755b6a55d1349b885669317452d
+      - run: test "$(git rev-parse HEAD)" = f951d2d4863c3755b6a55d1349b885669317452d
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -62,13 +62,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+          ref: f951d2d4863c3755b6a55d1349b885669317452d
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+      - run: test "$(git rev-parse HEAD)" = f951d2d4863c3755b6a55d1349b885669317452d
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

@@ -1,0 +1,42 @@
+name: N0 native service managers
+on:
+  push:
+    branches: [verify/n0-native-services]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Get the package built and tested on the exact PR source
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 45107614195
+          github-token: ${{ github.token }}
+          name: server-install
+          path: ${{ runner.temp }}/package
+      - name: Install the local tarball
+        run: npm install --prefix "$RUNNER_TEMP/native-bin" --no-package-lock --no-audit --no-fund --ignore-scripts "$RUNNER_TEMP"/package/*.tgz
+      - name: Exercise the native service manager on this disposable runner
+        run: |
+          package="$RUNNER_TEMP/native-bin/node_modules/@open-workspace/server"
+          node .github/n0-native-check.mjs "$package/bin/open-workspace.mjs" "$package/bin/service.mjs"
+      - name: Stop the temporary service
+        if: always()
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            if systemctl cat open-workspace.service >/dev/null 2>&1; then sudo systemctl disable --now open-workspace.service; fi
+          elif sudo launchctl print system/org.open-workspace.server >/dev/null 2>&1; then
+            sudo launchctl bootout system/org.open-workspace.server
+          fi

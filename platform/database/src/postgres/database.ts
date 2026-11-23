@@ -23,11 +23,14 @@ export interface PostgresDatabase {
   readonly kind: "postgres";
   /** The connections. The SDK's adapters take the same pool. */
   readonly pool: pg.Pool;
+  /** Admit a repository writer while keeping a pool connection available for ordinary reads when possible. */
+  withWriter<T>(work: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
 export async function openPostgres(url: string, migrations: Migration[], options: { max?: number } = {}): Promise<PostgresDatabase> {
-  const pool = new pg.Pool({ connectionString: url, types, max: options.max ?? 10 });
+  const max = options.max ?? 10;
+  const pool = new pg.Pool({ connectionString: url, types, max });
   // A connection the server dropped is taken out of the pool; the error is not the process's end.
   pool.on("error", () => {});
   try {
@@ -53,7 +56,34 @@ export async function openPostgres(url: string, migrations: Migration[], options
     await pool.end();
     throw error;
   }
-  return { kind: "postgres", pool, close: () => pool.end() };
+  // The database advisory lock serializes writers across processes. In this pool, leave a connection for
+  // ordinary reads instead of filling every slot with transactions waiting for the same lock.
+  const writerLimit = Math.max(1, max - 1);
+  const waiting: (() => void)[] = [];
+  let writers = 0;
+  let drained: (() => void) | undefined;
+  let closing: Promise<void> | undefined;
+  return {
+    kind: "postgres", pool,
+    async withWriter(work) {
+      if (closing) throw new Error("The PostgreSQL database is closing.");
+      if (writers < writerLimit) writers++;
+      else await new Promise<void>(resolve => waiting.push(resolve));
+      try {
+        return await work();
+      } finally {
+        const next = waiting.shift();
+        if (next) next();
+        else if (--writers === 0) drained?.();
+      }
+    },
+    close() {
+      if (closing) return closing;
+      const finished = writers ? new Promise<void>(resolve => { drained = resolve; }) : Promise.resolve();
+      closing = finished.then(() => pool.end());
+      return closing;
+    },
+  };
 }
 
 /** What a statement is run on: the pool for a call of its own, a transaction's own connection inside it. */
@@ -107,6 +137,10 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
 
   async function transaction<T>(change: (store: R) => Promise<T>): Promise<T> {
     outside();
+    return database.withWriter(() => runTransaction(change));
+  }
+
+  async function runTransaction<T>(change: (store: R) => Promise<T>): Promise<T> {
     const client = await database.pool.connect();
     const state = { database, open: true, client };
     const during = () => { if (!state.open) throw ended(); };

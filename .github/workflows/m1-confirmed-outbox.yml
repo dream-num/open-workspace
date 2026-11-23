@@ -28,6 +28,8 @@ jobs:
       WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 27a18d09aea0c004354f8ae6d55640d705c0d317
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

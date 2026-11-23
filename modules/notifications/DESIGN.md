@@ -62,7 +62,7 @@ The repository joins the transaction it is called in, as the outbox does, so a m
 
 **Sending.** The task loads the notification, and stops when it was read, removed or has expired, when the organization turned push off, or when its person turned the app off for phones. It then asks who may be reached: a device is revoked there and then when its person no longer belongs to the organization, or when the app that registered it lost its grant (`Identity.delegation`). The text is rendered once for the recipient, and each device's provider is called. `sent` and `gone` are recorded per device; `gone` revokes the device; a busy service throws `RetryLater`, and the next attempt skips the devices already recorded.
 
-**Calls.** A ringing call is a notification with `call`. Its stop, under the same key, removes the unread entry and queues `notifications.push.stop` for the devices of its person. From `rtc.invitation.closed` a missed call is told, with when it rang.
+**Calls.** A ringing call is a notification with `call`. When ringing stops, the service removes the invitee’s entry under the same key, including one already marked as read, and queues `notifications.push.stop` for their devices. From `rtc.invitation.closed` a missed call is told, with when it rang.
 
 **The page.** The bell is the `header` part of the app's manifest, drawn before the launcher in every header. It counts with `notifications.notification.count`, listens to the two notification events on the live channel, and shows a new one through the browser's `Notification` where the person turned that on. The switch is kept in the browser, since the permission is the browser's.
 

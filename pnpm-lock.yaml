@@ -720,6 +720,8 @@ importers:
 
   apps/sdk: {}
 
+  apps/server: {}
+
   apps/web:
     dependencies:
       '@open-workspace/admin-client':
@@ -1322,6 +1324,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/rtc-server':
+        specifier: workspace:*
+        version: link:../../modules/rtc/server
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../server-core

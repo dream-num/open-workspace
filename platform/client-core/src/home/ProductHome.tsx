@@ -14,8 +14,8 @@ import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesPlace, updateFile } from "../storage";
-import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
-import { usePreference, writePreference } from "./preferences";
+import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
+import { useFileLayout, usePreference, writePreference } from "./preferences";
 
 const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
 const sorts = {
@@ -85,7 +85,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const [error, setError] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const drawerPanel = useRef<HTMLElement>(null);
-  const view = usePreference("view") === "list" ? "list" : "grid";
+  const { phone, view, setView } = useFileLayout();
+  const navButton = useRef<HTMLButtonElement>(null);
   const storedSort = usePreference("home-sort");
   const sort: Sort = storedSort && storedSort in sorts ? storedSort as Sort : "opened";
   const templatesHidden = usePreference("templates") === "hidden";
@@ -101,7 +102,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   }, []);
-  useEffect(() => { if (drawer) drawerPanel.current?.querySelector<HTMLElement>("a:not(.ph-drawer-head)")?.focus(); }, [drawer]);
+  useEffect(() => { if (drawer && !phone) drawerPanel.current?.querySelector<HTMLElement>("a:not(.ph-drawer-head)")?.focus(); }, [drawer, phone]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 3300);
@@ -144,11 +145,34 @@ export default function ProductHome({ app, files }: AppPageProps) {
       <CircleCheck size={20}/>{t("workspace.availableOffline")}<span className="ph-switch" aria-hidden/></button>
   </Popover>;
 
+  function closeDrawer() {
+    setDrawer(false);
+    navButton.current?.focus();
+  }
+
+  const navigation = <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("workspace.mainMenu")} onClick={(event) => {
+      if ((event.target as HTMLElement).closest("a, button")) closeDrawer();
+    }}>
+      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{product}</span></a>
+      <hr/>
+      {/* The apps that make files, then the home app below the settings, as the drawer of the Google editors has them. */}
+      {apps().filter((entry) => !entry.home && entry.kinds?.length).map((entry) => <a key={entry.id} href={appPath(entry)} aria-current={entry.id === app.id ? "page" : undefined}>
+        <ProductIcon kind={entry.id} size={24}/><span>{appName(entry, locale)}</span></a>)}
+      <hr/>
+      {phone && !templatesHidden && <button type="button" onClick={() => setGallery(true)}><LayoutGrid size={22}/><span>{t("workspace.templateGallery")}</span></button>}
+      <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button>
+      <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button>
+      <hr/>
+      <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{appName(homeApp(), locale)}</span></a>
+      <hr/>
+      <p className="ph-drawer-foot">{t(filesPlace().name)} · {t(filesPlace().kept)}</p>
+    </nav>;
+
   // The frame of the kind's pictures sets the proportions of the template strip and the file cards.
-  return <div className={`ph ph-frame-${made.frame ?? "page"} ${made.margins ? "ph-margins" : ""}`} style={{ "--product": app.color } as CSSProperties}>
+  return <div className={`ph ph-file-home ph-frame-${made.frame ?? "page"} ${made.margins ? "ph-margins" : ""}`} style={{ "--product": app.color } as CSSProperties}>
     <header className="ph-bar">
       <div className="ph-bar-start">
-        <button type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
+        <button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
           aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>
         <a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>
       </div>
@@ -168,26 +192,11 @@ export default function ProductHome({ app, files }: AppPageProps) {
       </div>
     </header>
 
-    {drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
-    <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("workspace.mainMenu")} onClick={(event) => {
-      if ((event.target as HTMLElement).closest("a, button")) setDrawer(false);
-    }}>
-      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{product}</span></a>
-      <hr/>
-      {/* The apps that make files, then the home app below the settings, as the drawer of the Google editors has them. */}
-      {apps().filter((entry) => !entry.home && entry.kinds?.length).map((entry) => <a key={entry.id} href={appPath(entry)} aria-current={entry.id === app.id ? "page" : undefined}>
-        <ProductIcon kind={entry.id} size={24}/><span>{appName(entry, locale)}</span></a>)}
-      <hr/>
-      <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button>
-      <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button>
-      <hr/>
-      <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{appName(homeApp(), locale)}</span></a>
-      <hr/>
-      <p className="ph-drawer-foot">{t(filesPlace().name)} · {t(filesPlace().kept)}</p>
-    </nav>
+    {!phone && drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
+    {phone ? <PhoneDrawer open={drawer} onClose={closeDrawer}>{navigation}</PhoneDrawer> : navigation}
 
     <main>
-      {!templatesHidden && !searching && <section className="ph-templates" aria-labelledby="ph-templates-title">
+      {!templatesHidden && (!phone || gallery) && !searching && <section className="ph-templates" aria-labelledby="ph-templates-title">
         <div className="ph-templates-inner">
           <div className="ph-templates-head">
             <h2 id="ph-templates-title">{t("workspace.startANewKind", nounParams(label))}</h2>
@@ -223,7 +232,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
           {view === "list" && <span className="ph-sort-label">{t(sorts[sort])}</span>}
           <div className="ph-recent-tools">
             <button type="button" className="ph-icon-button" aria-label={t(view === "grid" ? "workspace.listView" : "workspace.gridView")}
-              title={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => writePreference("view", view === "grid" ? "list" : "grid")}>
+              title={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => setView(view === "grid" ? "list" : "grid")}>
               {view === "grid" ? <List size={24}/> : <LayoutGrid size={22}/>}</button>
             <Popover className="ph-menu" label={t("workspace.sortOptions")} icon={<ArrowDownAZ size={24}/>}>
               {(Object.keys(sorts) as Sort[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={sort === entry}
@@ -238,7 +247,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
         {shown.length === 0 && <div className="ph-empty">
           <strong>{searching ? t("workspace.noMatchingKinds", nounParams(plural)) : t("workspace.noKindsYet", nounParams(plural))}</strong>
           <p>{searching ? "" : owner === "others" ? t("workspace.filesOwnedByOtherPeopleAppear")
-            : t("workspace.selectABlankFileOrChoose")}</p>
+            : phone ? t("workspace.createNewKind", nounParams(label)) : t("workspace.selectABlankFileOrChoose")}</p>
           {searching && <button type="button" className="secondary" onClick={() => setQuery("")}>{t("workspace.clearSearch")}</button>}
         </div>}
         {shown.length > 0 && view === "grid" && <div className="ph-width ph-grid">
@@ -267,7 +276,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
       </section>
     </main>
 
-    {templatesHidden && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
+    {(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
       title={t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
     {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}

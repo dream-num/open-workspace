@@ -282,7 +282,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     },
   });
 
-  /** Stops a call's ringing: the unread entry goes from the list, and the phones it rang on are told. Answers what rang. */
+  /** Removes the ringing entry even if the invitee has read it, and queues a stop for their devices. */
   async function stop(context: ExecutionContext, request: NotificationRequest): Promise<StoredNotification[]> {
     return repository.atomically(async (store) => {
       const rang = await store.withdraw(context.workspace, request.key, request.recipients, "all");

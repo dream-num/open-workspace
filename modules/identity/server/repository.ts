@@ -44,6 +44,8 @@ export interface AccountsRepository {
    * is a user no identity is bound to, until the first account takes it over.
    */
   countSignedIn(): Promise<number>;
+  /** Whether a user is stored, including the local person before accounts are enabled. */
+  hasUser(id: string): Promise<boolean>;
   /** The user an identity belongs to, when it has signed in before. */
   userOf(issuer: string, subject: string): Promise<User | undefined>;
   /**

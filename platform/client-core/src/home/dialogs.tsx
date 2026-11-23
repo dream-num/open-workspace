@@ -1,4 +1,6 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useId, type ReactNode } from "react";
+import { X } from "../ui/icons";
+import { useT } from "../i18n";
 import { Modal } from "../shell";
 
 /** A modal dialog with a title; the dialogs of Drive and of the product home pages share it. */
@@ -21,4 +23,17 @@ export function SettingsDialog(props: { onClose: () => void }) {
 
 export function HelpDialog(props: { onClose: () => void }) {
   return <Suspense fallback={null}><Help {...props}/></Suspense>;
+}
+
+/** On a phone the navigation is a modal surface, with the same focus and dismissal rules as other dialogs. */
+export function PhoneDrawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const t = useT();
+  const title = useId();
+  if (!open) return null;
+  return <Modal className="phone-drawer" labelledBy={title} onClose={onClose}>
+    <div className="phone-drawer-head"><strong id={title}>{t("workspace.mainMenu")}</strong>
+      <button type="button" aria-label={t("workspace.close")} onClick={onClose}><X size={22}/></button>
+    </div>
+    {children}
+  </Modal>;
 }

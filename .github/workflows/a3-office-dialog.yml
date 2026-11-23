@@ -1,0 +1,65 @@
+name: A3 Office translation dialog, desktop and phone
+on:
+  push:
+    branches: [verify/a3-office-translate-dialog]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: [5432:5432]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d66d8734b824b64c4f374e28aa29fbec798b0383
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify prebuilt editor and output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 24fd758e3120d9d2e8e4c05a8ef10b87fedd2512
+          git diff --exit-code cdadcc753c031f31acf808bb5fb39ac8cc562c1a HEAD -- . ':!tests/office-translation.spec.ts'
+          gh api repos/dream-num/open-workspace/actions/artifacts/14778954539/zip > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '52bdf4da9ec874a731caba87b52e743ec4001aca8a21449351255b857a7fff48  client.zip' | sha256sum -c -)
+          unzip -qo "$RUNNER_TEMP/client.zip"
+      - name: Test the production browser
+        env:
+          WORKSPACE_DATABASE: ${{ matrix.database }}
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          if test "$WORKSPACE_DATABASE" = postgres; then
+            PGPASSWORD=workspace psql -h 127.0.0.1 -U workspace -d postgres -c 'CREATE DATABASE workspace_accounts'
+            export WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace
+          fi
+          pnpm exec playwright test tests/office-translation.spec.ts --reporter=list,html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a3-translation-dialog-${{ matrix.database }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

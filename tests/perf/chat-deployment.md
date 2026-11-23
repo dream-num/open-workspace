@@ -246,6 +246,27 @@ A separate experiment at `cf5c082bd671e762f053aaf17dcffde30550058c` retained the
 
 The guest eligibility candidate `51cd73e77d0ed39933edd6a71b6b0c92b09ca258` ran on another two-vCPU AMD EPYC 9V45, with the same 7.7 GiB, PostgreSQL, browser and Tuwunel versions. It paged the 100,000-message history at 59.3 ms p95. It confirmed and reconciled all 1,000 original sends, with 49.21 confirmations/s. All 500 appeared, zero within one second, DOM p95 17.861 s. Two of ten notification samples met five seconds, the read badge took 15.334 s and the removal page exceeded the observation window. Matrix response to requesting the projection transaction was 2,245 ms p95, ingress to service entry 4,997 ms p95 and commit to the result view 4,117 ms p95. The scoped SQL reduction did not produce an end-to-end improvement in this deployment. This candidate and the pool experiment remain separate drafts. [Workflow and raw evidence](https://github.com/dream-num/open-workspace/actions/runs/45090163811/artifacts/14781472817).
 
+### HTTP admission, projection and ambiguous confirmations
+
+The post-#238 workload used source `6051fa36`, 2 AMD EPYC 7763 vCPUs, 7.7 GiB, PostgreSQL 15.20, release Tuwunel 2.0.0 and Chromium 145. A request-scoped diagnostic in the actual API process recorded Fastify admission, authentication, configuration and transaction phases. The 100,000-message API history took 2,000 pages with p95 62.2 ms. Of 1,000 socket writes at 100.06/s, 429 received confirmation (16.51/s through drain). All 571 unconfirmed transactions subsequently matched unique Matrix events and PostgreSQL rows. Each room contained 500 unique burst events. Sample unconfirmed responses reported the Matrix deadline as HTTP 503. [Run and raw evidence](https://github.com/dream-num/open-workspace/actions/runs/45092351048/artifacts/14782109086).
+
+All 1,000 admission traces reached Chat. Session, membership and administrator reads took 178–182 ms p95 apiece and the configuration check took 334 ms. Among the 429 confirmed sends, arrival to Matrix PUT took 978 ms p95, and Matrix wire to response took 13,876 ms. After provider acknowledgement, PostgreSQL pool checkout took 150 ms p95, acquiring the transaction lock 291 ms, writes 65 ms and commit 6 ms. Sampling saw up to eight advisory-lock waiters. The open page displayed 498 of 500 markers, zero within one second, at p95 42.113 s. The second device’s read badge took 4.758 s, its removal page 24.289 s and one of ten notification polls met five seconds. CAT-27 remains open.
+
+### Same-runner recipient crossover
+
+A separate AMD EPYC 7763 two-vCPU runner restored both stores from one stopped 100,001-event seed for each arm. The A/B/B/A order held the 500 members in each room, production browser, real homeserver and 100/s workload constant across feature `b0c1c072` (A) and candidate `91f28cef` (B). Every original transaction matched one Matrix event and one PostgreSQL projection in each arm, including sends whose response was unconfirmed. [Run and raw evidence](https://github.com/dream-num/open-workspace/actions/runs/45092724774/artifacts/14783026290).
+
+| Measured in order | A1 | B1 | B2 | A2 |
+| --- | ---: | ---: | ---: | ---: |
+| HTTP confirmations / 1,000 | 454 | 436 | 435 | 490 |
+| Confirmations/s through drain | 17.18 | 16.37 | 16.14 | 18.53 |
+| Visible markers / within one second | 497 / 0 | 500 / 6 | 500 / 2 | 500 / 0 |
+| Open page p95 (s) | 40.769 | 41.261 | 42.095 | 39.110 |
+| Matrix acknowledgement to requesting projection transaction p95 (ms) | 1,449 | 437 | 515 | 1,491 |
+| Second-page read / removal (s) | 5.622 / 26.735 | 7.899 / 22.521 | 5.814 / 23.742 | 6.666 / 27.315 |
+
+The candidate shortened its targeted interval in both trials. Both candidate trials had lower confirmed throughput and slower open-page p95 than either control. Matrix wire to response p95 ranged from 13.830 to 14.047 s; one of ten sampled notifications met five seconds per arm. All four arms missed CAT-27 and the recipient change remains an experiment.
+
 ### Homeserver worker CPU sample
 
 A separate native control used Tuwunel 2.0.0's official Linux x86-64-v1 executable with debug information. Its ELF build ID was `0743006755e6721b4c1146f1a464be1a5cf59acb` and its uncompressed SHA-256 was `b99ebbfef65195c69d3575a11b26e80cbdb3188c823345eeb6add513402c4568`. The release publishes separate x86-64-v3 executables. Their addresses and timings are specific to those builds. This control copied the same stopped 100,000-message fixture, used two 500-person rooms and pinned the homeserver to two logical CPUs. The generator wrote 99.99 requests/s. All 1,000 were acknowledged, with 72.18 completions/s through drain. Wire to event origin p95 was 3,764 ms and event origin to response headers p95 was 45 ms. [Official release](https://github.com/matrix-construct/tuwunel/releases/tag/v2.0.0-assets).

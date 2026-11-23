@@ -50,6 +50,34 @@ test("the owner manages; someone without a role is told nothing exists", async (
   assert.equal((await refused(authorization.check({ ...as("ada"), workspace: "other" }, file("budget"), "read"))).code, "not_found");
 });
 
+test("ordinary reads resolve the current memberships referenced by the file and its parents", async () => {
+  const repository = memoryAccess();
+  const consulted: string[] = [];
+  let joined = true;
+  const authorization = createAuthorization({
+    repository, groupsOf: async () => { consulted.push("group"); return ["finance"]; },
+    isMember: async () => true, policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() { return tree; } });
+  authorization.registerSubjects!({
+    kind: "chat.conversation", exists: async () => true,
+    of: async () => { consulted.push("chat"); return joined ? [{ id: "room", ceiling: "viewer" }] : []; },
+  });
+  const resource = file("budget");
+  const parentGrant = { resource: "plans", type: resource.type, grantedBy: "ada", grantedAt: 1, role: "manager" as const };
+  assert.equal((await authorization.check(as("ada"), resource, "read")).owner, true);
+  assert.deepEqual(consulted, []);
+  await repository.putGrant("acme", { ...parentGrant, subject: { kind: "group", id: "finance" } });
+  assert.equal((await authorization.check(as("bob"), resource, "read")).role, "manager");
+  assert.deepEqual(consulted.splice(0), ["group"]);
+  await repository.removeGrant("acme", resource.type, "plans", { kind: "group", id: "finance" });
+  await repository.putGrant("acme", { ...parentGrant, subject: { kind: "chat.conversation", id: "room" } });
+  assert.equal((await authorization.check(as("bob"), resource, "read")).role, "viewer");
+  joined = false;
+  assert.equal((await refused(authorization.check(as("bob"), resource, "read"))).code, "not_found");
+  assert.deepEqual(consulted, ["chat", "chat"]);
+});
+
 test("a scoped authorization check requires the group lookup to succeed", async () => {
   const authorization = createAuthorization({
     repository: { ...memoryAccess(), withTransactionReads: (work) => work() },

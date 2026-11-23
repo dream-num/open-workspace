@@ -75,13 +75,17 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     return (await subjectsWithCeilings(context)).subjects;
   }
   /** The caller's subjects, and the highest role a grant to each module's subject may give them. */
-  async function subjectsWithCeilings(context: ExecutionContext): Promise<{ subjects: Subject[]; ceilings: Map<string, Role> }> {
+  async function subjectsWithCeilings(context: ExecutionContext, kinds?: ReadonlySet<Subject["kind"]>): Promise<{ subjects: Subject[]; ceilings: Map<string, Role> }> {
     const ceilings = new Map<string, Role>();
     if (context.actor.kind === "system") return { subjects: [], ceilings };
-    const lookup = options.groupsOf(context.workspace, context.actor.id);
-    const groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
+    let groups: string[] = [];
+    if (!kinds || kinds.has("group")) {
+      const lookup = options.groupsOf(context.workspace, context.actor.id);
+      groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
+    }
     const provided: Subject[] = [];
     for (const provider of subjectProviders.values()) {
+      if (kinds && !kinds.has(provider.kind)) continue;
       const lookup = provider.of(context.workspace, context.actor.id, context);
       const memberships = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
       for (const { id, ceiling } of memberships) {
@@ -97,12 +101,17 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   /** What is needed to decide about some resources: their grants and settings, and those of every folder above them. */
-  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>) {
+  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false) {
     const ids = [...new Set([...placements.keys(), ...[...placements.values()].flatMap((placement) => placement.parents)])];
     const defaultIds = [...new Set([...placements.values()].flatMap(({ boundary }) =>
       boundary?.creatorsManage ? boundary.creators?.map(({ resource }) => resource) ?? [] : []))];
+    const grantsForResources = repository.grants(context.workspace, type, ids);
+    // An ordinary read only needs memberships for subjects named on this resource or one of its parents.
+    const memberships = matchGrantedSubjects
+      ? grantsForResources.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
+      : subjectsWithCeilings(context);
     const [grants, settings, { subjects, ceilings }, policy, removed] = await Promise.all([
-      repository.grants(context.workspace, type, ids), repository.settings(context.workspace, type, ids), subjectsWithCeilings(context), options.policy(context.workspace),
+      grantsForResources, repository.settings(context.workspace, type, ids), memberships, options.policy(context.workspace),
       defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [],
     ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
@@ -227,12 +236,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const capabilitiesOf = (answers: AccessExplanation["actions"]) =>
     Object.fromEntries(Object.entries(capabilityOf).map(([name, action]) => [name, answers[action].allowed])) as unknown as FileCapabilities;
 
-  async function one(context: ExecutionContext, resource: ResourceRef) {
+  async function one(context: ExecutionContext, resource: ResourceRef, matchGrantedSubjects = false) {
     if (resource.workspace !== context.workspace) throw unknown();
     const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
     if (!placement) throw unknown();
     const placements = new Map([[resource.id, placement]]);
-    const data = await loaded(context, resource.type, placements);
+    const data = await loaded(context, resource.type, placements, matchGrantedSubjects);
     return { placement, data, decision: decide(context, resource.id, placement, data) };
   }
 
@@ -301,7 +310,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       subjectProviders.set(provider.kind, provider);
     },
     async check(context, resource, action) {
-      const { decision } = await one(context, resource);
+      const { decision } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
       if (!answer.allowed) throw refusal(action, answer.limitedBy!);

@@ -3,9 +3,9 @@
  * wide window: a 64px bar with the search field at 256px, a 256px side column with a 56px New button and 32px
  * navigation pills, a white panel with 16px corners, 32px filter chips, 48px folder tiles and square file cards
  * on a 16px gap, 48px list rows, and 320px menus on the tonal surface. The preview page further down and the
- * details dialog were not measured.
+ * details dialog were not measured. The last desktop grid track reserves the measured 56px right column.
  */
-.dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr); height: 100dvh; overflow: hidden;
+.dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr) 56px; height: 100dvh; overflow: hidden;
   background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .dr *, .dr *::before, .dr *::after { box-sizing: border-box; }
 :where(.dr) button { font: inherit; color: inherit; cursor: pointer; }
@@ -59,7 +59,7 @@
 .dr-scrim { display: none; }
 
 /* Panel */
-.dr-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0 16px 0 1px; border-radius: var(--ow-radius-16) var(--ow-radius-16) var(--ow-radius-0) var(--ow-radius-0); background: var(--ow-color-surface); overflow: hidden; }
+.dr-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0 8px 0 1px; border-radius: var(--ow-radius-16) var(--ow-radius-16) var(--ow-radius-0) var(--ow-radius-0); background: var(--ow-color-surface); overflow: hidden; }
 .dr-head { display: flex; align-items: center; flex: 0 0 auto; min-height: var(--ow-control-height-64); padding: 14px 20px 6px 4px; }
 .dr-head h1, .dr-crumbs a { min-width: 0; margin: 2px 0; padding: 4px 12px 4px 16px; border-radius: var(--ow-radius-pill); font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dr-crumbs { display: flex; align-items: center; min-width: 0; }
@@ -302,3 +302,30 @@ section:first-child > .dr-group { margin-top: 8px; }
   .dv-paper { padding: 24px 20px; }
   .dv-stage { padding: 4px 8px 12px; }
 }
+
+/* Shared drives use a membership column and a separate title menu at a drive's root. */
+.dr-drives-list th { height: var(--ow-control-height-48); }
+.dr-drives-list th:first-child, .dr-drives-list .dr-row td:first-child { padding-left: 17px; }
+.dr-drives-list th:nth-child(2) { width: 32%; }
+.dr-drives-list th:last-child { width: 56px; }
+.dr-drives-list .dr-more { width: 36px; height: var(--ow-control-height-36); flex-basis: 36px; }
+.dr-drive-picture { width: 24px; height: var(--ow-control-height-24); flex: none; display: grid; place-items: center; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dr-drive-head { min-height: 72px; height: auto; gap: 8px; padding-block: 8px; }
+.dr-drive-title { flex: 1; min-width: 0; }
+.dr-drive-title h1 { min-width: 0; margin: 0; padding: 0; line-height: var(--ow-font-line-28); }
+.dr-drive-title h1 button { display: flex; align-items: center; max-width: 100%; gap: 4px; padding: 4px 12px 4px 16px; border: 0; border-radius: var(--ow-radius-pill); background: transparent; color: inherit; font: inherit; text-align: start; }
+.dr-drive-title h1 button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dr-drive-title h1 button svg { flex: none; }
+.dr-member-link, .dr-manage-members { border: 0; border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.dr-member-link { margin-left: 8px; padding: 0 8px; }
+.dr-manage-members { min-height: var(--ow-control-height-36); padding: 0 12px; }
+.dr-drive-title button:hover, .dr-manage-members:hover { background: var(--ow-color-state-hover); }
+@media (max-width: 720px) {
+  .dr-drive-head { flex-wrap: wrap; padding-block: 6px; }
+  .dr-drive-title { min-width: 45%; }
+  .dr-drive-head .dr-view { margin-left: auto; }
+  .dr-manage-members, .dr-member-link { min-height: var(--ow-control-height-44); }
+  .dr-drives-list th:nth-child(2), .dr-drives-list td:nth-child(2) { display: table-cell; }
+}
+:root[data-form-factor="mobile"] .dr-list.dr-drives-list th:nth-child(2),
+:root[data-form-factor="mobile"] .dr-list.dr-drives-list td:nth-child(2) { display: table-cell; }

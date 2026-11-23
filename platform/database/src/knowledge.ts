@@ -1,3 +1,4 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
@@ -81,18 +82,26 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
     },
     search: query => query.place && query.place.workspace !== query.workspace ? Promise.resolve([]) : search(query, sql),
     enabled: (workspace, module, places) => allowed(sql, workspace, module, places),
-    setEnabled: (scope, enabled) => sql.atomically(async tx => {
+    async scopeState({ workspace, module, place }) {
+      const [row] = await sql.rows("SELECT enabled,generation FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2 AND place=$3",
+        [workspace, module, place ? validPlace(workspace, place) : ""]);
+      return row ? { enabled: Boolean(Number(row.enabled)), version: Number(row.generation) } : { enabled: true, version: 0 };
+    },
+    setEnabled: (scope, enabled, options) => sql.atomically(async tx => {
       const { workspace, module } = scope;
       const place = scope.place ? validPlace(workspace, scope.place) : "";
       const generation = await tick(tx, workspace);
       const args = [workspace, module, place];
-      const [existing] = await tx.rows("SELECT enabled FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2 AND place=$3", args);
+      const [existing] = await tx.rows("SELECT enabled,generation FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2 AND place=$3", args);
+      if (options && Number(existing?.generation ?? 0) !== options.expectedVersion) throw new WorkspaceError("conflict", "This indexing setting changed. Read it again before saving.");
       if ((existing ? !!Number(existing.enabled) : true) === enabled) return;
       await tx.write(`INSERT INTO knowledge_scopes(workspace_id,module,place,enabled,generation) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(workspace_id,module,place) DO UPDATE SET enabled=excluded.enabled,generation=excluded.generation`, [...args, Number(enabled), generation]);
-      if (enabled) return;
-      const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
-      await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+      if (!enabled) {
+        const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
+        await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+      }
+      await options?.onChanged(generation);
     }),
   };
 }

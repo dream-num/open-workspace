@@ -119,11 +119,13 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     }));
   }
 
-  async function list(context: ExecutionContext, fromAdmin = false) {
+  async function list(context: ExecutionContext, fromAdmin = false, includeMemberCounts = false) {
     if (fromAdmin) requireAdmin(context);
     const drives = await repository.teamDrives(context.workspace, context.actor.id);
     if (fromAdmin) return withMembers(context, drives, true);
-    return drives.filter((drive) => drive.trashedAt === undefined && roleOf(drive, context)).map((drive) => summary(context, drive));
+    const visible = drives.filter(drive => drive.trashedAt === undefined && roleOf(drive, context));
+    if (!includeMemberCounts) return visible.map(drive => summary(context, drive));
+    return (await withMembers(context, visible)).map(({ members, ...drive }) => ({ ...drive, memberCount: members.length }));
   }
 
   async function detail(context: ExecutionContext, id: string, fromAdmin = false) {
@@ -254,7 +256,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       const entry = await create(callerOf(context), name.trim());
       return detail(context, entry.id);
     }),
-    capability({ ...query, ...teamDriveOperations.list, description: "Lists the shared drives the caller is a member of, each with its name, its settings and their locks, and the caller's role in it." }, (_input, context) => list(context)),
+    capability({ ...query, ...teamDriveOperations.list, description: "Lists the shared drives the caller is a member of, each with its name, its settings and their locks, and the caller's role in it." }, (input: { includeMemberCounts?: boolean }, context) => list(context, false, input.includeMemberCounts)),
     capability<{ id: string }>({
       ...query, ...teamDriveOperations.get, description: "Reads a shared drive's settings and members. The caller must be a member of that shared drive.",
     }, ({ id }, context) => detail(context, id)),

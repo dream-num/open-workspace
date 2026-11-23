@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { actions, menuItem, row, saved, side, startEmpty } from "./support/workspace";
 
 /*
  * The workspace on a phone (platform/client-core/src/formFactor.ts). Each Office editor registers Univer's mobile
- * interface there, and the editor shell keeps one row above it; the PDF editor, which the SDK gives no mobile
- * interface yet, keeps the desktop frame.
+ * interface there, and the editor shell keeps one row above it.
  */
 test.beforeEach(startEmpty);
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -29,13 +29,76 @@ for (const kind of kinds) {
   });
 }
 
-test("a PDF keeps the desktop editor, and a person can ask for the desktop arrangement", async ({ page }) => {
+test("MW2 edits a PDF on a phone and restores its pages after reopening", async ({ page }) => {
   await page.goto("/#/pdf");
   await page.getByRole("button", { name: /^Create new / }).tap();
-  await expect(page.locator(".editor-shell.editor-desktop")).toBeVisible();
+  const shell = page.locator(".editor-shell.editor-pdf.editor-mobile");
+  await expect(shell).toBeVisible();
   await saved(page, 60_000);
-  await expect(page.getByRole("menubar")).toBeVisible();
+  await expect(page.getByRole("menubar")).toBeHidden();
+  const overview = shell.locator('[data-pdf-page-overview="true"]');
+  await expect(overview).toBeVisible();
+  await measure(page, { pdfOverview: overview, pdfPage: overview.getByRole("button", { name: "Page 1", exact: true }) });
+  await overview.getByRole("button", { name: "Page 1", exact: true }).tap();
+  await expect(overview).toBeHidden();
+  await expect(shell.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+  await shell.getByRole("button", { name: "Page preview", exact: true }).tap();
+  await expect(overview).toBeVisible();
+  await shell.getByRole("button", { name: "Organize pages", exact: true }).tap();
+  await overview.getByRole("button", { name: "Insert blank page" }).tap();
+  await expect(overview.getByRole("checkbox", { name: "Page 2", exact: true })).toBeVisible();
+  await saved(page, 60_000);
+  await page.reload();
+  await saved(page, 60_000);
+  await expect(overview.getByRole("button", { name: "Page 2", exact: true })).toBeVisible();
+});
 
+test("MW2 applies PDF editing and printing changes while the phone viewer stays open", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [, owner, reader] = accounts;
+  const file = await make(owner, "pdf", "Shared phone PDF");
+  try {
+    const readerId = (await (await reader.request.get(api("session"))).json()).principal.user.id;
+    const grant = (role: "editor" | "viewer") => call(owner, "drive.access.grant", { id: file, subject: { kind: "user", id: readerId }, role });
+    await grant("editor");
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await visit(reader, `#/file/${file}`);
+    const shell = reader.locator(".editor-shell.editor-pdf.editor-mobile");
+    const organize = shell.getByRole("button", { name: "Organize pages", exact: true });
+    const overview = shell.locator('[data-pdf-page-overview="true"]');
+    const readonly = shell.locator('[data-pdf-readonly="true"]');
+    await expect(organize).toBeVisible({ timeout: 60_000 });
+    await organize.click();
+    await overview.getByRole("button", { name: "Insert blank page" }).click();
+    await expect(overview.getByRole("checkbox", { name: "Page 2", exact: true })).toBeVisible();
+    await saved(reader, 60_000);
+
+    await grant("viewer");
+    await expect(readonly).toBeVisible({ timeout: 30_000 });
+    await expect(organize).toHaveCount(0);
+    const zoom = shell.getByRole("button", { name: /^Zoom .*%/ });
+    await zoom.click();
+    await expect(reader.getByText("Print", { exact: true })).toBeVisible();
+
+    const { settings } = await call<{ settings: { key: string; version: number }[] }>(owner, "drive.access.get", { id: file });
+    await call(owner, "drive.access.settings.update", {
+      id: file, key: "take_out", value: "editor", expectedVersion: settings.find(setting => setting.key === "take_out")!.version,
+    });
+    await expect(reader.getByText("Fit width", { exact: true })).toBeHidden({ timeout: 30_000 });
+    await zoom.click();
+    await expect(reader.getByText("Fit width", { exact: true })).toBeVisible();
+    await expect(reader.getByText("Print", { exact: true })).toHaveCount(0);
+    await grant("editor");
+    await expect(organize).toBeVisible({ timeout: 30_000 });
+    await expect(overview.getByRole("button", { name: "Page 2", exact: true })).toBeVisible();
+  } finally {
+    await remove(owner, file);
+    await closeAccounts(accounts);
+  }
+});
+
+test("a person can ask for the desktop arrangement on a phone", async ({ page }) => {
   // As Google's phone pages do, the account menu offers the desktop version; it is kept, and offered back.
   await page.goto("/#/sheet");
   await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();

@@ -32,6 +32,8 @@ export default {
   "flows.admin.title": "Flows",
   "flows.cancel": "Cancel",
   "flows.chart.add": "Add a step here",
+  "flows.chart.chooseStep": "Choose a step",
+  "flows.chart.noSteps": "No steps",
   "flows.chart.fold": "Fold the paths",
   "flows.chart.folded": "{count} steps folded away",
   "flows.chart.paths": "Paths",

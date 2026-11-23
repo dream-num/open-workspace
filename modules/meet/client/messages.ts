@@ -92,6 +92,7 @@ export default {
   "meet.people.ringing": "Ringing",
   "meet.people.devices": "{count} devices",
   "meet.people.mute": "Turn off {name}'s microphone",
+  "meet.people.audioStopped": "Microphone turned off by a host",
   "meet.people.remove": "Remove {name} from the call",
   "meet.chat.note": "Messages can only be seen by people in the call, and are kept with the call.",
   "meet.chat.placeholder": "Send a message",

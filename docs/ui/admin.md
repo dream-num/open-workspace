@@ -28,7 +28,7 @@ The existing Open Workspace Admin pages remain the design reference for implemen
 
 ## AI models
 
-Built 2026-11-22 with A1 from the console's structure and its pages already recorded above; not measured, and not yet put beside the console's own generative AI settings, which the lead captures in the owner's browser ([references.md](references.md)).
+The workspace's AI model settings were built with A1 on 2026-11-22. The [Business Plus comparison](#account-and-generative-ai) covers Google's organization settings for Gemini. The workspace's provider-connection dialog and usage controls have their own design.
 
 | Part | Google Admin console | Here |
 | --- | --- | --- |

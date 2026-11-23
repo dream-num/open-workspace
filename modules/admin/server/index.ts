@@ -12,6 +12,8 @@ import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/membe
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
+import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
 
 /*
@@ -193,9 +195,9 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS], events: [groupSettingChanged] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS], events: [groupSettingChanged] },
   start(_context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
-    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work] };
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS))] };
   },
 };

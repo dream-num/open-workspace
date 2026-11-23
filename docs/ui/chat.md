@@ -27,3 +27,9 @@ These behaviors come from the published help. Search layout, focus treatment and
 ## Not measured
 
 An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They are measured with the owner when the module is built.
+
+## Translate
+
+In a workspace with both Chat and Translation enabled, focus or hover over a text message to reveal **Message actions**, then choose **Translate message**. The result appears beneath that message for the requesting reader. **Hide translation** dismisses it. An edit clears the earlier result, and a failed provider request offers a retry while keeping the original message visible.
+
+The signed-in Google Chat measurement on 2026-11-20 covered the home page. The translate action on a message still needs a read-only comparison in the owner's authorized Chrome at 1440×900 and 390×844. Record the toolbar and menu geometry, type, spacing, colors and focus state at both sizes.

@@ -85,7 +85,7 @@ function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
   const found = new Map<string, FlowFinding[]>();
   for (const finding of findings) {
     const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
-    const key = at || STARTER;
+    const key = !nodes.length && finding.pointer === "/do" ? "/do" : at || STARTER;
     found.set(key, [...found.get(key) ?? [], finding]);
   }
   return found;
@@ -145,8 +145,9 @@ export function Chart(props: ChartProps) {
       <button type="button" className="fl-card-main" aria-pressed={props.selected === node.pointer} onClick={() => props.onSelect?.(node.pointer)} data-pointer={node.pointer}>
         <span className="fl-card-icon" aria-hidden>{icon}</span>
         <span className="fl-card-text">
-          <span className="fl-card-title">{title}</span>
-          {app && <span className="fl-card-app">{app}</span>}
+          <span className="fl-card-heading"><span className="fl-card-title">{title}</span>
+            {app && <span className="fl-card-app">{app}</span>}
+          </span>
           {line && <span className="fl-card-line">{line}</span>}
         </span>
         {shown && <span className={`fl-badge ${shown.className}`}>{shown.label}{shown.count ? ` ×${shown.count}` : ""}</span>}
@@ -225,14 +226,24 @@ export function Chart(props: ChartProps) {
         <button type="button" className="fl-card-main" aria-pressed={props.selected === STARTER} onClick={() => props.onSelect?.(STARTER)} data-pointer={STARTER}>
           <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : <Bolt size={20}/>}</span>
           <span className="fl-card-text">
-            <span className="fl-card-kicker">{t("flows.chart.starter")}</span>
-            <span className="fl-card-title">{type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+            <span className="fl-card-heading"><span className="fl-card-kicker">{t("flows.chart.starter")}</span>
+              <span className="fl-card-title">{type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+            </span>
             <span className="fl-card-line">{type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
           </span>
         </button>
         {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}
       </div>
     </li>
-    {sequence(nodes, "/do")}
+    {nodes.length ? sequence(nodes, "/do") : <li className="fl-node fl-empty-step">
+      <div className={`fl-card ${findings.has("/do") ? "invalid" : ""}`}>
+        {props.onInsert
+          ? <button type="button" className="fl-card-main" onClick={() => props.onInsert?.({ sequence: "/do", index: 0 })}>
+            <span className="fl-card-icon" aria-hidden><Plus size={20}/></span>{t("flows.chart.chooseStep")}
+          </button>
+          : <span className="fl-card-main">{t("flows.chart.noSteps")}</span>}
+        {findings.get("/do")?.map((finding) => <p className="fl-card-finding" role="note" key={finding.code}>{finding.message} {finding.fix}</p>)}
+      </div>
+    </li>}
   </ol>;
 }

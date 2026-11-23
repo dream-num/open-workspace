@@ -253,7 +253,8 @@ export function createTasks(options: TaskOptions): Tasks {
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
       if (why === "lost") return;
-      if (why === "cancelled") return end(task, "cancelled");
+      // A cooperative capability can observe a cancellation in the store and stop before the next lease heartbeat.
+      if (why === "cancelled" || (await repository.get(task.id))?.cancelRequested) return end(task, "cancelled");
       await failed(task, queue, error, why === "timeout");
     } finally {
       clearTimeout(timeout);

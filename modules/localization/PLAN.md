@@ -11,6 +11,8 @@ Needs: G1, W4, W6 and W7.
 3. Open Settings through the account menu and administer organization and deployment settings under Admin › Account.
 4. Publish changes through the outbox. On reload or refocus the page refreshes the caller's resolved settings.
 
+The desktop Account and Calendar measurements and the workspace phone layout are recorded in [the settings comparison](../../docs/ui/settings.md). The remaining reference task in [#7](https://github.com/dream-num/open-workspace/issues/7) is to measure both signed-in Google pages at 390×844 in light theme.
+
 Proves: GAT-01, GAT-05 to GAT-08.
 
 Can run beside: G4.

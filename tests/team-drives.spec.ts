@@ -48,6 +48,23 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
+test("guests can filter shared drives and cannot create one (W15)", async () => {
+  const [hedy, , grace] = accounts;
+  const { principal } = await (await grace.request.get(api("session"))).json();
+  const member = { userId: principal.user.id };
+  await call(hedy, "organization.member.update", { ...member, role: "guest" });
+  try {
+    await visit(grace, "#/projects");
+    await expect(grace.getByRole("searchbox", { name: "Filter by name" })).toBeVisible();
+    await expect(grace.getByRole("main").getByRole("button", { name: /create.*shared drive/i })).toHaveCount(0);
+    await grace.getByRole("button", { name: "New", exact: true }).click();
+    await expect(menuItem(grace, "New folder")).toBeVisible();
+    await expect(menuItem(grace, "New shared drive")).toHaveCount(0);
+  } finally {
+    await call(hedy, "organization.member.update", { ...member, role: principal.workspace.role });
+  }
+});
+
 test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
   test.setTimeout(120_000);
   const stamp = Date.now();

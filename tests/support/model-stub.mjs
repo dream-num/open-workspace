@@ -7,7 +7,8 @@
 //   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { text } | { toolCalls }] }:
 //                                what the next calls of a model answer instead, in order. `text` is the answer to give,
 //                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
-//                                between the pieces of a streamed answer, for an agent's tests (Copilot, C1)
+//                                between the pieces of a streamed answer, for an agent's tests (Copilot, C1). An
+//                                optional `input` scopes one scripted embedding response to the matching synthetic batch.
 //   GET  /stub/requests          what it was asked, in order: the path, the model, when, whether the key was right, the
 //                                names of the tools offered and the messages
 //   POST /stub/reset             forgets the scripts and the requests
@@ -59,6 +60,17 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         scripts.set(model, [...(scripts.get(model) ?? []), ...responses]);
         return json(response, 200, {});
       }
+      // The translation fixture implements the same two routes a hosted DeepL connection calls; no external key is used.
+      if (url.pathname === "/v2/usage" || url.pathname === "/v2/translate") {
+        const auth = request.headers.authorization === `DeepL-Auth-Key ${key}`;
+        requests.push({ path: url.pathname, model: "deepl-translation", at: Date.now(), keyed: auth });
+        if (!auth) return json(response, 403, {});
+        if (url.pathname === "/v2/usage" && request.method === "GET") return json(response, 200, { character_count: 0, character_limit: 100000 });
+        if (url.pathname !== "/v2/translate" || request.method !== "POST") return json(response, 405, {});
+        const { text, target_lang } = await read(request);
+        if (!Array.isArray(text) || !target_lang) return json(response, 400, {});
+        return json(response, 200, { translations: text.map(segment => ({ text: segment.startsWith("<r>") ? segment.replace("<r>", "<r>" + target_lang + ": ") : target_lang + ": " + segment })) });
+      }
       if (url.pathname === "/v1/models" && request.method === "GET") {
         requests.push({ path: url.pathname, at: Date.now(), keyed });
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
@@ -67,9 +79,12 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);
       requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
-        tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [] });
+        tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [],
+        ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
-      const scripted = scripts.get(body.model)?.shift();
+      const queue = scripts.get(body.model);
+      const index = queue?.findIndex(item => item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input));
+      const scripted = index !== undefined && index >= 0 ? queue.splice(index, 1)[0] : undefined;
       if (scripted?.status === 429) {
         return json(response, 429, { error: { message: "Rate limit reached for the stub.", type: "rate_limit_exceeded" } },
           scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
@@ -91,7 +106,11 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
-      const content = scripted?.text ?? (schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`);
+      let content = scripted?.text ?? (schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`);
+      if (scripted?.text === undefined && body.messages?.some(message => message.role === "system" && textOf(message.content).startsWith("Translate the supplied text segments"))) {
+        const { target, texts } = JSON.parse(prompt);
+        content = JSON.stringify({ translations: texts.map(text => target + ": " + text) });
+      }
       const calls = scripted?.toolCalls
         ? scripted.toolCalls.map((call, index) => ({ id: `call_${requests.length}_${index + 1}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } }))
         : scripted?.text === undefined && tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;

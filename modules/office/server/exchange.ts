@@ -1,3 +1,5 @@
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { officePassages } from "./knowledge.ts";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
@@ -20,10 +22,10 @@ import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -60,8 +62,8 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS],
-    provides: [COLLABORATION, DOCUMENT_EXPORT], configuration: settings,
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS, PASSAGE_SOURCES],
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
@@ -136,7 +138,14 @@ export const exchange: ServerModule = {
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
     });
+    services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);
+    services.provide(EDITOR_SNAPSHOTS, {
+      async read(caller, id) {
+        if (!await isOn(caller.workspace)) throw new WorkspaceError("not_enabled", turnedOffReason("exchange"));
+        return collaborating.collaboration.read(caller, id);
+      },
+    });
     const exchangeService = new UniverExchangeService({ collabService: collaborating.exportSource, fileService, runtime });
     // A conversion of a document reads it as the person who asked, and needs their right to take a copy out.
     exchangeService.use("export", async (context, next) => {

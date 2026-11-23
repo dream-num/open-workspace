@@ -1,0 +1,23 @@
+{
+  "name": "@open-workspace/knowledge-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Knowledge on the server",
+  "exports": {
+    ".": "./index.ts",
+    "./repository": "./repository.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "knowledge",
+        "order": 100
+      }
+    ]
+  }
+}

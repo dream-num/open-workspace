@@ -119,6 +119,7 @@ async function seed(database, client) {
       console.log("Seeded documents", have);
     }
   }
+  await checkpoint("vacuum and analyze");
   await client.query("VACUUM (ANALYZE) knowledge_passages");
   return templates;
 }
@@ -166,7 +167,10 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
   cleanups.push(() => client.end());
   const started = performance.now();
   await checkpoint("seeding", { databaseVersion: (await client.query("SELECT version() AS version")).rows[0].version });
-  const templates = await seed(database, client);
+  const templates = await seed(database, client).catch(async error => {
+    await checkpoint("preparation failed", { operation: progress.phase, error: String(error.message ?? error).slice(0, 800) });
+    throw error;
+  });
   const seedSeconds = Math.round((performance.now() - started) / 1000);
   const answers = expected(templates);
   const { rows: [db] } = await client.query(`SELECT version() AS version,current_setting('shared_buffers') AS shared_buffers,

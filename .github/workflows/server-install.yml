@@ -121,5 +121,23 @@ jobs:
           }
           check(tree.dependencies);
           JS
-          WORKSPACE_FIXTURE_SERVICE_MODULE="$(dirname "$(realpath "$installed")")/service.mjs" node verify-service.mjs
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/workspace node verify-install.mjs
+          # Model an installation from a prior version in this registry. Keep the exact product tarball at latest.
+          mkdir "$RUNNER_TEMP/upgrade-from"
+          tar -xzf ./*.tgz -C "$RUNNER_TEMP/upgrade-from"
+          node --input-type=module - "$RUNNER_TEMP/upgrade-from/package" <<'JS'
+          import { readFile, writeFile } from "node:fs/promises";
+          import { join } from "node:path";
+          for (const file of ["package.json", "runtime/package.json"]) {
+            const path = join(process.argv[2], file);
+            const pkg = JSON.parse(await readFile(path, "utf8"));
+            pkg.version = "0.0.0-upgrade-fixture";
+            await writeFile(path, JSON.stringify(pkg, null, 2) + "\n");
+          }
+          JS
+          npm publish --ignore-scripts --registry http://127.0.0.1:4873 --tag upgrade-from "$RUNNER_TEMP/upgrade-from/package"
+          export WORKSPACE_FIXTURE_SERVICE_MODULE="$(dirname "$(realpath "$installed")")/service.mjs"
+          export WORKSPACE_FIXTURE_SERVICE_PREVIOUS=@open-workspace/server@upgrade-from
+          node verify-service.mjs
+          # The installation and service checks each claim the first administrator in a fresh database.
+          WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/postgres node verify-service.mjs

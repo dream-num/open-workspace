@@ -1,7 +1,7 @@
-name: Profile private knowledge searches on one PostgreSQL database
+name: Compare scoped and whole-catalog Drive checks on one database
 on:
   push:
-    branches: [verify/kg1-authorization-profile]
+    branches: [verify/kg1-scoped-authorization-profile]
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,8 @@ jobs:
           echo "KG_RESULT_DIR=$RUNNER_TEMP/knowledge-profile" >> "$GITHUB_ENV"
           echo "KG_CONNECTION=$RUNNER_TEMP/knowledge-profile-connection" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/knowledge-profile"
-          git fetch --no-tags origin f951d2d4863c3755b6a55d1349b885669317452d d15598bf4db58f761e0cb11035a6964a4a24219b 2960daf85f16c9fc535610669e1e02c2bd65e1ca
-          git checkout --detach f951d2d4863c3755b6a55d1349b885669317452d
+          git fetch --no-tags origin 0c10173f0fc6a4b9bb1d0ca2f482d250c61db93c 3fa3595da2be84bc7cf330e1a26da527cf0e5a61
+          git checkout --detach 0c10173f0fc6a4b9bb1d0ca2f482d250c61db93c
           cp "$RUNNER_TEMP/profile-seed.mjs" scripts/kg1-profile-seed.tmp.mjs
           cp "$RUNNER_TEMP/profile-requests.mjs" scripts/kg1-profile-requests.tmp.mjs
       - uses: pnpm/action-setup@v4
@@ -41,23 +41,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Seed 300000 real passages across 10000 Drive documents
         run: node --experimental-strip-types --test scripts/kg1-profile-seed.tmp.mjs
-      - name: Measure baseline, ranking, ancestry, and both changes
+      - name: Measure the same candidate pages using both authorization read paths
         shell: bash
         run: |
-          for variant in baseline ranking ancestry combined; do
-            git restore --source=f951d2d4863c3755b6a55d1349b885669317452d platform/database/src/knowledge.ts platform/core/src/files.ts
-            if [[ "$variant" == ranking || "$variant" == combined ]]; then
-              git show d15598bf4db58f761e0cb11035a6964a4a24219b:platform/database/src/knowledge.ts > platform/database/src/knowledge.ts
+          for variant in combined scoped; do
+            if [[ "$variant" == scoped ]]; then
+              git restore --source=3fa3595da2be84bc7cf330e1a26da527cf0e5a61 \
+                modules/drive/server/{repository,memory,knowledge}.ts \
+                platform/database/src/{postgres,sqlite,schema}/files.ts
             fi
-            if [[ "$variant" == ancestry || "$variant" == combined ]]; then
-              git show 2960daf85f16c9fc535610669e1e02c2bd65e1ca:platform/core/src/files.ts > platform/core/src/files.ts
-            fi
-            echo "$variant ranking $(git hash-object platform/database/src/knowledge.ts) ancestry $(git hash-object platform/core/src/files.ts)"
             KG_DIAG_VARIANT="$variant" node --experimental-strip-types --test scripts/kg1-profile-requests.tmp.mjs
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: knowledge-private-query-profile
+          name: knowledge-scoped-query-profile
           path: ${{ runner.temp }}/knowledge-profile
           if-no-files-found: warn

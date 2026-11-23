@@ -17,7 +17,7 @@ Planned, from [decision 0053](../../docs/decisions/0053-automatic-translation-an
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| A5.1 | Contracts in `platform/core`: `translation.automatic`, `messages` on `translation.message.translate` with the language found, the dedicated-service declaration in a manifest | planned |
+| A5.1 | Contracts in `platform/core`: `translation.automatic`, `messages` on `translation.message.translate` with the language found, `translation.status.get`, the dedicated-service declaration in a manifest | planned |
 | A5.2 | Dedicated services in `modules/models`; the machine translation presets moved; Admin › Apps › Translation (AI-09) | planned |
 | A5.3 | The setting at three levels, kept translations and their removal, on SQLite and PostgreSQL (CAT-45) | planned |
-| A5.4 | Chat's client: the switch in its settings, the translated message with its original, the action on one message removed; compared with Google Chat at both sizes (CAT-44) | planned |
+| A5.4 | Chat's client: the switch in its settings, the translated message with its original, the action on one message kept, and both hidden where no translator is configured; compared with Google Chat at both sizes (CAT-44, CAT-46) | planned |

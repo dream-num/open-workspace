@@ -78,7 +78,7 @@ Decisions so far:
 | [0050](decisions/0050-flows-expressions-and-checks.md) | Flows shares its expression interpreter and checks capability calls before activation |
 | [0051](decisions/0051-ag-ui-as-an-optional-adapter.md) | Copilot shows a run in its own events; AG-UI is an adapter beside them, and apps describe their surface in the core |
 | [0052](decisions/0052-notifications-rendered-per-reader.md) | A notification is kept as a message id with typed parameters and rendered for whoever reads it; told once by a business key; two ways in, listened events and a port; push providers on Node's own HTTP and crypto, credentials as secret settings, a device bound to its app's grant |
-| [0053](decisions/0053-automatic-translation-and-dedicated-services.md) | Chat translates automatically for the reader who turned it on, as Google's does: one setting at three levels, off by default; a service that belongs to one feature, as a machine translation service does, is configured with that feature and still called through `models` |
+| [0053](decisions/0053-automatic-translation-and-dedicated-services.md) | Chat translates automatically for the reader who turned it on, as Google's does: one setting at three levels, off by default; the action on one message stays, and neither shows without a translator; a service that belongs to one feature, as a machine translation service does, is configured with that feature and still called through `models` |
 
 ## Rules
 

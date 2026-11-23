@@ -134,11 +134,13 @@ The `translation` module offers two things, and each of its uses takes a languag
 | --- | --- | --- | --- |
 | `translation.automatic` | Deployment, then organization, then person | On or off; the deployment and the organization each give the default for the level below and may lock it | Off |
 
-- **What a reader sees.** With the setting on, a message in a language other than the reader's interface language shows translated in its place. Under it a control shows the original and names its language, and shows the translation again. The reader's own messages, code, mentions and links are not translated. Previews in lists, in Mentions, in search results and in notifications stay as written. The default client has no action that translates one message.
+- **What a reader sees.** With the setting on, a message in a language other than the reader's interface language shows translated in its place. Under it a control shows the original and names its language, and shows the translation again. The reader's own messages, code, mentions and links are not translated. Previews in lists, in Mentions, in search results and in notifications stay as written.
+- **By hand.** A message that is not shown translated keeps "Translate message" among its actions, with the setting on or off, so a reader who leaves the setting off still reads one message in their language. The result shows the same way, with the same control.
 - **Who sees it.** Only that reader. The message as posted, what others see, the search index and events do not change. Access to the message is checked when the translation is asked for, when the call is admitted to its queue and when the answer is given.
 - **How it is asked.** The page names the messages it shows to `translation.message.translate`, several at once; the translator detects each one's language and answers with the translation and the language found, or says the message needs none. A program calls the same capability for messages it may read.
 - **What is kept.** A translation is kept with the message's revision, the target language and the glossary's version, so that a second reader of the same language costs no second call; it is served only after that reader's own access check. Editing or removing the message removes it, and it is never kept longer than the message (CHAT-071).
-- **When it cannot be done.** No translator configured, the use turned off, a policy that keeps the conversation's data from the translator, or a budget reached: the original shows, and the setting says why once, not on every message.
+- **Without a translator.** Where the use resolves to neither a translation service nor a model, because none is configured or the use is turned off, `available("translation.message")` says so, and people see neither the action nor the switch. Admin › Apps › Translation says what is missing.
+- **When a call is refused.** A policy that keeps the conversation's data from the translator, or a budget reached: the original shows, and the reason is given once, not on every message.
 
 **Glossaries.** An organization's terms, shared with the glossary of the interface's own translations (GLB-023), go to both kinds of translator where they accept one.
 
@@ -156,7 +158,7 @@ Calls that a person waits for, Copilot or writing help, go out from `api` machin
 | A2 | Policies and budgets: models allowed by organization, people choosing their own, where data may go by region and owner, budgets and quotas, prompts kept for diagnosis | A1, W4, W5, G9 |
 | A3 | Translation: the module and its uses, documents through Univer's content, messages, glossaries; the machine translation services | A1, T1 |
 | A4 | Private models: the preset for model servers of the company's own, and `services/llm` on node-llama-cpp | A1, N0 |
-| A5 | Automatic translation in Chat: the setting at three levels, the translated message with its original, kept translations; dedicated services, with the machine translation services moved to Admin › Apps › Translation | A3, M1 |
+| A5 | Automatic translation in Chat: the setting at three levels, the translated message with its original, kept translations, the action on one message shown only where a translator is configured; dedicated services, with the machine translation services moved to Admin › Apps › Translation | A3, M1 |
 
 Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design/voice-input.md](voice-input.md#10-packages)), flows' AI steps and search build on A1.
 

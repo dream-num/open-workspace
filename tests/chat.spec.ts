@@ -507,6 +507,14 @@ test("A3: a reader requests a private translation and a message edit invalidates
   const posted = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: original });
   const catalog = api("capabilities");
   const endpoint = api("capabilities/translation.message.translate");
+  const messageGet = api("capabilities/chat.message.get");
+  const editTime = Date.now();
+  // Deliver two genuine edits to the browser with the same provider timestamp.
+  await grace.route(messageGet, async route => {
+    const response = await route.fetch();
+    const fresh = await response.json();
+    await route.fulfill({ response, json: fresh.id === posted.id && fresh.edited ? { ...fresh, edited: editTime } : fresh });
+  });
   let requests = 0;
   // Isolate the optional translator. The chat, its members, live edits and browser sessions use the running workspace.
   await grace.route(catalog, async route => {
@@ -525,7 +533,8 @@ test("A3: a reader requests a private translation and a message edit invalidates
     await openConversation(grace, room.id);
     await openConversation(ada, room.id);
     const item = message(timeline(grace), original);
-    const translate = item.getByRole("button", { name: "Translate message" });
+    await item.focus();
+    const translate = item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "Translate message" });
     await expect(translate).toBeVisible();
     expect(requests).toBe(0);
     await translate.click();
@@ -541,8 +550,16 @@ test("A3: a reader requests a private translation and a message edit invalidates
     const edited = message(timeline(grace), "Le tableau est prêt.");
     await expect(edited).toBeVisible();
     await expect(edited.getByRole("status")).toHaveCount(0);
-    expect(requests).toBe(3);
+    await edited.focus();
+    await edited.getByRole("button", { name: "Translate message" }).click();
+    await expect(edited.getByRole("status")).toBeVisible();
+    await call(ada, "chat.message.edit", { conversation: room.id, message: posted.id, text: "Les calculs sont prêts." });
+    const lastEdit = message(timeline(grace), "Les calculs sont prêts.");
+    await expect(lastEdit).toBeVisible();
+    await expect(lastEdit.getByRole("status")).toHaveCount(0);
+    expect(requests).toBe(4);
   } finally {
+    await grace.unroute(messageGet);
     await grace.unroute(endpoint);
     await grace.unroute(catalog);
   }

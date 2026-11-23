@@ -1,4 +1,4 @@
-name: Verify W15 Shared drives
+name: Verify Drive panel and Shared drives
 on:
   push:
     branches: [verify/w15-empty-shared-drives]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5adcf1f6c1b1b69705f416717929cf759642cf47
+          ref: 6ea4fde5d4086f6dc3388d0d3910459cf68ce472
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 5adcf1f6c1b1b69705f416717929cf759642cf47
+      - run: test "$(git rev-parse HEAD)" = 6ea4fde5d4086f6dc3388d0d3910459cf68ce472
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

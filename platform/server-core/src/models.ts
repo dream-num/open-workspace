@@ -168,6 +168,8 @@ export interface TranslateInput {
   glossary?: string;
   terms?: readonly { source: string; target: string }[];
   priority?: "interactive" | "batch";
+  /** Check the source and destination again after waiting for a provider slot, immediately before each disclosure. */
+  authorize?(): Promise<void>;
   signal?: AbortSignal;
 }
 

@@ -250,8 +250,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     kind: CAPABILITY_RUN, queue: "capabilities", maxAttempts: 3,
     description: "Runs a capability that answers with a task, as whoever asked for it.",
     // Through the way it was asked, so that what that way may do is checked again when it runs.
-    run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context }) =>
-      registry.execute(input.capability, input.input, { ...context, channel: input.channel }),
+    run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context, signal }) =>
+      registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
   const bindings = new Bindings()
     .bind(TASKS, tasks)

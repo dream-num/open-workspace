@@ -262,6 +262,14 @@ test("translation validates its use and languages, runs the organization's langu
   await assert.rejects(service.translate({ ...input, to: "not a tag" }, context), { code: "invalid_input" });
   await assert.rejects(service.translate(input, { ...context, workspace: "other" }), { code: "not_configured" });
   assert.deepEqual(await asked("gpt-4.1"), []);
+  let validated = 0;
+  await assert.rejects(service.translate({ ...input, authorize: async () => {
+    validated++;
+    throw new WorkspaceError("forbidden", "The permission was revoked while waiting.");
+  } }, context), { code: "forbidden" });
+  assert.equal(validated, 1);
+  assert.deepEqual(await asked("gpt-4.1"), []);
+  assert.deepEqual(await repository.usage("default", { use, limit: 10 }), []);
   assert.deepEqual(await service.translate(input, context), ["  en-GB: Launch Fusée & <test>  ", "en-GB: Watch Rockets", "  "]);
   const primary = (await repository.connection("c1"))!;
   await repository.putConnection({ ...primary, id: "c2", preset: "deepl", address: stub.url.replace("/v1", "/v2") });

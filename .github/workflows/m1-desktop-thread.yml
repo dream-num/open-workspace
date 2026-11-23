@@ -9,6 +9,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [verify, postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
@@ -24,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a8531a03ba0c9d3e04f52f75cd5c29a7eacf5fe8
+          ref: bbb66495317d04c1a242f24e0b5f5499ffe9cdaf
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,7 +39,7 @@ jobs:
           git rev-parse HEAD
           node --version
           pnpm --version
-          test "$(git rev-parse HEAD)" = a8531a03ba0c9d3e04f52f75cd5c29a7eacf5fe8
+          test "$(git rev-parse HEAD)" = bbb66495317d04c1a242f24e0b5f5499ffe9cdaf
       - run: pnpm install --frozen-lockfile
       - name: Cache the signed-in test homeserver from its pinned public release
         run: |
@@ -48,6 +52,7 @@ jobs:
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
       - run: pnpm verify
+        if: matrix.task == 'verify'
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
@@ -55,11 +60,15 @@ jobs:
           WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_MATRIX: tuwunel
+      - run: pnpm build
+        if: matrix.task == 'postgres'
       - name: Create the separate database for signed-in browser accounts
+        if: matrix.task == 'postgres'
         run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
       - name: Exercise Chat against PostgreSQL and the released Matrix server
+        if: matrix.task == 'postgres'
         run: pnpm test:e2e tests/chat.spec.ts --workers=1 --retries=0
         env:
           WORKSPACE_DATABASE: postgres
@@ -78,10 +87,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: before
-            commit: a8f5a124773d655dc05f0db44c8f773b7ce9b457
           - version: after
-            commit: a8531a03ba0c9d3e04f52f75cd5c29a7eacf5fe8
+            commit: bbb66495317d04c1a242f24e0b5f5499ffe9cdaf
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -24,14 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: de7cdf344052ede776c41e79fd240c4cd15a9c11
+          ref: bdd2bc26b58696370c28e1a8d09a5c5d31c5375f
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = de7cdf344052ede776c41e79fd240c4cd15a9c11
+      - run: test "$(git rev-parse HEAD)" = bdd2bc26b58696370c28e1a8d09a5c5d31c5375f
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - if: matrix.suite == 'verify'
@@ -53,7 +53,9 @@ jobs:
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-        run: pnpm test:e2e tests/mobile.spec.ts --grep MW2
+        run: |
+          pnpm test:e2e tests/mobile.spec.ts --grep MW2
+          pnpm test:e2e tests/collaboration.spec.ts
       - if: matrix.suite == 'postgres' && !cancelled()
         name: Independent cover service dependency graph and real rendering
         run: |

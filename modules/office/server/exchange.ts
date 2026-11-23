@@ -1,3 +1,5 @@
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { officePassages } from "./knowledge.ts";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
@@ -60,7 +62,7 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS, PASSAGE_SOURCES],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
@@ -136,6 +138,7 @@ export const exchange: ServerModule = {
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
     });
+    services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);
     services.provide(EDITOR_SNAPSHOTS, {
       async read(caller, id) {

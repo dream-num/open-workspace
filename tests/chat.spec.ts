@@ -258,6 +258,7 @@ test("CAT-04: confirmed timeline and thread messages clear ambiguous send failur
     releaseResponse();
     await responded;
     await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
+    await root.hover();
     await root.getByRole("button", { name: "Reply in thread" }).click();
     await expect(message(thread(ada), rootText)).toBeVisible();
     await ada.route(listUrl, async route => {

@@ -269,6 +269,7 @@ From [the requirements on people and mentions](requirements-people-and-mentions.
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | PE1 | The directory as capabilities, with who may find whom and search by readings; `MentionRef` in the core; `PeoplePicker`, the @ behavior and `PersonCard` in the client core; mention events told once through notifications; Chat, to-dos, comments and Mail's compose as its first users | `modules/organization`, `platform/core`, `platform/client-core` | W4, W5, G5; K3 for notifications | PAT-01 to PAT-09 | planned |
+| PE2 | The group card (PEO-009): `GroupCard` in the client core beside `PersonCard`, shown wherever a group is named; members by the directory's policy, nested groups, a link to Admin for the group's administrators | client-core, organization | PE1, W16 | PAT-11 | planned |
 
 ## Knowledge
 

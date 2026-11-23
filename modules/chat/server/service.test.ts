@@ -205,6 +205,12 @@ test("CAT-05: what the provider tells is handled once, across a restart of the r
   assert.equal(await again.round("acme"), 0);
   assert.equal(setup.of("chat.notification.created").length, before + 1);
   assert.equal((await setup.repository.message("acme", "from-elsewhere-1"))?.mentions[0], "grace");
+  await setup.call("chat.message.send", { conversation: room.id, text: "Already delivered", id: "from-service-001" }, as("ada"));
+  const beforeCursor = await setup.repository.stream("acme");
+  const replay = startConsumer({ repository: setup.repository, provider: setup.provider, run: false, log: () => {},
+    roles: async () => { throw new Error("An already indexed sync should not read room roles."); } });
+  assert.equal(await replay.round("acme"), 0);
+  assert.notEqual(await setup.repository.stream("acme"), beforeCursor);
 });
 
 test("CAT-06: people added with no history, the last 20 messages and all of it read exactly that", async () => {

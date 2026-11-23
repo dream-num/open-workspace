@@ -35,6 +35,16 @@ export function startConsumer(options: {
       await repository.putStream(workspace, next, now());
       return 0;
     }
+    // A normal send may already have committed every message in this sync. Prove that against the
+    // provider ids and advance the cursor in the same transaction, without reading all room members.
+    if (events.length && events.every(event => event.type === "message")) {
+      const alreadyProjected = await repository.atomically(async store => {
+        if (!await store.hasMessageEvents(workspace, events.map(event => event.eventId))) return false;
+        await store.putStream(workspace, next, now());
+        return true;
+      });
+      if (alreadyProjected) return 0;
+    }
     // Who is told of a message depends on the organization's roles, read before the transaction.
     const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
     const conversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found.id] : []);

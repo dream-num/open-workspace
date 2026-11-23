@@ -342,6 +342,15 @@ export const chatStatements: ChatStatements = {
       UNION ALL SELECT 1 FROM chat_messages WHERE workspace_id = ? AND event_id = ? LIMIT 1`, workspace, id, workspace, eventId);
     return rows.length > 0;
   },
+  *hasMessageEvents(workspace, eventIds) {
+    const ids = [...new Set(eventIds)];
+    for (let start = 0; start < ids.length; start += 500) {
+      const batch = ids.slice(start, start + 500);
+      const [row] = yield q(`SELECT COUNT(*) AS matched FROM chat_messages WHERE workspace_id = ? AND event_id IN (${list(batch)})`, workspace, ...batch);
+      if (Number(row!.matched) !== batch.length) return false;
+    }
+    return true;
+  },
   *messagesByEvents(workspace, eventIds) {
     if (!eventIds.length) return [];
     return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND (event_id IN (${list(eventIds)}) OR edit_event IN (${list(eventIds)})) ORDER BY position`,

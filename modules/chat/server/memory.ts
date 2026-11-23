@@ -101,6 +101,11 @@ export function memoryChat(): ChatRepository {
       messageByEvent: async (workspace, eventId) => copy(messagesOf(workspace).find((entry) => entry.eventId === eventId)),
       hasMessage: async (workspace, id, eventId) => t().messages.has(key(workspace, id)) ||
         messagesOf(workspace).some(entry => entry.eventId === eventId),
+      async hasMessageEvents(workspace, eventIds) {
+        const missing = new Set(eventIds);
+        for (const message of messagesOf(workspace)) missing.delete(message.eventId);
+        return missing.size === 0;
+      },
       messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
         .sort((left, right) => left.position - right.position)),
       async editState(workspace, id) {

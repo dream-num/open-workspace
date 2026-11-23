@@ -102,6 +102,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.hasMessage("other", "m3", "$m3"), false);
     assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id), ["m1", "m4"]);
     await store.putMessage(message("m3", 3, { editedAt: 31, editEvent: "$m3-edit" }));
+    assert.equal(await store.hasMessageEvents("default", ["$m3", "$m3", "$m4"]), true);
+    assert.equal(await store.hasMessageEvents("default", ["$m3", "$m3-edit"]), false);
+    assert.equal(await store.hasMessageEvents("default", ["$m3", "$missing"]), false);
+    assert.equal(await store.hasMessageEvents("other", ["$m3"]), false);
     assert.deepEqual((await store.messagesByEvents("default", ["$m3-edit"])).map((entry) => entry.id), ["m3"]);
     await assert.rejects(store.putMessage(message("x", 9, { eventId: "$m1" })));
     const page = (query: Partial<Parameters<ChatRepository["timeline"]>[2]>) =>

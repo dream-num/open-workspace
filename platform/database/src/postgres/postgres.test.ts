@@ -32,6 +32,8 @@ import { postgresCopilot } from "./copilot.ts";
 import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/models-server/testing";
 import { postgresModels } from "./models.ts";
 import { sitesRepositoryContract } from "@open-workspace/sites-server/testing";
+import { meetRepositoryContract } from "@open-workspace/meet-server/testing";
+import { postgresMeet } from "./meet.ts";
 import { postgresSites } from "./sites.ts";
 import { notificationsRepositoryContract } from "@open-workspace/notifications-server/testing";
 import { postgresNotifications } from "./notifications.ts";
@@ -56,6 +58,7 @@ async function fresh() {
   return database;
 }
 
+meetRepositoryContract("postgres", async () => postgresMeet(await fresh()));
 filesRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");

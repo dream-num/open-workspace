@@ -74,6 +74,16 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, ...change }, context) => ({ call: await service.update(context, call, change) }),
   };
+  const hand: Capability<{ call: string; raised: boolean }> = {
+    definition: {
+      ...all, ...command, id: "rtc.participant.hand", version: 1, module: "rtc", effect: "write", idempotent: true,
+      description: "Raises or lowers your own hand in a call you have joined. Use rtc.call.get to see raised hands in its roster.",
+      input: { type: "object", required: ["call", "raised"], additionalProperties: false,
+        properties: { call: callId, raised: { type: "boolean", description: "True to raise your hand, false to lower it." } } },
+      output: one("participant", participantViewSchema),
+    },
+    run: async ({ call, raised }, context) => ({ participant: await service.hand(context, call, raised) }),
+  };
   const admit: Capability<{ call: string; participant: string; admit: boolean }> = {
     definition: {
       ...all, ...command, id: "rtc.participant.admit", version: 1, module: "rtc", effect: "write", idempotent: false,
@@ -104,5 +114,5 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, participant, stop }, context) => ({ participant: await service.restrict(context, call, participant, stop) }),
   };
-  return [get, list, ringing, join, answer, leave, end, update, admit, remove, restrict];
+  return [get, list, ringing, join, answer, leave, end, update, hand, admit, remove, restrict];
 }

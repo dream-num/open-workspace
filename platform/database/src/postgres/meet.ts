@@ -1,0 +1,20 @@
+import type { MeetRepository } from "@open-workspace/meet-server/repository";
+import { meetingColumns, meetingRow, meetingUpdate, meetingValues, messageRow, messageValues, type MeetingRow, type MessageRow } from "../schema/meet.ts";
+import { repositoryOf, type PostgresDatabase } from "./database.ts";
+
+export function postgresMeet(database: PostgresDatabase): MeetRepository {
+  return repositoryOf<MeetRepository>(database, {
+    meeting: async (on, workspace, id) => { const row = (await on.query<MeetingRow>("SELECT * FROM meet_meetings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && meetingRow(row); },
+    meetingByCode: async (on, code) => { const row = (await on.query<MeetingRow>("SELECT * FROM meet_meetings WHERE code = $1", [code])).rows[0]; return row && meetingRow(row); },
+    async putMeeting(on, entry) {
+      await on.query(`INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`, meetingValues(entry));
+    },
+    meetingsOf: async (on, workspace, user, limit) => (await on.query<MeetingRow>(`SELECT * FROM meet_meetings WHERE workspace_id = $1
+      AND (host = $2 OR cohosts::jsonb ? $2 OR invitees::jsonb ? $2) ORDER BY created_at DESC, id DESC LIMIT $3`, [workspace, user, limit])).rows.map(meetingRow),
+    messages: async (on, workspace, call, limit) => (await on.query<MessageRow>(`SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = $1 AND call_id = $2
+      ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(messageRow),
+    async putMessage(on, entry) {
+      await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));
+    },
+  }, { readJoins: ["meeting", "meetingByCode"] });
+}

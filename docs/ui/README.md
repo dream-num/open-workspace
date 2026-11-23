@@ -15,6 +15,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md), [media.md](media.md) | Google's measures for products that are not built yet, for whoever builds them |
+| [groups.md](groups.md) | What Google Groups is for and offers, as a reference; nothing of it is planned |
 
 ## What it follows
 

@@ -57,7 +57,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
       const coordinates = [resource.workspace, resourceKey(resource)];
       if (index && (index.resource.workspace !== resource.workspace || resourceKey(index.resource) !== coordinates[1])) throw new Error("Mismatched index resource.");
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
-      await tx.write("UPDATE knowledge_epochs SET generation=generation WHERE workspace_id=$1", [resource.workspace]);
+      // Publication must also advance the epoch: a search can run between begin() and replace().
+      await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
       const [owner] = await tx.rows("SELECT generation FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);

@@ -1,4 +1,4 @@
-name: M1 restrict read membership lookups to granted subjects, same-host crossover
+name: M1 existing Chat pages, overlapping release capability requests
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -35,11 +35,6 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: a7d71c1983cac1e94e3a562c62a8f531d009da0f
-          path: candidate
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           ref: 5c2774c1413c71e72027a9f73c0733d98c2160fc
           path: probe
           persist-credentials: false
@@ -55,13 +50,6 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
           cache-dependency-path: product/pnpm-lock.yaml
-      - name: Check the candidate with its pinned dependencies and live authorization tests
-        working-directory: candidate
-        run: |
-          set -euo pipefail
-          pnpm install --frozen-lockfile
-          pnpm check
-          node --experimental-strip-types --test modules/authorization/server/service.test.ts platform/server-core/src/events/live.test.ts modules/chat/server/service.test.ts
       - name: Prepare the release probes
         run: |
           set -euo pipefail
@@ -157,10 +145,82 @@ jobs:
           source=source.replace('  let errorText = "";', '  if (process.env.CHAT_LOAD_PID_FILE) writeFileSync(process.env.CHAT_LOAD_PID_FILE, JSON.stringify({[process.pid]: "generatorAndFixture", [child.pid!]: "releaseApi"}));\n  let errorText = "";')
           p.write_text('import { writeFileSync } from "node:fs";\n'+source)
           PYCODE
-          candidate=a7d71c1983cac1e94e3a562c62a8f531d009da0f
-          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 2ca03acc033cd44aeff474ca286b4344efe8513d
-          git fetch --no-tags --update-shallow ../candidate "$candidate"
-          diff -u <(printf '%s\n' modules/authorization/server/service.test.ts modules/authorization/server/service.ts) <(git diff --name-only HEAD "$candidate")
+          cat > tests/perf/chat-page-requests.mts <<'TS'
+          import type { Browser, Page } from "@playwright/test";
+          
+          type Action = { started: number; finished: number; failed: number; active: number; peak: number; startedWhilePending: number; finishedOutOfOrder: number; highestFinished: number; elapsedMs: number[]; headerMs: number[] };
+          
+          export async function traceChatRequests(browser: Browser, timeline: Page) {
+            const pages = browser.contexts().flatMap(context => context.pages());
+            if (pages.length !== 3 || !pages.includes(timeline)) throw new Error("Expected the timeline and both device pages");
+            const tabs = await Promise.all(pages.map(async (page, index) => {
+              const cdp = await page.context().newCDPSession(page);
+              const actions = new Map<string, Action>();
+              const pending = new Map<string, {state: Action; order: number; start: number}>();
+              await cdp.send("Network.enable");
+              cdp.on("Network.requestWillBeSent", ({requestId, request, timestamp}) => {
+                const name = new URL(request.url).pathname.match(/^\/workspace-api\/capabilities\/(chat\.[a-z.]+)$/)?.[1];
+                if (!name) return;
+                let state = actions.get(name);
+                if (!state) {
+                  state = {started:0, finished:0, failed:0, active:0, peak:0, startedWhilePending:0, finishedOutOfOrder:0, highestFinished:0, elapsedMs:[], headerMs:[]};
+                  actions.set(name,state);
+                }
+                if (state.active > 0) state.startedWhilePending++;
+                state.peak = Math.max(state.peak, ++state.active);
+                pending.set(requestId, {state, order:++state.started, start:timestamp});
+              });
+              cdp.on("Network.responseReceived", ({requestId,timestamp}) => {
+                const call = pending.get(requestId);
+                if (call) call.state.headerMs.push(1000*(timestamp-call.start));
+              });
+              const end = (id: string, timestamp: number, failed: boolean) => {
+                const call = pending.get(id);
+                if (!call) return;
+                pending.delete(id);
+                const {state, order, start} = call;
+                state.active--;
+                if (failed) state.failed++;
+                else state.finished++;
+                if (order < state.highestFinished) state.finishedOutOfOrder++;
+                state.highestFinished = Math.max(order,state.highestFinished);
+                state.elapsedMs.push(1000*(timestamp-start));
+              };
+              cdp.on("Network.loadingFinished", ({requestId,timestamp}) => end(requestId,timestamp,false));
+              cdp.on("Network.loadingFailed", ({requestId,timestamp}) => end(requestId,timestamp,true));
+              return {name: page === timeline ? "timeline" : "device"+index, actions, cdp};
+            }));
+            const p95 = (values:number[]) => values.length ? Math.round(values.toSorted((a,b)=>a-b)[Math.ceil(values.length*.95)-1]) : null;
+            return {
+              report(stage: string) {
+                const rows = tabs.map(({name, actions}) => ({
+                  page:name, routes:Object.fromEntries([...actions].map(([key,state]) => [key,{
+                    started:state.started, finished:state.finished, failed:state.failed, active:state.active, peak:state.peak,
+                    overlapping:state.startedWhilePending, outOfOrder:state.finishedOutOfOrder,
+                    headersP95Ms:p95(state.headerMs), durationP95Ms:p95(state.elapsedMs),
+                  }]))
+                }));
+                console.log("CHAT_PAGE_REQUESTS",JSON.stringify({stage,rows}));
+                return rows;
+              },
+              async stop() { await Promise.all(tabs.map(({cdp})=>cdp.detach().catch(()=>{}))); }
+            };
+          }
+          TS
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          file=Path("tests/perf/chat-deployment.mts")
+          source=file.read_text()
+          edits=[
+            ('  const worker = new Worker(', '  const requests = await traceChatRequests(browser, page);\n  context.after(() => requests.stop());\n  const worker = new Worker('),
+            ('  const observedAtReport = {...seen};','  requests.report("page");\n  const observedAtReport = {...seen};'),
+            ('    const origins = await reconcile(samples, rooms, users);','    const origins = await reconcile(samples, rooms, users);\n    requests.report("reconciliation");')
+          ]
+          for before,after in edits:
+              assert source.count(before)==1,before
+              source=source.replace(before,after)
+          file.write_text('import { traceChatRequests } from "./chat-page-requests.mts";\n'+source)
+          PYCODE
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -287,12 +347,7 @@ jobs:
               time.sleep(1)
           PY
           failed=0
-          for arm in A1 B1 B2 A2; do
-            case "$arm" in
-              A*) source_sha=a8f5a124773d655dc05f0db44c8f773b7ce9b457 ;;
-              B*) source_sha=a7d71c1983cac1e94e3a562c62a8f531d009da0f ;;
-            esac
-            git restore --source="$source_sha" -- modules/authorization/server/service.ts modules/authorization/server/service.test.ts
+          for arm in A1 A2; do
             trial="$evidence/$arm"
             mkdir "$trial"
             psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
@@ -320,5 +375,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-relevant-read-grants
+          name: cat27-three-page-requests
           path: ${{ runner.temp }}/evidence

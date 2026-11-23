@@ -1,5 +1,15 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.indexing.inherited": "上级文件夹、共享云端硬盘或整个来源已关闭索引。",
+  "admin.indexing.place": "为“{name}”中的内容建立索引",
+  "admin.indexing.more": "显示更多结果",
+  "admin.indexing.noPlaces": "找不到匹配的文件夹或共享云端硬盘。",
+  "admin.indexing.find": "查找文件夹和共享云端硬盘",
+  "admin.indexing.folder": "文件夹或共享云端硬盘名称",
+  "admin.indexing.whole": "为{source}的内容建立索引",
+  "admin.indexing.source": "内容来源",
+  "admin.indexing.title": "内容索引",
+  "admin.module.drive": "云端硬盘",
   "admin.noGroupAccess": "您没有权限打开这个管理页面。",
   "admin.groupHistory": "政策更改记录",
   "admin.noGroupHistory": "此群组尚未更改这项政策。",

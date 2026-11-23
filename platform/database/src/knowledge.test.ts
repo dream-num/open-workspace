@@ -93,7 +93,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.replace(file, old, index(file, "stale", "old")), false);
     const waiting = await repository.begin(file);
     const place = { workspace: "default", module: "drive", place: folder };
-    await repository.setEnabled(place, false);
+    await assert.rejects(repository.setEnabled(place, false, { expectedVersion: 0, async onChanged() { throw new Error("outbox unavailable"); } }), /outbox unavailable/);
+    assert.deepEqual(await repository.scopeState(place), { enabled: true, version: 0 });
+    assert.equal((await repository.passage("default", "a"))?.text, "current");
+    let events = 0;
+    const apply = () => repository.setEnabled(place, false, { expectedVersion: 0, async onChanged() { events++; } });
+    const results = await Promise.allSettled([apply(), apply()]);
+    assert.deepEqual(results.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+    assert.equal(events, 1);
     assert.equal(await repository.enabled("default", "drive", [folder]), false);
     assert.equal(await repository.passage("default", "a"), undefined);
     assert.deepEqual(await repository.search({ workspace: "default", words: ["current"], vector: vector([1, 0]), limit: 5 }), []);

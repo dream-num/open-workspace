@@ -62,7 +62,7 @@ import "@univerjs/watermark/facade";
 import "@univerjs/ui/facade";
 import { license } from "./license";
 
-// Every Docs capability Univer 1.5.2 ships that runs without a server. The presets come first, in the order
+// Every Docs capability Univer 1.6.0 ships that runs without a server. The presets come first, in the order
 // of the Univer `all-unit` example; the Pro block plugins that have no preset follow, each runtime before its UI.
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 

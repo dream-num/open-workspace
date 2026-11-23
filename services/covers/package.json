@@ -9,8 +9,8 @@
   },
   "dependencies": {
     "@open-workspace/core": "link:../../platform/core",
-    "@univer-cli/unit-screenshot": "1.5.2",
-    "@univer-cli/univer-render-runtime": "1.5.2",
+    "@univer-cli/unit-screenshot": "1.6.0",
+    "@univer-cli/univer-render-runtime": "1.6.0",
     "fastify": "5.12.8"
   }
 }

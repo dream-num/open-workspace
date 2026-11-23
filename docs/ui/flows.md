@@ -116,7 +116,7 @@ A step's menu moves it up or down or deletes it. The picker's own menu leads to 
 
 Not read: a flow's steps for Sheets after a spreadsheet is chosen, the connectors, custom steps from add-ons, webhooks, an approval in progress, and a skill used from another app.
 
-The app is still compared only on the light theme at 1440px. Workspace Studio has no phone layout: a phone browser gets the desktop page in a 980px layout viewport ([references.md](references.md#what-google-serves-to-a-phone-browser)).
+The app is compared on the light theme at 1440px, and that is all Workspace Studio has. It has no phone layout: a phone browser gets the desktop page in a 980px layout viewport ([references.md](references.md#what-google-serves-to-a-phone-browser)), so the workspace's phone layout follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)). It has no dark theme either: read on 2026-11-24 at 1440×900 with the system asking for dark (`prefers-color-scheme: dark` matched), Discover stayed on its white page with text in `rgb(0 0 0 / .87)`. The workspace's dark Flows app therefore takes the dark tokens of the interface pack, whose contrasts `pnpm check` holds.
 
 ## How it is built today
 

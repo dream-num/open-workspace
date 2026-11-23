@@ -1,4 +1,4 @@
-name: A3 Office worker with translation documentation and optional previews
+name: A3 actual Office dialog and worker across both databases
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/translation*.spec.ts --retries=0
+        run: pnpm test:e2e tests/office-translation.spec.ts tests/office-translation-worker.spec.ts --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

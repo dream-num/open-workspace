@@ -1,4 +1,4 @@
-name: A3 translation model manifest and combined glossary acceptance
+name: A3 Office UI through its real translation worker on both databases
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8eb84810a1f82279d22ce6d6c64791e2f5d596e4
+          ref: 6247d6461ea6109df9935e1cab26364ddc940093
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 8eb84810a1f82279d22ce6d6c64791e2f5d596e4
+      - run: test "$(git rev-parse HEAD)" = 6247d6461ea6109df9935e1cab26364ddc940093
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/models.spec.ts tests/copilot.spec.ts --retries=0
+        run: pnpm test:e2e tests/office-translation.spec.ts tests/office-translation-worker.spec.ts tests/agents.spec.ts --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

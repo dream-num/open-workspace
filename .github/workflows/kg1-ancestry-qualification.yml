@@ -1,0 +1,40 @@
+name: Drive ancestry complete verification
+on:
+  push:
+    branches: [verify/kg1-drive-ancestry]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2960daf85f16c9fc535610669e1e02c2bd65e1ca
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 2960daf85f16c9fc535610669e1e02c2bd65e1ca
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only

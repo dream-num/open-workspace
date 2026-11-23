@@ -71,6 +71,11 @@ async function runningVersion(release) {
   assert.equal(skills.find(skill => skill.name === "core")?.version, manifest.version);
   return manifest.version;
 }
+async function principal(sessionCookie) {
+  const response = await fetch(address + "/workspace-api/session", { headers: sessionCookie ? { cookie: sessionCookie } : {} });
+  assert.equal(response.status, 200);
+  return (await response.json()).principal;
+}
 try {
   const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
   const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
@@ -85,10 +90,15 @@ try {
   assert.equal(login.status, 204);
   cookie = login.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
+  const owner = await principal(cookie);
+  assert.equal(owner?.workspace?.role, "owner");
+  assert.ok(owner.user.id);
   const first = await readlink(join(host.directory, "current"));
   const file = await invoke("drive.folder.create", { name: "Installed service restart" });
   const key = await readFile(join(data, "secret.key"));
   async function checkData() {
+    assert.equal((await principal(cookie))?.user.id, owner.user.id);
+    assert.equal(await principal(), null);
     assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
   }
@@ -115,6 +125,7 @@ try {
   host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === working ? 60000 : 1500 }, data, release);
   await assert.rejects(manageService("upgrade", { package: broken }, host), /did not report ready/u);
   assert.equal(await readlink(join(host.directory, "current")), working);
+  if (previous) await runningVersion(working);
   await checkData();
   console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
 } finally {

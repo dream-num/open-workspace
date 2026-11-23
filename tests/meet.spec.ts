@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 test("a meeting link opens a device-free lobby on a phone and the host can leave the call", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
@@ -81,5 +81,39 @@ test("the caller and the invited person enter a direct call and another member s
     await expect(other.getByTestId("tile")).toHaveCount(0);
     await invitee.getByRole("button", { name: "Leave call" }).click();
     await expect(caller.getByTestId("tile")).toHaveCount(0);
+  } finally { await closeAccounts(pages); }
+});
+
+test("a guest asks to enter a later occurrence and sees only that call's messages", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const [host, guest] = pages;
+  try {
+    const org = await call<{ id: string }>(host, "organization.organization.create", { name: "Recurring meeting test" });
+    await workIn(host, org.id);
+    const invitation = await call<{ id: string }>(host, "organization.invitation.create", { email: "grace@example.com", role: "guest" });
+    expect((await guest.request.post(api("invitations/" + invitation.id))).ok()).toBe(true);
+    await workIn(guest, org.id);
+    const { meeting } = await call<{ meeting: { id: string; link: string } }>(host, "meet.meeting.create",
+      { recurrence: "FREQ=WEEKLY;BYDAY=MO", guests: true, access: "trusted" });
+    const session = () => call<{ join: { call: { id: string } } }>(host, "meet.session.join", { meeting: meeting.id });
+    const first = (await session()).join.call.id;
+    await call(host, "meet.message.post", { call: first, text: "Private first occurrence" });
+    await call(host, "rtc.call.end", { call: first });
+
+    const second = (await session()).join.call.id;
+    expect(second).not.toBe(first);
+    await call(host, "meet.message.post", { call: second, text: "Welcome to this occurrence" });
+    await visit(guest, meeting.link);
+    await guest.getByRole("button", { name: "Ask to join" }).click();
+    await expect(guest.getByRole("heading", { name: "Asking to be let in…" })).toBeVisible();
+    await expect(guest.getByTestId("tile")).toHaveCount(0);
+    const roster = await call<{ participants: { id: string; admission: string }[] }>(host, "rtc.call.get", { call: second });
+    const waiting = roster.participants.find(person => person.admission === "waiting")!;
+    await call(host, "rtc.participant.admit", { call: second, participant: waiting.id, admit: true });
+    await expect(guest.getByTestId("tile")).toHaveCount(2);
+    await guest.getByRole("button", { name: "In-call messages" }).click();
+    await expect(guest.getByText("Welcome to this occurrence", { exact: true })).toBeVisible();
+    await expect(guest.getByText("Private first occurrence", { exact: true })).toHaveCount(0);
+    await call(host, "rtc.call.end", { call: second });
   } finally { await closeAccounts(pages); }
 });

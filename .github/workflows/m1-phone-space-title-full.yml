@@ -1,0 +1,75 @@
+name: M1 phone space title verification
+on:
+  push:
+    branches: [verify/m1-phone-space-title-full]
+permissions:
+  contents: read
+concurrency:
+  group: m1-phone-space-title-full
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: be3a781889f00169f0dc7cecce4217c9ce01f01e
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Record and verify candidate and toolchain
+        run: |
+          git rev-parse HEAD
+          node --version
+          pnpm --version
+          test "$(git rev-parse HEAD)" = be3a781889f00169f0dc7cecce4217c9ce01f01e
+      - run: pnpm install --frozen-lockfile
+      - name: Cache the signed-in test homeserver from its pinned public release
+        run: |
+          mkdir -p .data/cache/tuwunel/v2.0.0-assets
+          file="$RUNNER_TEMP/tuwunel-release.zst"
+          curl --fail --location --retry 3 --output "$file" https://github.com/matrix-construct/tuwunel/releases/download/v2.0.0-assets/v2.0.0-assets-release-default-x86_64-v1-linux-gnu-tuwunel.zst
+          echo "1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d  $file" | sha256sum -c -
+          zstd -df "$file" -o .data/cache/tuwunel/v2.0.0-assets/tuwunel-linux-x64
+          chmod 755 .data/cache/tuwunel/v2.0.0-assets/tuwunel-linux-x64
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_TEST_MATRIX: tuwunel
+      - name: Create the separate database for signed-in browser accounts
+        run: createdb -h 127.0.0.1 -U workspace workspace_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Exercise Chat against PostgreSQL and the released Matrix server
+        run: pnpm test:e2e tests/chat.spec.ts --workers=1 --retries=0
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_MATRIX: tuwunel
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m1-qualification-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

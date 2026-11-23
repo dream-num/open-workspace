@@ -64,7 +64,8 @@ if (process.argv.includes("--notification-worker")) {
     try {
       const ready = once(child, "message", { signal: AbortSignal.timeout(15_000) });
       child.send({ config: api.config, administrator: owner, endpoints: setup.endpoints } satisfies WorkerSetup);
-      assert.deepEqual(await Promise.race([ready, exited]), ["ready"]);
+      const [signal] = await Promise.race([ready, exited]);
+      assert.equal(signal, "ready");
       const deadline = Date.now() + 10_000;
       while ((await api.database.work.tasks.get(task.id))?.state !== "done" && Date.now() < deadline) await delay(50);
       assert.equal((await api.database.work.tasks.get(task.id))?.state, "done");

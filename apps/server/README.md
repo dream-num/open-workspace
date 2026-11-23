@@ -17,3 +17,16 @@ npm pack ./apps/server/dist
 On the target machine, install the resulting tarball with npm and run `open-workspace start` through its installed bin. The package reads ordinary server settings, including database, authentication and worker configuration. Its other CLI commands use the same executable.
 
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
+
+## Service installation and updates
+
+Use an account with permission to install a boot service. The Linux command writes a systemd system unit. The macOS command writes a system LaunchDaemon. Both run the server as the selected operating-system account. With sudo, the default account is the invoking user. A staged copy survives eviction of the npx cache.
+
+```sh
+sudo open-workspace service install --user workspace --data /srv/workspace --env-file /etc/workspace/production.env
+sudo open-workspace upgrade
+```
+
+Give that account access to the data directory and any environment file. The file can supply ordinary deployment settings such as the PostgreSQL connection. An upgrade installs the selected registry’s latest distribution into a new release directory, switches the service and restarts it. The previous release stays available if the restart fails.
+
+Run `open-workspace license set --data DIRECTORY --file FILE` as the service account, or pipe the JSON through standard input. The two fields are `license` and `licenseKey`. The command saves the pair in a private file, then the server loads it when it restarts. Explicit deployment license environment variables take precedence.

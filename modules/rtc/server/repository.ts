@@ -95,6 +95,8 @@ export interface RtcRepository {
   callsWith(workspace: string, user: string, limit: number): Promise<CallRecord[]>;
   /** Offered invitations due to expire, including those left by a stopped process. */
   expiring(at: number, limit: number): Promise<InvitationRecord[]>;
+  /** Active calls whose last endpoint left at or before the cutoff. */
+  emptyCalls(cutoff: number, limit: number): Promise<CallRecord[]>;
 
   invitations(workspace: string, call: string): Promise<InvitationRecord[]>;
   putInvitation(invitation: InvitationRecord): Promise<void>;

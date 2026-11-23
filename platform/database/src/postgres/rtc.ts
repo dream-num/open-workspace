@@ -21,6 +21,8 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     callsWith: async (on, workspace, user, limit) => (await on.query<CallRow>(`SELECT * FROM rtc_calls WHERE workspace_id = $1 AND id IN (
         SELECT call_id FROM rtc_participants WHERE workspace_id = $1 AND user_id = $2 UNION SELECT call_id FROM rtc_invitations WHERE workspace_id = $1 AND invitee = $2)
       ORDER BY created_at DESC, id DESC LIMIT $3`, [workspace, user, limit])).rows.map(callRow),
+    emptyCalls: async (on, cutoff, limit) => (await on.query<CallRow>(
+      "SELECT * FROM rtc_calls WHERE state = 'active' AND empty_since <= $1 ORDER BY empty_since, workspace_id, id LIMIT $2", [cutoff, limit])).rows.map(callRow),
     expiring: async (on, at, limit) => (await on.query<InvitationRow>(
       "SELECT * FROM rtc_invitations WHERE state = 'offered' AND expires_at <= $1 ORDER BY expires_at, workspace_id, call_id, invitee LIMIT $2", [at, limit])).rows.map(invitationRow),
     invitations: async (on, workspace, id) => (await on.query<InvitationRow>("SELECT * FROM rtc_invitations WHERE workspace_id = $1 AND call_id = $2 ORDER BY offered_at, invitee", [workspace, id])).rows.map(invitationRow),

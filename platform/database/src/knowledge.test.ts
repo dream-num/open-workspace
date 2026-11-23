@@ -54,6 +54,28 @@ async function publish(repository: KnowledgeRepository, entry: ResourceIndex) {
 }
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  test(kind + ": lexical pages filter places, types and modules before limiting tied scores", async context => {
+    const repository = await store(context, kind);
+    for (const [id, module, type, places] of [
+      ["a", "chat", file.type, [folder]],
+      ["b", "drive", "external.file", [folder]],
+      ["c", "drive", file.type, []],
+      ["d", "drive", file.type, [folder]],
+      ["e", "drive", file.type, [folder]],
+    ] as const) {
+      const entry = index({ ...file, id, type }, id, "renewal", [], [...places]);
+      await publish(repository, { ...entry, module });
+    }
+    await publish(repository, index({ ...file, workspace: "other" }, "d", "private content", [], []));
+    const query = { workspace: "default", words: ["renewal"], type: file.type, module: "drive", place: folder, limit: 1 };
+    const first = await repository.search(query);
+    assert.deepEqual(first.map(hit => [hit.passage.id, hit.passage.text]), [["d", "renewal"]]);
+    const second = await repository.search({ ...query, after: first[0].cursor });
+    assert.deepEqual(second.map(hit => hit.passage.id), ["e"]);
+    assert.equal(second[0].cursor.score, first[0].cursor.score);
+    assert.deepEqual(await repository.search({ ...query, after: second[0].cursor }), []);
+    assert.deepEqual(await repository.search({ ...query, words: [], vector: vector([1, 0]) }), []);
+  });
   test(kind + ": full text and matching model vectors rank source-qualified passages and page without duplicates", async context => {
     const repository = await store(context, kind);
     assert.deepEqual(await repository.workspaceIds(), ["default", "other"]);

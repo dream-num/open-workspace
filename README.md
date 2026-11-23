@@ -63,7 +63,7 @@ The page has a phone arrangement: on a narrow screen every editor but PDF opens 
 
 ### File covers
 
-The same server draws file covers. Run `pnpm build:render` once to build the render page into `dist-render/`; the server then renders the first page of a document, sheet, presentation, base or board in a headless Chrome, Chromium or Edge and the file cards in Drive and on the home pages show that picture in place of the drawn miniature. A cover is drawn after a file was edited and closed, and when a list shows a file whose cover is missing or out of date — never while a file is opening. **Settings › File covers** says what is missing when covers are off. [docs/ui/covers.md](docs/ui/covers.md) explains the timing and the limits.
+File cards show a file-kind icon until a cover is available. To draw first-page images, connect the workspace to an optional [cover service](services/covers/README.md) with `WORKSPACE_COVERS_URL`. A cover is requested after an edit or when a file list needs one. Settings › File covers shows its availability. See [file covers](docs/ui/covers.md) for timing and limits.
 
 Exports are not limited while the server's Univer license is in order. With one that has run out the SDK allows ten exports a month, and the server says so when it starts.
 
@@ -82,7 +82,7 @@ pnpm test:e2e
 
 The workspace is a platform with apps installed on it. `platform/client-core/src` is what every app builds on: the file model and storage, the router, the shell, the editor shell, covers and the UI components. Each app is the `client/` folder of a module, with a manifest, and `apps/web/src/apps/index.ts` lists the installed ones. The server is put together the same way: `apps/api/src/server.ts` lists the `server/` side of the modules, each with a manifest that names what it needs and what it provides, and `platform/server-core/src` starts them in that order. `WORKSPACE_MODULES` chooses which of them a server loads. `platform/core/src/api.ts` describes what the two sides say to each other. Every way into the server asks one place who the caller is, and the modules offer their tools to MCP clients at `POST /workspace-api/mcp` (see [docs/guides/mcp.md](docs/guides/mcp.md)). To add an app or a server module, see [docs/guides/extending.md](docs/guides/extending.md).
 
-The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server, and for the account tests a second server that signs people in with a stand-in OpenID Connect provider (`tests/support/oidc-provider.mjs`). The cover test is skipped until `pnpm build:render` has run.
+The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server, and for the account tests a second server that signs people in with a stand-in OpenID Connect provider (`tests/support/oidc-provider.mjs`). The cover test checks the file icon in the default deployment and the PNG when a cover service is connected.
 
 Without a server, files are scoped to the browser profile and origin. Use **File › Download › Univer snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
 

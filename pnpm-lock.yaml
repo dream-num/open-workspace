@@ -720,6 +720,8 @@ importers:
 
   apps/sdk: {}
 
+  apps/server: {}
+
   apps/web:
     dependencies:
       '@open-workspace/admin-client':

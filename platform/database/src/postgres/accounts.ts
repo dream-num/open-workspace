@@ -8,6 +8,7 @@ const person = (row: UserRow | undefined): User | undefined =>
 
 export function postgresAccounts(database: PostgresDatabase): AccountsRepository {
   return repositoryOf<AccountsRepository>(database, {
+    hasUser: async (on, id) => (await on.query("SELECT 1 FROM users WHERE id = $1", [id])).rowCount! > 0,
     countSignedIn: async (on) => (await on.query<{ users: number }>("SELECT COUNT(DISTINCT user_id)::integer AS users FROM user_identities")).rows[0].users,
     userOf: async (on, issuer, subject) => person((await on.query<UserRow>(`
       SELECT users.id, users.name, users.email, users.picture FROM user_identities

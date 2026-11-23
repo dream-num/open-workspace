@@ -24,7 +24,7 @@ Read from the signed-in references on 2026-11-23 in a Chrome window of 1440×900
 
 ## Workspace comparison on 2026-11-23
 
-The personal Settings components were rendered in Chromium with fixture preferences at 1440×747 and 390×844. The signed-in Google readings above cover the desktop light theme. The 390×844 Google Account and Calendar reference measurements remain open in [#7](https://github.com/dream-num/open-workspace/issues/7).
+The personal Settings components were rendered in Chromium with fixture preferences at 1440×747 and 390×844. The signed-in Google readings above cover the desktop light theme. The 390×844 Google readings are under [Google Account on a phone](#google-account-on-a-phone).
 
 | Part | Workspace at 1440×747 | Workspace at 390×844 |
 | --- | --- | --- |
@@ -38,3 +38,21 @@ The chooser searches the languages allowed by the workspace, including their nat
 The format region list uses localized language-and-region names. **Other format region** accepts a BCP 47 tag and preserves saved custom tags after a reload. Workspace derives the date and time conventions from that tag; Calendar offers additional selectors. Workspace also shows each field's source, organization lock and inheritance action beside the individual preference.
 
 The browser acceptance tests exercise personal and administrative settings, pending edits, persisted custom tags, focus and mobile layout in [the localization suite](../../tests/language-and-region.spec.ts).
+
+## Google Account on a phone
+
+Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](references.md#what-google-serves-to-a-phone-browser)). The add-language dialog was opened and closed without choosing a language.
+
+| Part | Google Account › Language at 390×844 |
+| --- | --- |
+| Top bar | 56px on `#f0f4f9`; Help 48×48, the apps and account buttons 40×40 |
+| Title | A 48×48 round back button at x 12, then 500 28px/36px `#1f1f1f` at x 64 |
+| Introduction | 14px/20px `#444746` at x 24, 342px wide |
+| Section | No card: headings 500 16px/24px with padding 16px 0 8px at x 24, a 1px rule between sections |
+| A value | A row 72px high at x 24: name 16px/24px, region 14px/20px; a 48×48 round edit button at the right edge |
+| Adding | The outlined button of the desktop page, 214×40, radius 20px, 1px `#747775`, label 500 14px/20px `#0b57d0` |
+| Dialog | 288×232 on `#e9eef6`, radius 28px, 51px from either side; title 24px/32px with padding 24px 24px 16px; an outlined field 215×56; Cancel and Save 40px high, Save at 30% until a language is chosen |
+
+Google Calendar has no phone layout in a browser: its settings and its calendar are the desktop page in a 980px layout viewport, panned sideways. There is nothing of Calendar to compare the phone form with.
+
+Against these, the workspace's phone form differs in three places: its title starts at x 16 without a back button, its fields are the 352×52 filled selects of Calendar's desktop page, and its language chooser is 358px wide with 16px on either side where Google's is 288px.

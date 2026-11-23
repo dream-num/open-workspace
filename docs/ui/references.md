@@ -34,3 +34,20 @@ The default client is a replica of Google Workspace, screen by screen. This page
 | [`modules/media`](../../modules/media/DESIGN.md) | The video editor follows Google Vids; the image editor follows the editor of Google Photos. | Vids measured on 2026-11-23 in Business Plus ([media.md](media.md)); the Photos editor is not measured |
 
 Smart tables, the whiteboard and the PDF editor have no Google product to follow. They follow the common layout of such products and the SDK's own interface, as [README.md](README.md) says.
+
+## What Google serves to a phone browser
+
+Read on 2026-11-24, signed in to the Plus test organization, in a browser emulating 390×844 with an Android Chrome user agent and touch (a Pixel 8). Chrome's own window cannot be narrower than 606px, which is why this width stayed open before. Not every Google product has a phone layout in a browser; many send a phone to their app. Where there is none, there is nothing at 390×844 to compare with, and the part's page says so.
+
+| Product | What a phone browser gets | Measured in |
+| --- | --- | --- |
+| Google Account | A phone layout | [settings.md](settings.md#google-account-on-a-phone) |
+| Admin console | A phone layout with a drawer | [admin.md](admin.md#the-admin-console-on-a-phone) |
+| Drive | The older mobile Drive at `/drive/mobile/`: a list or a grid, a drawer, details and sorting; no New | [drive.md](drive.md#google-drive-on-a-phone) |
+| Docs, Sheets and Slides home | The product's marketing page (`workspace.google.com/products/…`), signed out | Nothing to measure |
+| A Docs file | `…/mobilebasic`: a read-only page with a 57px bar, the title and a sheet that offers the app; no toolbar, no menus, no Gemini panel | [home.md](home.md) |
+| Chat | A page that offers the app (`chat.google.com/download`) | Nothing to measure |
+| Calendar, its settings, Workspace Studio | The desktop page in a 980px layout viewport, panned sideways | Nothing to measure |
+| Cloud console, API Library | Asked for the password again; not read | Open |
+| Meet, Sites | Did not load in the emulating browser on that day | Open |
+| Gemini app | Loads with a phone layout; not measured | Open |

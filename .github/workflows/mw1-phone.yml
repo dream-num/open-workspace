@@ -22,6 +22,9 @@ jobs:
         options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2dbd174bd144c665352a7f56ffc3784d4383a75a
+      - run: test "$(git rev-parse HEAD)" = 2dbd174bd144c665352a7f56ffc3784d4383a75a
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -63,6 +66,9 @@ jobs:
         options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2dbd174bd144c665352a7f56ffc3784d4383a75a
+      - run: test "$(git rev-parse HEAD)" = 2dbd174bd144c665352a7f56ffc3784d4383a75a
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

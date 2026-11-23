@@ -1,12 +1,12 @@
-name: M1 PostgreSQL qualification with result projection and response timing
+name: M1 recipient policy crossover on one restored deployment
 on:
   push:
-    branches: [verify/m1-cat27-postack]
+    branches: [verify/m1-cat27-recipient-crossover]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-postack
+  group: m1-cat27-recipient-crossover
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,8 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 64c10056beae049c330b41e5e79ac48c15481f76
+          ref: b0c1c072447ea039506291f4f7b7883c11475702
           path: product
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 91f28cef54c03928aca94e07f73b4eac14db5a06
+          path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -53,7 +58,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = d74b73c705f14c213a7f838b541c872090b4d688
+          test "$(git rev-parse HEAD^{tree})" = 84aac0704ab40bb41aa3441b59aea10d93483a92
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -71,6 +76,18 @@ jobs:
           replace(history, 'const setup = await accountsServer(context, {', 'const setup = await accountsServer(context, {\n    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: process.env.CHAT_LOAD_POSTGRES_URL!,')
           PY
           python3 ../diagnostics/tests/perf/diagnostics/pg-send-stages.py
+          candidate=91f28cef54c03928aca94e07f73b4eac14db5a06
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 11b5defdd2306b09c8bdddef4d07b1a29fa55ac2
+          git fetch --no-tags --update-shallow ../candidate "$candidate"
+          files=(modules/chat/server/service.test.ts modules/chat/server/service.ts modules/chat/server/settings.ts)
+          diff -u <(printf '%s\n' "${files[@]}") <(git diff --name-only HEAD "$candidate")
+          git diff HEAD "$candidate" > "$RUNNER_TEMP/eligibility.patch"
+          mkdir "$RUNNER_TEMP/control-source" "$RUNNER_TEMP/candidate-source"
+          cp "${files[@]}" "$RUNNER_TEMP/control-source/"
+          git apply --check "$RUNNER_TEMP/eligibility.patch"
+          git apply "$RUNNER_TEMP/eligibility.patch"
+          cp "${files[@]}" "$RUNNER_TEMP/candidate-source/"
+          cp "$RUNNER_TEMP/control-source/"* modules/chat/server/
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -78,8 +95,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14778454782/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '5c26659796bdf63d6b7fe34fce73e9942588a37b80d8a9e8f0e9a6bd2287c7e6  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14780359583/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '1cb4bf37a9ba4853440543b0d10a438aca46e4f82a38aacb39f6b460d3891cf2  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -113,7 +130,6 @@ jobs:
         run: |
           set -euo pipefail
           fixture=$(mktemp -d "$RUNNER_TEMP/chat-seed-XXXXXX")
-          run=$(mktemp -d "$RUNNER_TEMP/chat-burst-XXXXXX")
           mkdir "$fixture/accounts" "$fixture/matrix" -p "$RUNNER_TEMP/evidence"
           evidence="$RUNNER_TEMP/evidence"
           {
@@ -140,22 +156,40 @@ jobs:
           grep -E 'CHAT_HISTORY|CHAT_DEEP' "$evidence/history.log"
           kill "$matrix_pid"; wait "$matrix_pid" || true; unset matrix_pid
           psql -h 127.0.0.1 -U workspace -d chat_seed -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE)' -c 'CHECKPOINT'
-          psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
-          for db in chat_seed chat_burst; do
-            count=$(psql -h 127.0.0.1 -U workspace -d "$db" -Atc 'SELECT count(*) || chr(32) || count(DISTINCT event_id) FROM chat_messages')
-            echo "$db total and distinct event IDs: $count"
-            test "$count" = '100001 100001'
+          failed=0
+          for arm in A1 B1 B2 A2; do
+            case "$arm" in
+              A*) source_dir=control-source; source_sha=b0c1c072447ea039506291f4f7b7883c11475702 ;;
+              B*) source_dir=candidate-source; source_sha=91f28cef54c03928aca94e07f73b4eac14db5a06 ;;
+            esac
+            trial="$evidence/$arm"
+            mkdir "$trial"
+            echo "$source_sha" >"$trial/source.txt"
+            cp "$RUNNER_TEMP/$source_dir/"* modules/chat/server/
+            psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
+            for db in chat_seed chat_burst; do
+              count=$(psql -h 127.0.0.1 -U workspace -d "$db" -Atc 'SELECT count(*) || chr(32) || count(DISTINCT event_id) FROM chat_messages')
+              echo "$db total and distinct event IDs: $count"
+              test "$count" = '100001 100001'
+            done
+            run=$(mktemp -d "$RUNNER_TEMP/chat-burst-XXXXXX")
+            cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
+            start_matrix "$run/matrix" "$run/provider.log"
+            (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$trial/resources.log" &
+            sampler=$!
+            status=0
+            CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
+            grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$trial/burst.log" || true
+            echo "$status" >"$trial/exit-status.txt"
+            if (( status != 0 )); then failed=1; fi
+            kill "$matrix_pid"; wait "$matrix_pid" || true; unset matrix_pid
+            kill "$sampler"; wait "$sampler" || true; unset sampler
+            psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE chat_burst WITH (FORCE)'
+            rm -rf "$run"
           done
-          cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
-          start_matrix "$run/matrix" "$run/provider.log"
-          (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$evidence/resources.log" &
-          sampler=$!
-          status=0
-          CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$evidence/burst.log" 2>&1 || status=$?
-          grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$evidence/burst.log" || true
-          exit "$status"
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-postack
+          name: cat27-recipient-crossover
           path: ${{ runner.temp }}/evidence

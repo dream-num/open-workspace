@@ -1,3 +1,4 @@
+import { rtcModule } from "@open-workspace/rtc-server";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultCallPolicy } from "@open-workspace/core/call";
@@ -22,10 +23,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
   const grant: ArtifactJobGrant = { service: "speech", action: "transcript.create", taskId: "speech-job", onBehalfOf: "owner",
     resource: recording, revision: 2, model: "speech-test" };
   // R2 owns the call membership and R5 the source artifact. Their R1 ports supply authoritative placements here.
-  const fixture: ServerModule = {
-    manifest: { id: "meetingfixture", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [AUTHORIZATION, RTC_PERMISSIONS, ARTIFACT_PERMISSIONS] },
-    start(_ctx, services) {
-      services.get(RTC_PERMISSIONS).register({
+  const calls = rtcModule({
         async membership(ws, id, user) {
           if (ws !== workspace || id !== call.id || !["host", "owner", "participant"].includes(user)) return;
           return { workspace: ws, call: id, participant: user, user, role: user === "host" ? "host" : "participant", admission: "admitted",
@@ -33,6 +31,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
         },
         async endpoint() { return undefined; }, async mediaObject() { return undefined; },
       });
+  const fixture: ServerModule = {
+    manifest: { id: "meetingfixture", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [AUTHORIZATION, RTC_PERMISSIONS, ARTIFACT_PERMISSIONS] },
+    start(_ctx, services) {
       services.get(AUTHORIZATION).register({ type: origin.type, async resolve(ws, ids) {
         return new Map(ws === workspace && ids.includes(origin.id) ? [[origin.id, { owner: "host", parents: [] }]] : []);
       } });
@@ -49,7 +50,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
     },
   };
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_RECORDING_ALLOWED: "true",
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, fixture]);
+    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed.map(m => m.manifest.id === "rtc" ? calls : m), fixture]);
   if (pg) t.after(() => pg.stop());
   const participant = await app.person("participant", "member");
   const host = await app.person("host", "owner");

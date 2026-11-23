@@ -1,4 +1,4 @@
-name: A3 translation models and organization glossaries
+name: T5 covers and standalone Office worker on landed X7
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dce545d274160a4d2edd093a20980e16298ad903
+          ref: 2c7cd59d1d53dcc2bc9793ed11ae4db596ee288e
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = dce545d274160a4d2edd093a20980e16298ad903
+      - run: test "$(git rev-parse HEAD)" = 2c7cd59d1d53dcc2bc9793ed11ae4db596ee288e
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/models.spec.ts tests/copilot.spec.ts --retries=0
+        run: pnpm test:e2e tests/covers.spec.ts tests/embed.spec.ts tests/office-tools.spec.ts --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

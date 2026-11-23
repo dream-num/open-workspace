@@ -196,7 +196,6 @@ export { BellOff } from "./BellOff";
 export { Code } from "./Code";
 export { Paperclip } from "./Paperclip";
 export { Reply } from "./Reply";
-export { Send } from "./Send";
 export { SmilePlus } from "./SmilePlus";
 export { Smile } from "./Smile";
 export { Upload } from "./Upload";

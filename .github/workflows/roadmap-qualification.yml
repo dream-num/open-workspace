@@ -1,4 +1,4 @@
-name: A3 foundation with accepted queued document recovery and Windows catalogs
+name: A3 translated editor and recoverable Office worker boundary
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e1e311ba89e5eaa74a3b762956174d1a52bd80d5
+          ref: 13b7f60a949debf45c5ffcef7112b14883530774
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = e1e311ba89e5eaa74a3b762956174d1a52bd80d5
+      - run: test "$(git rev-parse HEAD)" = 13b7f60a949debf45c5ffcef7112b14883530774
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/models.spec.ts tests/copilot.spec.ts --retries=0
+        run: pnpm test:e2e tests/office-translation-worker.spec.ts tests/office-translation.spec.ts --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

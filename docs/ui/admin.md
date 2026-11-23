@@ -1,6 +1,8 @@
 # Admin
 
-The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure, the organization's pages 2026-11-21; not measured yet, because the console asks for the owner's password again before it opens ([references.md](references.md)).
+The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure, the organization's pages 2026-11-21; the console itself was measured on 2026-11-23 in the owner's Business Plus test organization ([below](#measured-on-2026-11-23)).
+
+The existing Open Workspace Admin pages remain the design reference for implementation. The measurements below document the comparison with Google.
 
 ## What follows the console
 
@@ -26,7 +28,7 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 
 ## AI models
 
-Built 2026-11-22 with A1 from the console's structure and its pages already recorded above; not measured, and not yet put beside the console's own generative AI settings, which the lead captures in the owner's browser ([references.md](references.md)).
+The workspace's AI model settings were built with A1 on 2026-11-22. The [Business Plus comparison](#account-and-generative-ai) covers Google's organization settings for Gemini. The workspace's provider-connection dialog and usage controls have their own design.
 
 | Part | Google Admin console | Here |
 | --- | --- | --- |
@@ -62,12 +64,60 @@ Issue #68 also names the Google Cloud console’s API Library for the catalog la
 - AI models has connections, models and usage, which Google's console does not: Google runs its own models, and this workspace calls the providers and servers an administrator connects.
 - The organization's pages are offered to its owners and administrators as well as the deployment's; the deployment's own settings and its organizations stay with the deployment's administrators. The server decides either way ([decision 0020](../decisions/0020-organizations.md)).
 
-## To measure
+## Measured on 2026-11-23
 
-The Overview's service status column and its switch against the console's "Service status", row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page, the Users and Groups tables and their dialogs. Captured in the owner's Chrome, with the owner typing the password.
+Read in the Business Plus test organization at a viewport of 1440×747 (window 1440×900). The console mixes two generations of Google's styles: the shell, Manage shared drives and the newer pages use Google Sans with the Material 3 colors; most settings pages, Users and Groups still use Roboto with the older Material colors. Both are recorded, since both are what an administrator sees.
 
-AI models against the console's Generative AI settings: the tab bar, the tables, the dialog that adds a connection, a settings row opened. Left to the lead, who captures the console in the owner's browser.
+### Shell
 
+| Part | Google |
+| --- | --- |
+| Bar | 64px, white (not `#f8fafd`); a 48px round menu button, the Admin mark and name; a search 722×48 at (266, 8) on `#f5f5f5`, radius 28px, 16px type in `#444746`, which also asks Gemini; on the right Alerts, Tasks and Help as 48px buttons, then Gemini, the launcher and the account as 40px buttons |
+| Navigation | A white column 266px wide with 16px at the top. Entries 256×40, flat on the left and rounded on the right (radius 0 20px 20px 0); the current entry on `#e8f0fe` with a 500 14px/20px Roboto `#3367d6` label; others 400 14px/20px `#424242`. Top level: Home, Directory, Chrome browser, Devices, Apps, Generative AI, Billing, Account, then "Show more" as an outlined 205×36 button, radius 20px, 1px `#dadce0`. A section opens in place: Apps › Overview, Google Workspace › Service status and one entry per service, each a 28px link indented to x 88; Directory › Users, Guests, Groups, Target audiences, Organizational units, Buildings and resources, Directory settings, External directories, Unmanaged users; Generative AI › Gemini app, Gemini Enterprise, Gemini in Workspace, Gemini Notebook, Gemini reports; Account › Account settings, Admin roles, Domains. Footer links 12px/16px `#3367d6` and "Send feedback" |
+| Page | A breadcrumb strip of 48px ("Apps › Google Workspace › Settings for Drive and Docs › Sharing settings"); content on white; promotional banners that can be dismissed |
+| Home | The organization's name 24px/32px; an onboarding block 800px wide on `#f8fafd`, radius 12px, holding a white card (radius 18px, 1px `#e1e3e1` at 80%, a shadow) of 64px rows with a bottom line; "Start setup" as a 500 14px `#3367d6` link |
+
+### A service's settings
+
+| Part | Google |
+| --- | --- |
+| Service status | A table card: "Showing status for apps in all organizational units" and "ADD SERVICES" (500 14px uppercase `#3367d6`); header row 49px on `#f5f5f5` with 500 12px `#616161` labels; rows 49px, 13px Roboto at 87% black, a 1px `#e0e0e0` line, hover `#eeeeee`; columns: a 20px checkbox (radius 3px), Services with the product icon, Service Status ("ON for everyone" in green), Actions; footer "Rows per page: 50 ▾" and "Page 1 of 1" |
+| Left card | 270px, white, radius 2px, a shadow: the product's 48px icon and name in 24px; "Status / ON for everyone"; then Users ▾, Groups ▾ and Organizational Units ▴ with a search and the tree, to choose what the settings apply to |
+| Settings page | A 64px information strip (1px `#e0e0e0`, padding 16px 24px); "Showing settings for users in <organization>" 62px, 17px; then cards 833px wide, white, radius 2px, a shadow, 8px apart. Closed, a card shows its title in 18px Roboto `#444746` and a 14px description at 54% black, or the value itself (Service status: "ON for everyone" at the end) |
+| An open card | A 48px header on `#fafafa` with a 1px `#e0e0e0` line and a collapse chevron; rows with the name in 500 14px at 87% black and "Applied at '<organization>'" 12px at 54% under it in a left column, and in a second column from +232 each setting's name 14px/22.4px at 54% with its value 14px/22.4px `#212121` under it; a hovered row turns `#f5f5f5` and shows a 48px round pencil at the end |
+| Editing a row | The row lifts into a white panel 857px wide (12px wider than the card) with a shadow: the setting's title 500 16px/24px `#212121`, a 14px/20px hint in `#424242`, radio options with 48px targets and 14px/22px labels, nested checkboxes indented under the option they belong to; at the bottom CANCEL and SAVE as flat 88×36 buttons, radius 3px, 500 14px, SAVE greyed until something changes |
+
+### Shared drives in the console, measured on 2026-11-23
+
+Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership of all shared drives"), at `/ac/list/shareddrives`, in the newer style.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Units | A 321×585 panel on `#f0f4f9`, radius 12px: the product's name 20px with its icon; "Organizational Units" with the radios All / Selected; a pill search; a "Single select \| Multi select" segmented button; the unit tree; "MANAGE ORGANIZATIONAL UNITS" at the bottom | No units ([decision 0020](../decisions/0020-organizations.md)) |
+| Heading | "Manage shared drives" 24px/32px `#1f1f1f`; under it 16px/24px `#444746` "Showing shared drives from all organizational units"; "Add filter ▾" as a 500 14px `#0b57d0` text button | The same heading; a name filter and the "no managers" filter |
+| Filters | A list 232px wide, options 48px, padding 8px 16px, hover `#f0f4f9`: a search, Status, No members, No managers, Shared drive name, Date created | Name and no managers |
+| Table | An outlined container, 1px `#c4c7c5`, radius 4px; header cells 56px, 500 14px/20px `#444746` on white with a 1px `#c4c7c5` line, padding 0 16px; rows 52px, 14px/20px `#1f1f1f`. Columns: checkbox, Name (with the shared drive icon), Organizational unit, Status, Organizational unit path, Creation time ("7m ago"), Creator, Storage used, Storage used percentage, Storage limit (?), Item cap (?), Shared drive ID with a copy button, and "Manage columns"; each row ends in an "Actions ▾" tonal button 104×40, radius 20px. Footer 53px: "Rows per page [20 ▾]", "1–1 of 1" and first, previous, next and last | Name, members, managers, settings and locks; inactive memberships listed separately |
+| Actions | A 201px menu, radius 4px, 48px rows: Manage members, Settings, then Change organizational unit, Delete, Restore | Members, settings with locks, delete and restore |
+| Members and settings | Manage members opens the same dialog as Drive's ([drive.md](drive.md#shared-drives-in-google-workspace-measured-on-2026-11-23)). Settings opens "Shared drive settings" with, above the managers' own settings, "Allow managers to modify shared drive settings", which is Google's lock: one switch for the whole drive, not one per setting and with no reason. Under "outside the organization" a note says it only applies where the unit's sharing settings allow it, with a link to them | A lock per setting, with its reason |
+
+### Directory
+
+| Part | Google |
+| --- | --- |
+| Users | The units card on the left (270px, white, radius 3px, 1px at 12% black): "All organizations", radios for all or selected units, a pill search, single or multi select, the tree. The table card 841px: a 56px strip on `#f5f5f5` with "Users \| Showing users from all organizational units" and the text actions "Add new user", "Download users", "More options ▾" in 14px `#3367d6`; "+ Add a filter" in a 56px bar; header row 49px on `#f5f5f5`; columns checkbox, Name ↑, Email, Status, Last sign in and a column picker; rows 49px with a 36px round picture, the name as a `#3367d6` link, the status 13px at 54% ("Active (Added recently)"), the last sign-in ("About an hour ago", "Hasn't signed in"); footer "Rows per page: 20 ▾" and "Page 1 of 1" |
+| Groups | A security-groups information strip; the card "Groups  Showing all groups" with "Create group" and "Inspect groups"; "+ Add a filter"; columns Group name ↑, Group ID, Members, Access type; an empty state with an illustration and "CREATE A GROUP" |
+| Create group | A full page over the console: a 72px `#3367d6` bar with × and the title in white; a 48px white stepper with a shadow ("1 Group information — 2 Group settings", 24px numbered circles, a finished step `#3367d6` with a check); the page `#eeeeee`; a 1024px white card, radius 4px, 1px `#dfe1e5`. Step 1: underlined fields for name, address (with "@ <domain ▾>"), description and owners, labels as checkboxes (Mailing fixed on, Security). Step 2: the access type as radios Public, Team, Announcement Only, Restricted, Custom with a line that explains the choice, then a grid of who may contact the owners, view conversations, post, view members and manage members, against Owners, Managers, Members, Entire organization and External, each cell 80×36, radius 3px: fixed on `#f5f5f5` with 1px `#bdbdbd`, chosen `#e6ecfa` with 1px `#90caf9`; then joining and outside members; Previous and Create group. A last page confirms with green checks and offers Add members, See group details, Create another group and Done |
+| A group | A left card with the name 20px and its address, then uppercase text actions Rename group, Add members, Bulk upload members, Access settings, Inspect group, Delete group, and "Group labels" as chips ("Access type: Public", "Mailing"). On the right tabs "Direct members" and "Direct and indirect members" (uppercase, a 2px underline) over a Members card: "No members added · Add members · Upload members · Download members", "+ Add a filter", columns Member, Member ID, Role, Type |
+| Add members | A dialog 520×498, radius 2px, a shadow, with a 72px `#3367d6` header "Add members to <group>" in white; a note on the default email delivery; "Find a user or group" as an underlined field with suggestions (picture, name, address); "Advanced" at the start of the footer, CANCEL and ADD TO GROUP at the end; a snackbar says the change may take time to show |
+
+### Account and Generative AI
+
+| Part | Google |
+| --- | --- |
+| Account settings | The same settings page: Profile (name, customer ID, primary admin), Preferences (release track for new features and products, email options), Smart features, Account management. Profile opens into Profile info, Contact info, Support message and "Language and timezone": the organization's language as one select list of every language, and its time zone as a country then a zone ([settings.md](settings.md)) |
+| Gemini in Workspace | The settings page with a 24px title and subtitle, a blue information strip, then cards: which apps Workspace Intelligence may read (Calendar, Drive and Docs, Gmail, Chat, Tasks, each On or Off), beta features, conversation history and its deletion, notifications when people reach feature limits |
+
+What differs here is in "What differs" above and in each table's last column. The console's own conventions that this application does not follow on purpose: organizational units, and a settings page per service reached from a list of services rather than one page per module.
 
 ## Group administrators
 

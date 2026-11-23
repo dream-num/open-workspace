@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 
 for (const database of ["sqlite", "postgres"] as const) {
-  test(`a separate worker resumes an interrupted Office export after losing its lease (${database})`, async () => {
+  test(`separate workers resume an interrupted export and a committed headless edit after losing their leases (${database})`, async () => {
     const data = await mkdtemp(join(tmpdir(), "office-worker-"));
     const postgres = database === "postgres" ? await startTestPostgres() : undefined;
     const env = {
@@ -52,8 +52,8 @@ for (const database of ["sqlite", "postgres"] as const) {
     };
     try {
       await launch("off");
-      const post = async <T>(route: string, body: object) => {
-        const answer = await fetch(address + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const post = async <T>(route: string, body: object, key?: string) => {
+        const answer = await fetch(address + route, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) }, body: JSON.stringify(body) });
         assert.ok(answer.ok, await answer.clone().text());
         return await answer.json() as T;
       };
@@ -64,24 +64,24 @@ for (const database of ["sqlite", "postgres"] as const) {
       const queued = await status();
       assert.deepEqual([queued.kind, queued.queue, queued.state, queued.attempts], ["exchange.file.export", "exchange", "queued", 0]);
       await stop();
-      if (!client) sqlite = new DatabaseSync(join(data, "workspace.sqlite"), { readOnly: true });
-      const observe = async (state: string) => {
+      if (!client) sqlite = new DatabaseSync(join(data, "workspace.sqlite"));
+      const observe = async (jobId: string, state: string, stage?: string) => {
         const deadline = Date.now() + 95_000;
         for (;;) {
           const task = client
-            ? (await client.query("SELECT state, attempts FROM tasks WHERE id=$1", [taskID])).rows[0]
-            : sqlite!.prepare("SELECT state, attempts FROM tasks WHERE id=?").get(taskID)!;
-          if (task.state === state) return task;
+            ? (await client.query("SELECT state, attempts, checkpoint FROM tasks WHERE id=$1", [jobId])).rows[0]
+            : sqlite!.prepare("SELECT state, attempts, checkpoint FROM tasks WHERE id=?").get(jobId)!;
+          if (task.state === state && (!stage || JSON.parse(String(task.checkpoint ?? "null"))?.stage === stage)) return task;
           assert.ok(worker && worker.exitCode === null && !worker.signalCode, `Worker exited (${worker?.exitCode ?? worker?.signalCode}): ${log}`);
           assert.ok(!["done", "failed", "cancelled"].includes(task.state) && Date.now() < deadline, JSON.stringify({ task, log }));
           await wait(state === "running" ? 10 : 100);
         }
       };
       await launch("only");
-      assert.equal((await observe("running")).attempts, 1);
+      assert.equal((await observe(taskID, "running")).attempts, 1);
       await stop("SIGKILL");
       await launch("only");
-      await observe("done");
+      await observe(taskID, "done");
       await stop();
       await launch("off");
       const done = await status();
@@ -90,6 +90,42 @@ for (const database of ["sqlite", "postgres"] as const) {
       const download = await fetch(`${address}/universer-api/file/${done.output.fileID}/download`);
       assert.equal(download.status, 200);
       assert.deepEqual([...new Uint8Array(await download.arrayBuffer()).subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+
+      const doc = await post<{ id: string }>("/workspace-api/files", { kind: "doc", name: "Minutes", parentId: null });
+      await post(`/workspace-api/files/${doc.id}/unit`, {});
+      const append = { id: doc.id, text: "Recorded once" };
+      const writing = post("/workspace-api/capabilities/office.doc.write", append, "original-append").catch(() => undefined);
+      let edit: TaskView | undefined;
+      const deadline = Date.now() + 30_000;
+      while (!edit && Date.now() < deadline) {
+        edit = (await post<TaskView[]>("/workspace-api/capabilities/workspace.task.list", {})).find((row) => row.kind === "office.doc.write");
+        if (!edit) await wait(25);
+      }
+      assert.ok(edit && edit.state === "queued");
+      await stop("SIGKILL");
+      await writing;
+      // Delay only W14's final acknowledgement. The SDK and the workspace's result have really committed.
+      if (client) {
+        await client.query(`CREATE FUNCTION hold_finish() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN IF OLD.kind = 'office.doc.write' AND NEW.state = 'done' THEN RETURN NULL; END IF; RETURN NEW; END $$`);
+        await client.query("CREATE TRIGGER hold_finish BEFORE UPDATE OF state ON tasks FOR EACH ROW EXECUTE FUNCTION hold_finish()");
+      } else sqlite!.exec("CREATE TRIGGER hold_finish BEFORE UPDATE OF state ON tasks WHEN OLD.kind='office.doc.write' AND NEW.state='done' BEGIN SELECT RAISE(IGNORE); END");
+      await launch("only");
+      await observe(edit.id, "running", "done");
+      await stop("SIGKILL");
+      if (client) await client.query("DROP TRIGGER hold_finish ON tasks");
+      else sqlite!.exec("DROP TRIGGER hold_finish");
+      await launch("only");
+      await observe(edit.id, "done");
+      await stop();
+      await launch("off");
+      const recovered = await post<TaskView>("/workspace-api/capabilities/workspace.task.get", { id: edit.id });
+      assert.deepEqual([recovered.queue, recovered.attempts, recovered.output], ["office-headless", 2, undefined]);
+      assert.equal("checkpoint" in recovered, false);
+      assert.equal(await post("/workspace-api/capabilities/office.doc.write", append, "original-append"), "Recorded once");
+      assert.deepEqual(await post("/workspace-api/capabilities/office.tool.result", { id: edit.id }), { value: "Recorded once" });
+      const unit = await post<{ revision: number }>(`/workspace-api/files/${doc.id}/unit`, {});
+      assert.equal(unit.revision, 2);
     } finally {
       await stop();
       sqlite?.close();

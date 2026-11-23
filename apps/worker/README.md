@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W7, W14, N5, X1, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W7, W14, T5, N5, X1, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | NFR-05, EVT-01, AGF-004, AGF-005 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |
-| Today | The worker is a role of the server's one entry, `apps/api` ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)): `WORKSPACE_WORKER=embedded`, the default, runs it beside the API; a deployment that wants it apart starts more processes with `WORKSPACE_WORKER=only` (no HTTP) and the API's with `off`. They share the queues by leases in the database. It delivers events, to the workspace's own subscribers on the queue `events` and to outside subscriptions and callbacks on `events.outside` as signed webhooks (X1, [decision 0038](../../docs/decisions/0038-outside-subscriptions.md)), and runs flows and capabilities that answer with a task; conversion, covers and model calls still run inside the request that asked for them. |
+| Today | The worker is a role of the server's one entry, `apps/api` ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)): `WORKSPACE_WORKER=embedded`, the default, runs it beside the API; a deployment that wants it apart starts more processes with `WORKSPACE_WORKER=only` (no HTTP) and the API's with `off`. They share the queues by leases in the database. It delivers events, to the workspace's own subscribers on the queue `events` and to outside subscriptions and callbacks on `events.outside` as signed webhooks (X1, [decision 0038](../../docs/decisions/0038-outside-subscriptions.md)), and runs flows and capabilities that answer with a task; Office import and export run on `exchange`. Tools that open a headless Univer run on `office-headless`, with one attempt at a time per worker, a two-minute timeout per attempt and up to three attempts. Existing document calls return their usual result. `office.tool.submit` immediately returns the task ID. The caller can see queue position, attempts and waiting reasons with `workspace.task.get`, stop a waiting task with `workspace.task.cancel` and retrieve its document result with `office.tool.result` while their original app grant and file access still apply. A standalone worker stays alive between jobs and reclaims an expired lease. The optional cover service maintains a separate serial render queue. |
 
 ## Owns
 
@@ -27,7 +27,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W7 | Delivers events from the outbox | done, in `platform/server-core/src/worker.ts` |
 | W14 | Runs the tasks of every queue | done |
 | X1 | Delivers events to outside subscriptions and callbacks, signed, on the queue `events.outside` | done, in `platform/server-core/src/subscriptions/` |
-| Later | Import and export, covers, model calls, site builds | planned |
+| T5 | Office conversions and headless document tasks with lease recovery | done on SQLite and PostgreSQL ([acceptance](../../modules/office/T5-acceptance.md)) |
+| Later | Model calls and site builds | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

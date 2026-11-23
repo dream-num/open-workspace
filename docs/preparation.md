@@ -90,7 +90,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | `platform/intl` | Built: negotiation, context, formats, ICU messages | G2, G4, G5 |
 | `platform/database` | Built: SQLite and PostgreSQL, migrations, contract tests, ping | W4 (a workspace in every table) |
 | `modules/drive` | Built for one person per account | W5, W11 |
-| `modules/office` | Built: seven editors, on a phone in Univer's mobile interface but PDF; conversion, covers, document tools | W8, T1, MW2 |
+| `modules/office` | Built: seven editors, on a phone in Univer's mobile interface; conversion, covers, document tools | W8, T1, MW2 |
 | `modules/identity` | Built: OpenID Connect, sessions | W4, K1 |
 | `modules/admin` | Partly: the console laid out as Google's, with modules' pages and greyed places for what is not built; the deployment's administrators change the organization's settings | W4, W13 |
 | `modules/organization`, `authorization`, `localization`, `region`, `automation`, `copilot`, `media` | Place: server side | W4; W5; G2; G9; W7; C1; P1 |

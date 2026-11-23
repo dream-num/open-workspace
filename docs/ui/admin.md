@@ -2,6 +2,8 @@
 
 The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure, the organization's pages 2026-11-21; the console itself was measured on 2026-11-23 in the owner's Business Plus test organization ([below](#measured-on-2026-11-23)).
 
+The existing Open Workspace Admin pages remain the design reference for implementation. The measurements below document the comparison with Google.
+
 ## What follows the console
 
 | Part | Google Admin console | Here |

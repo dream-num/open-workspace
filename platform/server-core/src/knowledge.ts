@@ -1,11 +1,14 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 /** The producer can expand a folder change to its descendants or a bulk deletion to every removed file. */
 export interface IndexedSource extends PassageSource {
   events: readonly string[];
+  /** Supported containers and their containing places. Checks only identifiers, never opening their content. */
+  indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };
   affected(event: EventEnvelope): Promise<ResourceRef[]>;
   /** Enumerates pre-existing resources when indexing starts or a place is enabled again. */
   existing(workspace: string, after: string | undefined, limit: number): Promise<{ resources: ResourceRef[]; nextCursor?: string }>;
@@ -19,3 +22,11 @@ export interface PassageSources {
 }
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
+
+
+export interface IndexingControls {
+  modules(context: ExecutionContext): IndexingModule[];
+  inspect(target: IndexingTarget, context: ExecutionContext): Promise<IndexingState>;
+  change(target: IndexingTarget, enabled: boolean, version: number, context: ExecutionContext): Promise<IndexingState>;
+}
+export const INDEXING_CONTROLS = token<IndexingControls>("knowledge.indexing-controls", "the organization's controls for knowledge indexing");

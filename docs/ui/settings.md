@@ -55,4 +55,4 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 
 Google Calendar has no phone layout in a browser: its settings and its calendar are the desktop page in a 980px layout viewport, panned sideways. There is nothing of Calendar to compare the phone form with.
 
-Against these, the workspace's phone form differs in three places: its title starts at x 16 without a back button, its fields are the 352×52 filled selects of Calendar's desktop page, and its language chooser is 358px wide with 16px on either side where Google's is 288px.
+Against these, the workspace's phone form differs in three places, each on purpose. Its title starts at x 16 without a back button, because Settings is a page of the workspace's own navigation and not a page under an account. Its fields are the 352×52 filled selects of Calendar's desktop page, because the form holds Calendar's region, formats and time zone beside the language, for which Google has no phone page. Its language chooser is 358px wide with 16px on either side where Google's is 288px, because every dialog of the workspace keeps 16px from the edges of a phone ([editor.md](editor.md)).

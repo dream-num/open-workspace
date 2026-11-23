@@ -18,9 +18,9 @@ async function provider(t: TestContext) {
   const base = "http://127.0.0.1:" + port;
   return {
     address: base + "/v1",
-    async calls() {
-      const entries = await (await fetch(base + "/stub/requests")).json() as { path: string }[];
-      return entries.filter(entry => entry.path === "/v1/embeddings").length;
+    async calls(input?: string) {
+      const entries = await (await fetch(base + "/stub/requests")).json() as { path: string; input?: string[] }[];
+      return entries.filter(entry => entry.path === "/v1/embeddings" && (input === undefined || (entry.input?.length === 1 && entry.input[0] === input))).length;
     },
     async script(responses: object[]) {
       const response = await fetch(base + "/stub/script", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, responses }) });
@@ -66,23 +66,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private k
 
   const page = await http("knowledge.search", { query: "unrelated", limit: 1 }) as KnowledgeSearchPage;
   assert.ok(page.nextCursor);
-  const callsBeforeInvalidCursor = await privateStub.calls();
+  const callsBeforeInvalidCursor = await privateStub.calls("unrelated");
   for (const [query, actor] of [["unrelated", viewer], ["unrelated ", owner]] as const) {
     assert.equal((await capability("knowledge.search", { query, cursor: page.nextCursor }, actor)).status, 400);
   }
-  assert.equal(await privateStub.calls(), callsBeforeInvalidCursor);
+  assert.equal(await privateStub.calls("unrelated"), callsBeforeInvalidCursor);
+  assert.equal(await privateStub.calls("unrelated "), 0);
 
   const search = (query: string, actor = owner) => http("knowledge.search", { query }, actor) as Promise<KnowledgeSearchPage>;
   assert.ok((await search("unrelated")).passages.some(p => p.resource.id === file.id));
   assert.deepEqual(await search("unrelated", viewer), { passages: [] });
   assert.equal(await publicStub.calls(), 0);
 
-  const before = await privateStub.calls();
-  await privateStub.script([{ status: 429, retryAfter: 1 }]);
+  const before = await privateStub.calls("retry");
+  await privateStub.script([{ status: 429, retryAfter: 1, input: ["retry"] }]);
   assert.ok((await search("retry")).passages.some(p => p.resource.id === file.id));
-  assert.ok(await privateStub.calls() >= before + 2);
+  assert.equal(await privateStub.calls("retry"), before + 2);
   assert.equal(await publicStub.calls(), 0);
-  await privateStub.script([{ status: 500 }]);
+  await privateStub.script([{ status: 500, input: ["ConfidentialClause"] }]);
   assert.ok((await search("ConfidentialClause")).passages.some(p => p.resource.id === file.id));
   assert.equal(await publicStub.calls(), 0);
 
@@ -98,7 +99,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private k
   assert.ok((await search("permittedExternal")).passages.some(p => p.resource.id === file.id));
   assert.ok(await publicStub.calls() > 0);
   await http("admin.setting.change", { key: "knowledge.privateEmbeddings", value: true, expectedVersion: 1 });
-  const previous = await publicStub.calls();
   await search("privateAgain");
-  assert.equal(await publicStub.calls(), previous);
+  assert.equal(await publicStub.calls("privateAgain"), 0);
 });

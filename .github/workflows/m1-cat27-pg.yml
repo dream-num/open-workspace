@@ -1,12 +1,12 @@
-name: M1 PostgreSQL qualification with result projection and response timing
+name: M1 Chat recipient eligibility qualification
 on:
   push:
-    branches: [verify/m1-cat27-postack]
+    branches: [verify/m1-cat27-recipients]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-postack
+  group: m1-cat27-recipients
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 64c10056beae049c330b41e5e79ac48c15481f76
+          ref: 51cd73e77d0ed39933edd6a71b6b0c92b09ca258
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = d74b73c705f14c213a7f838b541c872090b4d688
+          test "$(git rev-parse HEAD^{tree})" = 5cf007240c1f015c12071132ed9f0cb55dcaf78d
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done

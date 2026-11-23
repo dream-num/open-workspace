@@ -66,4 +66,6 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 ## Not measured
 
-A narrow window; the settings pages; appointment schedules and booking pages beyond their introduction.
+The drag measurement covers moving an existing task chip within the calendar grid. Dragging a task from the Tasks list onto the grid to schedule it still needs a live comparison for L2.
+
+The desktop General controls for language, region and time zone are recorded in [Settings](settings.md). Their signed-in phone comparison, the other Calendar settings pages, the narrow layout, and appointment schedules and booking pages beyond their introduction remain unmeasured.

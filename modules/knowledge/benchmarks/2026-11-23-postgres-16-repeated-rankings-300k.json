@@ -1,0 +1,617 @@
+{
+  "note": "Repeated and first-time lexical search before and after reuse of rankings (#296). scripts/knowledge-reference.mjs with 300 documents of 1,000 passages, 20 cycles, and the warm-up pass timed as the first-time figures. Order A/B/B/A on one host: A is main aaf4aeac, B is wp/kg1-warm-lexical-pages merged with main (0595adbb). Not a KNO-050 result.",
+  "runs": [
+    {
+      "arm": "A1",
+      "commit": "aaf4aeac9322dc1fbb762731f7bda58db4cdb464",
+      "date": "2026-11-23T14:27:28.110Z",
+      "host": {
+        "platform": "linux",
+        "release": "6.18.44-fc-v726",
+        "architecture": "x64",
+        "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+        "availableCpus": 2,
+        "totalMemoryBytes": 8413835264,
+        "node": "v22.23.5"
+      },
+      "databases": {
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "shared_buffers": "128MB",
+        "work_mem": "4MB",
+        "passages": 300000,
+        "database_bytes": "260267031"
+      },
+      "corpus": {
+        "documents": 300,
+        "passagesPerDocument": 1000,
+        "passages": 300000,
+        "templates": 12,
+        "seedSeconds": 15
+      },
+      "workload": {
+        "limit": 10,
+        "concurrency": 4,
+        "cycles": 20,
+        "warmups": 7,
+        "requestsPerSecond": 48.61
+      },
+      "repeated": {
+        "overall": {
+          "samples": 140,
+          "p50Ms": 52.56,
+          "p95Ms": 285.09,
+          "p99Ms": 327.19,
+          "maxMs": 345.3
+        },
+        "byQuery": [
+          {
+            "query": "renewal terms",
+            "name": "common two-term",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 265.06,
+            "p95Ms": 327.19,
+            "p99Ms": 345.3,
+            "maxMs": 345.3
+          },
+          {
+            "query": "indemnification",
+            "name": "selective English",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 66.34,
+            "p95Ms": 100.05,
+            "p99Ms": 173.57,
+            "maxMs": 173.57
+          },
+          {
+            "query": "合同",
+            "name": "Chinese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 57.49,
+            "p95Ms": 98.72,
+            "p99Ms": 103.34,
+            "maxMs": 103.34
+          },
+          {
+            "query": "契約",
+            "name": "Japanese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 63.85,
+            "p95Ms": 102.56,
+            "p99Ms": 114.19,
+            "maxMs": 114.19
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private owner",
+            "actor": "private-owner",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 28.85,
+            "p95Ms": 87.39,
+            "p99Ms": 120.13,
+            "maxMs": 120.13
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private non-owner",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 28.15,
+            "p95Ms": 81.23,
+            "p99Ms": 198.28,
+            "maxMs": 198.28
+          },
+          {
+            "query": "nomatchinginvoice",
+            "name": "absent",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 11.33,
+            "p95Ms": 30.01,
+            "p99Ms": 78.21,
+            "maxMs": 78.21
+          }
+        ]
+      },
+      "firstTime": [
+        {
+          "name": "common two-term",
+          "ms": 214.19
+        },
+        {
+          "name": "selective English",
+          "ms": 50.45
+        },
+        {
+          "name": "Chinese",
+          "ms": 30.41
+        },
+        {
+          "name": "Japanese",
+          "ms": 29.82
+        },
+        {
+          "name": "private owner",
+          "ms": 18.35
+        },
+        {
+          "name": "private non-owner",
+          "ms": 12.69
+        },
+        {
+          "name": "absent",
+          "ms": 4.58
+        }
+      ]
+    },
+    {
+      "arm": "B1",
+      "commit": "0595adbb64c797502523385028cd530fb24b43e0",
+      "date": "2026-11-23T14:27:51.752Z",
+      "host": {
+        "platform": "linux",
+        "release": "6.18.44-fc-v726",
+        "architecture": "x64",
+        "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+        "availableCpus": 2,
+        "totalMemoryBytes": 8413835264,
+        "node": "v22.23.5"
+      },
+      "databases": {
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "shared_buffers": "128MB",
+        "work_mem": "4MB",
+        "passages": 300000,
+        "database_bytes": "260258839"
+      },
+      "corpus": {
+        "documents": 300,
+        "passagesPerDocument": 1000,
+        "passages": 300000,
+        "templates": 12,
+        "seedSeconds": 13
+      },
+      "workload": {
+        "limit": 10,
+        "concurrency": 4,
+        "cycles": 20,
+        "warmups": 7,
+        "requestsPerSecond": 120.72
+      },
+      "repeated": {
+        "overall": {
+          "samples": 140,
+          "p50Ms": 32.15,
+          "p95Ms": 56.66,
+          "p99Ms": 73.49,
+          "maxMs": 81.83
+        },
+        "byQuery": [
+          {
+            "query": "renewal terms",
+            "name": "common two-term",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 32.63,
+            "p95Ms": 57.81,
+            "p99Ms": 67.95,
+            "maxMs": 67.95
+          },
+          {
+            "query": "indemnification",
+            "name": "selective English",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 34.24,
+            "p95Ms": 48.78,
+            "p99Ms": 81.83,
+            "maxMs": 81.83
+          },
+          {
+            "query": "合同",
+            "name": "Chinese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 37.3,
+            "p95Ms": 56.66,
+            "p99Ms": 73.49,
+            "maxMs": 73.49
+          },
+          {
+            "query": "契約",
+            "name": "Japanese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 40.17,
+            "p95Ms": 58.35,
+            "p99Ms": 63.56,
+            "maxMs": 63.56
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private owner",
+            "actor": "private-owner",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 30.05,
+            "p95Ms": 41.22,
+            "p99Ms": 65.82,
+            "maxMs": 65.82
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private non-owner",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 28.39,
+            "p95Ms": 44.59,
+            "p99Ms": 51.11,
+            "maxMs": 51.11
+          },
+          {
+            "query": "nomatchinginvoice",
+            "name": "absent",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 13.44,
+            "p95Ms": 22.35,
+            "p99Ms": 31.44,
+            "maxMs": 31.44
+          }
+        ]
+      },
+      "firstTime": [
+        {
+          "name": "common two-term",
+          "ms": 190.64
+        },
+        {
+          "name": "selective English",
+          "ms": 45.83
+        },
+        {
+          "name": "Chinese",
+          "ms": 31.99
+        },
+        {
+          "name": "Japanese",
+          "ms": 47.24
+        },
+        {
+          "name": "private owner",
+          "ms": 15.55
+        },
+        {
+          "name": "private non-owner",
+          "ms": 17.11
+        },
+        {
+          "name": "absent",
+          "ms": 8.06
+        }
+      ]
+    },
+    {
+      "arm": "B2",
+      "commit": "0595adbb64c797502523385028cd530fb24b43e0",
+      "date": "2026-11-23T14:28:10.212Z",
+      "host": {
+        "platform": "linux",
+        "release": "6.18.44-fc-v726",
+        "architecture": "x64",
+        "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+        "availableCpus": 2,
+        "totalMemoryBytes": 8413835264,
+        "node": "v22.23.5"
+      },
+      "databases": {
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "shared_buffers": "128MB",
+        "work_mem": "4MB",
+        "passages": 300000,
+        "database_bytes": "260267031"
+      },
+      "corpus": {
+        "documents": 300,
+        "passagesPerDocument": 1000,
+        "passages": 300000,
+        "templates": 12,
+        "seedSeconds": 13
+      },
+      "workload": {
+        "limit": 10,
+        "concurrency": 4,
+        "cycles": 20,
+        "warmups": 7,
+        "requestsPerSecond": 108.42
+      },
+      "repeated": {
+        "overall": {
+          "samples": 140,
+          "p50Ms": 35.87,
+          "p95Ms": 61.04,
+          "p99Ms": 79.27,
+          "maxMs": 80.4
+        },
+        "byQuery": [
+          {
+            "query": "renewal terms",
+            "name": "common two-term",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 39.97,
+            "p95Ms": 49.37,
+            "p99Ms": 61.04,
+            "maxMs": 61.04
+          },
+          {
+            "query": "indemnification",
+            "name": "selective English",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 40.26,
+            "p95Ms": 65.83,
+            "p99Ms": 79.27,
+            "maxMs": 79.27
+          },
+          {
+            "query": "合同",
+            "name": "Chinese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 40.27,
+            "p95Ms": 73.08,
+            "p99Ms": 80.4,
+            "maxMs": 80.4
+          },
+          {
+            "query": "契約",
+            "name": "Japanese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 42.46,
+            "p95Ms": 56.74,
+            "p99Ms": 56.97,
+            "maxMs": 56.97
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private owner",
+            "actor": "private-owner",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 35.26,
+            "p95Ms": 52.07,
+            "p99Ms": 58.99,
+            "maxMs": 58.99
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private non-owner",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 35.69,
+            "p95Ms": 51.15,
+            "p99Ms": 51.25,
+            "maxMs": 51.25
+          },
+          {
+            "query": "nomatchinginvoice",
+            "name": "absent",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 17.45,
+            "p95Ms": 29.36,
+            "p99Ms": 29.44,
+            "maxMs": 29.44
+          }
+        ]
+      },
+      "firstTime": [
+        {
+          "name": "common two-term",
+          "ms": 252.96
+        },
+        {
+          "name": "selective English",
+          "ms": 56.33
+        },
+        {
+          "name": "Chinese",
+          "ms": 39.34
+        },
+        {
+          "name": "Japanese",
+          "ms": 44.85
+        },
+        {
+          "name": "private owner",
+          "ms": 16.23
+        },
+        {
+          "name": "private non-owner",
+          "ms": 16.94
+        },
+        {
+          "name": "absent",
+          "ms": 7.35
+        }
+      ]
+    },
+    {
+      "arm": "A2",
+      "commit": "aaf4aeac9322dc1fbb762731f7bda58db4cdb464",
+      "date": "2026-11-23T14:28:28.423Z",
+      "host": {
+        "platform": "linux",
+        "release": "6.18.44-fc-v726",
+        "architecture": "x64",
+        "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+        "availableCpus": 2,
+        "totalMemoryBytes": 8413835264,
+        "node": "v22.23.5"
+      },
+      "databases": {
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "shared_buffers": "128MB",
+        "work_mem": "4MB",
+        "passages": 300000,
+        "database_bytes": "260570135"
+      },
+      "corpus": {
+        "documents": 300,
+        "passagesPerDocument": 1000,
+        "passages": 300000,
+        "templates": 12,
+        "seedSeconds": 12
+      },
+      "workload": {
+        "limit": 10,
+        "concurrency": 4,
+        "cycles": 20,
+        "warmups": 7,
+        "requestsPerSecond": 59.22
+      },
+      "repeated": {
+        "overall": {
+          "samples": 140,
+          "p50Ms": 43.84,
+          "p95Ms": 234.12,
+          "p99Ms": 306.2,
+          "maxMs": 328.51
+        },
+        "byQuery": [
+          {
+            "query": "renewal terms",
+            "name": "common two-term",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 201.57,
+            "p95Ms": 306.2,
+            "p99Ms": 328.51,
+            "maxMs": 328.51
+          },
+          {
+            "query": "indemnification",
+            "name": "selective English",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 62.8,
+            "p95Ms": 85.23,
+            "p99Ms": 104.05,
+            "maxMs": 104.05
+          },
+          {
+            "query": "合同",
+            "name": "Chinese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 46.46,
+            "p95Ms": 85.98,
+            "p99Ms": 95.19,
+            "maxMs": 95.19
+          },
+          {
+            "query": "契約",
+            "name": "Japanese",
+            "actor": "reader",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 56.62,
+            "p95Ms": 76.29,
+            "p99Ms": 82.82,
+            "maxMs": 82.82
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private owner",
+            "actor": "private-owner",
+            "expectedHitsOnPage": 10,
+            "samples": 20,
+            "p50Ms": 21.99,
+            "p95Ms": 36.02,
+            "p99Ms": 41.07,
+            "maxMs": 41.07
+          },
+          {
+            "query": "sealedmemorandum",
+            "name": "private non-owner",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 22.07,
+            "p95Ms": 39.72,
+            "p99Ms": 44.1,
+            "maxMs": 44.1
+          },
+          {
+            "query": "nomatchinginvoice",
+            "name": "absent",
+            "actor": "reader",
+            "expectedHitsOnPage": 0,
+            "samples": 20,
+            "p50Ms": 11.27,
+            "p95Ms": 18.08,
+            "p99Ms": 25.01,
+            "maxMs": 25.01
+          }
+        ]
+      },
+      "firstTime": [
+        {
+          "name": "common two-term",
+          "ms": 180.02
+        },
+        {
+          "name": "selective English",
+          "ms": 36.18
+        },
+        {
+          "name": "Chinese",
+          "ms": 24.6
+        },
+        {
+          "name": "Japanese",
+          "ms": 35.21
+        },
+        {
+          "name": "private owner",
+          "ms": 12.86
+        },
+        {
+          "name": "private non-owner",
+          "ms": 10.71
+        },
+        {
+          "name": "absent",
+          "ms": 5.19
+        }
+      ]
+    }
+  ]
+}

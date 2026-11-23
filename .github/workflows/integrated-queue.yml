@@ -1,0 +1,67 @@
+name: Verify integrated calls, phone journeys and installation
+on:
+  push:
+    branches: [verify/reviewed-queue-nov23]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 315332578e9e4e0f450664dc4e412773dda92275
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 315332578e9e4e0f450664dc4e412773dda92275
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - name: Create fresh databases for the SeaweedFS browser suite
+        run: |
+          createdb -h 127.0.0.1 -U workspace n0_e2e
+          createdb -h 127.0.0.1 -U workspace n0_e2e_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Exercise mobile and install journeys with PostgreSQL and S3
+        run: pnpm test:e2e tests/installation.spec.ts tests/mobile.spec.ts tests/design-tokens.spec.ts --retries=0
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n0_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: n0-installation-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

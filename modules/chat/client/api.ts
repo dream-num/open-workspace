@@ -1,6 +1,8 @@
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
+import { routes } from "@open-workspace/core/api";
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -15,6 +17,14 @@ export interface FileCheck { conversation: string; external: boolean; files: { f
 export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
 
 export const chatApi = {
+  async canTranslate(signal: AbortSignal) {
+    const response = await fetch(routes.capabilities, { cache: "no-store", signal });
+    if (!response.ok) return false;
+    const catalog: CatalogEntry[] = await response.json();
+    return catalog.some(entry => entry.id === "translation.message.translate" && entry.availability.state === "ready");
+  },
+  translate: (conversation: string, message: string, to: string) =>
+    callCapability<{ text: string }>("translation.message.translate", { conversation, message, to }),
   status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),

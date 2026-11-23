@@ -87,8 +87,8 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
   return <>{shown}</>;
 }
 
-export function Conversation({ storage, id, thread, message, me, catalog, onLeft, onChanged }: {
-  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; onLeft(): void; onChanged(): void;
+export function Conversation({ storage, id, thread, message, me, catalog, canTranslate, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; canTranslate: boolean; onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -398,6 +398,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
 
   const threadLink = (root: ChatMessage) => `#${chatRoute({ conversation: id, thread: root.id })}`;
   const actions = (inThread: boolean): MessageActions => ({
+    ...(canTranslate ? { translate: chatApi.translate } : {}),
     react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
       applyMessage(fresh);
     }, (failure) => setError(errorText(failure))),

@@ -12,6 +12,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
 | [admin.md](admin.md) | The Admin console against Google's, not measured yet |
+| [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
@@ -141,13 +142,13 @@ Read from the signed-in Google Drive and Google Docs in a Chrome window of 1440�
 | --- | --- | --- |
 | Page | `#f8fafd` behind a white content panel from (257, 63), radius 16px 16px 0 0, which runs to the bottom of the window | The same colors and position (y 64). The panel has radius 16px on all four corners and stops 16px above the bottom |
 | Search | 834×48 at (256, 7), `#e9eef6`, radius 28px; input 16px/24px | The same; y 8 |
-| New | 101×56 at (16, 71), white, radius 16px, padding 18px 20px 18px 16px; shadow `0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)` | The same; label 500 since the button-reset fix of 2026-11-23 |
+| New | 101×56 at (16, 71), white, radius 16px, padding 18px 20px 18px 16px; shadow `0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)` | The same dimensions. The label was 400 on the baseline and 500 with the [Drive button fix](https://github.com/dream-num/open-workspace/pull/248). |
 | Navigation | Entries 224×32, fully rounded, 14px/20px; current entry `#c2e7ff` | The same |
 | Title | 24px/32px at x 277, y 83 | The same; the title is a 40px button that starts at x 261 |
 | Filter chips | 32px high, radius 8px, 1px `#747775`, 500 14px/16px `#444746` | The same |
 | Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The same shapes; 271px wide, since the panel has no 56px side column on the right |
 | Menu | 320px wide, `#f0f4f9`, radius 4px, 8px padding; entries 32px, padding 6px 12px; 20px icon at +12 in `#444746`; label 14px/20px at +48; shortcut 500 11px/16px `#444746`; separator `#e1e3e1` with 8px above and below | The same; the separator is a 1px line |
-| Dialog | 405px wide, white, radius 28px; title 24px/32px with padding 24px 24px 16px; a 56px outlined field whose focus border is 3px `#0b57d0`, radius 4px; 40px text buttons, radius 20px, padding 0 12px, label 500 14px/20px `#0b57d0`; scrim `rgb(0 0 0 / .32)` | The same since the button-reset fix of 2026-11-23, which restored the text buttons' 500 `#0b57d0` labels in Drive. The focus border is 1px plus a 2px inset ring |
+| Dialog | 405px wide, white, radius 28px; title 24px/32px with padding 24px 24px 16px; a 56px outlined field whose focus border is 3px `#0b57d0`, radius 4px; 40px text buttons, radius 20px, padding 0 12px, label 500 14px/20px `#0b57d0`; scrim `rgb(0 0 0 / .32)` | The same geometry. Text buttons were 400 `#1f1f1f` on the baseline and 500 `#0b57d0` with the Drive button fix in #248. The focus border is 1px plus a 2px inset ring |
 | Snackbar | 457×68, `#1f1f1f`, radius 2px, white 14px/20px | Not used |
 | Docs | Title and menus in two rows; the menu bar at x 54, y 34, 14px, items padded 2px 7px with radius 4px; the toolbar a 1408×40 capsule at (16, 65), `#f0f4f9`, radius 28px, padding 0 8px; toolbar buttons 30×30, radius 4px; Share 91×40 on `#c2e7ff`, 500 14px/20px `#004a77` | The same, as [editor.md](editor.md) records from 2026-11-19 |
 

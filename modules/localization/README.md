@@ -22,6 +22,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - The `LOCALIZATION` service and the snapshot in `ExecutionContext`
+- The `GLOSSARIES` service reads a bilingual glossary by organization and ID. Administrators read or save one with `localization.glossary.get` and `localization.glossary.save`. Each save requires its last version and publishes the new revision.
 - `localization.preferences.get`, `localization.preferences.update`, `localization.preferences.reset` and `localization.resolution.explain`
 - The `localization.preferences.changed` event
 

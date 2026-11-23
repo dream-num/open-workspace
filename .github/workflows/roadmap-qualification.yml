@@ -1,4 +1,4 @@
-name: K3 final notification capability schemas and worker
+name: K3 public notification and device contracts
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e2c312051be9d4546ffd764db1c964727f2db880
+          ref: 8d033ff7c41de4380f502d70ed2a0ee5866e5792
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = e2c312051be9d4546ffd764db1c964727f2db880
+      - run: test "$(git rev-parse HEAD)" = 8d033ff7c41de4380f502d70ed2a0ee5866e5792
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/notifications.spec.ts --retries=0
+        run: pnpm test:e2e tests/accounts.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

@@ -13,7 +13,7 @@ import { installed } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
 test("a team's members can only move, change, and take files according to their roles and settings (W15)", async (context) => {
-  const { call, capability, database, person } = await accountsServer(context, { WORKSPACE_TESTING: "1" });
+  const { call, capability, database, person } = await accountsServer(context, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded" });
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const alan = await person("alan", "member");

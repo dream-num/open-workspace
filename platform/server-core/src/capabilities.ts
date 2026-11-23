@@ -48,6 +48,8 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
   authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+  /** Reconnects a pending client idempotency key to work already admitted to a durable queue. */
+  resumePending?(input: Input, context: ExecutionContext): Promise<{ output: Output } | undefined>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
    * posts in. Verifying a flow asks it of every step before the flow may be turned on (FLW-020), through `check`.
@@ -347,15 +349,20 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // The separator is outside the public key alphabet. Older receipts have no grant provenance.
     const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey])).digest("hex") : "";
     const needsResultCheck = context.channel === "mcp" || Boolean(context.delegation);
+    let resumed: { output: unknown } | undefined;
     if (keyed) {
       const at = now();
       if (await keyed.active(context.workspace, context.actor.id, context.idempotencyKey!, at)) throw new WorkspaceError("conflict", "This key has an older receipt whose app grant cannot be identified.", { hint: "Read back the outcome before starting another change.", retryable: false });
       const fingerprint = fingerprintOf(id, given);
       const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKey, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
       if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
-      if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+      if (kept?.state === "pending") {
+        if (!definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult)) resumed = await capability.resumePending?.(given as Record<string, unknown>, context);
+        if (!resumed) throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+        await capability.authorizeResult?.(given as Record<string, unknown>, context, resumed.output);
+      }
       if (kept && definition.oneTimeResult) throw new WorkspaceError("conflict", "This operation completed and its one-time result was not retained.", { hint: "Check the resource before explicitly requesting a replacement credential.", retryable: false });
-      if (kept) {
+      if (kept && !resumed) {
         if (!kept.output || (needsResultCheck && !capability.authorizeResult)) {
           throw new WorkspaceError("conflict", "This operation completed. Read the resource to see its result.", { detail: { completed: true, retained: false }, retryable: false });
         }
@@ -366,7 +373,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     let output: unknown;
     try {
-      output = await capability.run(given as Record<string, unknown>, context);
+      output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context);
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) throw error;

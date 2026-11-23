@@ -5,7 +5,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { officeEvents } from "./tools/events.ts";
 
-export interface ToolChange { capability: string; kind: string }
+export interface ToolChange { capability: string; kind: string; operationId?: string }
 
 interface Intent extends ToolChange {
   event: string;
@@ -46,9 +46,9 @@ export function toolChanges(database: IDatabaseAdapter, events: Events, tasks: T
   return {
     async prepare(caller: ExecutionContext, file: string, base: number, change: ToolChange) {
       const { workspace, actor, channel, requestId, correlationId, causationId } = caller;
-      const intent: Intent = { ...change, file, base, event: randomUUID(), actor: { workspace, actor, channel, requestId, correlationId, causationId } };
+      const intent: Intent = { ...change, file, base, event: change.operationId ?? randomUUID(), actor: { workspace, actor, channel, requestId, correlationId, causationId } };
       const task = await tasks.enqueue(kind, intent, { workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId },
-        { priority: "batch", runAfter: Date.now() + 1_000 });
+        { priority: "batch", runAfter: Date.now() + 1_000, idempotencyKey: change.operationId });
       return { sid: `program:${intent.event}`, publish: (revision: number) => publish(intent, revision), cancel: () => tasks.cancel(task.id) };
     },
   };

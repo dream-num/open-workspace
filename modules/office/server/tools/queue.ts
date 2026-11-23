@@ -1,13 +1,14 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { errorCodes, type ErrorCode, WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Collaboration } from "../collaboration.ts";
-import { resumeTool, type Checkpoint } from "./recovery.ts";
+import { privateDiagnostics, resumeTool, type Checkpoint } from "./recovery.ts";
+import { visibleFile } from "./session.ts";
 
 interface Invocation { input: Record<string, unknown>; channel: ExecutionContext["channel"] }
 
@@ -20,12 +21,8 @@ async function waitForTask(tasks: Tasks, id: string) {
   while (Date.now() < deadline) {
     const task = await tasks.get(id);
     if (!task) throw new WorkspaceError("not_found", "The document task no longer exists.");
-    if (task.state === "done") return;
+    if (task.state === "done" || task.state === "failed") return;
     if (task.state === "cancelled") throw new WorkspaceError("conflict", "The document task was cancelled.");
-    if (task.state === "failed") {
-      const code = task.error?.code as ErrorCode;
-      throw new WorkspaceError(errorCodes.includes(code) ? code : "internal", task.error?.message ?? "The document task failed.");
-    }
     await wait(100);
   }
   throw new WorkspaceError("unavailable", `The document task is still pending. Check workspace.task.get for ${id}.`);
@@ -42,8 +39,12 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
   };
   const result = async (id: string, context: ExecutionContext, scope: "read" | "write" = "read") => {
     const owned = await tasks.ownedTask(id, context, scope);
-    if (!owned || owned.state !== "done" || !headless.has(owned.kind)) throw new WorkspaceError("not_found", "There is no completed Office task of yours with this ID.");
+    if (!owned || !["done", "failed"].includes(owned.state) || !headless.has(owned.kind)) throw new WorkspaceError("not_found", "There is no completed Office task of yours with this ID.");
     const saved = owned.checkpoint as Checkpoint | undefined;
+    if (saved?.stage === "failed") {
+      if (saved.file) await canRead(saved.file, context);
+      throw new WorkspaceError(saved.error.code, saved.error.message, saved.error);
+    }
     if (saved?.stage !== "done") throw new WorkspaceError("unavailable", "The Office task has no completed result.");
     await canRead(saved.file, context);
     return saved.output;
@@ -53,8 +54,11 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     if (!tool) throw new WorkspaceError("invalid_input", "Choose an installed headless Office document tool.");
     const { refusal } = await registry.check(capability, input, caller);
     if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
-    if (typeof input.id === "string" && !await documents.allowed(callerOf(caller), input.id, tool.definition.kind === "query" ? "read" : "edit")) {
-      throw new WorkspaceError("forbidden", "You do not have the access this document tool requires.");
+    if (typeof input.id === "string") {
+      await visibleFile(documents, caller, input.id);
+      if (tool.definition.kind === "command" && !await documents.allowed(callerOf(caller), input.id, "edit")) {
+        throw new WorkspaceError("forbidden", "Editing this document requires edit access.");
+      }
     }
     if (capability === "office.document.create" && typeof input.folder === "string" && !await documents.allowed(callerOf(caller), input.folder, "create_child")) {
       throw new WorkspaceError("forbidden", "You cannot create a document in this folder.");
@@ -73,12 +77,13 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
       kind: definition.id, queue, maxAttempts: 3, description: definition.description,
       async run({ input, channel }: Invocation, run) {
         const caller = { ...run.context, channel };
-        const { refusal } = await registry.check(definition.id, input, caller);
-        if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
-        const output = await resumeTool({ ...run, context: caller }, documents, collaboration, async () => tool.run(input, caller));
-        const file = definition.id === "office.document.create" ? (output as { id: string }).id : String(input.id);
-        await run.saveCheckpoint({ stage: "done", file, output } satisfies Checkpoint);
-        // Generic task views, including organizational scheduling screens, have no document payload.
+        await privateDiagnostics(run, typeof input.id === "string" ? input.id : undefined, async () => {
+          const { refusal } = await registry.check(definition.id, input, caller);
+          if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+          const output = await resumeTool({ ...run, context: caller }, documents, collaboration, async () => tool.run(input, caller));
+          const file = definition.id === "office.document.create" ? (output as { id: string }).id : String(input.id);
+          await run.saveCheckpoint({ stage: "done", file, output } satisfies Checkpoint);
+        });
       },
     });
     return {

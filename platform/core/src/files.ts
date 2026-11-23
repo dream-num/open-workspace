@@ -62,12 +62,13 @@ export const isDocument = (kind: Kind) => !isContainer(kind) && kind !== "upload
 export function ancestry(files: WorkspaceFile[], file: WorkspaceFile) {
   const parents: WorkspaceFile[] = [];
   const seen = new Set([file.id]);
-  let parent = files.find((candidate) => candidate.id === file.parentId);
-  while (parent && !seen.has(parent.id)) {
+  let parentId = file.parentId;
+  while (parentId !== null && !seen.has(parentId)) {
+    const parent = files.find((candidate) => candidate.id === parentId);
+    if (!parent) break;
     parents.unshift(parent);
     seen.add(parent.id);
-    const nextId = parent.parentId;
-    parent = files.find((candidate) => candidate.id === nextId);
+    parentId = parent.parentId;
   }
   return parents;
 }

@@ -17,10 +17,10 @@ test("saves independent language, format and zone preferences, and follows the d
   const suggestions = [initial.uiLocale, initial.timeZone].some((field) => field.version === 0 && !field.locked);
   await expect(page.getByRole("button", { name: "Use device suggestions" })).toHaveCount(suggestions ? 1 : 0);
   const language = page.getByLabel("Interface language");
-  await expect(language).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(language).toHaveCSS("background-color", "rgb(233, 238, 246)");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await expect(language).toHaveCSS("background-color", "rgb(32, 33, 36)");
-  await expect(language).toHaveCSS("border-top-color", "rgb(103, 106, 110)");
+  await expect(language).toHaveCSS("background-color", "rgb(53, 54, 58)");
+  await expect(language).toHaveCSS("height", "52px");
   await page.evaluate(() => { delete document.documentElement.dataset.theme; });
   await language.selectOption("zh-CN");
   await page.getByLabel("Format region").fill("de-DE");
@@ -56,6 +56,22 @@ test("saves independent language, format and zone preferences, and follows the d
   await page.getByRole("button", { name: "Regional example 的操作" }).click();
   await page.getByRole("menuitem", { name: "文件夹信息" }).click();
   await expect(page.getByRole("dialog", { name: "Regional example" })).toContainText("创建时间");
+});
+
+test("personal settings use the measured field size and keep section navigation keyboard accessible", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 747 });
+  await page.goto("/#/settings");
+  const nav = page.getByRole("navigation", { name: "Language and region" });
+  await nav.getByRole("button", { name: "Time zone" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#settings-timeZone")).toBeFocused();
+  await expect(nav).toHaveCSS("width", "240px");
+  await expect(page.getByLabel("Interface language")).toHaveCSS("width", "352px");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCSS("border-radius", "20px");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav).toBeHidden();
+  await expect(page.getByLabel("Time zone", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {

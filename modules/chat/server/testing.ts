@@ -96,6 +96,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMessage(message("n1", 8, { eventId: "notice:n1", notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
     assert.deepEqual(await store.message("default", "r1"), message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
     assert.equal((await store.messageByEvent("default", "$m3"))?.id, "m3");
+    assert.equal(await store.hasMessage("default", "m3", "$new-event"), true);
+    assert.equal(await store.hasMessage("default", "new-id", "$m3"), true);
+    assert.equal(await store.hasMessage("default", "new-id", "$new-event"), false);
+    assert.equal(await store.hasMessage("other", "m3", "$m3"), false);
     assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id), ["m1", "m4"]);
     await store.putMessage(message("m3", 3, { editedAt: 31, editEvent: "$m3-edit" }));
     assert.deepEqual((await store.messagesByEvents("default", ["$m3-edit"])).map((entry) => entry.id), ["m3"]);

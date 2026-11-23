@@ -1,0 +1,81 @@
+name: KNO-050 exact ten-million-passage qualification
+on:
+  push:
+    branches: [verify/kg1-reference-scale]
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+      - run: test "$(git rev-parse HEAD)" = 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Free the reference runner's unused preinstalled mobile SDK
+        run: |
+          if [[ -d /usr/local/lib/android/sdk ]]; then sudo rm -rf /usr/local/lib/android/sdk; fi
+          df -h /var/lib/docker "$GITHUB_WORKSPACE"
+      - name: Measure authenticated search
+        run: node --experimental-strip-types --test scripts/knowledge-reference.mjs
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          KNO_PROFILE: reference
+          KNO_REPORT: ${{ runner.temp }}/knowledge-reference.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: knowledge-reference
+          path: ${{ runner.temp }}/knowledge-reference.json*
+          if-no-files-found: warn
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 84ebbc79bd2d3e85e1eb8811e5c1e687739c6e08
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only

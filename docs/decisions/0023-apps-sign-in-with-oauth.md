@@ -1,6 +1,6 @@
 # 0023 Apps and programs sign in with OAuth 2.1 only, register themselves, and organizations can restrict them
 
-Date: 2026-11-21. Status: accepted.
+Date: 2026-11-21. Status: accepted; [decision 0056](0056-service-accounts-and-consent.md) adds service accounts with a credential of their own, and what the consent page names.
 
 ## Context
 

@@ -3,8 +3,7 @@ import { actions, menuItem, row, saved, side, startEmpty } from "./support/works
 
 /*
  * The workspace on a phone (platform/client-core/src/formFactor.ts). Each Office editor registers Univer's mobile
- * interface there, and the editor shell keeps one row above it; the PDF editor, which the SDK gives no mobile
- * interface yet, keeps the desktop frame.
+ * interface there, and the editor shell keeps one row above it.
  */
 test.beforeEach(startEmpty);
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -29,13 +28,23 @@ for (const kind of kinds) {
   });
 }
 
-test("a PDF keeps the desktop editor, and a person can ask for the desktop arrangement", async ({ page }) => {
+test("MW2 opens PDF pages and returns to their overview on a phone", async ({ page }) => {
   await page.goto("/#/pdf");
   await page.getByRole("button", { name: /^Create new / }).tap();
-  await expect(page.locator(".editor-shell.editor-desktop")).toBeVisible();
+  const shell = page.locator(".editor-shell.editor-pdf.editor-mobile");
+  await expect(shell).toBeVisible();
   await saved(page, 60_000);
-  await expect(page.getByRole("menubar")).toBeVisible();
+  await expect(page.getByRole("menubar")).toBeHidden();
+  const overview = shell.locator('[data-pdf-page-overview="true"]');
+  await expect(overview).toBeVisible();
+  await overview.getByRole("button", { name: "Page 1", exact: true }).tap();
+  await expect(overview).toBeHidden();
+  await expect(shell.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+  await shell.getByRole("button", { name: "Page preview", exact: true }).tap();
+  await expect(overview).toBeVisible();
+});
 
+test("a person can ask for the desktop arrangement on a phone", async ({ page }) => {
   // As Google's phone pages do, the account menu offers the desktop version; it is kept, and offered back.
   await page.goto("/#/sheet");
   await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();

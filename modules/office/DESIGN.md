@@ -48,7 +48,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - A trusted event of the SDK reaches everyone in a room but its origin, so the service cannot tell one editor alone to close; someone put out is evicted, and the page closes the document from its own check. A way to address one member would let Univer show its own message.
-- The PDF editor has no permission points in 1.5.2; there the shell's menus are the only place that follows the role.
+- The PDF UI takes the file’s edit capability in its editor configuration. A file without print permission opens without the SDK’s PDF print plugin.
 
 ## T1 acceptance scenarios
 

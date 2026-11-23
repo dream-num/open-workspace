@@ -462,7 +462,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     if (!loaded) return;
     await flushRef.current();
     await requireFileAccess("canDownload");
-    download(new Blob([JSON.stringify({ sdk: "1.5.2", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
+    download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
   /** Saves pending edits, runs `next`, then navigates to the route it returns. */

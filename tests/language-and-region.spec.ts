@@ -119,6 +119,59 @@ test("keeps custom formatting tags across reloads and the chooser within a phone
   expect((await preferences(request)).context.formatLocale).toBe("fr-FR");
 });
 
+for (const concurrent of [false, true]) {
+  const outcome = concurrent ? "conflicts with a newer format change" : "saves the format draft separately";
+  test(`resetting the time zone preserves a format draft and ${outcome} (GAT-06, GAT-08)`, async ({ page, request }) => {
+    const initial = await preferences(request);
+    const update = `${SERVER}/workspace-api/capabilities/localization.preferences.update`;
+    const zone = await request.post(update, { data: { changes: { timeZone: { value: "Asia/Tokyo", expectedVersion: initial.preferences.timeZone.version } } } });
+    expect(zone.ok()).toBeTruthy();
+    await page.goto("/#/settings");
+    const region = page.getByLabel("Format region", { exact: true });
+    await region.selectOption("de-DE");
+    if (concurrent) {
+      const other = await request.post(update, { data: { changes: { formatLocale: { value: "fr-FR", expectedVersion: initial.preferences.formatLocale.version } } } });
+      expect(other.ok()).toBeTruthy();
+    }
+    const reset = page.locator("#settings-timeZone").getByRole("button", { name: "Use inherited value" });
+    await reset.click();
+    await expect(reset).toHaveCount(0);
+    await expect(region).toHaveValue("de-DE");
+    const afterReset = await preferences(request);
+    expect(afterReset.preferences.timeZone.own).toBeUndefined();
+    expect(afterReset.context.formatLocale).toBe(concurrent ? "fr-FR" : initial.context.formatLocale);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    if (concurrent) {
+      await expect(page.getByRole("alert")).toBeVisible();
+      expect((await preferences(request)).context.formatLocale).toBe("fr-FR");
+    } else {
+      await expect(page.getByRole("status")).toHaveText("Preferences saved.");
+      expect((await preferences(request)).context.formatLocale).toBe("de-DE");
+    }
+  });
+}
+
+test("resetting a dirty field refuses an unseen change after a different field was reset", async ({ page, request }) => {
+  const initial = await preferences(request);
+  const update = `${SERVER}/workspace-api/capabilities/localization.preferences.update`;
+  const seed = await request.post(update, { data: { changes: {
+    timeZone: { value: "Asia/Tokyo", expectedVersion: initial.preferences.timeZone.version },
+    formatLocale: { value: "ja-JP", expectedVersion: initial.preferences.formatLocale.version },
+  } } });
+  expect(seed.ok()).toBeTruthy();
+  const first = await preferences(request);
+  await page.goto("/#/settings");
+  await page.getByLabel("Format region", { exact: true }).selectOption("de-DE");
+  const write = await request.post(update, { data: { changes: { formatLocale: { value: "fr-FR", expectedVersion: first.preferences.formatLocale.version } } } });
+  expect(write.ok()).toBeTruthy();
+  const reset = (id: string) => page.locator(`#settings-${id}`).getByRole("button", { name: "Use inherited value" });
+  await reset("timeZone").click();
+  await expect(reset("timeZone")).toHaveCount(0);
+  await reset("formatLocale").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect((await preferences(request)).preferences.formatLocale.own).toBe("fr-FR");
+});
+
 test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {
   const second = await context.newPage();
   try {

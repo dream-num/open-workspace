@@ -31,6 +31,91 @@ Read in the owner's Business Plus test organization at a viewport of 1440×747 (
 | Add step | The same tiles under headings: AI (Ask Gemini with skills, featured on `#0b57d0` at 16%), AI actions (Create with Gemini, Deep Research, Recap unread emails, Extract, Decide, Summarize), Tools (Check if, Filter, Repeat for each, Wait until), NotebookLM, Gmail (thirteen actions from notifying by email to forwarding), Chat (Post in a space, Send a message, Notify me in Chat, Reply to a chat), Sheets, Drive, Calendar, Docs, Tasks, then outside connectors (Asana, Jira, HubSpot, Salesforce, Slack) locked by the administrator |
 | Activity | The panel shows "Activity" with when it was last updated and that data is kept for 40 days, an "All types ▾" filter and Refresh; empty, an illustration, "No activity" and "See templates" |
 
+### What Studio can do, read on 2026-11-23
+
+A second pass the same evening went through everything Studio offers rather than how it looks: every template, starter and step with its settings and what it hands to later steps, a flow made by description, a run, the activity, sharing, Skills and Approvals. The window was 1770×977 by then. In the test organization this left three drafts, one flow that ran once and notified its owner in Chat, one template flow turned on and off again, and an unnamed skill draft.
+
+**Templates on Discover.** Each is a heading over the template's name, in six groups:
+
+| Group | Templates |
+| --- | --- |
+| Email boosters | Get a daily summary of unread emails; Notify me about emails from key people; Label emails with action items; Notify me about urgent emails; Auto-add email attachments to Drive; Star emails for follow-up; Notify me about messages with a keyword |
+| Better meetings | Send me summaries & action items after meetings; Auto-create tasks for me from meeting output; Get pre-meeting briefs in Chat; Send guests summaries & action items after meetings; Get meeting reminders in Chat; Draft client meeting follow-up emails |
+| Connect your team | Auto-request agenda updates before a meeting; Auto-request team updates weekly; Welcome new team members to a space; Notify the team about new form responses |
+| Tasks and action items | Auto-create tasks when I'm sent action items; Create tasks when customers send requests; Auto-create tasks when files are added to a folder; Notify me when I'm mentioned in spaces; Notify me about emails with action items; Notify me when a file is added to a folder |
+| Customer connections | Share sales emails with the team; Draft email replies to questions using a doc & Gemini; For a lead form, track in Sheets & notify the team; For a lead form, auto-reply & notify the team |
+| Everyday essentials | Get news headlines summarized daily; Get AI news briefs daily |
+
+A card opened in the carousel shows its three steps as three short lines and "Turn on". Turn on makes the flow and turns it on in one step, with no editor in between: the card reads "Starting flow…" and then "Success! Your flow is on and ready to work", with "Edit" and "View Activity". The owner gets an email that the flow was turned on.
+
+**Made by description.** Focusing "Describe a task for Gemini" enlarges the box and offers example prompts as chips (Set a reminder, Manage requests, Catch me up on yesterday, Label emails). Submitting shows "Creating flow…" and, about fifteen seconds later, the editor on a named and complete draft: "Every Monday at 9am, summarize my unread emails and post the summary to me in Chat" became "Weekly unread email summary in Chat" with On a schedule (weekly, 9:00), Recap unread emails and Notify me in Chat, ready for Test run and Turn on.
+
+**Starters.** One per flow. "Show more" hides the less common settings.
+
+| Starter | Settings | Gives to later steps |
+| --- | --- | --- |
+| On a schedule | Quick choices (Monday at 7:45 AM, Weekdays at 7:45 AM, In 5 minutes); date and time; Repeat: does not repeat, every 15 or 30 minutes, hourly, daily, every weekday, weekly, every other week, monthly, annually; Ends: never, or after 1 hour, day, week, month or year; time zone | Nothing |
+| Start manually | Named data fields, each with an optional default, added and removed. Started in Studio, by @ in Gemini, or from a skill | Each data field |
+| When I get an email | All emails or specific ones: From, Has the words, Doesn't have, To, Cc or Bcc, a Gmail label, Has attachment, Subject has, size greater or less than 1 to 10 MB; Skip thread replies; "Allow emails by other flows to start this flow", off | Email subject, body, ID, thread ID, Gmail categories, sender's address and display name |
+| When someone joins a space | Spaces, or all the person is in | Space ID and name, the new member's name and address |
+| When I get a chat message | From specific people or by conversation type (all, direct messages, spaces and named group messages); Message has, Message doesn't have, matched as text or as a regular expression | Message text, link and ID, sender's name and address, space ID and name, chat history (up to 11 messages) |
+| When I'm mentioned | All mentions or specific ones | The same as a chat message |
+| When an emoji reaction is added | The emojis, conversation type, who reacts | Who reacted (name, address), the emoji, and the message's text, link, ID, sender and history |
+| When a sheet changes | Spreadsheet and sheet, then columns and rows to watch | The sheet's columns |
+| When an item is added to a folder | Folder, with its subfolders; "Allow this flow to start when other flows add Gmail attachments to Drive", off | Link and name of the item and of the folder |
+| When a file is edited | File. Suggestions, comments and renames do not count | The same |
+| When an item in a folder is edited | Folder, with its subfolders | The same |
+| Based on a meeting | Meeting; an offset in minutes, hours or days, before or after | Meeting title, description, link, video call link, location, ID, attachments, link to the notes |
+| When meeting outputs are ready | Transcript or notes by Gemini; all meetings, those the person organized, or specific ones | Link to the output, and the meeting's title, description, location, links and attachments |
+| When a form response comes in | Form; also when a response is edited | Links to the responses in Forms and in Sheets, and the response |
+
+**Steps.** The picker groups them. A locked group names the reason: "Access to these steps is restricted by your Workspace admin".
+
+| Group | Step | Settings | Gives to later steps |
+| --- | --- | --- | --- |
+| AI | Ask Gemini with skills | A prompt with variables; skills to apply; sources: web search, Workspace content the owner can read; the answer as text or as a list (a simple list, email data, task data, or fields the person names) for "Repeat for each" | Content created by Gemini |
+| AI | Create with Gemini | A document or a presentation, from instructions | Link to the content |
+| AI | Deep Research | A prompt; web and Workspace as sources. The report also arrives by email | Link to the report |
+| AI | Recap unread emails | Today, yesterday, the last 7 or 30 days; a long prompt already filled in, to edit | Summary of unread email |
+| AI | Extract | The content (variables, text or a link); predefined things to find, and custom ones each with a name and a description for Gemini | What was asked for |
+| AI | Decide | A prompt. Answers true or false, false when it cannot tell; meant to be followed by Check if | Decision |
+| AI | Summarize | An email, a doc, meeting notes, a spreadsheet's insights, or content from earlier steps; instructions already filled in | Summary by Gemini |
+| Tools | Check if | A variable, an operator and a value, joined by AND or OR. Operators: is, is not, >, <, >=, <=, is even, is odd, is empty, is not empty, contains, does not contain, starts with, does not start with, ends with, does not end with, is true, is false. Holds substeps | Nothing |
+| Tools | Filter | A list and conditions | The filtered list |
+| Tools | Repeat for each | A list; runs its substeps for the first 100 items | Number of successful and of failed runs |
+| Tools | Wait until | A day next week, a day and time, or a duration | Seconds waited |
+| NotebookLM | Add a source to Gemini Notebook; Ask Gemini Notebook | A notebook; copied text, a Drive file or a link; a prompt | The answer, the notebook's ID and link |
+| Gmail | Notify me by email; Send an email; Send a reply; Draft an email; Draft a reply; Forward an email | Recipients, subject and message with variables, Cc and Bcc; reply to the sender or to all; forward without attachments | The email's subject, body, ID, thread ID and categories |
+| Gmail | Archive an email; Mark as read; Mark as unread; Star an email; Remove star; Remove labels | The email, from a variable; the labels | Nothing new |
+| Gmail | Add labels with Gemini | The email; labels Gemini applies when the email matches their description (Meeting update, Receipts and invoices, Recruiting, Sales, Support, To respond, and the person's own), and plain labels | The email, and whether labels were added |
+| Chat | Post in a space; Send a message; Notify me in Chat; Reply to a chat | The space or the people; the message; reply in the thread or quote; notify members whose addresses are in the message | Message text, link and ID, the sender, and for a space its ID and name |
+| Sheets | Add a row; Update rows; Clear rows; Get sheet contents | Spreadsheet and sheet; the row's place; column conditions that choose the rows | The sheet's columns |
+| Drive | Add email attachments to Drive; Create a folder; Move files or folders; Copy a file or folder; Search for a doc | A location picked in Drive or taken from a variable; a name. A copied folder holds at most 50 items in 3 levels; a search takes the most recent match the person owns | Links, names, locations and IDs; for a search, whether a match was found |
+| Calendar | Set up a meeting; Add guests to a meeting | Title, start, a duration from 15 minutes to 4 hours, repeat, guests, a video call, description, time zone. Rooms are not added | The meeting's title, description, links, location, ID, attachments |
+| Docs | Create a doc; Add to a doc | Name, content, location; the first tab or a new one, before or after what is there | Link, name, location and ID of the doc |
+| Tasks | Create a task | Title, details; no date, the day the run starts, or 1 day to 4 weeks after | Task title, details and status |
+| Connectors, in beta | Asana, Jira, HubSpot, Salesforce, Slack | Locked until an administrator allows them | Not read |
+
+A step's menu moves it up or down or deletes it. The picker's own menu leads to "Get steps from more apps".
+
+**Variables.** "+ Variables" in a field opens a popover with a search field and "From previous steps", one row per earlier step; a row opens that step's outputs, and the chosen one becomes a chip in the field ("Step 1: Topic"). Without earlier outputs it says "No results found".
+
+**Running.** A flow with a manual starter has "Run" where the others have "Test run". The first run of an unnamed flow asks for a name (a dialog 280×228, radius 28px, with a counter to 60 characters). The step panel becomes a run panel: "What will happen?", the starter's data fields filled with their defaults, and "Start" (tonal, 98×40). While it runs each step is a row with a spinner and "Working", then a green check, the step's name and its result ("Topic: measuring"; "Sent message to" with a chip, 20px high on `#e9eef6`, that opens the conversation). It ends in a banner 542×64, radius 28px, `#0f5223` on `#c4eed0`: "Run Completed. The flow ran successfully. To check the results, click the chips in the steps."
+
+**Activity.** In the editor and as the second tab of Flows: when it was last updated, "Data available for 40 days", a filter (All types, Complete, In progress, Had issues) and Refresh. A run is a row with the flow's name, its time, a badge for how it started ("Run" and "Test run", 500 12px/16px `#1157ce` on `#d0e4ff`, radius 4px; none for the starter itself) and "Complete" in `#146c2e`; opened, it shows the steps as the run panel does. A Decide step shows "Gemini responded to the prompt: FALSE", Gemini's reason and thumbs up and down; a Check if that did not hold shows its condition and "Conditions weren't met", and the steps under it do not appear.
+
+**Flows.** Rows 784×72, radius 12px, on `#f0f4f9`: a tile with the icons of the flow's steps, the name 500 14px/20px, the state with a dot (On green, Off and Draft grey; a manual flow shows none) and a menu: Edit, Make a copy, Activity, Turn off, Delete. The filter offers All status, On, Off, Draft, Stopped, Suspended, Deleted. The editor of a flow that is on has Test run, Save changes and Turn off at the bottom.
+
+**Sharing.** "Share a copy", a dialog 540×296: Private ("No one can make a copy of this flow") or the organization, a link to copy, and the note that copies have the latest setup including files, text and email addresses, and that anyone with the link sees the owner's address as the creator.
+
+**Skills.** A page of its own: "Skills are customized, reusable instructions and expertise that you give Gemini for specific tasks. You can use them in Gemini in Workspace or in a flow, and your agents can use them, too." Templates from Google as white cards 247×218, radius 12px (a title 22px/28px, a line 14px/20px `#444746`, a link and a pictogram): Quick Overviews, Shorten text and Form filler with "Turn on"; Team Celebration, Brand Guidelines and Project Summary with "Customize". "Create" opens the skill's editor: at the left a "Skill builder" column 422px wide, a conversation with Gemini that drafts the skill from a sentence and can take sources; at the right the skill as a document with a name, a one-line description, a toolbar (undo, redo, bold, italic, link, three heading levels, two kinds of list, insert from Drive) and the instructions, with Share, Delete and "Turn on". A card says how it is used: "Turn on, then in Workspace apps enter @" and its name.
+
+**Approvals.** A page listing what waits for the person's approval, with "Select all", a filter by state (Pending, Approved, Rejected, Expire soon, Expired) and one by app (Drive, Chat, Sheets, Docs, Gmail). Empty: "No pending approvals. When an action needs your approval, you can manage it here".
+
+**In Gmail.** The Studio button in Gmail's bar opens a side panel 320px wide: "Studio", Help and Close; the tabs Discover, Flows and Activity; flows as compact cards with their state and a menu; and "Do more in Studio" at the bottom.
+
+Not read: a flow's steps for Sheets after a spreadsheet is chosen, the connectors, custom steps from add-ons, webhooks, an approval in progress, and a skill used from another app.
+
 The app is still compared only on the light theme at 1440px: the window cannot be narrowed to 390px ([README.md](README.md#drive-and-docs-measured-on-2026-11-23)).
 
 ## How it is built today
@@ -41,14 +126,23 @@ The app is still compared only on the light theme at 1440px: the window cannot b
 | New flow | A 56 px button with 16 px corners and the control elevation, as Drive's New | Drive's measured New button |
 | Discover | A button that starts a blank flow | The shared product shell and controls |
 | My flows and Activity | Tables of 14 px text with a divider under each row; state badges of 20 px; switches of 36 × 20 px | Studio's My agents and Activity lists |
-| The flowchart | Cards of 320 px, 12 px corners, a 1 px outline and the control elevation; a 32 px icon tile; title 14/20 medium, app and line 12/16; a line of 2 px between cards with a 24 px + in the middle; a Check if's paths 24 px apart under a 2 px line, each with its label as a chip; a loop in a dashed frame with 16 px corners | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
-| The step's panel | 380 px on the right, a sheet with 16 px corners; fields of 36 px with 8 px corners; variables as chips of 24 px in the primary container colour | Studio's panel to configure the selected step |
+| The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. The editor keeps its 24 px insertion points, parallel paths and framed loops | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
+| The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
 | The panel in every app | A 40 px round button by the apps launcher; a sheet 400 px wide from 64 px below the top to 8 px above the bottom, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
+
+The desktop Workspace navigation rail measures 256px at 1440×747. Its New flow button is 56×56 at (12, 88), and the active page link is 216×44 on `#c2e7ff`. My flows shows a 500 22px/28px empty-state heading and an action to start a draft. Studio offers templates there. Workspace keeps Discover, My flows and Activity as separate links. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
+
+At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
+
+The Workspace editor opens its existing typed variable choices in a searchable popover. It groups outputs by starter, earlier step or loop variable. Search can match an output's display name or reference, and choosing it inserts the same document expression used by the editor and verifier.
+
+At 1440×747 in light mode, the Workspace popover measured 320 px wide on `#f8fafd`, with a 272×32 px search field and 32 px output rows. The inserted chip measured 32 px high with a 12 px radius, `#c2e7ff` background and `#004a77` text. In Workspace touch Chromium it stayed 320 px wide at 390×844 and narrowed to 256 px at 320×640. Searching, selecting and loading the saved variable worked at the smaller sizes.
 
 ## Differences
 
 - Studio's editor is a vertical list of cards; Flows draws the same cards as a flowchart, with paths side by side and joining (decision 0034).
 - Studio's Check if holds substeps that run only when its condition holds; it has no path for the other case. Flows draws Check if with paths side by side, each with its label, so "otherwise" is a path of its own.
-- Studio's step panel is 576px on a tonal surface that also frames the canvas; Flows' panel is 380px on the page. Studio's cards are 600×64 with a 40px icon tile; Flows' are 320px with a 32px tile.
+- At 1440×747 in light mode, the Workspace editor's step panel measured 576px wide. A selected top-level action measured 600×64 with a 40×40 icon tile on the card and a 528×48 text field in the panel. Studio measured 600×64, 40×40 and 526×48 respectively. Workspace keeps its commands in a separate editor bar, so its panel starts at y=124. An empty flow has a manual starter and a “Choose a step” card carrying the server's missing-action finding.
+- At 390×844 on a touch device, the Workspace canvas and panel stacked at 358px wide, the card measured 318×64 and the field measured 326×48. At 320px the title wrapped and the card grew to 80px high. Touch landscape at 844×390 kept both panes side by side. These Workspace measurements leave the corresponding Google phone states open.
 - Studio's starters and actions are the ones Google's apps offer; Flows' are every capability the registry offers to flows, so its picker groups them by module rather than by Google app.
 - Test runs, versions and the checks before turning on are Flows' own: Studio disables Test run and Turn on with a tooltip and marks the incomplete card, and Flows does the same on its cards, then adds the checks' findings.

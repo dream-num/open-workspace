@@ -57,9 +57,11 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       return { resource, places, revision, updatedAt: file.modifiedAt, passages };
     },
     async readableRevisions(context, resources) {
-      // visible() uses the same batched authorization and shared-drive membership rules as the normal Drive listing.
-      const { views, catalog } = await access.visible(callerOf(context));
-      const visible = new Set(views.map(({ id }) => id));
+      // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors
+      // are included so that inherited rights, hidden trashed folders and the indexed revision are checked.
+      const ids = resources.filter(ref => current(ref, context.workspace)).map(ref => ref.id);
+      const catalog = await store.catalog(context.workspace, ids);
+      const visible = await access.reach(callerOf(context), catalog);
       const entries = new Map(catalog.map(file => [file.id, file]));
       return resources.map(ref => {
         const file = current(ref, context.workspace) && visible.has(ref.id) ? entries.get(ref.id) : undefined;

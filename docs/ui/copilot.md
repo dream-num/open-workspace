@@ -15,18 +15,36 @@ In Drive, the Gemini button at the top right opens a page of its own (`drive.goo
 | Sources | A column 320px wide on the left, `#f8fafd`, border 1px `#dde3ea`, radius 16px. Two tabs, "Your sources" and "History", 14px/20px/500, the current one `#0b57d0` with a bar below. Empty: an illustration, "Add sources for deeper insights" in 16px/24px/500 and a filled "Add" button. At the bottom, an offer to let Gemini find sources in 14px/20px/500 `#444746` and "Suggested" |
 | Conversation | A greeting in 24px/32px/500 in the middle; suggestions as chips in 16px/20px/500 `#444746` ("Plan trip", "Track finances", "Organize tasks"); the input, 646px wide, 16px/24px, at the bottom; under it a notice in 11px/16px/500 `#747775` that Gemini can make mistakes, with "Learn more" |
 
+## Gemini in Docs, measured on 2026-11-23
+
+Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme, in a new document holding one test paragraph; Gemini was asked two questions.
+
+| Part | Gemini in Google Docs |
+| --- | --- |
+| In the page | A new, empty document shows "Write with Gemini" at the bottom centre of the page area: suggestion chips (165×32 on `#f0f4f9`, radius 9999px, padding 9px 16px, 14px/20px `#444746`, an icon each: Match doc format, Templates, Meeting notes, Email draft, More) over a composer 672×60, white, radius 32px, a shadow: "+" and a settings icon (32px, `#444746`) at the start, a prompt that cycles ("Write an email about…", "Create an outline for…"), ⋮ and a 32px round send button. The menu bar has a "Gemini" menu between Tools and Extensions |
+| Side panel | The spark at the top right ("Ask Gemini") opens a panel 412px wide, white, radius 16px, 1px `#e1e3e1`, from under the toolbar to the bottom, 8px from the side rail; the document narrows. Its head: ≡ for past conversations, "Gemini" 500 16px/24px `#1f1f1f`, and two 32px round icon buttons at the end (a new conversation, close) |
+| Empty | At the bottom: "Spark fresh ideas" 500 24px/32px in a blue-to-violet gradient; suggestions as rows 378×40, radius 8px, 14px/20px `#1f1f1f` with an arrow icon ("What can Gemini do in Google Docs", "Create an outline for a pitch", "Brainstorm a list of ideas") |
+| Composer | A card 378×94, white, radius 16px, 1px `#dde3ea`, padding 8px 12px 12px: "Ask Gemini" 16px/24px, then a row with + (files) and a settings icon at the start and the send button at the end (32px round; disabled at 12% `#1f1f1f`). Under it "Gemini in Workspace can make mistakes. Learn more" 500 11px/16px `#747775`, centred |
+| A turn | The head's title becomes the first question, cut with "…". The person's words in a bubble at the right, 244px wide, `#f0f4f9`, radius 16px with the top right corner 4px, padding 12px 16px, 14px/24px. While Gemini works, a spark with "Collecting info…" 700 12px/16px `#444746`, and the send button becomes stop |
+| Steps shown | Each answer starts with "Model thoughts ▾" (the spark, 700 12px/16px `#444746`, a 24px chevron). Opened, it lists the steps: a heading 700 12px/16px `#1f1f1f` ("Analyzing document and planning steps") and a paragraph 12px/16px `#444746` each |
+| The answer | 14px/24px `#1f1f1f`, bullets with bold lead-ins, often a closing question; under it thumbs up, thumbs down and ⋮ (24px, `#444746`). A source is cited as a file chip in the text: `#e9eef6`, radius 8px, padding 0 8px, the file's icon and name in 14px/16.8px |
+
+Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The panel starts below Workspace’s 60px editor header. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
+
+This layout applies to the Docs desktop editor at widths of at least 1024px. Smaller windows, Sheets, Slides, other apps and standalone Copilot use their existing layouts.
+
 ## Not measured
 
-The side panel Gemini opens inside Docs, Sheets and Slides, which [design/copilot.md](../design/copilot.md) follows: opening a document records a visit in the account, so it waits for the owner. A conversation with answers, sources cited and steps shown.
+The narrow Docs panel, the Sheets and Slides panels, history (≡) and settings still need a signed-in comparison.
 
-## What Copilot draws (C1, 2026-11-22)
+## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.
 
 | Part | Copilot | From |
 | --- | --- | --- |
 | Header button | 40×40 round icon button before the apps launcher, in every app's header and the editor's; `#444746` on hover `rgb(68 71 70 / 8%)`, pressed `#c2e7ff` with `#004a77` | Google's header buttons; the glyph is Material Symbols' `smart_toy`, not Gemini's spark, which is Google's mark |
-| Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen: Gemini's side panel in the editors is not measured. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
+| Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
 | What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |
 | Greeting | 24px/32px/500 Google Sans in `#0b57d0`, then "How can I help?" 16px/24px/500 `#444746` | Gemini's greeting (24px/32px/500) |

@@ -38,8 +38,8 @@ export interface FilesRepository {
   putTeamDriveSettings(workspace: string, drive: Pick<TeamDrive, "id" | "settings" | "locks" | "settingsVersion">): Promise<boolean>;
   /** One person's own files in one organization. */
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
-  /** Every file of an organization, whoever's it is, with its owner and the owner's name. */
-  catalog(workspace: string): Promise<OwnedFile[]>;
+  /** Files with their owners. Supplying ids selects just those files and their ancestors in the organization. */
+  catalog(workspace: string, ids?: string[]): Promise<OwnedFile[]>;
   /**
    * Adds an entry, as `owner`'s, or replaces the one with the same id in the organization, which keeps its owner.
    * Another organization's entry is never replaced. Stars and openings are not the entry's: they are marks.

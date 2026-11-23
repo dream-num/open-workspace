@@ -1,6 +1,6 @@
 # 0043 The agents' faces come from open CC0 robot and creature styles, drawn from a seed, and their names from lists per language
 
-Date: 2026-11-22. Status: accepted, by the owner's request and answer of that day.
+Date: 2026-11-22. Status: accepted, by the owner's request and answer of that day; points 1, 2 and 4 superseded by [decision 0058](0058-the-agents-face-is-gaze-and-alive.md).
 
 ## Context
 

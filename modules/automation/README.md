@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W7 | One starter from a module's event running a capability of another, with loop control (AT-33, AT-34) | done |
-| F1 | The Flows app and its client; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history and Activity; failures people can act on (FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12) | in progress. The runtime, editor and Admin page are implemented. Existing W7 flows migrate on both databases. The [Workspace Studio measurements](../../docs/ui/flows.md) remain open. |
+| F1 | The Flows app and its client; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history and Activity; failures people can act on (FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12) | in progress. The runtime, editor and Admin page are implemented. Existing W7 flows migrate on both databases. The editor follows the [desktop Workspace Studio measurements](../../docs/ui/flows.md) for the panel, step cards and fields. The signed-in phone and dark comparisons remain open. |
 | F2 | Describing a flow in words; AI steps (Ask, Extract, Summarize, Classify, Write, Decide); Discover's templates; running from Copilot with @ (FAT-02, FAT-07, FAT-09, FAT-10) | planned |
 | F3 | Durable runs with Temporal's semantics on the workspace's queues: waits, approvals, schedules, resuming from a failed step; organization flows | planned |
 | F4 | Smart tables, outside connections, agents over A2A | planned |

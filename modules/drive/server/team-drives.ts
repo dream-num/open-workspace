@@ -274,7 +274,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     }, (input, context) => setMember(input, context, "update")),
     capability<MemberReference>({
       ...command, ...teamDriveOperations.removeMember, description: "Leaves a shared drive, or removes a member from a shared drive the caller manages; the files stay with the shared drive either way.",
-    }, removeMember),
+    }, (input, context) => removeMember(input, context)),
 
     capability({
       ...query, ...admin, ...teamDriveOperations.list, id: "drive.admin.drive.list", output: { type: "array", items: adminDriveSchema },

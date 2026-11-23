@@ -35,6 +35,8 @@ export interface ModelUseDeclaration {
    * background (`batch`). Interactive calls go first on a connection's queue.
    */
   priority?: "interactive" | "batch";
+  /** The embedding module’s organization boolean setting which restricts this use to connections marked private. */
+  privateConnectionSetting?: string;
 }
 
 /** The form of a use's id. */
@@ -106,10 +108,19 @@ export interface GenerateResult {
 export interface EmbedInput {
   use: string;
   values: string[];
+  /** Return the actual connection and model for a persisted vector index. */
+  includeSource?: true;
+  /** Confirm that the source still permits this release after waiting for a provider slot. */
+  authorize?: () => Promise<void>;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
 }
-export interface Embeddings { embeddings: number[][]; usage: ModelUsage }
+export interface Embeddings {
+  embeddings: number[][];
+  usage: ModelUsage;
+  /** The space actually used, including when an allowed fallback served the request. */
+  source?: { connection: string; model: string };
+}
 
 /** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }

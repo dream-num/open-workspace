@@ -405,3 +405,37 @@ test("postgres: a move uses the permissions held when its file transaction start
     await postgres.stop();
   }
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the shared-drive list counts only current members of drives visible to the caller", async t => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const { capability, person } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,files,drive",
+    ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
+  });
+  const manager = await person("manager", "owner"), guest = await person("visitor", "guest");
+  const outsider = await person("outside", "member");
+  const made = await capability(teamDriveOperations.create.id, { name: "Planning" }, manager);
+  assert.equal(made.status, 200);
+  const id = made.body.id as string;
+  const counts = async (actor: typeof manager) => {
+    const response = await capability(teamDriveOperations.list.id, { includeMemberCounts: true }, actor);
+    assert.equal(response.status, 200);
+    return response.body as TeamDrive[];
+  };
+  assert.equal((await counts(manager))[0].memberCount, 1);
+  assert.deepEqual(await counts(outsider), []);
+  assert.equal((await capability(teamDriveOperations.update.id, {
+    id, settings: { allowGuests: true }, expectedVersion: made.body.settingsVersion,
+  }, manager)).status, 200);
+  const updated = await capability(teamDriveOperations.addMember.id, { id, userId: "visitor", role: "viewer" }, manager);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const [summary] = await counts(guest);
+  assert.equal(summary.memberCount, 2);
+  assert.equal(summary.members, undefined);
+  assert.equal((await capability(teamDriveOperations.update.id, { id, settings: { allowGuests: false }, expectedVersion: updated.body.settingsVersion }, manager)).status, 200);
+  assert.deepEqual(await counts(guest), []);
+  assert.equal((await counts(manager))[0].memberCount, 1);
+  const unchanged = await capability(teamDriveOperations.list.id, {}, manager);
+  assert.equal(unchanged.body[0].memberCount, undefined);
+});

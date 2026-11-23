@@ -1,15 +1,15 @@
 # Translation
 
-Translate Office files and chat messages when someone requests it. The organization's model choice and glossary apply to that request.
+Translate Office files when someone asks, and Chat messages for a reader who turned automatic translation on. The organization's translator, a model or a translation service, and its glossary apply.
 
 [Design](DESIGN.md) · [Implementation plan](PLAN.md) · [Models](../../docs/design/models.md#8-translation)
 
 | | |
 | --- | --- |
-| Work package | A3 |
-| Requirements | AI-07, GLB-006, GLB-023 |
+| Work packages | A3, A5 |
+| Requirements | AI-07, AI-09, CHAT-016, GLB-006, GLB-023 |
 | Depends on | Models, Office, Drive and the task system |
-| Today | The Office Tools dialog queues a translated copy in Drive. With M1 installed, the Chat service translates a visible message on request. Both use the organization’s model selection and optional glossary. The [plan](PLAN.md) tracks AI-07 and the remaining Google measurements. |
+| Today | The Office Tools dialog queues a translated copy in Drive. With M1 installed, the Chat service translates a visible message on request. Both use the organization’s model selection and optional glossary. The [plan](PLAN.md) tracks AI-07 and the remaining Google measurements. Automatic translation, which replaces the action on one message in the default client, and the translation service's own Admin page are A5 ([decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md)); neither is built. |
 
 The module owns the translation requests, the mapping between saved editor text and the provider's ordered results, and publication of the translated copy. Models owns provider selection, queues, credentials and usage. Drive owns the files and permission checks.
 

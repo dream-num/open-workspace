@@ -10,3 +10,14 @@
 | Chat action | The [combined qualification](https://github.com/dream-num/open-workspace/actions/runs/45089173140) ran the M1 client with the A3 server. All three browser cases passed on each database, including the real translation action at both sizes. See the [measured Open Workspace controls](../../docs/ui/chat-translation.md). |
 
 The AI-07 provider runs use local HTTP stand-ins with synthetic accounts and keys. Capturing the signed-in Google Docs dialog and Google Chat message menu, and comparing their computed styles at 1440×900 and 390×844, remain open in [#34](https://github.com/dream-num/open-workspace/issues/34).
+
+## A5: automatic translation
+
+Planned, from [decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md). Each step is one pull request.
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| A5.1 | Contracts in `platform/core`: `translation.automatic`, `messages` on `translation.message.translate` with the language found, the dedicated-service declaration in a manifest | planned |
+| A5.2 | Dedicated services in `modules/models`; the machine translation presets moved; Admin › Apps › Translation (AI-09) | planned |
+| A5.3 | The setting at three levels, kept translations and their removal, on SQLite and PostgreSQL (CAT-45) | planned |
+| A5.4 | Chat's client: the switch in its settings, the translated message with its original, the action on one message removed; compared with Google Chat at both sizes (CAT-44) | planned |

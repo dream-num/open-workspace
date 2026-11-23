@@ -11,3 +11,15 @@ In a workbook only text cells are translated. Sheet names, defined names, formul
 ## AI-07
 
 Use a saved document with styled text and a glossary term, a spreadsheet with a formula and cached value, and a presentation with a formatted text element. Request translation first through a language model and then through DeepL. Open each resulting copy with the editor. Check the source, formatting, formula and result, and the glossary term on SQLite and PostgreSQL. Also exercise refusal after source permission is revoked, a cancelled or retried task, and a chat translation visible only to its requesting reader.
+
+## Automatic translation (A5)
+
+Target, not built. [Models, section 8](../../docs/design/models.md#8-translation) has the setting, what a reader sees and what is kept; [decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md) has why.
+
+- **The setting.** `translation.automatic` is declared in this module's manifest and resolved by the configuration service for the deployment, the organization and the person, with sources and locks. Chat's settings show the person's switch under "Message & Media"; Admin › Apps › Translation shows the organization's and the deployment's.
+- **The capability.** `translation.message.translate` grows by addition: `messages`, a list in one conversation, beside the single `message`; each answer carries the language found, or says the message needs no translation. The page calls it for the messages it shows; a program for those it may read. The three access checks of today's single message apply to each one.
+- **Kept translations.** This module owns them: the message, its revision, the target language, the glossary's version, the text and the language found. Chat's events for an edited or removed message and for retention remove them. SQL in `platform/database`, on both databases.
+- **The translation service.** The manifest declares the kinds of dedicated service the module's uses accept. Its Admin page adds one from a preset, tests it and seals its key through `models` capabilities; the adapters and the calls stay in `modules/models`. A connection of the kind DeepL made before A5 is moved to the page as stored data.
+- **The default client.** The action A3 added on a message goes; the result line it measured ([ui/chat-translation.md](../../docs/ui/chat-translation.md)) becomes the control under a translated message, following Google's ([ui/chat.md](../../docs/ui/chat.md#translate)).
+
+Must pass: CAT-44 and CAT-45 of the [requirements on Chat](../../docs/requirements-chat.md), and AI-09.

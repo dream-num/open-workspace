@@ -487,7 +487,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
           onSend={(draft) => send(draft)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
           label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
       </div>
-      {openThread && <aside className="ch-thread" aria-label={t("chat.thread")}>
+      {openThread && <aside className="ch-thread" data-kind={view.kind} aria-label={t("chat.thread")}>
         <header>
           <a className="ch-icon-button" href={`#${chatRoute({ conversation: id })}`} aria-label={t("chat.closeThread")} title={t("chat.closeThread")}><ArrowLeft size={20} className="narrow"/><X size={20} className="wide"/></a>
           <div><h2>{t("chat.thread")}</h2><span>{name}</span></div>

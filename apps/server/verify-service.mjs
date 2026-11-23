@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+const { checkService, manageService } = await import(process.env.WORKSPACE_FIXTURE_SERVICE_MODULE ?? "./bin/service.mjs");
+
+// Exercise the installed package under a temporary service manager. No host unit is touched.
+const execute = promisify(execFile);
+const root = await mkdtemp(join(tmpdir(), "workspace-service-"));
+const probe = createServer();
+probe.listen(0, "127.0.0.1");
+await once(probe, "listening");
+const port = String(probe.address().port);
+await new Promise(resolve => probe.close(resolve));
+const address = "http://127.0.0.1:" + port;
+const definition = join(root, "units", "open-workspace.service");
+let child;
+let consoleOutput = "";
+let cookie;
+let exit;
+async function shutdown() {
+  if (!child) return;
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  await exit;
+  child = undefined;
+}
+async function boot() {
+  await shutdown();
+  const unit = await readFile(definition, "utf8");
+  assert.match(unit, /^WantedBy=multi-user.target$/mu);
+  const line = unit.split("\n").find(value => value.startsWith("ExecStart="));
+  // The fixture paths only contain ordinary spaces and require quoted argument boundaries.
+  const [command, ...args] = Array.from(line.matchAll(/"([^"]*)"/gu), found => found[1]);
+
+  child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  consoleOutput = "";
+  child.stdout.on("data", part => { consoleOutput = (consoleOutput + part).slice(-10000); });
+  child.stderr.on("data", chunk => process.stderr.write(chunk));
+  exit = once(child, "exit");
+  // Service managers report the start request accepted before the application has become ready.
+  // checkService independently polls the staged API and checks the manager PID.
+
+}
+const actions = [];
+const host = {
+  platform: "linux", directory: join(root, "releases"), definition, user: "workspace",
+  async run(command, args) {
+    if (command !== "systemctl") return execute(command, args);
+    if (args[0] === "show") return { stdout: String(child?.pid ?? 0) };
+    actions.push(args[0]);
+    if (args[0] === "restart") await boot();
+    else if (args[0] === "disable") await shutdown();
+    else assert.ok(["daemon-reload", "enable"].includes(args[0]));
+  },
+};
+async function invoke(name, body) {
+  const response = await fetch(address + "/workspace-api/capabilities/" + name, {
+    method: "POST", headers: { "content-type": "application/json", origin: address, cookie }, body: JSON.stringify(body),
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+try {
+  const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
+  await manageService("install", { package: spec, port, data: join(root, "service data") }, host);
+  assert.deepEqual(actions, ["daemon-reload", "enable", "restart"]);
+  const notice = /Set up the first administrator: (http:\/\/[^\s]+)/u.exec(consoleOutput);
+  assert.ok(notice, "The new service must provide its local administrator link.");
+  const link = new URL(notice[1]);
+  assert.equal(link.origin, address);
+  const login = await fetch(address + link.pathname, { method: "POST", headers: { origin: address, "content-type": "application/json" },
+    body: JSON.stringify({ token: link.hash.slice(1) }) });
+  assert.equal(login.status, 204);
+  cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  const first = await readlink(join(host.directory, "current"));
+  const file = await invoke("drive.folder.create", { name: "Installed service restart" });
+  await shutdown();
+  await boot();
+  await checkService(host, join(root, "service data"), first);
+  assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
+  // A replacement whose manager accepted the restart but whose process exits before /ready.
+  const broken = join(root, "bad-release");
+  await mkdir(join(broken, "bin"), { recursive: true });
+  await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { "open-workspace": "bin/open-workspace.mjs" } }));
+  await writeFile(join(broken, "bin/open-workspace.mjs"), "#!/usr/bin/env node\nsetTimeout(() => process.exit(1), 50);\n", { mode: 0o755 });
+  host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === first ? 60000 : 1500 }, data, release);
+  await assert.rejects(manageService("upgrade", { package: broken }, host), /did not report ready/u);
+  assert.equal(await readlink(join(host.directory, "current")), first);
+  assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
+  console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
+} finally {
+  await shutdown();
+  await rm(root, { recursive: true, force: true });
+}

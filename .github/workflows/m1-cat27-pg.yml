@@ -1,4 +1,4 @@
-name: M1 provider-only and workspace delivery lifecycle on one restored deployment
+name: M1 delivery from commit to the live tab with scheduler samples
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 72fec41d77768eb57ac5395a7ca4f7906e9bf3be
+          ref: 79e71cbabce605ea67c0592478b0425b2f222eeb
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = ee5f7ad9e695fb4b8adbe8d53138c8f6bfd014c9
+          test "$(git rev-parse HEAD^{tree})" = 5a4b29403786a29d4a6c61172262220cfb38fbf1
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -66,7 +66,7 @@ jobs:
           fixture = Path('apps/api/src/testing.ts')
           replace(fixture, 'const config = readConfig({', 'const environment = {')
           replace(fixture, '...variables,\n  });', '...variables,\n  };\n  const config = readConfig(environment);')
-          replace(fixture, 'return { server, database, data, call,', 'return { server, database, data, environment, call,')
+          replace(fixture, 'return { server, database, config, data, call,', 'return { server, database, config, data, environment, call,')
           history = Path('tests/perf/chat-deep-history.mts')
           replace(history, 'const setup = await accountsServer(context, {', 'const setup = await accountsServer(context, {\n    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: process.env.CHAT_LOAD_POSTGRES_URL!,')
           PY
@@ -123,12 +123,7 @@ jobs:
                 console.log("CHAT_LIFECYCLE", JSON.stringify({cohort, count: rows.length, ...report}));
               }''')
           
-          native = "tests/perf/chat-provider-rate.mts"
-          change(native,'  if (process.env.CHAT_NATIVE_HISTORY_DB) {','''  if (process.env.CHAT_NATIVE_HISTORY_ROOM) {
-              oldRoom = process.env.CHAT_NATIVE_HISTORY_ROOM;
-              assert.ok(oldRoom.startsWith("!"));
-              users.splice(0, 2, "writer", "reader");
-            } else if (process.env.CHAT_NATIVE_HISTORY_DB) {''')
+          change(deploy, '    users: count, membersPerSpace:', '    startedEpoch: since, completedEpoch: done, users: count, membersPerSpace:')
           PY
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
@@ -137,8 +132,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14782934189/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '14dcb3d8aca366c93aecfbf5fb0337d20b4524a00e4120dcafdb31fc9ff46ab2  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14791518158/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '981d6958407b8fda425960e8a1aff53e24e828b18866c023641ac2ba724d951a  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -165,6 +160,7 @@ jobs:
           CHAT_LOAD_PEOPLE: 1000
           CHAT_LOAD_SECONDS: 10
           CHAT_LOAD_RATE: 100
+          CHAT_LOAD_STAGE_PROBE: 1
           CHAT_LOAD_DEVICE_PROBE: 1
           CHAT_LOAD_RELEASE_API: 1
           CHAT_LOAD_TRACE: 1
@@ -198,8 +194,58 @@ jobs:
           grep -E 'CHAT_HISTORY|CHAT_DEEP' "$evidence/history.log"
           kill "$matrix_pid"; wait "$matrix_pid" || true; unset matrix_pid
           psql -h 127.0.0.1 -U workspace -d chat_seed -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE)' -c 'CHECKPOINT'
+          cat > "$RUNNER_TEMP/sched_sample.py" <<'PY'
+          import json, os, time
+          from collections import defaultdict
+          from pathlib import Path
+          
+          def category(pid):
+              name = (pid/'comm').read_text().strip()
+              if name.startswith('tuwunel'):
+                  return 'homeserver'
+              if name == 'postgres':
+                  return 'postgres'
+              if name.startswith('chrome'):
+                  arguments = (pid/'cmdline').read_bytes()
+                  return 'renderer' if b'--type=renderer' in arguments else 'otherChromium'
+              if name == 'node':
+                  arguments = (pid/'cmdline').read_bytes()
+                  if b'apps/api/src/main.ts' in arguments:
+                      return 'releaseApi'
+                  if b'tests/perf/chat-deployment.mts' in arguments:
+                      return 'generatorAndFixture'
+              return None
+          
+          previous = {}
+          last = int(time.time()*1000)
+          while True:
+              now = int(time.time()*1000)
+              current = {}
+              deltas = defaultdict(lambda: [0,0,0])
+              for pid in Path('/proc').iterdir():
+                  if not pid.name.isdigit(): continue
+                  try:
+                      group = category(pid)
+                      if not group: continue
+                      for task in (pid/'task').iterdir():
+                          try:
+                              a,b,_ = map(int,(task/'schedstat').read_text().split())
+                              ident = (group,pid.name,task.name)
+                              current[ident] = (a,b)
+                              if ident in previous:
+                                  oldA,oldB = previous[ident]
+                                  if a >= oldA and b >= oldB:
+                                      d=deltas[group]
+                                      d[0]+=a-oldA;d[1]+=b-oldB;d[2]+=1
+                          except (OSError, ValueError): pass
+                  except (OSError, ValueError): pass
+              if previous:
+                  print(json.dumps({'from':last,'to':now,'groups':dict(deltas)}),flush=True)
+              previous,last=current,now
+              time.sleep(1)
+          PY
           failed=0
-          for arm in Workspace1 Native1 Native2 Workspace2; do
+          for arm in Workspace1 Workspace2; do
             trial="$evidence/$arm"
             mkdir "$trial"
             psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
@@ -211,16 +257,10 @@ jobs:
             run=$(mktemp -d "$RUNNER_TEMP/chat-burst-XXXXXX")
             cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
             start_matrix "$run/matrix" "$run/provider.log"
-            (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$trial/resources.log" &
+            python3 "$RUNNER_TEMP/sched_sample.py" >"$trial/scheduler.jsonl" &
             sampler=$!
             status=0
-            if [[ "$arm" = Native* ]]; then
-              deep_room=$(psql -h 127.0.0.1 -U workspace -d chat_burst -Atc "SELECT room_id FROM chat_conversations WHERE workspace_id='default' AND name='Deep history' AND last_position=100001")
-              test -n "$deep_room"
-              CHAT_NATIVE_HISTORY_ROOM="$deep_room" CHAT_NATIVE_EVENT_TIMING=1 node --experimental-strip-types tests/perf/chat-provider-rate.mts >"$trial/burst.log" 2>&1 || status=$?
-            else
-              CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
-            fi
+            CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
             grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$trial/burst.log" || true
             echo "$status" >"$trial/exit-status.txt"
             if (( status != 0 )); then failed=1; fi
@@ -233,5 +273,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-provider-lifecycle
+          name: cat27-visible-delivery
           path: ${{ runner.temp }}/evidence

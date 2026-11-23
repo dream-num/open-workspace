@@ -35,7 +35,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | done: `apps/api/src/copilot.test.ts`, `apps/api/src/agui.test.ts`, `modules/copilot/server/providers/pi.test.ts` |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
 | V2 | Voice input in the composer through the use `copilot.voice`: spoken prompts marked, speaking during a run (VAT-01, VAT-02) | planned |
-| WA1 | The agent's account, name, persona, picture (CC0 robots and creatures, decision 0043) and memory; its rules at four levels with their explanation, after W16 (WAT-01, WAT-05, WAT-09, WAT-22 to WAT-27) | planned |
+| WA1 | The agent's account, name, persona, face (the one living style of decision 0058; names by decision 0043) and memory; its rules at four levels with their explanation, after W16 (WAT-01, WAT-05, WAT-09, WAT-22 to WAT-27) | planned |
 | WA2 | Proactive runs: wakes by schedule and event, proposals, the activity list and undo, the budget, the stop (WAT-02, WAT-10 to WAT-13) | planned |
 | WA3 | The routines: reminders, the calendar, preparing, after meetings, reports, following up (WAT-03, WAT-04, WAT-06 to WAT-08) | planned |
 | WA4 | With flows: deciding when a flow runs, a flow's step, proposing flows, answering approvals by rule (WAT-14 to WAT-16), with `modules/automation` | planned |

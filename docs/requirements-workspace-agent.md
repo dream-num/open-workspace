@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.5
+Version: 1.6
 Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
@@ -27,7 +27,7 @@ What follows are requirements to implement and accept, not a description of code
 ### 2.1 One agent, the person's own
 
 **WSA-001 P0 Named and with a face**
-On first use the agent is offered with a name drawn at random from a list in the person's language, a persona and a picture; the person keeps them or changes them. The workspace ships names, short, friendly and fit for a company, personas (cheerful, calm, playful, precise and others, each a tone of writing and a short description) and pictures of robots and creatures drawn from open styles under CC0, each agent's from a seed of its own so that no two look alike; the person draws again, picks a style and a background, or uploads a picture of their own ([decision 0043](decisions/0043-agent-faces-and-names.md)). An organization may replace the names, limit the styles and turn uploads off. A name never repeats a member's, and is always followed by whose agent it is. The picture shows what the agent is doing: idle, thinking, working, waiting for its person, stopped or failed. Name, persona and picture show wherever the agent appears. A persona sets how the agent writes; like a profile, it grants nothing (COP-06).
+On first use the agent is offered with a name drawn at random from a list in the person's language and a persona; the person keeps them or changes them. The workspace ships names, short, friendly and fit for a company, and personas (cheerful, calm, playful, precise and others, each a tone of writing and a short description); an organization may replace the names ([decision 0043](decisions/0043-agent-faces-and-names.md)). Its face is not chosen: every agent has a face of one style, a pair of eyes on a colored body, drawn from a seed of its own so that no two look alike, and nobody restyles it or uploads another ([decision 0058](decisions/0058-the-agents-face-is-gaze-and-alive.md)). The face is alive: it blinks and looks around, follows the pointer, and shows what the agent is doing, idle, listening, thinking, speaking, searching, reading, working, waiting for its person, finished, failed or asleep; where nothing can move, in mail, notifications and exports, and where a person's system asks for less motion, the same face is shown still. A name never repeats a member's, and is always followed by whose agent it is. Name, persona and face show wherever the agent appears. A persona sets how the agent writes; like a profile, it grants nothing (COP-06).
 
 **WSA-002 P0 An account of its own, bound to its person**
 The agent is an account of the organization of the kind `agent`, bound to one member. It cannot sign in by itself and has no password; it acts only through the workspace's own runs. What it may do is, at every call, the intersection of its person's access at that moment, its autonomy (WSA-011) and the organization's policy: it never holds a grant its person does not. It appears as itself, "Mochi · Ada's agent", in the directory (PEO-001), in what it sends and in the audit, which names the agent, its person, the run and what started it. Suspending or removing the person suspends or removes the agent. This amends COP-10: Copilot's tasks run as the person's agent, by the person's delegation, with the same checks again on retry and resume.
@@ -177,7 +177,7 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 
 | Id | Scenario | What must be observed |
 | --- | --- | --- |
-| WAT-01 | Ada opens Copilot for the first time | An agent with a random name, a persona and a picture is offered; she renames it Mochi and uploads a picture; Copilot answers as Mochi |
+| WAT-01 | Ada opens Copilot for the first time | An agent with a random name, a persona and a face of its own is offered; she renames it Mochi and is offered no way to change its face; Copilot answers as Mochi; the face thinks while it works and waits when it has a proposal; with reduced motion asked it is still; Bob's agent has a different body or color |
 | WAT-02 | Mochi is preparing a document in the background while Ada asks it in Copilot to move her 15:00 block | Both happen; the conversation shows the background work; neither overwrites the other |
 | WAT-03 | With "For me", a to-do is due tomorrow and Bob's request in a thread is unanswered | Mochi reminds Ada of both and plans a block for the to-do; it proposes, and does not send, a reply to Bob |
 | WAT-04 | Ada adds the rule "send my daily report to Grace at 18:00" | At 18:00 the report reaches Grace as "Mochi · Ada's agent"; the activity list shows it, with the rule that allowed it |
@@ -227,6 +227,8 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 | WSA-006 | AGF-018, COP-06, FLW-016; sharing as files (DRV, AUTH) |
 
 ## 6. Open
+
+Version 1.6, of the same day, changes WSA-001 and WAT-01: the owner asked for a face that is alive, one style for every agent, which people no longer make themselves ([decision 0058](decisions/0058-the-agents-face-is-gaze-and-alive.md)).
 
 Version 1.5, of 2026-11-23, adds WSA-006 with WAT-29 and WAT-30: the owner asked for the skills Workspace Studio lets a person write ([ui/flows.md](ui/flows.md#what-studio-can-do-read-on-2026-11-23)).
 

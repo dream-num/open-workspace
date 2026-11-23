@@ -2,8 +2,7 @@
  * Chat (class prefix `ch-`), laid out as Google Chat was measured on 2026-11-20 (docs/ui/chat.md): a #f8fafd page, a
  * 64px bar with a 48px search field of radius 28 on #e9eef6, the drawer on the left with pills of radius 16 and the
  * current one #c2e7ff, and white panels of radius 28, 16px apart. List rows are 60px with a 40px picture; the list's
- * title is 24/32. An open conversation, its threads and the composer were not measured: they follow the same scale and
- * Material 3, and are recorded as not measured in docs/ui/chat.md.
+ * title is 24/32. The desktop space header also uses the 2026-11-23 populated-space measurements in #272.
  */
 .ch { height: 100dvh; display: flex; flex-direction: column; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .ch *, .ch *::before, .ch *::after { box-sizing: border-box; }
@@ -244,6 +243,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-admin-facts dd { margin: 0; }
 .ch-admin-members { margin: 0; padding: 0; list-style: none; }
 .ch-admin-members li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 2px 0; }
+
+/* A populated space in Google Chat at desktop width. The back link keeps its normal navigation and focus behavior. */
+@media (min-width: 900px) {
+  .ch-conversation-head[data-kind="space"] { height: calc(var(--ow-control-height-64) + 1px); }
+  .ch-conversation-head[data-kind="space"] .ch-back { display: inline-grid; }
+  .ch-conversation-head[data-kind="space"] .ch-avatar.space {
+    width: var(--ow-control-height-32); height: var(--ow-control-height-32); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal);
+  }
+  .ch-conversation-head[data-kind="space"] h1 { font-size: var(--ow-font-size-22); }
+}
 
 /* A phone's width (CHAT-020, CAT-21): one view at a time; the thread covers the timeline, which keeps its place. */
 @media (max-width: 899px) {

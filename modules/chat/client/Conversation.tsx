@@ -441,7 +441,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 
   return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
-    <header className="ch-conversation-head">
+    <header className="ch-conversation-head" data-kind={view.kind}>
       <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
       <span className="ch-conversation-avatar">{view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={32}/>}</span>
       <div className="ch-conversation-title">

@@ -1,6 +1,22 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.translation.languageExample": "例如 fr 或 zh-Hant",
+  "office.translation.copy": "{name}的译文",
+  "office.translation.document": "翻译文档",
+  "office.translation.sheet": "翻译电子表格",
+  "office.translation.slide": "翻译演示文稿",
+  "office.translation.title": "新文件名",
+  "office.translation.language": "目标语言",
+  "office.translation.glossary": "组织术语表 ID（可选）",
+  "office.translation.invalidLanguage": "输入语言标签，例如 fr 或 zh-Hant。",
+  "office.translation.unavailable": "此工作区无法使用翻译。",
+  "office.translation.catalogError": "工作区无法检查翻译是否可用。",
+  "office.translation.progress": "正在翻译…",
+  "office.translation.open": "打开译文副本",
+  "office.translation.check": "重新检查",
+  "office.translation.stopped": "翻译已停止。",
+  "office.translation.submit": "翻译",
   "office.app.base.name": "智能表格",
   "office.app.board.name": "白板",
   "office.app.doc.name": "文档",

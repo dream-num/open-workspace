@@ -29,7 +29,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
     const member = await check(context, call, "call.join");
     const binding = await source!.endpoint(context.workspace, call, endpoint);
     if (!binding?.active || binding.participant !== member.participant) throw hidden();
-    return { member, publishes: binding.publishes !== false };
+    return { member, publishes: binding.publishes !== false, connectionEpoch: binding.connectionEpoch };
   }
   async function settings() {
     const key = await configuration.secret("rtc.grantKey");
@@ -44,20 +44,21 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
     },
     check,
     async issue(context, call, endpoint) {
-      const { member, publishes } = await membership(context, call, endpoint);
+      const { member, publishes, connectionEpoch } = await membership(context, call, endpoint);
       const { key, lifetime } = await settings();
       const iat = Math.floor(now() / 1000);
       return signGrant({ v: 1, aud: JOIN_GRANT_AUDIENCE, org: context.workspace, call, participant: member.participant,
         endpoint, sub: context.actor.id, actions: actionsOf(member.role, member.policy).filter(action => inScope(context, action) && allowed(member, action, publishes)), iat, exp: iat + lifetime, jti: newGrantId(),
-        policy: member.policyRevision, epoch: member.mediaEpoch }, key);
+        policy: member.policyRevision, epoch: member.mediaEpoch, ...(connectionEpoch !== undefined && { connectionEpoch }) }, key);
     },
     async consume(context, call, endpoint, grant): Promise<JoinGrantClaims> {
       const { key, lifetime } = await settings();
       const time = now();
       const claims = verifyGrant(grant, key, Math.floor(time / 1000), lifetime);
       if (claims.org !== context.workspace || claims.sub !== context.actor.id || claims.call !== call || claims.endpoint !== endpoint) throw forbidden();
-      const { member, publishes } = await membership(context, call, endpoint);
+      const { member, publishes, connectionEpoch } = await membership(context, call, endpoint);
       if (claims.participant !== member.participant || claims.policy !== member.policyRevision || claims.epoch !== member.mediaEpoch ||
+          claims.connectionEpoch !== connectionEpoch ||
           !claims.actions.every(action => inScope(context, action) && allowed(member, action, publishes))) throw forbidden();
       // Independent API processes race on the same database uniqueness constraint, until the grant itself expires.
       const used = await uses.claim({ workspace: context.workspace, actor: "service:rtc:join-grants", key: claims.jti,
@@ -72,7 +73,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
       if (action === "subscribe") {
         if (!callAllows(member.role, "media.subscribe", member.policy) || object.kind !== "producer" || !object.active) throw forbidden();
         const publisher = await source!.endpoint(context.workspace, call, object.endpoint);
-        if (!publisher?.active) throw forbidden();
+        if (!publisher?.active || publisher.publishes === false) throw forbidden();
       } else if (action !== "close" || !context.scopes.includes("write") || object.endpoint !== endpoint) throw forbidden();
     },
   };

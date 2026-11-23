@@ -43,7 +43,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }
       let sweep: Promise<void> | undefined;
       const timer = setInterval(() => {
-        sweep ??= calls.sweep().catch(err => app.log.error(err, "Expiring call invitations failed")).finally(() => { sweep = undefined; });
+        sweep ??= calls.sweep().catch(err => app.log.error(err, "Expiring call invitations and empty rooms failed")).finally(() => { sweep = undefined; });
       }, 1000);
       timer.unref();
       return { capabilities: rtcCapabilities(calls), async close() { clearInterval(timer); await sweep; } };

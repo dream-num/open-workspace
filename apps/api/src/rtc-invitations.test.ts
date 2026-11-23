@@ -18,6 +18,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   let calls!: Calls;
   let permissions!: RtcPermissions;
   const roster = new Set(["starter", "grace", "lin"]);
+  let cohost = true;
   const fixture: ServerModule = {
     manifest: { id: "meetingfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, RTC_PERMISSIONS] },
     start(_ctx, services) {
@@ -25,6 +26,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
       permissions = services.get(RTC_PERMISSIONS);
       calls.origin({ type: "meetingfixture.conversation", async admit(ctx) {
         return { outcome: roster.has(ctx.actor.id) ? "admit" : "deny", role: "participant", source: "conversation.member", reason: "Current conversation membership" };
+      } });
+      calls.origin({ type: "meetingfixture.meeting", async admit(ctx) {
+        return { outcome: "admit", role: ctx.actor.id === "starter" ? "host" : cohost ? "cohost" : "participant",
+          source: "meeting.currentRole", reason: "Current meeting role" };
       } });
       return {};
     },
@@ -78,9 +83,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   assert.equal((await action("join", grace, group.id, { mode: "publish" })).status, 409);
   const listener = await action("join", grace, group.id, { mode: "listen" });
   assert.equal(listener.status, 200);
+  const earlierListener = await permissions.issue(context("grace"), group.id, listener.body.endpoint);
   const handed = await action("join", grace, group.id, { mode: "publish", handover: true, endpoint: listener.body.endpoint });
   assert.equal(handed.status, 200);
   assert.equal(handed.body.participant, accepted.participant);
+  await assert.rejects(permissions.consume(context("grace"), group.id, handed.body.endpoint, earlierListener), { code: "forbidden" });
   const devices = (await get(grace, group.id)).body.participants.find((p: { id: string }) => p.id === accepted.participant).endpoints;
   assert.deepEqual(devices.filter((e: { mode: string }) => e.mode === "publish").map((e: { id: string }) => e.id), [listener.body.endpoint]);
   assert.equal((await action("join", starter, group.id, { endpoint: listener.body.endpoint })).status, 404);
@@ -99,6 +106,28 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   assert.ok(!claims.actions.includes("media.publishAudio"));
   assert.equal((await action("leave", starter, group.id)).body.call.state, "active");
   assert.equal((await action("end", grace, group.id)).status, 403);
+  await action("leave", grace, group.id);
+  const empty = await app.database.rtc.call("default", group.id);
+  assert.ok(empty?.emptySince);
+  assert.equal((await action("join", grace, group.id)).body.call.state, "active");
+  assert.equal((await app.database.rtc.call("default", group.id))?.emptySince, undefined);
+  await action("leave", grace, group.id);
+  const vacant = await app.database.rtc.call("default", group.id);
+  assert.ok(vacant?.emptySince);
+  await app.database.rtc.putCall({ ...vacant, emptySince: Date.now() - 31_000 });
+  assert.equal((await action("join", grace, group.id)).status, 409);
+  for (let i = 0; i < 40 && (await app.database.rtc.call("default", group.id))?.state !== "ended"; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal((await app.database.rtc.call("default", group.id))?.endReason, "empty");
+
+  const meeting = await calls.start(context("starter"), { mode: "meeting", origin: { type: "meetingfixture.meeting", id: "weekly" } });
+  await calls.join(context("starter"), meeting.id);
+  await calls.join(context("grace"), meeting.id);
+  assert.equal((await permissions.check(context("grace"), meeting.id, "call.end")).role, "cohost");
+  assert.equal((await calls.participant(context("grace"), meeting.id))?.role, "cohost");
+  cohost = false;
+  assert.equal((await calls.participant(context("grace"), meeting.id))?.role, "participant");
+  assert.equal((await action("end", grace, meeting.id)).status, 403);
+  assert.equal((await action("end", starter, meeting.id)).status, 200);
   roster.delete("grace");
   assert.equal((await get(grace, group.id)).status, 404);
 });

@@ -58,16 +58,27 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (!source) throw new WorkspaceError("unavailable", "The app that controls admission to this call is unavailable.");
     return store.readRules(() => source.admit(ctx, { type: c.originType, id: c.originId }, callView(c)));
   }
+  async function participantDecision(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord) {
+    const member = await store.readRules(async () => (await directory.of(p.user)).find(w => w.id === ctx.workspace));
+    const target: ExecutionContext = { workspace: ctx.workspace, actor: { id: p.user, name: p.name, kind: "person" },
+      role: member?.role, scopes: [], requestId: ctx.requestId, channel: "page" };
+    return decide(store, target, c);
+  }
   const maySeeRoster = (c: CallRecord, p: ParticipantRecord) => p.admission === "admitted" ||
     (callOver(c.state) && (p.joinedAt !== undefined || (c.mode !== "meeting" && c.createdBy === p.user)));
+  async function visibleParticipant(store: RtcRepository, ctx: ExecutionContext, c: CallRecord) {
+    const p = await store.participantOf(ctx.workspace, c.id, ctx.actor.id);
+    if (!p || p.admission === "removed" || p.admission === "denied") return undefined;
+    const decision = await decide(store, ctx, c);
+    if (decision.outcome === "deny") return undefined;
+    return { ...p, role: c.mode !== "meeting" && c.createdBy === p.user ? "host" as const : decision.role };
+  }
   async function current(store: RtcRepository, ctx: ExecutionContext, id: string) {
     const c = await store.call(ctx.workspace, id);
     if (!c) throw hidden();
-    const p = await store.participantOf(ctx.workspace, id, ctx.actor.id);
-    if (!p || p.admission === "removed" || p.admission === "denied") throw hidden();
-    const decision = await decide(store, ctx, c);
-    if (decision.outcome === "deny") throw hidden();
-    return { c, p: { ...p, role: c.mode !== "meeting" && c.createdBy === p.user ? "host" as const : decision.role } };
+    const p = await visibleParticipant(store, ctx, c);
+    if (!p) throw hidden();
+    return { c, p };
   }
   async function closeInvitation(store: RtcRepository, ctx: ExecutionContext, i: InvitationRecord, state: "accepted" | "declined" | "expired" | "cancelled", endpoint?: string) {
     await store.putInvitation({ ...i, state, answeredAt: now(), revision: i.revision + 1, ...(endpoint && { answeredEndpoint: endpoint }) });
@@ -165,6 +176,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (c.mode !== "meeting" && !old) throw hidden();
     const invite = (await store.invitations(c.workspace, c.id)).find(i => i.invitee === ctx.actor.id);
     if (answer && !invite) throw hidden();
+    if (c.emptySince !== undefined && c.emptySince <= now() - CALL_DEFAULTS.emptyGraceSeconds * 1000) throw conflict("This call has ended.");
     if (callOver(c.state) || (answer && (invite!.state !== "offered" || invite!.expiresAt <= now()))) throw conflict("This invitation is no longer open.");
     if (c.mode === "direct" && invite?.state === "offered" && invite.expiresAt <= now()) throw conflict("This invitation expired.");
     let role = decision.role;
@@ -182,6 +194,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (old?.admission !== admission) await emit(ctx, waiting ? "rtc.participant.waiting" : "rtc.participant.admitted", c.id, { participant: p.id, user: p.user, role });
     const active = !waiting && (c.mode === "meeting" || ctx.actor.id !== c.createdBy);
     const changed = { ...c, ...(active && { state: "active" as const, startedAt: c.startedAt ?? at }), revision: c.revision + 1 };
+    if (endpoint) delete changed.emptySince;
     await store.putCall(changed);
     if (active && c.state !== "active") await emit(ctx, "rtc.call.active", c.id, { startedAt: changed.startedAt });
     return { call: callView(changed), admission: { ...decision, role, outcome: waiting ? "wait" : "admit" }, participant: p.id, ...(endpoint && { endpoint: endpoint.id }), media };
@@ -191,6 +204,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     const call = await store.call(ctx.workspace, id);
     if (!call) throw hidden();
     return call;
+  }
+  async function trackEmptyRoom(store: RtcRepository, c: CallRecord) {
+    if (c.state !== "active") return;
+    if ((await store.endpoints(c.workspace, c.id)).some(live)) delete c.emptySince;
+    else c.emptySince ??= now();
   }
   async function leave(ctx: ExecutionContext, id: string, endpointId?: string) {
     return repository.atomically(async store => {
@@ -210,14 +228,10 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       if (!removed.length && p.admission === "left") return callView(c);
       const changed = { ...c, revision: c.revision + 1 };
+      await trackEmptyRoom(store, changed);
       await store.putCall(changed);
       return callView(changed);
     });
-  }
-  async function allowed(store: RtcRepository, ctx: ExecutionContext, c: CallRecord) {
-    const participant = await store.participantOf(ctx.workspace, c.id, ctx.actor.id);
-    if (!participant || participant.admission === "denied" || participant.admission === "removed") return false;
-    return (await decide(store, ctx, c)).outcome !== "deny";
   }
   async function host(store: RtcRepository, ctx: ExecutionContext, id: string) {
     const { c, p } = await current(store, ctx, id);
@@ -230,9 +244,12 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const c = await host(store, ctx, id);
       const p = await store.participant(ctx.workspace, participantId);
       if (!p || p.call !== id) throw hidden();
-      if (p.user === ctx.actor.id || hosts(p.role)) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
+      const decision = await participantDecision(store, ctx, c, p);
+      if (action === "admit" && decision.outcome === "deny") throw hidden();
+      const role = c.mode !== "meeting" && p.user === c.createdBy ? "host" : decision.role;
+      if (p.user === ctx.actor.id || (decision.outcome !== "deny" && hosts(role))) throw new WorkspaceError("forbidden", "This participant cannot be moderated by this control.");
       const endpoints = await store.endpoints(ctx.workspace, id);
-      const next = { ...p, stopped: { ...p.stopped }, revision: p.revision + 1 };
+      const next = { ...p, role, stopped: { ...p.stopped }, revision: p.revision + 1 };
       if (action === "admit" || action === "deny") {
         if (p.admission !== "waiting") throw conflict("This participant is no longer in the waiting room.");
         next.admission = action === "admit" ? "admitted" : "denied";
@@ -247,10 +264,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       await store.putParticipant(next);
       const changed = { ...c, policyRevision: c.policyRevision + 1, revision: c.revision + 1 };
+      if (action === "remove") await trackEmptyRoom(store, changed);
       await store.putCall(changed);
       if (action === "restrict") await emit(ctx, "rtc.call.changed", c.id, { policyRevision: changed.policyRevision });
       else await emit(ctx, action === "remove" ? "rtc.participant.removed" : action === "admit" ? "rtc.participant.admitted" : "rtc.participant.denied", id,
-        { participant: p.id, user: p.user, ...(action === "admit" && { role: p.role }) });
+        { participant: p.id, user: p.user, ...(action === "admit" && { role: next.role }) });
       return participantView(next, await store.endpoints(ctx.workspace, id));
     });
   }
@@ -276,7 +294,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     answer: (ctx, id, accept, options = {}) => repository.atomically(async store => {
       const c = await readCall(store, ctx, id);
       if (accept) return enter(store, ctx, c, options, true);
-      if (!await allowed(store, ctx, c)) throw hidden();
+      if (!await visibleParticipant(store, ctx, c)) throw hidden();
       const invite = (await store.invitations(ctx.workspace, id)).find(i => i.invitee === ctx.actor.id);
       if (!invite) throw hidden();
       if (invite.state === "declined") return { declined: true as const, call: callView(c) };
@@ -301,11 +319,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(callView),
     get: (ctx, id) => repository.atomically(async store => {
       const c = await store.call(ctx.workspace, id);
-      return c && await allowed(store, ctx, c) ? callView(c) : undefined;
+      return c && await visibleParticipant(store, ctx, c) ? callView(c) : undefined;
     }),
     list: (ctx, limit) => repository.atomically(async store => {
       const result: CallView[] = [];
-      for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await allowed(store, ctx, c)) result.push(callView(c));
+      for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await visibleParticipant(store, ctx, c)) result.push(callView(c));
       return result;
     }),
     ringing: (ctx) => repository.atomically(async store => {
@@ -313,14 +331,13 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       for (const i of await store.invitationsFor(ctx.workspace, ctx.actor.id, ["offered"])) {
         if (i.expiresAt <= now()) continue;
         const c = await store.call(ctx.workspace, i.call);
-        if (c && !callOver(c.state) && await allowed(store, ctx, c)) result.push(invitationView(i));
+        if (c && !callOver(c.state) && await visibleParticipant(store, ctx, c)) result.push(invitationView(i));
       }
       return result;
     }),
     participant: (ctx, id) => repository.atomically(async store => {
       const c = await store.call(ctx.workspace, id);
-      if (!c || !await allowed(store, ctx, c)) return undefined;
-      const p = await store.participantOf(ctx.workspace, id, ctx.actor.id);
+      const p = c && await visibleParticipant(store, ctx, c);
       return p && participantView(p, await store.endpoints(ctx.workspace, id));
     }),
     invitations: (ctx, id) => repository.atomically(async store => {
@@ -342,10 +359,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         const [c] = await store.callsOf(ctx.workspace, origin.type, origin.id, 1);
         if (!c || callOver(c.state)) return;
         for (const p of await store.participants(ctx.workspace, c.id)) {
-          const asParticipant = { ...ctx, actor: { id: p.user, name: p.name, kind: "person" as const } };
-          delete asParticipant.delegation;
-          delete asParticipant.role;
-          const decision = await decide(store, asParticipant, c);
+          const decision = await participantDecision(store, ctx, c, p);
           if (decision.outcome !== "deny" || p.admission === "removed") continue;
           await store.putParticipant({ ...p, admission: "removed", revision: p.revision + 1 });
           for (const e of (await store.endpoints(ctx.workspace, c.id)).filter(e => e.participant === p.id && live(e))) {
@@ -355,10 +369,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
           if (i) await closeInvitation(store, ctx, i, "cancelled");
           await emit(ctx, "rtc.participant.removed", c.id, { participant: p.id, user: p.user });
         }
+        const previous = c.emptySince;
+        await trackEmptyRoom(store, c);
+        if (c.emptySince !== previous) await store.putCall({ ...c, revision: c.revision + 1 });
       });
     },
     async sweep() {
       await repository.atomically(async store => {
+        for (const c of await store.emptyCalls(now() - CALL_DEFAULTS.emptyGraceSeconds * 1000, 100)) {
+          const ctx: ExecutionContext = { workspace: c.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "page", requestId: randomUUID() };
+          await finish(store, ctx, c, "empty");
+        }
         for (const i of await store.expiring(now(), 100)) {
           const ctx: ExecutionContext = { workspace: i.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "page", requestId: randomUUID() };
           const c = await store.call(i.workspace, i.call);
@@ -381,7 +402,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }),
       async endpoint(workspace, call, endpoint) {
         const e = await repository.endpoint(workspace, endpoint);
-        return e?.call === call ? { participant: e.participant, active: live(e), publishes: e.mode === "publish" } : undefined;
+        return e?.call === call ? { participant: e.participant, active: live(e), publishes: e.mode === "publish", connectionEpoch: e.connectionEpoch } : undefined;
       },
       mediaObject: async () => undefined,
     },

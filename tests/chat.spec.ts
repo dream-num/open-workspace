@@ -63,6 +63,17 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await dialog.getByRole("option", { name: /Grace Hopper/ }).click();
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(ada.getByRole("heading", { name, exact: true })).toBeVisible();
+  const header = ada.locator(".ch-conversation-head");
+  const backHome = header.getByRole("link", { name: "Back to Home" });
+  await expect(header).toHaveCSS("height", "65px");
+  await expect(header.getByRole("heading", { name, exact: true })).toHaveCSS("font-size", "22px");
+  const tile = header.locator(".ch-avatar.space");
+  await expect(tile).toHaveCSS("width", "32px");
+  await expect(tile).toHaveCSS("height", "32px");
+  await expect(tile).toHaveCSS("border-radius", "8px");
+  await expect(tile).toHaveCSS("background-color", "rgb(240, 244, 249)");
+  await backHome.focus();
+  await expect(backHome).toBeFocused();
   const room = /#\/chat\/c\/([^/]+)/.exec(ada.url())![1];
   for (let index = 0; index < 15; index++) await call(ada, "chat.message.send", { conversation: room, text: `Earlier ${index}` });
   await send(ada, "Ship on Friday?");
@@ -99,6 +110,11 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await thread(grace).getByRole("link", { name: "Close thread" }).click();
   await expect(thread(grace)).toHaveCount(0);
   expect(Math.abs(await log.evaluate((element) => element.scrollTop) - before)).toBeLessThan(5);
+  await expect(grace.locator(".ch-conversation-head")).toHaveCSS("height", "64px");
+  await expect(grace.getByRole("heading", { name, exact: true })).toHaveCSS("font-size", "18px");
+  await backHome.focus();
+  await backHome.press("Enter");
+  await expect(ada.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   await grace.setViewportSize({ width: 1440, height: 900 });
 });
 

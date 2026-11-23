@@ -48,11 +48,12 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await drop(on, found);
       return found;
     },
-    withdraw: async (on, workspace, key, users) => {
-      if (users && !users.length) return [];
-      const found = (users
-        ? await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2 AND read_at IS NULL AND user_id = ANY($3) ORDER BY id", [workspace, key, users])
-        : await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2 AND read_at IS NULL ORDER BY id", [workspace, key])).rows.map(notificationRow);
+    withdraw: async (on, workspace, key, users, selection = "unread") => {
+      const found = (await on.query<NotificationRow>(
+        `SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2
+         AND ($3::boolean OR read_at IS NULL) AND ($4::text[] IS NULL OR user_id = ANY($4::text[])) ORDER BY id`,
+        [workspace, key, selection === "all", users ?? null],
+      )).rows.map(notificationRow);
       await drop(on, found.map((entry) => entry.id));
       return found;
     },

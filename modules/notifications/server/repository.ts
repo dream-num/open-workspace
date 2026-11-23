@@ -89,8 +89,8 @@ export interface NotificationsRepository {
   mark(workspace: string, user: string, ids: string[] | undefined, readAt: number | null): Promise<string[]>;
   /** Removes a person's notifications; answers the ids that were there. */
   remove(workspace: string, user: string, ids: string[]): Promise<string[]>;
-  /** Removes what was told under a key and not read yet, to everyone or to `users` alone; answers what it removed. */
-  withdraw(workspace: string, key: string, users?: string[]): Promise<StoredNotification[]>;
+  /** Removes unread entries under the key by default. Stopping a call also removes read ringing entries. */
+  withdraw(workspace: string, key: string, users?: string[], selection?: "unread" | "all"): Promise<StoredNotification[]>;
   /** Removes an organization's notifications from before `before`, with their deliveries; answers how many. */
   sweep(workspace: string, before: number): Promise<number>;
 

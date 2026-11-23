@@ -67,10 +67,11 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       drop(found);
       return found;
     },
-    withdraw: (workspace, key, users) => {
+    withdraw: (workspace, key, users, selection = "unread") => {
       if (users && !users.length) return [];
       const which = users ? ` AND user_id IN (${marks(users.length)})` : "";
-      const found = (sql(`SELECT * FROM notifications WHERE workspace_id = ? AND notification_key = ? AND read_at IS NULL${which} ORDER BY id`).all(workspace, key, ...(users ?? [])) as NotificationRow[]).map(notificationRow);
+      const unread = selection === "all" ? "" : " AND read_at IS NULL";
+      const found = (sql(`SELECT * FROM notifications WHERE workspace_id = ? AND notification_key = ?${unread}${which} ORDER BY id`).all(workspace, key, ...(users ?? [])) as NotificationRow[]).map(notificationRow);
       drop(found.map((entry) => entry.id));
       return found;
     },

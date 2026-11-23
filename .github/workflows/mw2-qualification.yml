@@ -24,14 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3b45899234fbdb8a0414de24bc8afbd6f119f600
+          ref: de7cdf344052ede776c41e79fd240c4cd15a9c11
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 3b45899234fbdb8a0414de24bc8afbd6f119f600
+      - run: test "$(git rev-parse HEAD)" = de7cdf344052ede776c41e79fd240c4cd15a9c11
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - if: matrix.suite == 'verify'

@@ -66,7 +66,7 @@ Issue #68 also names the Google Cloud console’s API Library for the catalog la
 
 ## Measured on 2026-11-23
 
-Read in the Business Plus test organization at a viewport of 1440×747 (window 1440×900); the pages from "A user" on were read later the same day in a wider window, which changes where things sit but not the sizes, colors and type recorded here. Nothing personal from the organization is recorded. The console mixes two generations of Google's styles: the shell, Manage shared drives and the newer pages use Google Sans with the Material 3 colors; most settings pages, Users and Groups still use Roboto with the older Material colors. Both are recorded, since both are what an administrator sees.
+Read in the Business Plus test organization at a viewport of 1440×747 (window 1440×900); the pages from "A user" on were read later the same day in a wider window. Its exact viewport was not recorded. The dimensions below describe the observed layouts. Nothing personal from the organization is recorded. The console mixes two generations of Google's styles: the shell, Manage shared drives and the newer pages use Google Sans with the Material 3 colors; most settings pages, Users and Groups still use Roboto with the older Material colors. Both are recorded, since both are what an administrator sees.
 
 ### Shell
 
@@ -180,3 +180,5 @@ What differs here is in "What differs" above and in each table's last column. Th
 W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.
 
 Chromium acceptance on SQLite and PostgreSQL exercised the English and Simplified Chinese interface at 1440 × 900. At 390 × 844 the delegated navigation moves above the group settings, and the editor and history use one column. The mobile test opens the preview and history, checks the organization lock, and allows at most one pixel between the viewport and the measured document and content widths. This comparison uses the existing Google Admin design reference.
+
+The desktop comparison leaves Security › API controls and other pages that requested a fresh sign-in open. Gemini reports, Data, Devices and Chrome browser were not opened. The 390px and dark-theme layouts also remain unmeasured.

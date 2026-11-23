@@ -105,4 +105,15 @@ The Docs and Smart Docs Tools menu opens **Translate document**. The spreadsheet
 
 On 2026-11-23, Chromium on the production build measured a 405×434 px dialog at 1440×900 and a 358×434 px dialog at 390×844, leaving 16 px on either side on the phone. Both had 24 px padding, 28 px corners, 56 px fields and a 24 px title on a 32 px line. The computed colors were `#ffffff` and `#1f1f1f`; the font stack began with Google Sans Variable and Roboto Variable. The [two-database browser qualification](https://github.com/dream-num/open-workspace/actions/runs/45086926196) retains its screenshots and measured styles. These measurements come from Open Workspace.
 
-The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu inspection](menus/docs.md). The 2026-11-23 follow-up could not open the owner's authorized Chrome from this execution context. Its signed-in dialog still needs a live comparison at 1440×900 and 390×844.
+The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu inspection](menus/docs.md). Its dialog was read signed in on 2026-11-24, in the light theme at a viewport of 2012×1081, opened and closed without translating:
+
+| Part | Google Docs › Tools › Translate document |
+| --- | --- |
+| Dialog | 448×332, white, radius 28px, centered over a scrim of `rgb(0 0 0 / .32)` |
+| Title | "Translate document", 24px/32px `#1f1f1f`, padding 24px 24px 16px |
+| Line | "Create a translated copy of the current document", 14px/20px `#444746`, 400px wide |
+| Name | An outlined field 400×56 labeled "New document title", holding "Translated copy of" and the file's name in 16px/24px |
+| Language | A field 400×56, "Choose a language", padding-left 16px, opening a list |
+| Buttons | Cancel, a text button 40px high with padding 0 12px; Translate, a filled button 109×40 with padding 0 24px, at 12% `#1f1f1f` with its label at 30% until a language is chosen; both radius 20px |
+
+The workspace's dialog has the same padding, corners, 56px fields and title. It differs in two places, each on purpose. It is 405px wide, the width of every dialog of the workspace, measured on Google Drive's New folder dialog, where Docs' own is 448px. It is taller, 434px, because it has a third field, the organization's glossary, which Google Docs does not offer. Google Docs has no page for a phone browser, so the phone dialog follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).

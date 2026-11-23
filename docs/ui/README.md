@@ -155,3 +155,16 @@ Univer receives the primary and neutral ramps through its theme API in editors a
 | What was not measured | Drive's viewer; Google's list view (taken from its Storage page); the pixels of toolbar icons |
 
 [Flows](flows.md) covers the editor, its panel and the outstanding Workspace Studio reference measurements.
+
+## Connect an AI assistant
+
+The account menu's connection page reuses the personal Settings layout, with one column of outlined cards and the same account and product navigation. Chromium measured the light page on 2026-11-22. The reference is the workspace’s [Language and region page](settings.md). The shared account menu follows the [measured account controls](drive.md). Client examples follow the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) and [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
+| Viewport | Card width | Horizontal content | Row padding | Border / radius | Heading |
+| --- | --- | --- | --- | --- | --- |
+| 1440 × 900 | 688 px | 1440 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+| 390 × 844 | 358 px | 390 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+
+In a side-by-side comparison at 1440 px, the Settings and connection panels measured 736 px and 720 px. At 390 px both panels filled the viewport, with 16 px on each side. The Settings form uses a 32 px desktop heading and a 24 px mobile heading. The connection page groups several setup methods under a centered 28 px heading at both widths. The browser tests attach cropped views of Settings, the keyboard-opened client examples and a granted test app with its revocation control focused at each size.
+
+The VS Code example is JSON for the client's workspace `mcp.json`. The Claude Code example is a terminal command. Both copy the selected address and share the workspace’s copy control. Local deployments show that they need no token. On a deployment with accounts, the page lists the person's authorized apps and permits revocation. The public CLI installation command is disabled pending the npm release decision.

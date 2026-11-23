@@ -27,6 +27,8 @@ export interface CapabilityDefinition {
   input: JsonSchema & { type: "object" };
   output: JsonSchema;
   channels: readonly Channel[];
+  /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
+  toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
   requires: { scopes: readonly Scope[] };
   /**
@@ -38,6 +40,8 @@ export interface CapabilityDefinition {
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /** This command returns a credential once. Its result may not be stored in a replay receipt. */
+  oneTimeResult?: true;
   /** The capability supports a preview that shows what it would do without applying its effects. */
   preview?: true;
   /**

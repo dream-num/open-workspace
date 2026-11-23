@@ -1,0 +1,6 @@
+{
+  "name": "Knowledge",
+  "description": "Search the passages of documents you can currently read.",
+  "order": 100,
+  "translations": { "zh-CN": { "name": "知识", "description": "搜索当前有权阅读的文档段落。" } }
+}

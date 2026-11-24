@@ -26,6 +26,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## How it works
 
+- The page's media is `client/call/`: `signaling.ts` speaks the protocol of `platform/core/src/call-signaling.ts`, `session.ts` decides what is asked of the server and when, and `device.ts` is where the WebRTC engine plugs in. Capture is never started there: a track is handed in after the person's own act.
 - Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 

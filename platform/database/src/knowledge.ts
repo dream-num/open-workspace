@@ -2,6 +2,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
+import { addFacts, dropFactsIn, dropFactsOf, entityFilters, graphRepository, type Engine } from "./knowledge-graph.ts";
 
 export type Argument = string | number | null;
 export type Row = Record<string, unknown>;
@@ -42,8 +43,9 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
     AND place IN (${marks}) AND (enabled=0${changed}) LIMIT 1`, values)).length;
 }
 
-export function knowledgeRepository(sql: IndexSql, search: SearchDialect): KnowledgeRepository {
+export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine): KnowledgeRepository {
   return {
+    ...graphRepository(sql, engine),
     async workspaceIds() {
       return (await sql.rows("SELECT id FROM workspaces ORDER BY id", [])).map(row => String(row.id));
     },
@@ -62,6 +64,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
       const [owner] = await tx.rows("SELECT generation FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
+      // A resource that left the index takes the facts it was the source of with it; one indexed again keeps them.
+      if (!index) await dropFactsOf(tx, resource);
       await tx.write("UPDATE knowledge_resources SET module=$3 WHERE workspace_id=$1 AND resource_key=$2", [...coordinates, index?.module ?? null]);
       if (!index) return true;
       for (const place of new Set(index.places.map(place => validPlace(resource.workspace, place)))) {
@@ -75,6 +79,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage),
           words.join(" "), embedding?.connection ?? null, embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null]);
       }
+      if (index.facts?.length) await addFacts(tx, resource, index.facts);
       return true;
     }),
     async passage(workspace, id) {
@@ -101,6 +106,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
       if (!enabled) {
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+        await dropFactsIn(tx, workspace, module, place);
       }
       await options?.onChanged(generation);
     }),
@@ -148,6 +154,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   if (query.module) filters.push(`p.module=${bind(query.module)}`);
   if (query.type) filters.push(`p.resource_type=${bind(query.type)}`);
   if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
+  filters.push(...entityFilters(query, bind));
   if (query.after) {
     const score = bind(query.after.score);
     const rankedScore = lexicalOnly ? "p.score" : "r.score";

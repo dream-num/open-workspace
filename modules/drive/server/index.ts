@@ -85,6 +85,10 @@ export const files: ServerModule = {
   manifest: {
     id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
     configuration: settings, events: fileEvents,
+    // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
+    // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
+    knowledge: { facts: [{ event: "files.file.created", source: { resource: "drive.file", id: "id" }, when: { field: "kind", notIn: ["folder", "project"] },
+      relations: [{ type: "authorOf", from: { actor: true }, to: { type: "Document", resource: "drive.file", id: "id" } }] }] },
   },
   async start({ app, config, allow }, services) {
     const blobs = services.get(BLOB_STORAGE).area("blobs");

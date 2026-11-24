@@ -172,6 +172,36 @@ export function startSchedules(options: ScheduleOptions) {
     if (flow?.schedule?.task) await tasks.cancel(flow.schedule.task).catch(() => undefined);
   }
 
+  /**
+   * Works a flow's next occurrence out again under the rules in force, when it was planned with another release of
+   * the time zone database: the same local time, and the instant it is now. Where the instant moved, that is published
+   * and the task that waited for the old one is let go. Answers whether it moved.
+   */
+  async function replan(flow: DocumentFlow): Promise<boolean> {
+    const schedule = flow.schedule;
+    if (!schedule?.next || !flow.enabledBy || schedule.tzdb === time.databaseVersion()) return false;
+    const context = runner.runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
+    // Past instants stay; a future local time gets the instant the rules in force give it.
+    const again = planOccurrence(time, schedule.next.occurrence, schedule.timeZone, schedule.dst);
+    const rules = again.at ? undefined : await rulesOf(schedule.calendar, context);
+    const next = again.at ? { occurrence: again.occurrence, at: again.at } : nextRun(schedule, schedule.next.occurrence, rules);
+    const moved = next?.occurrence !== schedule.next.occurrence || next.at !== schedule.next.at;
+    await repository.atomically(async (store) => {
+      const { next: _next, task: _task, ...rest } = schedule;
+      await wait(store, { ...flow, schedule: { ...rest, tzdb: time.databaseVersion(), ...(next ? { next } : {}), ...(!moved && schedule.task ? { task: schedule.task } : {}) } });
+      if (moved) {
+        await events.publish(context, flowEvents.rescheduled.type, {
+          id: flow.id, revision: schedule.revision, occurrence: schedule.next!.occurrence, was: schedule.next!.at,
+          ...(next?.occurrence === schedule.next!.occurrence ? { now: next.at } : {}), tzdb: { was: schedule.tzdb, now: time.databaseVersion() },
+        }, { subject: flow.id });
+      }
+    });
+    if (moved) await release(flow);
+    return moved;
+  }
+  /** Whether one release of the time zone database is older than another: they are named by year and letter, 2026a before 2026b before 2027a. */
+  const older = (one: string, other: string) => /^\d{4}[a-z]+$/.test(one) && /^\d{4}[a-z]+$/.test(other) && (one.slice(0, 4) < other.slice(0, 4) || (one.slice(0, 4) === other.slice(0, 4) && (one.length < other.length || (one.length === other.length && one < other))));
+
   tasks.define({
     kind: FIRE, queue: "automation", maxAttempts: 5,
     description: "Starts the run of one planned occurrence of a flow on a schedule, once, and plans the occurrence after it.",
@@ -185,6 +215,9 @@ export function startSchedules(options: ScheduleOptions) {
       const now = time.now();
       if (now < input.at) throw new RetryLater("The occurrence is not due yet.", epochMilliseconds(input.at) - epochMilliseconds(now));
       time.assertAuthoritative();
+      // Planned by a server with older time zone data, as while servers are replaced one by one: the instant is checked
+      // against the rules here before anything runs. A server with older data than the schedule's leaves the plan as it is.
+      if (older(flow.schedule.tzdb, time.databaseVersion()) && await replan(flow)) return { skipped: "The time zone rules changed, and the occurrence was planned again." };
       const schedule = flow.schedule;
       const rules = await rulesOf(schedule.calendar, context);
       const following = nextRun(schedule, input.occurrence, rules);
@@ -227,24 +260,9 @@ export function startSchedules(options: ScheduleOptions) {
       try {
         const schedule = flow.schedule!;
         if (!flow.enabledBy || !schedule.next) continue;
-        const context = runner.runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
-        if (schedule.tzdb === time.databaseVersion()) { await revive(await repository.atomically((store) => wait(store, flow))); continue; }
-        // Past instants stay; a future local time gets the instant the rules in force give it.
-        const again = planOccurrence(time, schedule.next.occurrence, schedule.timeZone, schedule.dst);
-        const rules = again.at ? undefined : await rulesOf(schedule.calendar, context);
-        const next = again.at ? { occurrence: again.occurrence, at: again.at } : nextRun(schedule, schedule.next.occurrence, rules);
-        const moved = next?.occurrence !== schedule.next.occurrence || next.at !== schedule.next.at;
-        await repository.atomically(async (store) => {
-          const { next: _next, task: _task, ...rest } = schedule;
-          await wait(store, { ...flow, schedule: { ...rest, tzdb: time.databaseVersion(), ...(next ? { next } : {}) } });
-          if (moved) {
-            await events.publish(context, flowEvents.rescheduled.type, {
-              id: flow.id, revision: schedule.revision, occurrence: schedule.next!.occurrence, was: schedule.next!.at,
-              ...(next?.occurrence === schedule.next!.occurrence ? { now: next.at } : {}), tzdb: { was: schedule.tzdb, now: time.databaseVersion() },
-            }, { subject: flow.id });
-          }
-        });
-        if (moved) { report.rescheduled++; await release(flow); }
+        // Only a plan made with older data is worked out again: a server with older data than the plan's leaves it as it is.
+        if (older(schedule.tzdb, time.databaseVersion()) && await replan(flow)) { report.rescheduled++; continue; }
+        await revive(await repository.atomically(async (store) => wait(store, (await store.documentFlow(flow.workspace, flow.id)) ?? flow)));
       } catch (problem) {
         report.problems.push({ flow: flow.id, message: problem instanceof Error ? problem.message : String(problem) });
       }

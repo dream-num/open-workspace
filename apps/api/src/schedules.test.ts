@@ -294,10 +294,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await Promise.all([server.work(), upgraded.work()]);
     assert.equal((await at.runs("daily")).length, 1);
     at.clock.set("2026-03-10T14:00:00.000Z");
-    await Promise.all([upgraded.work(), server.work()]);
+    await upgraded.work();
     assert.deepEqual(await at.runs("daily"), ["schedule:2026-03-09T09:00:00 done", "schedule:2026-03-10T09:00:00 done"]);
     // Looking again changes nothing.
     assert.deepEqual(await upgraded.schedules.reconcile(), { rescheduled: 0, problems: [] });
+
+    // While servers are replaced one by one, one that still has the older data may run an occurrence and plan the next
+    // by its own rules. A server with the newer data checks that plan before it runs anything by it.
+    at.clock.set("2026-03-11T14:00:00.000Z");
+    await server.work();
+    assert.deepEqual((await at.flow("daily")).schedule?.next, { occurrence: "2026-03-12T09:00:00", at: "2026-03-12T13:00:00.000Z" });
+    at.clock.set("2026-03-12T13:00:00.000Z");
+    await upgraded.work();
+    assert.equal((await at.runs("daily")).length, 3);
+    assert.deepEqual([(await at.flow("daily")).schedule?.next, (await at.flow("daily")).schedule?.tzdb], [{ occurrence: "2026-03-12T09:00:00", at: "2026-03-12T14:00:00.000Z" }, "2027a"]);
+    at.clock.set("2026-03-12T14:00:00.000Z");
+    await upgraded.work();
+    assert.deepEqual((await at.runs("daily")).slice(2), ["schedule:2026-03-11T09:00:00 done", "schedule:2026-03-12T09:00:00 done"]);
+    // And a server with the older data that starts now leaves the newer plan as it is.
+    assert.deepEqual(await server.schedules.reconcile(), { rescheduled: 0, problems: [] });
+    assert.deepEqual([(await at.flow("daily")).schedule?.next, (await at.flow("daily")).schedule?.tzdb], [{ occurrence: "2026-03-13T09:00:00", at: "2026-03-13T14:00:00.000Z" }, "2027a"]);
 
     // A server that cannot say which release its zones are, or whose zones are wrong, plans nothing and runs nothing by them.
     const unnamed = at.process({ version: "unknown", offsetSeconds: intlZoneRules.offsetSeconds, zones: intlZoneRules.zones });
@@ -306,7 +322,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await unnamed.schedules.reconcile()).problems, [{ flow: "*", message: "Time zones cannot be relied on in this environment, so no schedule is planned by it." }]);
     const broken = at.process({ version: "2027a", offsetSeconds: () => 0, zones: () => ["UTC"] });
     await assert.rejects(at.turnOn(broken, "broken", 1, at.definition("0 9 * * *", { timeZone: "UTC" })), /cannot be trusted/);
-    assert.deepEqual((await at.flow("daily")).schedule?.next, { occurrence: "2026-03-11T09:00:00", at: "2026-03-11T14:00:00.000Z" });
+    assert.deepEqual((await at.flow("daily")).schedule?.next, { occurrence: "2026-03-13T09:00:00", at: "2026-03-13T14:00:00.000Z" });
     // No zone at hand is no reason to use the server's: a schedule without one, turned on by a caller without one, is refused.
     const { localization: _none, ...nobody } = at.person(NEW_YORK);
     await assert.rejects(upgraded.schedules.arm(at.definition("0 9 * * *"), 1, nobody), /names no time zone/);

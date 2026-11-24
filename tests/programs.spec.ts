@@ -63,7 +63,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
-    "knowledge_search", "knowledge_passage_get",
+    // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
+    "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",

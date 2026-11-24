@@ -132,7 +132,7 @@ Read in the Business Plus test organization at a viewport of 1440×747, with a t
 | Roles | A 377px menu of 48px rows with the check at the start: Viewer; Commenter; Contributor "Add, edit, and share files"; Content manager "Add, edit, move, delete and share content"; Manager "Manage content, people, and settings"; for an existing member a divider and "Remove access"; a footer note that a member may have more access on some files | A manager can choose any of the five roles or remove access. Success is announced after the change is saved |
 | Settings | "Shared drive settings" replaces the dialog's content (522×482, a back arrow): Access — outside the organization; people who are not members; Role permissions — content managers may share folders; who may download, copy, print and use Gemini — contributors and content managers; commenters and viewers. Each a 40px checkbox and a 14px/20px label, section headings 500 12px/16px; all on by default | The settings button opens a separate view with a back button. It shows four switches: guests of the organization, non-members, download, copy and print for viewers and commenters, and "Let creators manage the items they create". Google has no guest switch (it has outside the organization) and no creators' setting; it splits download between two role groups and adds "content managers may share folders" |
 
-The New menu inside a populated shared drive and the signed-in 390×844 comparison remain open in [W15](https://github.com/dream-num/open-workspace/issues/5).
+The New menu inside a populated shared drive was read on 2026-11-24 in the test drive of the Plus test organization, at 1440×900: it is My Drive's menu, unchanged. 320px wide with padding 8px 0 and radius 4px; rows 32px high with padding 6px 12px and a 14px/20px label; four separators; New folder, File upload, Folder upload, New project, then Google Docs, Sheets and Slides with a submenu each, Vids, Pics, Forms with a submenu, and More. The workspace's menu there is its own New menu as well ([Behavior](#behavior)): the products make a blank file directly, and "New shared drive" stands where Google has "New project". On a phone, Shared drives in Google's mobile Drive led back to My Drive that day ([below](#google-drive-on-a-phone)); the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
 
 Product Chromium measurements on SQLite and PostgreSQL matched across both databases. At 1440×747 the populated list header and row measured 48px each, the round icon 24×24px, the Actions button 36×36px, the open drive header 72px and Manage members 36px high. At 390×844 the product kept the Members column and its 48px rows, used 44×44px actions, and wrapped the drive header to 132px. The phone result describes this application; the signed-in Google reference above was measured on desktop. W15 currently grants membership to individuals. The roster dialog measured 522px wide on desktop and 358px on the phone. Its 52px rows, 32px tiles, 116×36px role controls and 83×40px Done button matched in both database runs. With one visible drive, the product grid card measured 258.5×258.5px at 1440×747 and 364×364px at 390×844. Its header was 48px, its glyph 64×64px, and its actions button was 32px on desktop and 44px on the phone. The Google capture identifies the card and glyph. Its exact glyph size remains unmeasured. Group membership and the additional Google invitation options remain open.
 
@@ -190,6 +190,24 @@ Open Workspace measurements from production Chromium on 2026-11-23, light theme,
 | File menu for the test folder | 320 × 375 | 4 px radius, 8 px vertical padding, background `#f0f4f9` |
 
 The populated home, the drawer and the menu of Google's phone Drive are under [Google Drive on a phone](#google-drive-on-a-phone). It has no New button and no menu of actions on a file; the workspace's New and file menu on a phone have no Google counterpart in a browser and follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
+
+## Google Drive in the dark theme
+
+Read on 2026-11-24 in the Plus test organization at 1440×900, with Settings › Appearance set to Dark for the reading and set back to Light after it. With Appearance on Light, Drive stays light even when the system asks for dark.
+
+| Part | Light | Dark |
+| --- | --- | --- |
+| The frame around the content | `#f8fafd` | `#1b1b1b` |
+| The content's surface | `#ffffff` | `#131314`, the lower corners 16px |
+| Text | `#1f1f1f` | `#e3e3e3` |
+| Secondary text, column heads, a row's details | `#444746` | `#c4c7c5` |
+| An outlined chip (Type, People, Modified) | white, 1px `#747775` | `#131314`, 1px `#8e918f`, its label `#c4c7c5` |
+| New | White with a shadow | `#37393b`, its label `#e3e3e3` |
+| The current place in the side column | `#c2e7ff` | `#004a77` |
+| A menu | `#f0f4f9` | `#1e1f20` |
+| Primary, on Settings | `#0b57d0` | `#a8c7fa`, with `#062e6f` on it |
+
+The interface pack's dark tokens take these values: the page `#1b1b1b`, the surface `#131314`, the text on it `#e3e3e3`, the outline `#8e918f` and the menus' surface `#1e1f20`; the secondary text, the primary and the current place already agreed. Google's editors have no dark theme: with the system asking for dark, Slides kept its white page and `#f8fafd` bars, so the editors' dark comes from the same tokens and has no Google page beside it.
 
 ## Google Drive on a phone
 

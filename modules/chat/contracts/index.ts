@@ -74,7 +74,35 @@ export type Notice =
   | { kind: "left"; people: string[] }
   | { kind: "renamed"; by: string; name: string }
   | { kind: "space"; by: string; name: string }
-  | { kind: "guests_off"; by: string };
+  | { kind: "guests_off"; by: string }
+  | CallNotice;
+
+/**
+ * A call started from the conversation, as its card (RTC-014): a projection of the call's state, kept with the
+ * message. Without `startedAt` nobody has answered yet; with `endedAt` it is over, and `reason` says how.
+ */
+export interface CallNotice {
+  kind: "call";
+  by: string;
+  /** The call, as rtc.call.get reads it. */
+  call: string;
+  mode: "direct" | "group";
+  startedAt?: number;
+  endedAt?: number;
+  reason?: CallEnd;
+}
+export const callEnds = ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] as const;
+export type CallEnd = (typeof callEnds)[number];
+/** What a card says to its reader: ringing for the caller is "calling", for the others "incoming"; after that the call runs or is over. */
+export type CallCardState = "calling" | "incoming" | "active" | "ended" | "missed" | "noAnswer" | "declined" | "cancelled";
+export function callCardState(notice: CallNotice, reader: string): CallCardState {
+  const own = notice.by === reader;
+  if (notice.endedAt === undefined) return notice.startedAt !== undefined ? "active" : own ? "calling" : "incoming";
+  if (notice.startedAt !== undefined) return "ended";
+  if (notice.reason === "declined") return "declined";
+  if (notice.reason === "cancelled" || notice.reason === "left") return own ? "cancelled" : "missed";
+  return own ? "noAnswer" : "missed";
+}
 
 export interface ChatMessage {
   id: string;
@@ -123,6 +151,8 @@ export interface ConversationPermissions {
   deleteSpace: Permission;
   manageRoles: Permission;
   leave: Permission;
+  /** Starting a call from the conversation, where calls are installed (RTC-007, RTC-008). */
+  call: Permission;
 }
 
 /** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
@@ -253,6 +283,8 @@ export const chatEvents: EventDefinition[] = [
   conversationEvent("chat.message.removed", "A message was removed by its author, a manager, an administrator or the retention policy.",
     { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
+  conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
+    { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),
   inboxEvent("chat.read.changed", "The person read a conversation's main timeline or a thread up to a message, on one of their devices.",
     { conversation, thread }),
   inboxEvent("chat.notification.created", "Something in Chat should reach the person: a direct message, a mention, a reply in a thread they follow, or any message where they chose All. K3 delivers it to their phone.",

@@ -1,11 +1,13 @@
 import { chatEvents } from "@open-workspace/chat-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { registerChatAccess } from "./access.ts";
+import { chatCalls } from "./calls.ts";
 import { chatCapabilities } from "./capabilities.ts";
 import { startConsumer } from "./consumer.ts";
 import { systemContext } from "./projection.ts";
@@ -28,7 +30,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS],
+    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS],
     configuration: chatSettings, events: chatEvents,
   },
   async start({ config, app }, services) {
@@ -36,11 +38,14 @@ export const chat: ServerModule = {
     const settings = chatSettingsOf(services.get(CONFIGURATION));
     const events = services.find(EVENTS);
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
+    // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
+    const rtc = services.find(CALLS);
     const service = createChat({
-      repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events,
+      repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
     });
     registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
     const search = chatSearch(service, repository, provider);
+    const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     const log = (error: unknown) => app.log.error(error);
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
@@ -65,7 +70,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: chatCapabilities(service, { search, settings, provider, repository }),
+      capabilities: chatCapabilities(service, { search, settings, provider, repository, ...(calls ? { calls } : {}) }),
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

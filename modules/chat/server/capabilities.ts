@@ -1,10 +1,12 @@
 import { conversationKinds, historyModes, notifyLevels, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { callViewSchema } from "@open-workspace/core/call";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ChatCalls } from "./calls.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository } from "./repository.ts";
 import type { SearchInput } from "./search.ts";
@@ -84,7 +86,7 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
-export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository }): Capability[] {
+export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
@@ -363,5 +365,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
     }, (input, context) => chat.remove(context, id(input), true)),
+    // Offered only where calls are installed: without them Chat is text, and says so in each conversation's `may.call`.
+    ...(deps.calls ? [command({
+      id: "chat.call.start", idempotent: false,
+      description: "Starts a call from a conversation the caller is in and posts its card in the timeline. A direct message rings the other person; a group conversation or a space rings its members, up to 15, and beyond that the card offers to join. A call that already runs there is answered instead of a second one. Join with rtc.call.join; the others answer with rtc.call.answer.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "object", required: ["call", "message"], additionalProperties: false, properties: { call: callViewSchema, message: { type: "string", description: "The card's message, as chat.message.get reads it." } } },
+    }, (input, context) => deps.calls!.start(context, id(input)))] : []),
   ];
 }

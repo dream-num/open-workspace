@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
@@ -46,4 +47,40 @@ test("Admin controls indexing for a Drive folder and the organization without op
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await whole.check();
   await expect.poll(search, { timeout: 20_000 }).toContain(nested.id);
+});
+
+// On the server with accounts, whose organization has a message server (tests/chat.spec.ts).
+test("KAT-05: an administrator turns off indexing of a space in Admin, and its messages stop being found", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  try {
+    const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+    const stamp = Date.now();
+    const word = `Spaceword${stamp}`;
+    const room = await call<{ id: string; name: string }>(ada, "chat.conversation.create", { kind: "space", name: `Indexed ${stamp}`, people: [graceId] });
+    await call(ada, "chat.message.send", { conversation: room.id, text: `${word} stays with its members` });
+    const found = async (who = grace) => (await call<{ passages: unknown[] }>(who, "knowledge.search", { query: word })).passages.length;
+    await expect.poll(() => found(), { timeout: 30_000 }).toBe(1);
+    // The administrator is not in the space: Admin names it and switches it, and never finds its messages.
+    expect(await found(hedy)).toBe(0);
+    await visit(hedy, "#/admin/knowledge");
+    const controls = hedy.getByRole("region", { name: "Content indexing", exact: true });
+    await controls.getByLabel("Content source").selectOption({ label: "Chat" });
+    await expect(controls.getByRole("checkbox", { name: "Index content from Chat" })).toBeChecked();
+    await controls.getByLabel("Space name").fill(room.name);
+    await controls.getByRole("button", { name: "Find spaces" }).click();
+    await controls.getByRole("button", { name: room.name, exact: true }).click();
+    const scope = controls.getByRole("checkbox", { name: `Index content in ${room.name}` });
+    await expect(scope).toBeChecked();
+    await scope.uncheck();
+    await expect.poll(() => found()).toBe(0);
+    await hedy.setViewportSize({ width: 390, height: 844 });
+    await expect(scope).toBeInViewport();
+    expect(await hedy.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await scope.check();
+    await expect.poll(() => found(), { timeout: 30_000 }).toBe(1);
+  } finally {
+    await closeAccounts(accounts);
+  }
 });

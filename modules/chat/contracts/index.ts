@@ -29,6 +29,8 @@ export interface HistoryGrant { mode: HistoryMode; count?: number }
 
 /** The resource types Chat registers with the authorization service. */
 export const CONVERSATION = "chat.conversation";
+/** A message as a source of the content index, found by its id (KG1); what may read it is its conversation's matter. */
+export const MESSAGE = "chat.message";
 /** A person's own part of Chat: their read positions, notifications and preferences, which only they read (CHAT-081). */
 export const INBOX = "chat.inbox";
 /** The subject kind of a grant to a conversation, so that access follows its membership (decision 0026). */

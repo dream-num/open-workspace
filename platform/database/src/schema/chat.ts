@@ -171,10 +171,13 @@ const guardEdits = `
 `;
 const broadcastIndex = `CREATE INDEX chat_messages_broadcasts ON chat_messages (workspace_id, conversation_id, position)
   WHERE everyone = 1 AND removed_at IS NULL AND notice IS NULL;`;
+// The content index reads every message of an organization in its order, a page at a time (KG1).
+const orderIndex = "CREATE INDEX chat_messages_order ON chat_messages (workspace_id, position);";
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
   { id: 112, name: "chat: index visible broadcasts for unread counts", sqlite: broadcastIndex, postgres: broadcastIndex },
+  { id: 113, name: "chat: index messages in the organization's order", sqlite: orderIndex, postgres: orderIndex },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -535,6 +538,12 @@ export const chatStatements: ChatStatements = {
       : yield q(`UPDATE chat_upload_folders SET folder_id = ? WHERE workspace_id = ? AND user_id = ?
           AND conversation_id = ? AND folder_id = ? RETURNING folder_id`, folder, workspace, user, conversation, previous);
     return rows.length > 0;
+  },
+  *messagesAfter(workspace, position, limit, conversation) {
+    return (conversation === undefined
+      ? yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND position > ? ORDER BY position LIMIT ?", workspace, position, limit)
+      : yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND conversation_id = ? AND position > ? ORDER BY position LIMIT ?", workspace, conversation, position, limit)
+    ).map(messageRow);
   },
   *expired(workspace, kinds, before, limit) {
     if (!kinds.length) return [];

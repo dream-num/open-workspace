@@ -2,12 +2,16 @@ import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { ExecutionContext } from "./context.ts";
 import type { ResourceRef } from "./resource.ts";
 
-/** A location inside a particular revision. Document offsets use UTF-16; rows and columns start at zero. */
+/**
+ * A location inside a particular revision. Document offsets use UTF-16; rows and columns start at zero. A message is
+ * found in its conversation, and in its thread when it is a reply: `thread` is the thread's root message.
+ */
 export type PassageAnchor =
   | { kind: "file" }
   | { kind: "paragraph"; start: number; segmentId?: string }
   | { kind: "cell"; sheetId: string; row: number; column: number }
-  | { kind: "slide"; slideId: string; elementId?: string };
+  | { kind: "slide"; slideId: string; elementId?: string }
+  | { kind: "message"; conversation: string; thread?: string };
 
 /** A source-owned key identifies the same passage within this resource when the source is indexed again. */
 export interface SourcePassage {
@@ -69,6 +73,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "paragraph" }, start: offset, segmentId: nonempty }, ["kind", "start"]),
   object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
+  object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty }, ["kind", "conversation"]),
 ] };
 
 export const knowledgePassageSchema = object({

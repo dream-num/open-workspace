@@ -220,6 +220,9 @@ export function memoryChat(): ChatRepository {
         t().folders.set(id, folder);
         return true;
       },
+      messagesAfter: async (workspace, position, limit, conversation) => copy(messagesOf(workspace)
+        .filter((entry) => entry.position > position && (conversation === undefined || entry.conversation === conversation))
+        .sort((left, right) => left.position - right.position).slice(0, limit)),
       async expired(workspace, kinds, before, limit) {
         return copy(messagesOf(workspace).filter((entry) => {
           const conversation = t().conversations.get(key(workspace, entry.conversation));

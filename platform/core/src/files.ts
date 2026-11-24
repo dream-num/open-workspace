@@ -25,6 +25,20 @@ export const containers = {
   project: { label: "Shared drive", plural: "Shared drives", title: "Untitled shared drive", color: "#5f6368" },
 } as const;
 
+/**
+ * Where a mounted file is kept (architecture, section 9): the outside source a connector reaches, and the file there.
+ * The source stays the authority on the file's identity, content and permissions; the entry is how the workspace
+ * finds it again. Set when the file is mounted and never changed afterwards.
+ */
+export interface FileSource {
+  /** The connector that reaches it, by its id: `nextcloud`. */
+  provider: string;
+  /** The file's id at the source, which renaming and moving there do not change. */
+  id: string;
+  /** Where the file was at the source when it was mounted. */
+  path?: string;
+}
+
 export interface WorkspaceFile {
   id: string;
   name: string;
@@ -50,6 +64,8 @@ export interface WorkspaceFile {
   savedAt?: number;
   mediaType?: string;
   size?: number;
+  /** Set for a file mounted from an outside source: its content and permissions are the source's, and it only reads here. */
+  source?: FileSource;
 }
 
 /** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */
@@ -170,7 +186,8 @@ export function planSave(files: WorkspaceFile[], id: string, preview: string, no
 export function planCopy(files: WorkspaceFile[], id: string, copyId: string, name: string, now: number): WorkspaceFile {
   const source = files.find((entry) => entry.id === id);
   if (!source || source.kind === "folder" || isTrashed(files, source)) throw new CatalogError("The file is unavailable.");
-  return { ...source, id: copyId, name, createdAt: now, modifiedAt: now, openedAt: undefined, starred: false };
+  // A copy is the workspace's own file, wherever the original is kept.
+  return { ...source, id: copyId, name, createdAt: now, modifiedAt: now, openedAt: undefined, starred: false, source: undefined };
 }
 
 /**
@@ -218,6 +235,10 @@ export const fileEntrySchema = {
     importName: { type: "string", description: "The Office or PDF file it is converted from, until its editor has opened it." },
     mediaType: { type: "string" },
     size: { type: "number", description: "Bytes, for an upload." },
+    source: {
+      type: "object", description: "Set for a file mounted from an outside source, such as Nextcloud: the source keeps it, and it only reads here.",
+      properties: { provider: { type: "string", description: "The connector that reaches it." }, id: { type: "string", description: "The file's id at the source." }, path: { type: "string", description: "Where it was at the source when it was mounted." } },
+    },
     preview: { type: "string", description: "A few lines of its text." },
     owner: { type: "object", description: "Whose it is: their id and name, and whether it is the caller.", properties: { id: { type: "string" }, name: { type: "string" }, me: { type: "boolean" } } },
     role: { enum: ["viewer", "commenter", "editor", "manager"], description: "The caller's role on it." },

@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { translatedDocumentCreated, translationCapabilities, translationUses, type TranslateDocumentInput, type TranslateMessageInput, type TranslationLanguages } from "@open-workspace/core/translation";
+import {
+  automaticTranslationChanged, translatedDocumentCreated, translationCapabilities, translationUses,
+  type TranslateDocumentInput, type TranslateMessageInput, type TranslateMessagesInput, type TranslationLanguages, type TranslationStatus,
+} from "@open-workspace/core/translation";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
@@ -9,41 +12,49 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { GLOSSARIES, type GlossaryReader } from "@open-workspace/server-core/glossaries";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { automaticSettings, automaticTranslations } from "./automatic.ts";
+import { messageTranslator } from "./messages.ts";
+import { TRANSLATION_REPOSITORY } from "./repository.ts";
 import { translateSnapshot } from "./snapshots.ts";
 
 async function languages(input: TranslationLanguages, workspace: string, reader?: GlossaryReader) {
   const from = input.from === undefined ? undefined : canonicalize(input.from);
   const to = canonicalize(input.to);
   if (!to || input.from !== undefined && !from) throw new WorkspaceError("invalid_input", "Supply well-formed source and target language tags.");
-  if (!input.glossary) return { from, to };
+  if (!input.glossary) return { from, to, key: "" };
   if (!reader) throw new WorkspaceError("not_configured", "Organization glossaries need the localization module.");
   const glossary = await reader.get(workspace, input.glossary);
   if (!glossary) throw new WorkspaceError("not_found", "The glossary is unavailable in this organization.");
   if (to !== glossary.to || from && from !== glossary.from) throw new WorkspaceError("invalid_input", "The glossary is for a different language pair.");
-  return { from: glossary.from, to, glossary: glossary.id, terms: glossary.terms };
+  // A kept translation names the glossary's version: a changed glossary is a new translation (A5).
+  return { from: glossary.from, to, glossary: glossary.id, terms: glossary.terms, key: glossary.id + "@" + glossary.version };
 }
 
 const unavailable = (reason: string) => ({ state: "not_configured" as const, reason });
 const noFiles = "Document translation needs Drive and the editor snapshot service.";
 const noChat = "Message translation needs the Chat message service.";
 const noModels = "Translation needs the organization's Models service.";
+/** Chat's events after which a kept translation can no longer be served, and is removed (CHAT-071). */
+const outdating = ["chat.message.edited", "chat.message.removed", "chat.message.transcribed", "chat.conversation.deleted"];
 
 export const translation: ServerModule = {
   manifest: {
     id: "translation", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES],
-    events: [translatedDocumentCreated],
+    requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY],
+    events: [translatedDocumentCreated, automaticTranslationChanged],
+    configuration: automaticSettings,
     models: [
       { id: translationUses.document, kind: "translation", label: "Document translation", description: "Translates the text of a document, spreadsheet or presentation.", priority: "batch", sends: ["documents"] },
-      { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates a chat message for the person reading it.", sends: ["messages"] },
+      { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates Chat messages for the person reading them: those they ask for, and with automatic translation on, those in another language as they are shown.", sends: ["messages"] },
     ],
     // Decision 0054: "Translation in Chat" is what CHAT-016 calls configured once it is on with its translator (A5).
     aiFeatures: [
       { id: "translation.documents", name: "Document translation", uses: [translationUses.document], runs: "asked", proposed: true,
         description: "Translates a document, spreadsheet or presentation a person asks for into a new file, sending its text." },
       { id: "translation.chat", name: "Translation in Chat", uses: [translationUses.message], runs: "asked", proposed: true,
-        description: "Translates Chat messages for the person reading them, sending those messages' text." },
+        description: "Translates Chat messages for the person reading them, by hand or automatically for those who turned it on, sending those messages' text." },
     ],
   },
   start(_host, services) {
@@ -54,6 +65,8 @@ export const translation: ServerModule = {
     const registry = services.get(CAPABILITIES);
     const events = services.get(EVENTS);
     const tasks = services.get(TASKS);
+    const repository = services.find(TRANSLATION_REPOSITORY);
+    const automatic = automaticTranslations(services.find(CONFIGURATION), events);
     const chatPresent = () => registry.definitions().some(definition => definition.id === "chat.message.get");
 
     const document: Capability<TranslateDocumentInput & Record<string, unknown>> = {
@@ -115,30 +128,47 @@ export const translation: ServerModule = {
       },
     };
 
-    type ChatView = { conversation: string; id: string; text: string; removed?: unknown; notice?: unknown; unavailable?: boolean };
-    async function readMessage(input: TranslateMessageInput, context: ExecutionContext) {
-      const reply = await registry.execute("chat.message.get", { conversation: input.conversation, message: input.message }, context) as ChatView;
-      if (reply.conversation !== input.conversation || reply.id !== input.message || reply.removed || reply.notice) throw new WorkspaceError("not_found", "The message is unavailable.");
-      if (reply.unavailable) throw new WorkspaceError("unavailable", "The chat service could not load this message.");
-      if (!reply.text?.trim()) throw new WorkspaceError("invalid_input", "The message contains no text to translate.");
-      return reply.text;
-    }
-    const message: Capability<TranslateMessageInput & Record<string, unknown>> = {
+    const messageAvailability = (context: ExecutionContext) => !chatPresent() ? Promise.resolve(unavailable(noChat))
+      : models?.available(translationUses.message, context) ?? Promise.resolve(unavailable(noModels));
+    const translator = models && messageTranslator({ registry, models, repository });
+    type MessageInput = TranslateMessageInput & Partial<TranslateMessagesInput> & Record<string, unknown>;
+    const message: Capability<MessageInput> = {
       definition: translationCapabilities.message, retainResult: false,
-      availability: context => !chatPresent() ? unavailable(noChat) : models?.available(translationUses.message, context) ?? unavailable(noModels),
+      availability: messageAvailability,
       async run(input, context, signal) {
-        if (!models) throw new WorkspaceError("not_configured", noModels);
-        const source = await readMessage(input, context);
+        if (!translator) throw new WorkspaceError("not_configured", noModels);
+        if ((input.message === undefined) === (input.messages === undefined)) throw new WorkspaceError("invalid_input", "Name one message or several messages, not both.");
         const language = await languages(input, context.workspace, glossaries);
-        const authorize = async () => {
-          if (await readMessage(input, context) !== source) throw new WorkspaceError("conflict", "The message changed during translation. Request the current version.");
-        };
-        const [text] = await models.translate({ use: translationUses.message, ...language, texts: [source], signal, authorize }, context);
-        // A withdrawn message or a reader who lost access while the provider worked must not receive its text.
-        await authorize();
-        return { conversation: input.conversation, message: input.message, to: language.to, text };
+        return input.messages ? translator.many({ conversation: input.conversation, messages: input.messages }, language, context, signal)
+          : translator.one({ conversation: input.conversation, message: input.message }, language, context, signal);
       },
     };
-    return { capabilities: [document as Capability, message as Capability] };
+    const status: Capability<{ conversation?: string }> = {
+      definition: translationCapabilities.status,
+      async run(input, context): Promise<TranslationStatus> {
+        let forMessages = await messageAvailability(context);
+        if (input.conversation && forMessages.state === "ready" && translator && (await translator.conversation(input.conversation, context)).encrypted) {
+          forMessages = { state: "unsupported", reason: "This conversation is end-to-end encrypted: its messages are never sent to a translator." };
+        }
+        return {
+          message: forMessages,
+          document: await document.availability!(context),
+          automatic: await automatic.state(context),
+        };
+      },
+    };
+    const setAutomatic: Capability<{ value: boolean | null; expectedVersion: number }> = {
+      definition: translationCapabilities.automatic,
+      run: (input, context) => automatic.set(context, input.value, input.expectedVersion),
+    };
+    if (repository) events.subscribe({
+      name: "translation.kept", types: outdating,
+      async handle(event) {
+        const data = event.data as { conversation?: string; message?: string };
+        if (!data.conversation) return;
+        await repository.remove(event.workspace, data.conversation, event.type === "chat.conversation.deleted" ? undefined : data.message);
+      },
+    });
+    return { capabilities: [document as Capability, message as Capability, status as Capability, setAutomatic as Capability] };
   },
 };

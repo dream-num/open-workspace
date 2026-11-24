@@ -16,6 +16,10 @@ export const rtcEvents: EventDefinition[] = [
     reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" },
   }),
   event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", { policyRevision: { type: "integer" } }),
+  event("rtc.call.media", "A call's media was placed at a media service, or placed again under a new epoch after its room there was lost: every device in the call sets its audio and video up again.", {
+    mediaEpoch: { type: "integer", description: "The epoch the call's media is at now; rtc.call.get answers the same number." },
+    reason: { type: "string", description: "placed for the first time, or why it was placed again: room_lost, worker_died, node_restarted, epoch_behind." },
+  }),
   event("rtc.invitation.offered", "Someone is rung for a call, and may answer it until the ringing stops.", { invitee: user, expiresAt: { type: "integer", description: "When the ringing stops, in milliseconds since 1970." } }),
   event("rtc.invitation.answered", "Someone rung for a call accepted it on one of their devices, or declined it.", {
     invitee: user, state: { type: "string", enum: ["accepted", "declined"] }, endpoint: { type: "string", description: "The device that answered." },

@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { flowDslVersion, type FlowDocument, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { readConfig } from "@open-workspace/server-core/config";
+import { compose } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
@@ -344,5 +349,65 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("automation.admin.approval.decide", { id: each.id, decision: "approve" }, hedy);
     assert.equal((await until(() => run(fourth.run), (view) => view.state === "done" || view.state === "failed")).state, "done");
     assert.equal(service.at("/leads").length, 3);
+  });
+
+  test(`${engine}: a run that waits for a callback survives a restart, and so does the end of its time (AGF-014, EVT-04)`, async (context) => {
+    const service = await outsideService(context);
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const data = mkdtempSync(join(tmpdir(), "workspace-connections-"));
+    const config = readConfig({
+      WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_DATABASE: engine,
+      ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+    // A workspace of one's own: its one person owns the organization, and so administers it.
+    const start = async () => {
+      const composed = await compose(config);
+      const post = async (url: string, payload: object | string, headers: Headers = {}) => {
+        const response = await composed.app.inject({ method: "POST", url, payload, headers });
+        return { status: response.statusCode, body: response.body ? response.json() : undefined };
+      };
+      const ok = async <T>(id: string, input: object = {}): Promise<T> => {
+        const answer = await post(`/workspace-api/capabilities/${id}`, input);
+        assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+        return answer.body as T;
+      };
+      return { composed, post, ok };
+    };
+    let server = await start();
+    context.after(async () => {
+      await server.composed.close();
+      await pg?.stop();
+      rmSync(data, { recursive: true, force: true });
+    });
+
+    const erp = await server.ok<Connection>("automation.admin.connection.create", {
+      name: "ERP", address: service.address, proof: { kind: "signed" }, operations: [{ name: "orders.create", method: "POST", path: "/orders" }],
+      users: { everyone: true }, data: { kinds: ["input"] }, approval: { firstUse: false },
+    });
+    const waitFor = (seconds: number): FlowDocument => ({
+      document: head(`orders-${seconds}`, `Order within ${seconds} seconds`), input: itemInput,
+      do: [{ order: { call: "automation.connection.wait:1@default", export: exported("order"), with: { connection: erp.id, operation: "orders.create", body: { item: "${ $workflow.input.item }" }, timeoutSeconds: seconds } } }],
+    });
+    const runs: string[] = [];
+    for (const [seconds, item] of [[300, "Pens"], [2, "Ink"]] as const) {
+      const flow = await server.ok<FlowView>("automation.flow.create", { definition: waitFor(seconds) });
+      await server.ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+      runs.push((await server.ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item } })).run);
+    }
+    const state = async (id: string) => (await server.ok<FlowRunView>("automation.run.get", { id }));
+    await until(() => Promise.all(runs.map(state)), (views) => views.every((view) => view.state === "waiting") || views.some((view) => view.state === "failed"));
+    assert.deepEqual((await Promise.all(runs.map(state))).map((view) => view.state), ["waiting", "waiting"]);
+    const address = String(service.at("/orders").find((call) => call.json?.item === "Pens")!.headers["workspace-callback-url"]);
+
+    // The server stops and another starts on the same data: nothing of the waits was only in memory.
+    await server.composed.close();
+    server = await start();
+    assert.equal((await state(runs[0])).state, "waiting");
+    const body = JSON.stringify({ order: 9 });
+    assert.equal((await server.post(new URL(address).pathname, body, signedHeaders(erp.signingSecret!, body))).status, 202);
+    const [received, timedOut] = await until(() => Promise.all(runs.map(state)), (views) => views.every((view) => view.state === "done" || view.state === "failed"));
+    assert.deepEqual([received.state, received.steps[0].outputValue], ["done", { state: "received", status: 202, body: { order: 9 } }]);
+    assert.deepEqual([timedOut.state, timedOut.steps[0].outputValue], ["done", { state: "timeout", status: 202 }], "the wait whose time ran out across the restart ended as well");
+    assert.equal(service.at("/orders").length, 2, "the service was called once for each run, not again after the restart");
   });
 }

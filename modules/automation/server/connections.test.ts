@@ -216,7 +216,7 @@ test("a waiting step gives the service an address valid once, until its time, an
 });
 
 test("a callback that comes before the call's answer was read ends the step at once, and an unsigned one is taken only where the connection says so", async () => {
-  const { create, step, callback, tokenOf, outside, connections, sent } = setup();
+  const { create, step, callback, tokenOf, outside, connections, sent, repository, woken } = setup();
   const open = await create({ signedCallbacks: false });
   // The service calls back while it is still answering the call.
   outside.answer = async (request) => {
@@ -235,6 +235,12 @@ test("a callback that comes before the call's answer was read ends the step at o
   assert.equal((await callback(token, undefined, "{}")).status, 401);
   assert.equal((await callback(token, strict.signingSecret, "not json")).status, 400);
   assert.equal((await callback(token, strict.signingSecret, "")).status, 202, "a callback without a body is taken where the step asks for no shape");
+
+  // A run that was cancelled while it waited is not resumed by a callback that comes afterwards.
+  assert.ok("waiting" in await step("wait", "ada", { connection: strict.id, operation: "orders.create" }, { run: "run3" }));
+  await repository.putDocumentRun({ ...(await repository.documentRun("default", "run3"))!, state: "cancelled" });
+  const gone = await callback(tokenOf(sent[2]), strict.signingSecret, "{}");
+  assert.deepEqual([gone.status, gone.body.code, woken.includes("run3")], [410, "precondition_failed", false]);
 });
 
 test("a use that needs approval waits, is asked for once, and goes on or fails by what an administrator answers", async () => {

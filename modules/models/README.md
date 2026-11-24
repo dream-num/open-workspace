@@ -37,7 +37,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | A4 | The preset for the company's own model servers; `services/llm` and its catalog (AI-08) | planned |
 | A6 | Features an administrator turns on: declared in manifests with what they send and when they run, off by default, a kind's default as a proposal, the Features page in place of Uses, the quick set-up, the notice for a new feature, and the move that keeps on what an organization uses ([decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.md), AI-01, AI-03, AI-10) | planned |
 | A5 | Dedicated services: declared by a feature's manifest, configured on the feature's Admin page, called through `ModelService`; the machine translation presets leave Connections ([decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md), AI-09) | planned |
-| V1 | The voice endpoint, `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds and the audit (with `VoiceInput` in client-core) | in progress. The speech service and both server adapters are implemented |
+| V1 | The voice endpoint, `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds and the audit (with `VoiceInput` in client-core) | done. The speech service and both server adapters are implemented |
 | V4 | The device as an engine: its sessions started, limited and audited here | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

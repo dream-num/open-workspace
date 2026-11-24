@@ -55,6 +55,8 @@ In the workspace database, in both of its forms, every row with its workspace (m
 
 **Messages are not here.** The homeserver is their one store, in its own database under the data directory. That is an exception to "one choice of database moves everything" ([decision 0004](../../docs/decisions/0004-postgresql.md)), and a backup has to take the homeserver's data together with the workspace's.
 
+**One copy is, where the content index is installed.** Chat offers its messages to the knowledge module as a source (`server/knowledge.ts`, KNO-001): a message is one passage, its text in effect, found at its conversation and thread. The index keeps that text in the workspace database (KNO-052) and returns it only to someone who reads the message in Chat at that moment: an active member, from the first message they were given, not removed. A removed message leaves the index with `chat.message.removed`, retention's included, and a deleted space takes its messages with it. An administrator turns the indexing of Chat, or of one space, off in Admin › Apps › Knowledge, which removes those passages. Without the knowledge module nothing of this exists.
+
 ## How it works
 
 - **One way in, one set of rules.** The page, the API, MCP, the command line and flows use the Chat capabilities and the execution pipeline; the homeserver has no public origin and no session is handed to a browser ([decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md)). The provider projects the room stream into the index once, by event id, and publishes the `chat.*` events the page hears over K2.

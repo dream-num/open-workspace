@@ -1,4 +1,5 @@
 import { evaluate, isExpression, expressionBody, parse, references, type Node, type Reference } from "./expression.ts";
+import { declaredOutput } from "./ai.ts";
 import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
 
 /*
@@ -362,20 +363,10 @@ export function starterVariables(document: FlowDocument, eventData?: Record<stri
 
 /**
  * What a call gives, by its function's output schema, or for an AI step whose output is declared in the step itself,
- * by that declaration: an Extract's fields, a Classify's categories, a Decide's yes or no (FLW-013).
+ * by that declaration: an Extract's fields, a Classify's categories, the records of an Ask's list (FLW-013, FLW-016).
  */
 export function outputSchemaOf(task: { call: string; with?: Record<string, unknown> }, output: Record<string, unknown>): Record<string, unknown> {
-  const id = task.call.split(":")[0];
-  const input = task.with ?? {};
-  if (id === "automation.ai.extract" && input.fields && typeof input.fields === "object") {
-    const properties = Object.fromEntries(Object.entries(input.fields as Record<string, { type?: string; description?: string }>).map(([field, declared]) =>
-      [field, { type: [declared?.type ?? "string", "null"], ...(declared?.description ? { description: declared.description } : {}) }]));
-    return { type: "object", properties: { ...((output.properties ?? {}) as object), values: { type: "object", properties } } };
-  }
-  if (id === "automation.ai.classify" && Array.isArray(input.categories) && input.categories.every((category) => typeof category === "string")) {
-    return { type: "object", properties: { ...((output.properties ?? {}) as object), category: { type: "string", enum: input.categories } } };
-  }
-  return output;
+  return declaredOutput(task.call.split(":")[0], task.with ?? {}, output);
 }
 
 /** The fields of an output, as chips: the output itself, and its fields one level and two down. */

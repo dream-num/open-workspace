@@ -34,6 +34,7 @@
     "./events/repository": "./src/events/repository.ts",
     "./events/testing": "./src/events/testing.ts",
     "./glossaries": "./src/glossaries.ts",
+    "./language-packs": "./src/language-packs.ts",
     "./host": "./src/host.ts",
     "./idempotency": "./src/idempotency.ts",
     "./identity": "./src/identity.ts",

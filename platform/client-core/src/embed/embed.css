@@ -28,6 +28,9 @@
 .emb-editor header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; min-height: 48px; border-bottom: 1px solid var(--ow-color-divider-soft); }
 .emb-editor h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
 .emb-editor header span[role="status"] { color: var(--ow-color-on-surface-variant); }
+/* The way back in an app's WebView (K5), by the phone editor's Back: 44×44 with 6px corners (docs/ui/editor.md, On a phone). */
+.emb-editor header .emb-back { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ow-color-on-surface-variant); }
+.emb-editor header .emb-back:hover { background: color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
 .emb-canvas { position: relative; flex: 1; min-height: 0; }
 .emb-canvas .univer-mount { position: absolute; inset: 0; }
 .emb-message { display: grid; align-content: center; justify-items: center; padding: 24px; text-align: center; }

@@ -21,7 +21,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`, `sites.binding.*`
-- `sites.home.get` for the audience; `sites.home.settings.get`, `designate`, `update`, `navigation.set`, `audience.set` and `publishers.set`, administrative; the events `sites.home.designated` and `sites.home.updated`
+- `sites.home.check` for anyone and `sites.home.get` for the audience; `sites.home.settings.get`, `designate`, `update`, `navigation.set`, `audience.set` and `publishers.set`, administrative; the events `sites.home.designated` and `sites.home.updated`
 - Admin › Apps › Sites; the company home's entry, `#/company`; the command line's `sites push` and `publish`
 
 ## Plan

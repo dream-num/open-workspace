@@ -64,10 +64,13 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
   useEffect(() => {
     if (!editing) return;
     let live = true;
-    // Drive's search for administrators finds a Site whoever made it, by its name.
-    callCapability<Found[]>("drive.admin.file.search", { query: query.trim(), trashed: false, limit: 200 })
-      .then((files) => { if (live) setFound(files.filter((file) => file.kind === SITE_KIND)); }, () => { if (live) setFound([]); });
-    return () => { live = false; };
+    // Drive's search for administrators finds a Site whoever made it, by its name. Looking is recorded there, so it is
+    // asked once the typing rests.
+    const asking = window.setTimeout(() => {
+      callCapability<Found[]>("drive.admin.file.search", { query: query.trim(), trashed: false, limit: 200 })
+        .then((files) => { if (live) setFound(files.filter((file) => file.kind === SITE_KIND)); }, () => { if (live) setFound([]); });
+    }, 300);
+    return () => { live = false; window.clearTimeout(asking); };
   }, [editing, query]);
   return <Row id="site" title={t("sites.admin.site")} hint={t("sites.admin.siteHint")}>
     {!editing && <>

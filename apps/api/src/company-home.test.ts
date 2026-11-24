@@ -64,10 +64,12 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   for (const member of ["eve", "bob"]) await ok("organization.group.add", { id: staff, kind: "user", member }, hedy);
 
   // Step 1. Nothing is designated yet, and only administrators designate.
+  assert.deepEqual(await ok("sites.home.check", {}, eve), { open: false, published: false, landing: false });
   assert.equal((await capability("sites.home.get", {}, eve)).status, 404);
   assert.equal((await capability("sites.home.settings.get", {}, hedy)).status, 404);
   assert.equal((await capability("sites.home.designate", { site }, ada)).status, 403);
   assert.equal((await capability("sites.home.designate", { site: "nowhere" }, hedy)).status, 404);
+  assert.equal((await capability("sites.home.designate", { site, drive: handbook }, hedy)).status, 400, "a folder is not a shared drive");
   const designated = await ok("sites.home.designate", { site }, hedy);
   assert.deepEqual([designated.site, designated.name, designated.siteName, designated.available, designated.version], [site, "Company Home", "Company Home", true, 1]);
   assert.deepEqual([designated.audience, designated.publishers, designated.navigation, designated.release, designated.landing, designated.logoBytes], [[], [], [], null, true, 256 * 1024]);
@@ -129,7 +131,10 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   const seen = await ok("sites.home.get", {}, eve);
   assert.deepEqual([seen.site, seen.name, seen.logo, seen.theme, seen.release, seen.landing], [site, "Acme", `data:image/png;base64,${PIXEL}`, { primary: "#0b8043", surface: "#f8f9fa" }, 1, true]);
   assert.match(seen.url, /\/#\/company$/);
-  assert.equal((await ok("sites.home.get", { logo: false }, eve)).logo, null);
+  // Whether there is one to open is an answer for everyone, never a refusal, so asking leaves nothing in the audit log.
+  assert.deepEqual(await ok("sites.home.check", {}, eve), { open: true, published: true, landing: true });
+  assert.deepEqual(await ok("sites.home.check", {}, alan), { open: false, published: false, landing: false });
+  assert.deepEqual((await tool("sites_home_check", {}, (await app("Launcher", alan)).headers)).body, { open: false, published: false, landing: false });
   assert.deepEqual(seen.navigation.map((item: { label: string }) => item.label), ["News", "Handbook", "Support"]);
   const address = await call("GET", "/company", undefined, {});
   assert.deepEqual([address.status, address.headers.location], [302, "/#/company"]);
@@ -175,6 +180,7 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   await ok("admin.setting.change", { key: "sites.home.landing", value: false, expectedVersion: 0 }, hedy);
   const landed = await ok("sites.home.get", {}, eve);
   assert.deepEqual([landed.landing, landed.release], [false, 2]);
+  assert.deepEqual(await ok("sites.home.check", {}, eve), { open: true, published: true, landing: false });
   assert.equal((await frame({ site }, eve)).status, 200);
   assert.equal((await ok("sites.home.settings.get", {}, hedy)).landing, false);
 
@@ -201,9 +207,13 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   assert.deepEqual([(await ok("sites.home.get", {}, eve)).site, (await ok("sites.home.get", {}, eve)).release], [next, null]);
   await ok("sites.release.publish", { site: next }, grace);
   assert.match((await fetchOnOrigin((await frame({ site: next }, eve)).body.url)).body, /<h1>Intranet<\/h1>/);
+  // Designating the Site it already is changes nothing but its version: it stays where the organization keeps it.
+  const again = await ok("sites.home.designate", { site: next }, hedy);
+  assert.deepEqual([again.site, again.drive.id, again.audience, again.release.number, again.version], [next, drive, [{ kind: "group", id: staff }], 1, moved.version + 1]);
   // A company home whose Site went to Trash is not available, and Admin says so.
   await ok("drive.file.trash", { id: next }, hedy);
   assert.equal((await capability("sites.home.get", {}, eve)).status, 404);
+  assert.deepEqual(await ok("sites.home.check", {}, eve), { open: false, published: false, landing: false });
   const gone = await ok("sites.home.settings.get", {}, hedy);
   assert.deepEqual([gone.available, gone.site], [false, next]);
 });

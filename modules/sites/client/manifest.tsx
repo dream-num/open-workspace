@@ -3,7 +3,7 @@ import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/ap
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { AppWindow, Building } from "@open-workspace/client-core/ui/icons";
-import { COMPANY_HOME, SITE_KIND, type CompanyHome } from "@open-workspace/sites-contracts";
+import { COMPANY_HOME, SITE_KIND, type CompanyHomeEntry } from "@open-workspace/sites-contracts";
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -49,8 +49,8 @@ export const sites: AppManifest = {
   }],
 };
 
-/** Whether there is a company home for this person to open, and what it says of landing: asked without its logo. */
-const companyHome = () => callCapability<CompanyHome>("sites.home.get", { logo: false });
+/** Whether there is a company home for this person to open, and whether they start on it: an answer, never a refusal. */
+const companyHome = () => callCapability<CompanyHomeEntry>("sites.home.check");
 
 /**
  * The company home (S4): the Site the organization's administrators designated, at an address of the workspace's own,
@@ -66,6 +66,6 @@ export const company: AppManifest = {
   color: "#1a73e8",
   icon: Building,
   Page: lazy(() => import("./Company")),
-  offered: () => companyHome().then(() => true, () => false),
-  landing: () => companyHome().then((home) => home.landing && home.release !== null ? COMPANY_HOME : undefined, () => undefined),
+  offered: () => companyHome().then((home) => home.open, () => false),
+  landing: () => companyHome().then((home) => home.open && home.published && home.landing ? COMPANY_HOME : undefined, () => undefined),
 };

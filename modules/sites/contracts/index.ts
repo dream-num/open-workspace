@@ -321,6 +321,19 @@ export interface CompanyHome {
   url: string;
 }
 
+/**
+ * Whether there is a company home for the caller to open, for the launcher and for where a person starts: an answer
+ * and never a refusal, so that asking it leaves nothing in the audit log.
+ */
+export interface CompanyHomeEntry {
+  /** The caller is in the audience of a company home whose Site is there. */
+  open: boolean;
+  /** It has a published release to show. */
+  published: boolean;
+  /** People in the audience start on it after signing in (`sites.home.landing`). */
+  landing: boolean;
+}
+
 /** The company home as its administrators set it in Admin › Sites. */
 export interface CompanyHomeSettings {
   site: string;

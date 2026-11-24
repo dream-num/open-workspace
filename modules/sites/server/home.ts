@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  COMPANY_HOME, defaultTheme, homeLogoTypes, type CompanyHome, type CompanyHomeSettings, type HomeSubject, type HomeTheme, type SiteNavigationItem,
+  COMPANY_HOME, defaultTheme, homeLogoTypes, type CompanyHome, type CompanyHomeEntry, type CompanyHomeSettings, type HomeSubject, type HomeTheme, type SiteNavigationItem,
 } from "@open-workspace/sites-contracts";
 import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -158,6 +158,13 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     return home;
   }
 
+  /** The shared drive that holds a file, when one does: Drive names it as the file's owner, and its root is a project. */
+  async function driveOf(workspace: string, id: string): Promise<string | undefined> {
+    const owner = (await documents.entry(workspace, id))?.accessOwner;
+    const root = owner ? await documents.entry(workspace, owner) : undefined;
+    return root?.kind === "project" ? root.id : undefined;
+  }
+
   const subjectOf = (value: { kind: string; id?: string }): Subject => {
     if (value.kind === "members") return { kind: "members" };
     if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
@@ -173,7 +180,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     const gone = entry ? undefined : await documents.entry(context.workspace, home.site);
     const project = await repository.project(context.workspace, home.site);
     const release = project?.release ? await repository.release(context.workspace, project.release) : undefined;
-    const driveId = entry?.driveId ?? home.drive;
+    const driveId = (entry && await driveOf(context.workspace, home.site)) ?? home.drive;
     const drive = driveId ? await documents.entry(context.workspace, driveId) : undefined;
     const grants = entry ? direct(await authorization.administer(context, siteRef(context.workspace, home.site))) : [];
     return {
@@ -224,7 +231,9 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     // A key the caller gave is for the designation, not for the steps Drive takes in it.
     const { idempotencyKey: _key, ...inner } = context;
     const run = <T,>(id: string, input: object) => registry.execute(id, input, inner) as Promise<T>;
+    // A shared drive's root is a project of the catalog: a folder is not one.
     const usable = wanted && await documents.entry(context.workspace, wanted).then((entry) => entry && entry.kind === "project" && !entry.trashedAt && !entry.inTrash);
+    if (wanted && !usable && wanted !== (await repository.home(context.workspace))?.drive) throw new WorkspaceError("invalid_input", "That is not a shared drive of this organization. drive.drive.list gives the ones you are a member of.");
     const drive = usable ? wanted : (await run<{ id: string }>("drive.drive.create", { name: named })).id;
     if (owner !== context.actor.id) {
       await run("drive.admin.file.transfer", { id: site, to: context.actor.id });
@@ -233,16 +242,30 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
       await run("drive.admin.access.revoke", { id: site, subject: { kind: "user", id: owner } });
     }
     await run("drive.file.update", { id: site, folder: drive });
+    if (await driveOf(context.workspace, site) !== drive) throw new WorkspaceError("conflict", "The Site did not arrive in the shared drive. Designate it again.");
     return drive;
   }
 
   return [
-    capability<{ logo?: boolean }>({
+    capability<Record<string, never>>({
+      ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, id: "sites.home.check",
+      description: "Whether the organization has a company home the caller can open: open says the caller is in its audience, published that it has a release to show, landing that people in the audience start on it after signing in. It answers for everyone and refuses nobody, so the launcher and a program can ask before they offer it; sites.home.get reads it.",
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "object", required: ["open", "published", "landing"], properties: { open: { type: "boolean" }, published: { type: "boolean" }, landing: { type: "boolean" } } },
+    }, async (_input, context): Promise<CompanyHomeEntry> => {
+      const home = await repository.home(context.workspace);
+      const open = Boolean(home && await access.entryOf(context.workspace, home.site) && await access.view(context, home.site).then(() => true, (error: unknown) => {
+        if (error instanceof WorkspaceError) return false;
+        throw error;
+      }));
+      const project = open ? await repository.project(context.workspace, home!.site) : undefined;
+      return { open, published: Boolean(project?.release), landing: open && await options.landing(context) };
+    }),
+    capability<Record<string, never>>({
       ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, id: "sites.home.get",
       description: "The organization's company home as the caller sees it: the Site whose published release is its page, its name, logo and colors, the navigation items the caller can open, the release shown and whether people start there after signing in. For the people in its audience; someone outside it is refused, and an organization without one answers not_found. The page itself is at the workspace's address /company.",
-      input: { type: "object", additionalProperties: false, properties: { logo: { type: "boolean", description: "false leaves the logo's bytes out, for a caller that only asks whether there is a company home to open. Left out, true." } } },
-      output: homeSchema,
-    }, async ({ logo }, context): Promise<CompanyHome> => {
+      input: { type: "object", properties: {}, additionalProperties: false }, output: homeSchema,
+    }, async (_input, context): Promise<CompanyHome> => {
       const home = await designated(context);
       const refused = () => new WorkspaceError("forbidden", "The company home is for its audience, which you are not part of. Your organization's administrators set who sees it in Admin › Sites.");
       if (!await access.entryOf(context.workspace, home.site)) throw new WorkspaceError("not_found", "The company home's Site is not available. Your organization's administrators designate one in Admin › Sites.");
@@ -253,7 +276,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
       const project = await repository.project(context.workspace, home.site);
       const release = project?.release ? await repository.release(context.workspace, project.release) : undefined;
       return {
-        site: home.site, name: home.name, logo: logo === false ? null : await logoAddress(repository, home), theme: home.theme, navigation: await access.navigation(context, home.navigation),
+        site: home.site, name: home.name, logo: await logoAddress(repository, home), theme: home.theme, navigation: await access.navigation(context, home.navigation),
         release: release?.number ?? null, landing: await options.landing(context), url,
       };
     }),
@@ -284,7 +307,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
       const title = name?.trim();
       if (name !== undefined && !title) throw new WorkspaceError("invalid_input", "The company home needs a name.");
       const current = await repository.home(context.workspace);
-      const drive = entry.driveId ?? await intoTeamDrive(context, site, entry.accessOwner ?? "", wanted ?? current?.drive ?? undefined, title ?? current?.name ?? entry.name);
+      const drive = await driveOf(context.workspace, site) ?? await intoTeamDrive(context, site, entry.accessOwner ?? "", wanted ?? current?.drive ?? undefined, title ?? current?.name ?? entry.name);
       // The audience and the publishers are the company home's, whichever Site it is.
       const before = current && current.site !== site && await access.entryOf(context.workspace, current.site)
         ? direct(await authorization.administer(context, siteRef(context.workspace, current.site))) : [];

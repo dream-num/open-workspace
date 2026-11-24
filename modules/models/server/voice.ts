@@ -172,7 +172,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     if (request.encrypted) {
       throw new VoiceRefused("device_only", choices.engines.includes("device")
         ? "This conversation is end-to-end encrypted, so only your device may listen, and this browser has no recognizer that works on the device."
-        : "This conversation is end-to-end encrypted, so only your device may listen, and your organization does not allow recognition on the device.");
+        : "This conversation is end-to-end encrypted, so only your device may listen, and your organization does not allow recognition on the device. An administrator allows it in Admin › Apps › Models.");
     }
     if (server) {
       const voice = refusalOf(server);
@@ -461,6 +461,8 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
 
   app.post(`${VOICE_SESSIONS_ROUTE}/:session/end`, {
     preHandler: allow("write"),
+    // An outcome, a number and a code: nothing the size of a recording or a transcript is read here at all.
+    bodyLimit: 1024,
     schema: {
       summary: "Report how a session on the device ended", tags, body: voiceSessionEndSchema,
       params: { type: "object", required: ["session"], properties: { session: { type: "string" } } },
@@ -473,7 +475,10 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
       return reply.code(404).send({ code: "not_found", message: "There is no such voice input session of yours on a device." });
     }
     const { outcome, seconds, error } = request.body as VoiceSessionEnd;
-    await end(session, outcome, Math.min(seconds, session.maxSeconds), error);
+    // The device says how long it listened; the server knows how long the session was open and how long it may be,
+    // and the audit holds no more than either.
+    const open = Math.max(0, (now() - session.startedAt) / 1000);
+    await end(session, outcome, Math.min(seconds, session.maxSeconds, open), error);
     return { ended: session.id };
   });
 

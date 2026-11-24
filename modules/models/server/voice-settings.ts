@@ -22,19 +22,33 @@ export const voiceKeys = {
   engines: "models.voice.engines", engine: "models.voice.engine", ending: "models.voice.ending", silence: "models.voice.silence",
   maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
   companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
+  onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService",
 } as const;
 
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
 export const voiceSettings: ServerConfigDefinition[] = [{
   key: voiceKeys.engines, version: 1, type: "list", label: "Voice input: engines allowed",
-  description: "Where speech may become text: server (a speech model the workspace calls), device (a recognizer on the person's device; no audio leaves it), vendor (the browser's or phone's own service, which sends audio to its maker).",
+  description: "Where speech may become text: server (a speech model the workspace calls), device (a recognizer on the person's device; no audio leaves it), vendor (the browser's or phone's own service, which sends audio to its maker). The deployment's limit, which an organization may shorten; the device and the vendor's service each have a switch of their own beside it.",
   default: ["server", "device"], scopes: ["organization"], narrows: true, effect: "live", minimumItems: 0,
   normalize(value: ConfigValue) {
     const wrong = (value as string[]).find((entry) => !(voiceEngines as readonly string[]).includes(entry));
     if (wrong) throw new WorkspaceError("invalid_input", `${voiceKeys.engines} lists server, device or vendor, not "${wrong}".`);
     return voiceEngines.filter((engine) => (value as string[]).includes(engine));
   },
+}, {
+  // The two switches an organization's administrator flips (VOI-007, V4). `models.voice.engines` above stays the
+  // limit: what the deployment offers at all, which an organization may only shorten. An engine on the device is
+  // offered where both say so. The first only narrows, so a deployment that turns it off turns it off for everyone.
+  key: voiceKeys.onDevice, version: 1, type: "boolean", label: "Voice input: recognition on the device",
+  description: "Allows a recognizer that runs on the person's own device: the browser's on-device recognizer, the phone's own. No audio and no text leaves the device, so it is the only engine an end-to-end encrypted conversation may use; the server records only that a session ran. Off, an encrypted conversation has no voice input.",
+  default: true, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  // Not a limit: its default is off, and a limit could then never be turned on below the deployment. The
+  // deployment's part is whether `models.voice.engines` lists `vendor` at all, which it does not unless set.
+  key: voiceKeys.vendorService, version: 1, type: "boolean", label: "Voice input: the browser's or phone's vendor service",
+  description: "Allows the speech service of the browser's or the phone's maker, which sends the audio to that company: a service your organization has not configured, in a region nobody chose. Off unless turned on here, and offered only where the deployment lists vendor among its engines (models.voice.engines). Never used for an end-to-end encrypted conversation, nor where speech is kept in the company.",
+  default: false, scopes: ["organization"], effect: "live",
 }, {
   key: voiceKeys.engine, version: 1, type: "enum", options: [...voiceEngines], label: "Voice input: preferred engine",
   description: "The engine tried first among those allowed. An organization locks it to keep people from choosing their own.",
@@ -89,11 +103,15 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   const at = placesOf(context.workspace, context.actor.id);
   const reader = await configuration.snapshot(at);
   const read = async <T extends ConfigValue>(key: string) => (await reader.resolve(key, at)) as { value?: T; locked?: object };
-  const [allowed, preferred, ending, silence, max, language, companyOnly] = await Promise.all([
+  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService] = await Promise.all([
     read<string[]>(voiceKeys.engines), read<VoiceEngine>(voiceKeys.engine), read<VoiceEnding>(voiceKeys.ending), read<number>(voiceKeys.silence),
     read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<boolean>(voiceKeys.companyOnly),
+    read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService),
   ]);
-  const engines = voiceEngines.filter((engine) => (allowed.value ?? []).includes(engine));
+  // What the deployment offers and the organization kept, then the organization's two switches: the device unless
+  // turned off, the vendor's service only when turned on.
+  const switched: Record<VoiceEngine, boolean> = { server: true, device: onDevice.value !== false, vendor: vendorService.value === true };
+  const engines = voiceEngines.filter((engine) => (allowed.value ?? []).includes(engine) && switched[engine]);
   const first = preferred.value ?? "server";
   return {
     engines: [...engines.filter((engine) => engine === first), ...engines.filter((engine) => engine !== first)],

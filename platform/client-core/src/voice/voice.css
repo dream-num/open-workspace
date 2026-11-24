@@ -18,3 +18,4 @@
 .ow-voice-settings summary::-webkit-details-marker { display: none; }
 .ow-voice-settings > div { position: absolute; z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface); }
 .ow-voice-settings label { display: grid; gap: 3px; }
+.ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: 16px; color: var(--ow-color-primary); font: inherit; white-space: nowrap; }

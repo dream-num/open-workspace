@@ -85,7 +85,7 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
   await expect(row("Drive")).toContainText("On");
-  // The calendar's server answers time for programs since G4; Contacts is still to come.
+  // Calendar runs since G4 and is built since L1; Contacts is still to come.
   await expect(row("Calendar")).toContainText("On");
   await expect(row("Contacts")).toContainText("Coming");
   await expect(row("AI models test fixture")).toContainText("On");

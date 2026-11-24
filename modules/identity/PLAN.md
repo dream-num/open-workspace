@@ -53,6 +53,19 @@ Proves: ACT-01 to ACT-05 (`apps/api/src/own-accounts.test.ts`, `tests/own-accoun
 
 Left: an organization requiring the second step, sessions listed and ended with a new-device notice, open registration and joining by domain for own accounts; a script `account:recover` in the root package.json for the recovery command.
 
+## K8: The workspace as a sign-in service for other tools
+
+Needs: K1, K7. [Decision 0059](../../docs/decisions/0059-accounts-of-the-workspaces-own.md), [requirements-accounts.md](../../docs/requirements-accounts.md) ACC-009.
+
+1. The design ([DESIGN.md](DESIGN.md), "The workspace as a sign-in service for other tools"), then the contracts in `platform/core/src/sign-in-service.ts` and the additions to `ConsentRequestView`
+2. The store: migration 183 and its SQL in both databases, held by the contract tests of `server/testing.ts`
+3. The provider (`server/openid.ts`): signing keys sealed and rotated, discovery and the JWKS, the ID token and the user's details, RP-initiated logout, the capabilities; the sign-in app's steps in the authorization and token endpoints (`server/apps.ts`)
+4. Admin › Apps › Web and mobile apps (`client/SignInApps.tsx`); the consent page's sign-in and the question before signing out (`platform/client-core`)
+
+Proves: ACT-06 (`apps/api/src/sign-in-service.test.ts`, `tests/sign-in-service.spec.ts`).
+
+Left: back-channel logout (EN1); what DESIGN.md lists under Open.
+
 ## WA1: The principal kind agent
 
 Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).

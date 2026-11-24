@@ -57,6 +57,7 @@
     "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "@open-workspace/sites-contracts": "workspace:*",
-    "@open-workspace/sites-server": "workspace:*"
+    "@open-workspace/sites-server": "workspace:*",
+    "@open-workspace/todos-server": "workspace:*"
   }
 }

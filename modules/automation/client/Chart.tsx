@@ -32,6 +32,13 @@ export interface ChartProps {
   ended?: boolean;
 }
 
+/** A schedule's rule and the zone it is read in: the document's own, or the one it gets when it is turned on. */
+export function scheduleLine(definition: FlowDocument, t: (id: string) => string) {
+  const cron = (definition.schedule as { cron?: string } | undefined)?.cron ?? "";
+  const zone = (definition.document.metadata?.schedule as { timeZone?: unknown } | undefined)?.timeZone;
+  return `${cron} · ${typeof zone === "string" ? zone : t("flows.starter.scheduleOwnZone")}`;
+}
+
 export const STARTER = "starter";
 
 /** A step's words: The capability name with the verb first. */
@@ -84,7 +91,7 @@ function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
   pointers.sort((left, right) => right.length - left.length);
   const found = new Map<string, FlowFinding[]>();
   for (const finding of findings) {
-    const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
+    const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") || finding.pointer?.startsWith("/document/metadata/schedule") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
     const key = !nodes.length && finding.pointer === "/do" ? "/do" : at || STARTER;
     found.set(key, [...found.get(key) ?? [], finding]);
   }
@@ -214,7 +221,8 @@ export function Chart(props: ChartProps) {
     }
   };
 
-  const schedule = props.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined;
+  const schedule = props.definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
+  const timed = typeof schedule?.cron === "string";
   const type = schedule?.on?.one?.with?.type as string | undefined;
   const starter = type ? props.starters.find((entry) => entry.type === type) : undefined;
   const starterProblems = findings.get(STARTER) ?? [];
@@ -227,9 +235,9 @@ export function Chart(props: ChartProps) {
           <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : <Bolt size={20}/>}</span>
           <span className="fl-card-text">
             <span className="fl-card-heading"><span className="fl-card-kicker">{t("flows.chart.starter")}</span>
-              <span className="fl-card-title">{type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+              <span className="fl-card-title">{timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
             </span>
-            <span className="fl-card-line">{type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
+            <span className="fl-card-line">{timed ? scheduleLine(props.definition, t) : type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
           </span>
         </button>
         {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}

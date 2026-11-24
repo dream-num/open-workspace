@@ -239,6 +239,10 @@ export type BridgeAction = (typeof bridgeActions)[number];
 export const siteEventTypes = [
   "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided",
 ] as const;
+/** What changes about the company home: which Site it is, and how the workspace draws it and for whom. */
+export const homeEventTypes = ["sites.home.designated", "sites.home.updated"] as const;
+/** What changes what the company home's page shows: the company home itself, and a release of its Site. */
+export const companyHomeEvents = [...homeEventTypes, "sites.release.published", "sites.release.restored"] as const;
 
 export interface BridgeRequest {
   /** Encrypted launch ticket bound to this opaque frame and its viewer. */
@@ -270,9 +274,102 @@ export interface SiteInfo {
   theme: SiteTheme;
   navigation: SiteNavigationItem[];
   logo: string | null;
+  /** When the Site is the company home: its name, colors and logo as Admin keeps them, for its pages to match. */
+  home?: { name: string; theme: HomeTheme; logo: string | null };
 }
 
 /** The theme as the CSS custom properties a Site's pages read. */
 export const themeProperties = (theme: SiteTheme): Record<string, string> => ({
   "--ow-site-primary": theme.primary, "--ow-site-surface": theme.surface, "--ow-site-text": theme.text, "--ow-site-font": theme.font,
+});
+
+/*
+ * The company home (docs/design/sites.md, section 3; SITE-12): one Site an organization's administrators designate as
+ * its official home. It belongs to the organization, the workspace draws its header and navigation from what Admin
+ * keeps, and its published release is the page below them.
+ */
+
+/** The company home's address in the page, the same whichever Site is designated. `/company` on the server leads to it. */
+export const COMPANY_HOME = "#/company";
+export const COMPANY_HOME_PATH = "/company";
+
+/** The colors the workspace draws the company home's header in, also handed to its pages. */
+export interface HomeTheme {
+  primary: string;
+  /** The header's background. Left out, the workspace's own surface. */
+  surface?: string;
+}
+
+/** Someone the company home is for, or who publishes it: a person, a group, or every member of the organization. */
+export type HomeSubject = { kind: "user" | "group"; id: string; name?: string } | { kind: "members" };
+
+/** The company home as a member of its audience sees it: what the workspace draws around the published release. */
+export interface CompanyHome {
+  /** The Site whose release is shown. */
+  site: string;
+  name: string;
+  /** The logo as a `data:` address of an image, or `null`. */
+  logo: string | null;
+  theme: HomeTheme;
+  /** The items the caller can open: one that points to a resource they cannot open is left out. */
+  navigation: SiteNavigationItem[];
+  /** The release shown, or `null` while nothing is published. */
+  release: number | null;
+  /** Whether people in the audience start here after signing in (`sites.home.landing`). */
+  landing: boolean;
+  /** The workspace's address for it. */
+  url: string;
+}
+
+/**
+ * Whether there is a company home for the caller to open, for the launcher and for where a person starts: an answer
+ * and never a refusal, so that asking it leaves nothing in the audit log.
+ */
+export interface CompanyHomeEntry {
+  /** The caller is in the audience of a company home whose Site is there. */
+  open: boolean;
+  /** It has a published release to show. */
+  published: boolean;
+  /** People in the audience start on it after signing in (`sites.home.landing`). */
+  landing: boolean;
+}
+
+/** The company home as its administrators set it in Admin › Sites. */
+export interface CompanyHomeSettings {
+  site: string;
+  /** The Site's own name in Drive, and whether it can still be found there. */
+  siteName: string;
+  available: boolean;
+  /** The team Drive that holds the Site, which is how the organization owns it. */
+  drive: { id: string; name: string } | null;
+  name: string;
+  logo: string | null;
+  theme: HomeTheme;
+  navigation: SiteNavigationItem[];
+  audience: HomeSubject[];
+  publishers: HomeSubject[];
+  landing: boolean;
+  /** The largest logo the organization takes, in bytes (`sites.home.logoKilobytes`). */
+  logoBytes: number;
+  release: SiteRelease | null;
+  /** One more for each change of the name, logo, theme or navigation; a change names the one it read. */
+  version: number;
+  designatedAt: number;
+  designatedBy: SitePerson;
+  updatedAt: number;
+  updatedBy: SitePerson;
+  url: string;
+}
+
+/**
+ * The largest logo unless the organization's administrators set another (`sites.home.logoKilobytes`), in kilobytes, and
+ * the kinds of image it may be. Vector images are left out: they can carry script.
+ */
+export const HOME_LOGO_KILOBYTES = 256;
+export const homeLogoTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+
+/** The company home's colors and logo as the CSS custom properties its pages read. */
+export const homeProperties = (home: { theme: HomeTheme; logo: string | null }): Record<string, string> => ({
+  "--ow-home-primary": home.theme.primary, ...(home.theme.surface ? { "--ow-home-surface": home.theme.surface } : {}),
+  ...(home.logo ? { "--ow-home-logo": `url("${home.logo}")` } : {}),
 });

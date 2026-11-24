@@ -1,7 +1,7 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
-  projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
+  homeRow, homeValues, projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
+  type HomeRow, type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -30,6 +30,11 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, content = excluded.content, note = excluded.note, state = excluded.state,
       decided_at = excluded.decided_at, decided_by = excluded.decided_by`);
+  const home = sql("SELECT * FROM site_home WHERE workspace_id = ?");
+  const addHome = sql(`INSERT INTO site_home (workspace_id, site_id, drive_id, name, logo, theme, navigation, version, designated_at, designated_by, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id) DO NOTHING`);
+  const putHome = sql(`UPDATE site_home SET site_id = ?, drive_id = ?, name = ?, logo = ?, theme = ?, navigation = ?, version = ?,
+    designated_at = ?, designated_by = ?, updated_at = ?, updated_by = ? WHERE workspace_id = ? AND version = ?`);
   return repositoryOf<SitesRepository>(database, {
     retainFile(workspace, holder, pin) {
       const matching = sql("SELECT 1 FROM file_contents WHERE workspace_id = ? AND file_id = ? AND kind = 'bytes' AND COALESCE(blob_key, file_id) = ?").get(workspace, pin.source, pin.key);
@@ -66,5 +71,11 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     proposal: (workspace, id) => { const row = proposal.get(workspace, id) as ProposalRow | undefined; return row && proposalRow(row); },
     proposals: (workspace, site) => (proposals.all(workspace, site) as ProposalRow[]).map(proposalRow),
     putProposal: (entry) => void putProposal.run(...proposalValues(entry)),
+    home: (workspace) => { const row = home.get(workspace) as HomeRow | undefined; return row && homeRow(row); },
+    putHome: (entry, expected) => {
+      if (expected === 0) return addHome.run(...homeValues(entry)).changes > 0;
+      const [workspace, ...rest] = homeValues(entry);
+      return putHome.run(...rest, workspace, expected).changes > 0;
+    },
   }, { joins: true });
 }

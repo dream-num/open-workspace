@@ -40,6 +40,16 @@ A composer passes its transcription use ID, editor reference and `onText` callba
 
 VAT-18 was exercised on Ubuntu 24.04 with Orca 46.1, AT-SPI and headed Chrome 157. Native X11 keyboard input started and stopped recording, including after Chrome returned focus to the document body. Orca announced opening, listening, transcribing, review, cancellation, sending, the duration limit, network loss, microphone interruption or refusal, and refusal by configuration, policy or budget. The test used synthetic audio, a local provider and an emulated missing-device error. The trace includes the reader's actual speech output. [Reproducible qualification and job log](https://github.com/dream-num/open-workspace/actions/runs/45081356086/job/137390005509).
 
+## V4 engines on the device
+
+Needs: V1.
+
+1. `voice/device.ts`: what this browser can recognize by itself for a language, fetching a language's pack when the person asks, and one session's recognition answered in the server's messages. Done
+2. `voice/session.ts` takes a session the server gave to the device: no socket, no frame kept or sent, the same timer, meter, silence rule and longest duration, and the end reported for the audit. Done
+3. `VoiceInput` sends the browser's recognizers with `models.voice.get` and the start, says where the person is heard, and offers the pack's download in its settings menu. Its props are unchanged. Done
+
+`tests/voice-device.spec.ts` runs the test composer in Chromium with a stand-in for the browser's recognizer and a tone for the microphone, against a composed workspace server. It checks VAT-11 (an encrypted conversation's microphone disabled with the reason, then heard on the device with no socket for audio and no request carrying audio or a word, and the session in the audit), review, cancel, a recognizer that pauses and one that fails, the longest duration and the silence rule, the pack's download, the vendor's switch, a browser without a recognizer, and the two switches in Admin. No real recognizer and no maker's speech service is used: what Chrome's on-device recognizer does with a real voice was not tried.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

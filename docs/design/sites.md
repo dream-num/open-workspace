@@ -53,6 +53,8 @@ An organization designates one Site as its company home in **Admin › Sites**, 
 
 `sites.home.designate` and `sites.home.update` are administrative capabilities (decision 0024): the organization's administrators only, offered over MCP only where the organization opened administration there. Each change, and every publish and restore of the company home, is recorded in the audit log with who did it.
 
+Built with S4, as [the module's design](../../modules/sites/DESIGN.md#the-company-home-s4) says: the navigation, the audience and the publishers each have a command of their own beside `update` (`sites.home.navigation.set`, `audience.set`, `publishers.set`), so that the audit log tells them apart; the people in the audience read it with `sites.home.get`; and the logo reaches the workspace and the page as a `data:` address.
+
 ## 4. Where generated code runs
 
 A site's code is written by an agent and is treated as untrusted (SITE-10).

@@ -1,4 +1,4 @@
-import type { SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+import type { HomeTheme, SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
 
 /** A version's theme, navigation and logo: `null` theme is the default one. */
 export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null }
@@ -71,6 +71,25 @@ export interface StoredProposal {
 
 export interface RetainedFile { source: string; hash: string; key: string }
 
+/** The company home of an organization (docs/design/sites.md, section 3): which Site it is and how the workspace draws it. */
+export interface StoredHome {
+  workspace: string;
+  site: string;
+  /** The team Drive designating moved the Site into, kept so that another Site designated later goes into the same one. */
+  drive: string | null;
+  name: string;
+  /** The logo's bytes are kept among the Sites' bytes, by their hash. */
+  logo: { hash: string; type: string; size: number } | null;
+  theme: HomeTheme;
+  navigation: SiteNavigationItem[];
+  /** 1 when first designated, then one more for each change. */
+  version: number;
+  designatedAt: number;
+  designatedBy: SitePerson;
+  updatedAt: number;
+  updatedBy: SitePerson;
+}
+
 export interface SitesRepository {
   /** Retains a Drive revision while its source descriptor still matches the active Drive content. */
   retainFile(workspace: string, holder: string, pin: RetainedFile): Promise<boolean>;
@@ -104,7 +123,14 @@ export interface SitesRepository {
   /** Newest first. */
   proposals(workspace: string, site: string): Promise<StoredProposal[]>;
   putProposal(proposal: StoredProposal): Promise<void>;
+  /** The organization's company home, when it designated one. An organization has at most one. */
+  home(workspace: string): Promise<StoredHome | undefined>;
+  /**
+   * Stores the company home as given, when it is still at `expectedVersion`, 0 for an organization that has none
+   * yet: answers whether it was.
+   */
+  putHome(home: StoredHome, expectedVersion: number): Promise<boolean>;
   atomically<T>(change: (store: SitesRepository) => Promise<T>): Promise<T>;
 }
 
-export const SITES_REPOSITORY = token<SitesRepository>("sites.repository", "the Sites' drafts, versions, releases and proposals");
+export const SITES_REPOSITORY = token<SitesRepository>("sites.repository", "the Sites' drafts, versions, releases and proposals, and the company home");

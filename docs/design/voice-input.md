@@ -1,6 +1,6 @@
 # Voice input in Copilot and Chat
 
-How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). The shared contract, server recognition and web composer are implemented in the V1 stack. The composer currently runs through a test consumer. Copilot integration belongs to V2, Chat integration to V3 and device engines to V4. [V1 qualification](https://github.com/dream-num/open-workspace/issues/36) tracks the outstanding desktop and mobile Google reference comparison. The [client plan](../../platform/client-core/PLAN.md#v1-shared-voice-input) records the Orca and AT-SPI keyboard qualification.
+How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). The shared contract, server recognition and web composer are implemented in the V1 stack, and the engines on the device in V4 (section 5). Copilot's composer holds it since V2 (section 7); Chat integration belongs to V3. The comparison with Google's products is in [ui/voice-input.md](../ui/voice-input.md), and the listening states follow the design standard by [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md). The [client plan](../../platform/client-core/PLAN.md#v1-shared-voice-input) records the Orca and AT-SPI keyboard qualification.
 
 ## 1. The parts
 
@@ -50,7 +50,9 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | `copilot.voiceInput`, `chat.voiceInput` | Organization | On or off | On where a speech model is configured |
 | `chat.voiceMessages` | Organization | On or off | On where a speech model is configured |
 | `chat.voiceRecordingDays` | Organization | How long a voice message's recording is kept; its transcript stays with the message | As long as the message |
-| `models.voice.engines` | Deployment, then organization | Which of `server`, `device`, `vendor` may be offered | `server`, `device` |
+| `models.voice.engines` | Deployment, then organization | Which of `server`, `device`, `vendor` may be offered: a limit, which an organization may only shorten | `server`, `device` |
+| `models.voice.onDevice` | Organization | The switch for recognizers on the person's device; a limit, so a deployment that turns it off turns it off for everyone | On |
+| `models.voice.vendorService` | Organization | The switch for the browser's or phone's vendor service (VOI-007). It takes effect only where the deployment's `models.voice.engines` lists `vendor` | Off |
 | `models.voice.ending` | Organization, then person | `send` or `review` | `send` |
 | `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
 | `models.voice.maxSeconds` | Deployment, then organization, per use | Seconds | 120 for voice input, 600 for voice messages |
@@ -163,6 +165,61 @@ Keys never leave the server (NFR-02): the page talks only to the workspace, and 
 
 The device engine in the page is an adapter of `VoiceInput` with the same events as the server's frames, so the composer cannot tell them apart. The server still starts the session (the checks, the limits, the audit) but sees no audio and no text; the client reports how it ended, and that is what the audit holds. A recognizer in WebAssembly (sherpa-onnx's web build) could make every browser an on-device engine; it is a later step, for the size of its models.
 
+### 5.1 Who decides
+
+An engine on the device is offered where three things agree, asked in this order:
+
+1. **The deployment** lists it in `models.voice.engines` (`WORKSPACE_MODELS_VOICE_ENGINES`). The default lists `server` and `device`: the vendor's service is not offered anywhere until a deployment adds it.
+2. **The organization** has its switch on: `models.voice.onDevice`, on unless turned off, and `models.voice.vendorService`, off unless turned on (VOI-007). Both are in Admin › Apps › Models with the other voice settings, and are settings like every other: read and changed through `admin.setting.list` and `admin.setting.change`, over HTTP, MCP and the command line.
+3. **The client** says it has the recognizer, in `recognizers` of the session's start and of `models.voice.get`. A client names `device` only when it can keep both audio and text on the device for the session's language, now; a recognizer whose language pack would first have to be fetched is not one yet.
+
+The server then takes the first engine, in the order the person and the organization prefer, that passes all three, and for the server's own engine the use's switch, the policy and the budget (section 3). Two rules narrow it further, whatever the settings say: an end-to-end encrypted conversation (`encrypted: true`) is given `device` or refused with `device_only`, never `server` or `vendor`; and an organization that keeps speech in the company (`models.voice.companyOnly`) is never given `vendor`.
+
+### 5.2 A session on the device
+
+```
+client                                              models module
+  │ which recognizers are here for the language?     (SpeechRecognition.available, the phone's own check)
+  │ POST /workspace-api/models/voice/sessions {use, language?, encrypted?, recognizers: ["device"]}
+  │ ───────────────────────────────────────────────▶ the same checks as for the server's engine;
+  │                                                  the session counts as one of the person's two
+  │ ◀─ {engine: "device", session, language, maxSeconds, silenceSeconds, ending}      (no ticket)
+  │ recognize with the device's recognizer, held to the device
+  │ show partial and final text; apply the silence rule and maxSeconds; Send, Stop, Cancel
+  │ POST /workspace-api/models/voice/sessions/<session>/end {outcome, seconds, error?}
+  │ ───────────────────────────────────────────────▶ one audit record: who, the use, engine "device",
+  │                                                  seconds, the ending; the session is closed
+  │ onText(text, "send")  → the composer sends, as after a session of the server's engine
+```
+
+- **Nothing heard crosses.** There is no ticket, so the WebSocket cannot be opened for the session. The end's body is at most 1 KiB and holds an outcome, a number and an error code; any other field is dropped where the request is read. The whole-recording route refuses an encrypted conversation before reading its body.
+- **The limits are the server's.** `maxSeconds`, `silenceSeconds` and `ending` come with the start and the client keeps to them; the session counts against the two a person may have open (VOI-052). The audit holds no more seconds than the session was open and than `maxSeconds`. A session whose end never comes is closed by the server 60 seconds after its longest duration, as `failed`. Recognition on the device calls no model, so it is no usage and counts against no budget.
+- **The outcome** is one of `sent`, `reviewed`, `cancelled`, `failed`, `limit`. For `failed`, `error` is one of the standard error codes (`forbidden` for a refused permission, `unsupported` for a recognizer that cannot stay on the device, `unavailable` otherwise); anything else is recorded as `unavailable`, since a recognizer's own message may repeat what was said.
+- **No trading.** A session granted as `device` runs on the device or fails; a client never continues it with the vendor's service or with the server's engine. What was recognized before a failure stays in the composer, unsent (VOI-010).
+
+### 5.3 The page
+
+`platform/client-core/src/voice/device.ts` adapts the Web Speech API. It asks `SpeechRecognition.available({ langs, processLocally: true })` for the session's language: `available` makes the browser a `device` recognizer; `downloadable` and `downloading` do not, and the voice input's settings menu then offers to fetch the pack with `SpeechRecognition.install`, which is the person's agreement to the download. Every browser with the API is a `vendor` recognizer. A session granted as `device` sets `processLocally`, which makes the browser fail with `service-not-allowed` rather than reach its maker's service; `vendor` leaves it unset.
+
+The recognizer runs continuously with interim results, and its results become `partial` and `final` messages, its start `ready`, its end after `stop` `done`. A recognizer that ends by itself on a long pause is started again and its segments follow the earlier ones, so that a pause does not end listening (VOI-004). The capture worklet of section 3 still runs: it gives the timer, the meter, the silence rule and the longest duration, exactly as with the server's engine, and its samples are not kept or sent. The status line says where the person is heard: "Listening on this device", or "Listening with this browser's speech service".
+
+### 5.4 The native apps
+
+An iOS or Android app uses the same three calls with its OAuth bearer token ([clients.md](clients.md), section 2), described by the OpenAPI document and by `platform/core/src/voice.ts`: `models.voice.get` to show the microphone enabled or disabled with its reason, the session's start, and the session's end. Nothing here is specific to one platform, and an app needs no second protocol.
+
+| Step | iOS | Android |
+| --- | --- | --- |
+| Is there a `device` recognizer for the language? | `SFSpeechRecognizer(locale:)` exists, `isAvailable` and `supportsOnDeviceRecognition` are true, and speech recognition is authorized | `SpeechRecognizer.isOnDeviceRecognitionAvailable(context)` on Android 12 (API 31) and later; the language checked with `checkRecognitionSupport` on Android 13 and later |
+| Is there a `vendor` recognizer? | `SFSpeechRecognizer` is available without on-device support: Apple's servers | `SpeechRecognizer.isRecognitionAvailable(context)`: the system's recognition service, which may be its maker's |
+| Start | `POST …/voice/sessions` with `recognizers`, `language`, `encrypted` for an encrypted room | The same |
+| Granted `device` | A request with `requiresOnDeviceRecognition = true` and `shouldReportPartialResults = true` | `SpeechRecognizer.createOnDeviceSpeechRecognizer(context)` with `EXTRA_PARTIAL_RESULTS`; never `createSpeechRecognizer` |
+| Granted `vendor` | The same request without `requiresOnDeviceRecognition` | `createSpeechRecognizer(context)` |
+| Granted `server` | The WebSocket of section 3 with the ticket, or the whole-recording route | The same |
+| While listening | Partial results replace the segment's text; final results are kept; the app measures the level for the silence rule and stops at `maxSeconds` with the outcome `limit` | The same |
+| End | `POST …/voice/sessions/<session>/end` once, also when the app goes to the background or the person cancels | The same |
+
+The rules of 5.2 are the app's too: `device` is named only when recognition and its language stay on the phone; a session granted as `device` never continues with another engine; the text is sent through the conversation's own path, encrypted by the app where the room is; the audit receives the outcome and the seconds and nothing said. The gestures and the states are those of section 6, drawn natively (VOI-012). The protocol's version is `VOICE_VERSION`; within it fields are only added, and an app ignores what it does not know ([clients.md](clients.md), section 3).
+
 ## 6. The interface
 
 Measured against the references of [requirements section 2](../requirements-voice-input.md#2-what-googles-products-do-as-the-reference) by the rules of [ui/references.md](../ui/references.md) when built: the Gemini web app's prompt box, Google Chat's composer on the web and on Android. What was read, and what could not be, is in [ui/voice-input.md](../ui/voice-input.md).
@@ -178,7 +235,9 @@ Measured against the references of [requirements section 2](../requirements-voic
 
 ## 7. Copilot
 
-The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
+The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Built in V2 ([modules/copilot](../../modules/copilot/DESIGN.md)): Copilot keeps a prompt and its answer as one run, so the mark is `input: "voice"` on the run, given on `copilot.run.start` and `copilot.run.steer` by the page and by any program that wrote down what a person said; the model is given the words alone.
+
+Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
 
 A live conversation (VOI-023, P2) would keep one socket open both ways: this session's frames for what the person says, `speak` for the answers, and the run cancelled when the person interrupts. Nothing here prevents it.
 
@@ -206,7 +265,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 | V1 | The shared voice input: the protocol, the models module's voice endpoint with tickets, streaming and the whole-recording route, `streamTranscribe` and `transcribe` with bytes, the OpenAI realtime and OpenAI-compatible engines, the settings, usage in seconds and the audit; `VoiceInput` in client-core with Send, Stop, Cancel, the live text, the silence rule, the states, the shortcut and its messages | A1, W14 | VAT-03, VAT-05 to VAT-08, VAT-10, VAT-12 to VAT-14, VAT-16, VAT-18 |
 | V2 | Copilot's voice input: the composer, the spoken mark, speaking during a run | V1, C1 | VAT-01, VAT-02 |
 | V3 | Chat's voice input and voice messages: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only; recording, playing, transcripts in the background, search by transcript, choosing between text and a voice message | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15, VAT-17 |
-| V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the device's sessions in the audit; the protocol's description for the iOS and Android apps | V1 | VAT-11 with a device engine |
+| V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the device's sessions in the audit; the protocol's description for the iOS and Android apps (section 5) | V1 | VAT-11 with a device engine: `apps/api/src/voice.test.ts` on both databases, `tests/voice-device.spec.ts` in the browser |
 | V5 | P1: tidying transcripts, reading Copilot's answers aloud | V1, A1 | Scenarios of its own |
 
 `services/speech` comes with R6; whichever of V1 and R6 is built first builds it, and the other uses it. More engines are presets of the same interface and can come at any time after V1.
@@ -225,3 +284,7 @@ The owner's answers of 2026-11-21:
 ## Open
 
 - **Opus on the wire.** Proposed later, if PCM's 32 KB a second proves too much on phones' networks.
+- **The device per use.** Section 2 says an organization allows the device's engines per use and that the Uses page lists them with the server's models. What is built is one pair of switches for the organization, in Admin › Apps › Models; a use's own allowance and its row on the Uses page are not.
+- **Two ways to take the device away.** An organization can turn `models.voice.onDevice` off or shorten `models.voice.engines`; either is enough. Whether the list should be the deployment's alone, now that the switches exist, is the owner's choice; removing the organization's scope from it would change a published setting.
+- **One capture for meter and recognizer.** In the page the Web Speech API opens the microphone itself while the capture worklet measures the level, so the microphone is opened twice. Chrome's `SpeechRecognition.start()` can be given a `MediaStreamTrack`; using the capture's own track would make it one, and was left until it can be tried in the browsers that have it.
+- **Safari.** Its recognizer may run on the device, and the page cannot tell; it counts as the vendor's, so an encrypted conversation has no voice input there.

@@ -10,11 +10,14 @@
     "./flows": "./flows.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
+    "./runner": "./runner.ts",
+    "./schedule": "./schedule.ts",
     "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/automation-contracts": "workspace:*",
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",

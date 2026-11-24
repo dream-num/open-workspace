@@ -155,6 +155,18 @@ export interface AppManifest {
    * with the app's name. Heavy panels are wrapped in `lazy`.
    */
   panel?: ComponentType<AppPanelProps>;
+  /**
+   * Whether the launcher offers the app to this person, for an app that is there for some and not for others, as an
+   * organization's company home is for its audience: asked each time the launcher opens, and the tile stays away
+   * until it answers yes. It loads what it needs itself. The app's address answers either way.
+   */
+  offered?: () => Promise<boolean>;
+  /**
+   * Where a person starts when they arrive at the workspace's address without naming a page, as they do after signing
+   * in: an address of the app, or nothing to leave them where they start otherwise. Asked once as the page loads; the
+   * first app in the launcher's order that names an address has it. It loads what it needs itself.
+   */
+  landing?: () => Promise<string | undefined>;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
@@ -203,6 +215,22 @@ export const apps = () => installed;
 export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
+
+/** How long the page waits for an app to say where a person starts, before it shows where they start otherwise. */
+const LANDING_WAIT = 3000;
+/**
+ * The address an app says a person starts on (`AppManifest.landing`), when one of the apps their organization has says
+ * so in time. An app that fails or takes too long has no say: nobody waits on it to see their workspace.
+ */
+export async function landingAddress(off: readonly string[] | undefined): Promise<string | undefined> {
+  for (const app of installed) {
+    if (!app.landing || app.state === "planned" || turnedOff(app, off)) continue;
+    const late = new Promise<undefined>((resolve) => { setTimeout(() => resolve(undefined), LANDING_WAIT); });
+    const address = await Promise.race([app.landing().catch(() => undefined), late]);
+    if (address?.startsWith(`#/${app.id}`)) return address;
+  }
+  return undefined;
+}
 /** Every kind an app declares, in launcher order. */
 export const fileKinds = () => [...kinds.values()].map((entry) => entry.kind);
 export const kindById = (id: Kind) => kinds.get(id)?.kind;

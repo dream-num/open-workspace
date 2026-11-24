@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { appName, type AppManifest } from "../apps";
 import { useLocale, useT } from "../i18n";
@@ -13,19 +13,30 @@ import "./home.css";
  * its home; a search box when the app has one; the language, the apps launcher and the account. Drive and the file
  * apps' home pages draw their own, with the drawer they open.
  */
-export function ProductBar({ app, search }: {
+export function ProductBar({ app, search, brand, navigation }: {
   app: AppManifest;
   search?: { label: string; value: string; onChange: (value: string) => void };
+  /**
+   * A name and a picture of the organization's own in place of the product's, for a page that is the organization's
+   * rather than a product's, as its company home is. The picture is an image's address; without one the product's
+   * mark stays beside the name.
+   */
+  brand?: { name: string; logo?: string | null };
+  /** The page's own navigation, drawn in the middle of the bar where a product has its search, and under it on a phone. */
+  navigation?: ReactNode;
 }) {
   const t = useT();
   const locale = useLocale();
   const other = interfaceLocales().find((choice) => choice !== locale);
   const field = useRef<HTMLInputElement>(null);
-  return <header className="ph-bar">
+  return <header className={`ph-bar ${brand ? "branded" : ""}`}>
     <div className="ph-bar-start">
-      <a className="ph-logo" href={appPath(app)}><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
+      <a className="ph-logo" href={appPath(app)}>
+        {brand?.logo ? <img className="ph-brand-logo" src={brand.logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
+        <span>{brand?.name ?? appName(app, locale)}</span>
+      </a>
     </div>
-    {search ? <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
+    {navigation ? <div className="ph-bar-navigation">{navigation}</div> : search ? <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
       <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
       <input ref={field} type="search" placeholder={search.label} aria-label={search.label} value={search.value}
         onChange={(event) => search.onChange(event.target.value)}/>

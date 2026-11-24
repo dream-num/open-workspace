@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { AutomationRepository, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -57,6 +57,31 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     ({ flow, workspace: "default", revision: number, definition: definition as FlowRevisionRecord["definition"], savedAt: number, by: { id: "ada", name: "Ada" }, verified: false, ...change });
   const documentRun = (id: string, change: Partial<DocumentRun> = {}): DocumentRun =>
     ({ id, flow: "d1", workspace: "default", revision: 10, mode: "live", state: "queued", at: 100, correlationId: "c1", actor: { id: "ada", name: "Ada" }, ...change });
+
+  test(`${name}: a flow's schedule is kept as it was fixed, and the schedules that are on are found across organizations (GAT-16)`, async () => {
+    const store = await make();
+    const schedule: NonNullable<DocumentFlow["schedule"]> = {
+      cron: "0 9 * * 1-5", timeZone: "America/New_York", dst: { skipped: "skip", repeated: "earlier" }, calendar: { id: "company", version: 2 }, expired: "cancel",
+      defaults: ["dst", "expired"], revision: 20, tzdb: "2026a", armedAt: 1_000, task: "t1", next: { occurrence: "2026-03-09T09:00:00", at: "2026-03-09T13:00:00.000Z" },
+    };
+    const on = documentFlow("s1", { enabled: true, activeRevision: 20, enabledBy: { id: "ada", name: "Ada" }, schedule });
+    await store.putDocumentFlow(on);
+    await store.putDocumentFlow(documentFlow("s2", { createdAt: 200, enabled: false, activeRevision: 5, schedule: { ...schedule, revision: 5 } }));
+    await store.putDocumentFlow(documentFlow("s3", { createdAt: 300, workspace: "other", enabled: true, activeRevision: 7, enabledBy: { id: "bob", name: "Bob" }, schedule: { ...schedule, revision: 7, timeZone: "Asia/Tokyo" } }));
+    await store.putDocumentFlow(documentFlow("e1", { createdAt: 400, enabled: true, starterEvent: "files.file.created" }));
+    assert.deepEqual(await store.documentFlow("default", "s1"), on);
+    assert.deepEqual((await store.scheduledDocuments()).map((entry) => [entry.workspace, entry.id, entry.schedule?.timeZone]), [["default", "s1", "America/New_York"], ["other", "s3", "Asia/Tokyo"]]);
+    // The next occurrence moves on, and a flow turned off keeps what it ran by without being planned.
+    const { task: _task, ...rest } = schedule;
+    const moved = { ...on, schedule: { ...rest, next: { occurrence: "2026-03-10T09:00:00", at: "2026-03-10T13:00:00.000Z" } } };
+    await store.putDocumentFlow(moved);
+    assert.deepEqual(await store.documentFlow("default", "s1"), moved);
+    await store.putDocumentFlow({ ...moved, enabled: false });
+    assert.deepEqual((await store.scheduledDocuments()).map((entry) => entry.id), ["s3"]);
+    const { schedule: _schedule, ...without } = moved;
+    await store.putDocumentFlow(without);
+    assert.deepEqual(await store.documentFlow("default", "s1"), without);
+  });
 
   test(`${name}: flows kept as files, their revisions and whom they run as are kept, and the enabled ones an event starts are found`, async () => {
     const store = await make();
@@ -121,5 +146,74 @@ export function automationRepositoryContract(name: string, make: () => Automatio
       step("/do/2/send", 3, { name: "send", state: "waiting", confirm: true }),
     ]);
     assert.deepEqual(await store.steps("r9"), []);
+  });
+  const connection = (id: string, change: Partial<Connection> = {}): Connection => ({
+    id, workspace: "default", name: `Service ${id}`, address: "https://erp.example.com/api", proof: { kind: "key", header: "X-Api-Key" }, secretRef: "secret:00000000-0000-4000-8000-000000000001",
+    signingRef: "secret:00000000-0000-4000-8000-000000000002", operations: [{ name: "orders.create", method: "POST", path: "/orders", writes: true }],
+    users: { everyone: false, people: ["ada"], groups: ["finance"] }, data: { kinds: ["mail"], private: false, region: "eu" }, approval: { firstUse: true, kinds: ["drive"] },
+    signedCallbacks: true, limits: { timeoutMs: 30_000 }, enabled: true, version: 1, createdAt: 100, changedAt: 100, changedBy: "hedy", ...change,
+  });
+  const approval = (id: string, change: Partial<Approval> = {}): Approval =>
+    ({ id, workspace: "default", connection: "c1", flow: "d1", scope: "flow", owner: { id: "ada", name: "Ada" }, state: "pending", requestedAt: 100, ...change });
+  const wait = (id: string, change: Partial<CallbackWait> = {}): CallbackWait =>
+    ({ id, workspace: "default", run: "r1", flow: "d1", step: "/do/0/order", connection: "c1", tokenHash: `hash-${id}`, state: "pending", createdAt: 100, expiresAt: 500, status: 202, ...change });
+
+  test(`${name}: connections are kept per organization as given, with the references of their secrets, and go with their approvals`, async () => {
+    const store = await make();
+    await store.putConnection(connection("c1"));
+    await store.putConnection(connection("c2", { name: "A service", proof: { kind: "oauth", tokenUrl: "https://id.example.com/token", clientId: "workspace", scope: "orders" }, description: "Orders" }));
+    await store.putConnection(connection("c3", { workspace: "other" }));
+    assert.deepEqual(await store.connection("default", "c1"), connection("c1"));
+    assert.equal(await store.connection("other", "c1"), undefined);
+    assert.deepEqual((await store.connections("default")).map((entry) => entry.id), ["c2", "c1"], "by name");
+    const changed: Connection = { ...connection("c1"), version: 2, enabled: false, changedAt: 200, previousSigningRef: "secret:00000000-0000-4000-8000-000000000003", previousSigningUntil: 900,
+      health: { at: 150, ok: false, status: 401, message: "The service refused the proof (401)." }, proof: { kind: "signed" } };
+    delete changed.secretRef;
+    await store.putConnection(changed);
+    assert.deepEqual(await store.connection("default", "c1"), changed);
+
+    assert.equal(await store.addApproval(approval("a1")), true);
+    assert.equal(await store.addApproval(approval("a1b")), false, "one approval for a connection, a flow and a scope");
+    assert.equal(await store.addApproval(approval("a2", { scope: "run:r1:/do/0/order", run: "r1", kinds: ["drive"], requestedAt: 200 })), true);
+    assert.equal(await store.addApproval(approval("a3", { connection: "c2", requestedAt: 300 })), true);
+    assert.equal(await store.addApproval(approval("a4", { workspace: "other", connection: "c3" })), true);
+    assert.deepEqual((await store.approvalFor("default", "c1", "d1", "flow"))?.id, "a1");
+    assert.equal(await store.approvalFor("default", "c1", "d2", "flow"), undefined);
+    const decided = approval("a1", { state: "approved", decidedAt: 250, decidedBy: { id: "hedy", name: "Hedy" }, note: "Reviewed." });
+    await store.putApproval(decided);
+    assert.deepEqual(await store.approval("default", "a1"), decided);
+    assert.equal(await store.approval("other", "a1"), undefined);
+    assert.deepEqual((await store.approvals("default")).map((entry) => entry.id), ["a3", "a2", "a1"], "newest first");
+    assert.deepEqual((await store.approvals("default", { state: "pending" })).map((entry) => entry.id), ["a3", "a2"]);
+    assert.deepEqual((await store.approvals("default", { connection: "c1", flow: "d1" })).map((entry) => entry.id), ["a2", "a1"]);
+    assert.deepEqual(await store.approval("default", "a2"), approval("a2", { scope: "run:r1:/do/0/order", run: "r1", kinds: ["drive"], requestedAt: 200 }));
+
+    await store.removeConnection("other", "c1");
+    await store.removeConnection("default", "c1");
+    assert.deepEqual((await store.connections("default")).map((entry) => entry.id), ["c2"]);
+    assert.deepEqual((await store.approvals("default")).map((entry) => entry.id), ["a3"], "a connection's approvals go with it");
+    assert.equal((await store.approvals("other")).length, 1);
+  });
+
+  test(`${name}: a step's wait for a callback is found by its token's hash and ends once`, async () => {
+    const store = await make();
+    await store.putCallback(wait("w1", { schema: { type: "object", required: ["order"] } }));
+    await store.putCallback(wait("w2", { run: "r2", expiresAt: 900 }));
+    assert.deepEqual(await store.callbackByToken("hash-w1"), wait("w1", { schema: { type: "object", required: ["order"] } }));
+    assert.equal(await store.callbackByToken("hash-none"), undefined);
+    assert.deepEqual((await store.callbackOf("r2", "/do/0/order"))?.id, "w2");
+    assert.equal(await store.callbackOf("r3", "/do/0/order"), undefined);
+    assert.equal(await store.settleCallback("w1", "received", 300, { order: 7 }), true);
+    assert.equal(await store.settleCallback("w1", "received", 310, { order: 8 }), false, "a second callback does not end it again");
+    assert.equal(await store.settleCallback("w1", "expired", 600), false);
+    assert.deepEqual(await store.callbackByToken("hash-w1"), wait("w1", { schema: { type: "object", required: ["order"] }, state: "received", settledAt: 300, body: { order: 7 } }));
+    assert.equal(await store.settleCallback("w2", "expired", 950), true);
+    assert.deepEqual(await store.callbackOf("r2", "/do/0/order"), wait("w2", { run: "r2", expiresAt: 900, state: "expired", settledAt: 950 }));
+    assert.equal(await store.settleCallback("w9", "cancelled", 1), false);
+
+    const step: StepRecord = { run: "r1", key: "/do/0/order", position: 1, pointer: "/do/0/order", name: "order", iteration: [], state: "waiting", attempt: 1,
+      wait: { for: "callback", connection: "c1", reason: "Waiting for Service c1 to call back.", until: 500 } };
+    await store.putStep(step);
+    assert.deepEqual(await store.steps("r1"), [step]);
   });
 }

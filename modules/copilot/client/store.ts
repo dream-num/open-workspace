@@ -4,7 +4,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { runEventsRoute, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 
 /*
  * The conversation the panel and the page show, kept outside any component so that it lives on while the person moves
@@ -122,19 +122,21 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 
 /**
  * Says something to Copilot: a new turn with what is open now, or, while a turn is going, something it takes in at
- * its next step.
+ * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
+ * `input` only tells the conversation to show it as spoken.
  */
-export async function say(prompt: string) {
+export async function say(prompt: string, input: PromptInput = "text") {
   const text = prompt.trim();
   if (!text) return;
   const current = running(state);
+  const how = input === "voice" ? { input } : {};
   try {
     if (current) {
-      await callCapability("copilot.run.steer", { id: current.run.id, text });
+      await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
       return;
     }
     const context = await captureContext();
-    const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...(state.session ? { session: state.session } : {}), context });
+    const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(state.session ? { session: state.session } : {}), context });
     set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });
     follow(run.id);
   } catch (error) {

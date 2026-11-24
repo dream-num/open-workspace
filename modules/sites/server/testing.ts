@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
 
 /* What every store of the sites module does, run against each (memory here, both databases in platform/database). */
 
@@ -19,6 +19,10 @@ const release = (site: string, number: number, change: Partial<StoredRelease> = 
 const proposal = (site: string, id: string, change: Partial<StoredProposal> = {}): StoredProposal => ({
   workspace: "default", id, site, kind: "navigation", content: { items: [{ label: "Home", target: { page: "index.html" } }] }, note: null,
   proposedBy: ada, via: "Claude", state: "open", createdAt: 300, decidedAt: null, decidedBy: null, ...change,
+});
+const home = (site: string, change: Partial<StoredHome> = {}): StoredHome => ({
+  workspace: "default", site, drive: null, name: "Company Home", logo: null, theme: { primary: "#1a73e8" }, navigation: [], version: 1,
+  designatedAt: 400, designatedBy: ada, updatedAt: 400, updatedBy: ada, ...change,
 });
 
 export function sitesRepositoryContract(name: string, make: () => SitesRepository | Promise<SitesRepository>) {
@@ -89,5 +93,31 @@ export function sitesRepositoryContract(name: string, make: () => SitesRepositor
     }));
     assert.equal((await store.project("default", "s1"))?.version, 0);
     assert.equal(await store.version("default", "s1", 1), undefined);
+  });
+
+  test(`${name}: an organization has one company home, changed only from the version it was read at`, async () => {
+    const store = await make();
+    assert.equal(await store.home("default"), undefined);
+    assert.equal(await store.putHome(home("s1"), 1), false, "nothing is there to change yet");
+    assert.equal(await store.putHome(home("s1"), 0), true);
+    assert.equal(await store.putHome(home("s2"), 0), false, "a second one is not added beside the first");
+    assert.deepEqual(await store.home("default"), home("s1"));
+    assert.equal(await store.home("other"), undefined, "another organization has its own");
+    const changed = home("s2", {
+      drive: "d1", name: "Intranet", logo: { hash: "h9", type: "image/png", size: 12 }, theme: { primary: "#0b8043", surface: "#f8f9fa" }, version: 2,
+      navigation: [{ label: "Handbook", target: { resource: { workspace: "default", type: "drive.file", id: "f1" } } }, { label: "News", target: { page: "news.html" } }],
+      updatedAt: 500, updatedBy: { id: "hedy", name: "Hedy" },
+    });
+    assert.equal(await store.putHome(changed, 3), false, "a stale version changes nothing");
+    assert.equal(await store.putHome(changed, 1), true);
+    assert.deepEqual(await store.home("default"), changed);
+    assert.equal(await store.putHome(home("s9", { workspace: "other" }), 0), true);
+    assert.equal((await store.home("other"))?.site, "s9");
+    assert.equal((await store.home("default"))?.site, "s2");
+    await assert.rejects(store.atomically(async (inside) => {
+      await inside.putHome(home("s3", { version: 3 }), 2);
+      throw new Error("stopped");
+    }));
+    assert.equal((await store.home("default"))?.site, "s2");
   });
 }

@@ -10,7 +10,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { translate, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { House, Lock } from "@open-workspace/client-core/ui/icons";
-import { entries, entryName, Overview, overview, Planned, sectionName } from "./console";
+import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import Indexing from "./indexing";
 import "./admin.css";
 
@@ -296,6 +296,10 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           : pageId === overview.id ? <Overview/>
           : page ? <Planned entry={page}/>
           : <p className="ad-message">{t("admin.noPage")}</p>)}
+        {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
+        {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id))
+          .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
+            setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
         {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
         {deploymentLanguages && !words && <DeploymentLanguage/>}
         {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>

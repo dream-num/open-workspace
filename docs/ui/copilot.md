@@ -66,4 +66,20 @@ At 1440×900, light theme. Where a value is Gemini's, it is the measure above; w
 | Notice | 11px/16px/500 `#747775`, centred | Gemini's notice (11px/16px/500 `#747775`) |
 | Page `#/copilot` | The product bar, then a column 320 px `#f8fafd` with a 1 px `#dde3ea` border, radius 16 px, with "New conversation", the tabs Conversations and Your agent.md (14px/20px/500, the current one `#0b57d0` with a bar below), and the conversation in a panel with radius 16 px whose input is 646 px wide | Drive's "Ask Gemini" page, measured above |
 
+## Voice
+
+Voice input in Copilot's composer (V2). There is no screen of Google's to measure it against: in the Plus edition Gemini's side panel in the editors has no microphone, and neither has Ask Gemini in Chat ([voice-input.md](voice-input.md), read on 2026-11-24); the Gemini web app's prompt box, which has one, was not read. The microphone, its settings and its listening states are the workspace's shared voice input, whose look is recorded in [voice-input.md](voice-input.md) and whose listening states follow the design standard by [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md). This table says only where it stands in Copilot. Values are the interface pack's tokens and the measures above; none is a new measure of Google's.
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| Microphone, shared layout | In the pill's row after the field: the microphone 40×40, its settings 32×32, then Send 40×40. A prompt wider than the row takes the row, and the three move under it, at the end | The shared voice input's button ([voice-input.md](voice-input.md)); the pill is C1's |
+| Microphone, the editors' card | 32×32 at the start of the row under the field, then its settings 32×32; Send stays at the end. The card stays 378×94 | Gemini's card has "+" and a tools icon, 32px each, at the start of that row and Send at its end (measured above); the microphone takes the place of tools Copilot does not have |
+| When it cannot listen | The microphone stays, in the muted color, with the reason as its tooltip. The reason is not written under the field: it stays a status for screen readers | VOI-010; a line under the field would change the measured card for every deployment without a speech model |
+| Listening | The field keeps its row. Under it the words as they come, 14px/20px in the variant color; then one row: the microphone pressed (primary on the primary container), the level, the time 14px/20px, and at the end Cancel, Stop and Send, Send filled in the primary color; then the state in 12px. The composer's own Send, and the stop button of a working run, are not shown meanwhile | [Decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md); the voice input's Send is the one Send while it listens |
+| After Stop | What was said is in the field at the cursor, the cursor after it, and "Transcript ready to review" under the row until the text is sent or the microphone used again | VAT-02 |
+| Settings | The voice input's menu opens above the composer, 8px from it, at most 280px wide, with the menu's elevation: from the end of the pill, from the start of the card | The composer is at the bottom of the panel, so a menu below it would leave the window |
+| A spoken prompt | Material Symbols' `mic`, 16px, in the variant color, 6px before the words in the person's bubble; its name is "Spoken" | VOI-020. Gemini marks nothing, having no microphone here |
+
+Held by `tests/copilot.spec.ts`, "voice input in the composer". Not compared on a screen with any Google product.
+
 What differs on purpose: Copilot shows every call it makes with how it ended, and asks before one that leaves the workspace or cannot be undone, where Gemini shows less; the person's agent.md is in the panel, where Gemini has Gems elsewhere.

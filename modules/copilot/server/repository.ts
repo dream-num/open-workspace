@@ -18,6 +18,8 @@ export interface StoredRun {
   user: string;
   state: RunState;
   prompt: string;
+  /** `voice` when the person said the prompt (VOI-020); a typed prompt has none. */
+  input?: "voice";
   answer: string;
   target?: RunTarget;
   context?: RunView["context"];

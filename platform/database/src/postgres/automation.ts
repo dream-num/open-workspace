@@ -1,16 +1,65 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
+  approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
-  type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
 } from "../schema/automation.ts";
 
 const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
 const runPlaces = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
+const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
+const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
+
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   return repositoryOf<AutomationRepository>(database, {
+    connections: async (on, workspace) => (await on.query<ConnectionRow>("SELECT * FROM automation_connections WHERE workspace_id = $1 ORDER BY name, id", [workspace])).rows.map(connectionRow),
+    connection: async (on, workspace, id) => {
+      const row = (await on.query<ConnectionRow>("SELECT * FROM automation_connections WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && connectionRow(row);
+    },
+    async putConnection(on, entry) {
+      await on.query(`INSERT INTO automation_connections (${connectionColumns}) VALUES (${places(connectionColumns)})
+        ON CONFLICT (id) DO UPDATE SET ${updates(connectionColumns, ["id", "workspace_id", "created_at"])}`, connectionValues(entry));
+    },
+    async removeConnection(on, workspace, id) {
+      await on.query("DELETE FROM automation_approvals WHERE workspace_id = $1 AND connection_id = $2", [workspace, id]);
+      await on.query("DELETE FROM automation_connections WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    async approvals(on, workspace, filter = {}) {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      const place = (value: unknown) => { values.push(value); return `$${values.length}`; };
+      if (filter.state) where.push(`state = ${place(filter.state)}`);
+      if (filter.connection) where.push(`connection_id = ${place(filter.connection)}`);
+      if (filter.flow) where.push(`flow_id = ${place(filter.flow)}`);
+      return (await on.query<ApprovalRow>(`SELECT * FROM automation_approvals WHERE ${where.join(" AND ")} ORDER BY requested_at DESC, id DESC`, values)).rows.map(approvalRow);
+    },
+    approval: async (on, workspace, id) => {
+      const row = (await on.query<ApprovalRow>("SELECT * FROM automation_approvals WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && approvalRow(row);
+    },
+    approvalFor: async (on, workspace, connectionId, flowId, scope) => {
+      const row = (await on.query<ApprovalRow>("SELECT * FROM automation_approvals WHERE workspace_id = $1 AND connection_id = $2 AND flow_id = $3 AND scope = $4", [workspace, connectionId, flowId, scope])).rows[0];
+      return row && approvalRow(row);
+    },
+    addApproval: async (on, entry) => ((await on.query(`INSERT INTO automation_approvals (${approvalColumns}) VALUES (${places(approvalColumns)}) ON CONFLICT DO NOTHING`, approvalValues(entry))).rowCount ?? 0) > 0,
+    async putApproval(on, entry) {
+      await on.query(`INSERT INTO automation_approvals (${approvalColumns}) VALUES (${places(approvalColumns)})
+        ON CONFLICT (id) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at, decided_by = excluded.decided_by, note = excluded.note, kinds = excluded.kinds`, approvalValues(entry));
+    },
+    callbackByToken: async (on, hash) => { const row = (await on.query<CallbackRow>("SELECT * FROM automation_callbacks WHERE token_hash = $1", [hash])).rows[0]; return row && callbackRow(row); },
+    callbackOf: async (on, run, step) => { const row = (await on.query<CallbackRow>("SELECT * FROM automation_callbacks WHERE run_id = $1 AND step_key = $2", [run, step])).rows[0]; return row && callbackRow(row); },
+    async putCallback(on, wait) {
+      await on.query(`INSERT INTO automation_callbacks (${callbackColumns}) VALUES (${places(callbackColumns)})
+        ON CONFLICT (id) DO UPDATE SET state = excluded.state, expires_at = excluded.expires_at, settled_at = excluded.settled_at, status = excluded.status, schema = excluded.schema, body = excluded.body`, callbackValues(wait));
+    },
+    settleCallback: async (on, id, state, at, body) => ((await on.query("UPDATE automation_callbacks SET state = $1, settled_at = $2, body = $3 WHERE id = $4 AND state = 'pending'",
+      [state, at, body === undefined ? null : JSON.stringify(body), id])).rowCount ?? 0) > 0,
+
+
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),
     documentFlow: async (on, workspace, id) => {
       const row = (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
@@ -18,11 +67,13 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     startingDocuments: async (on, workspace, event) => (await on.query<DocumentFlowRow>(
       "SELECT * FROM automation_documents WHERE workspace_id = $1 AND starter_event = $2 AND enabled = 1 ORDER BY created_at, id", [workspace, event])).rows.map(documentFlowRow),
+    scheduledDocuments: async (on) => (await on.query<DocumentFlowRow>(
+      "SELECT * FROM automation_documents WHERE schedule IS NOT NULL AND enabled = 1 ORDER BY created_at, id")).rows.map(documentFlowRow),
     async putDocumentFlow(on, entry) {
-      await on.query(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      await on.query(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing, schedule)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, enabled = excluded.enabled, active_revision = excluded.active_revision,
-          enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing`, documentFlowValues(entry));
+          enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing, schedule = excluded.schedule`, documentFlowValues(entry));
     },
     async removeDocumentFlow(on, workspace, id) { await on.query("DELETE FROM automation_documents WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     async putRevision(on, entry) {

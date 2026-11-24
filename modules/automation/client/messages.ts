@@ -417,4 +417,9 @@ export default {
   "flows.versions.lead": "Each save is a version. The one that is on runs until another is checked and turned on.",
   "flows.versions.runs": "Runs",
   "flows.versions.verified": "Checked",
+  "flows.skills.label": "Skills",
+  "flows.skills.hint": "Apply skills you turned on in Copilot. Their instructions are read as yours.",
+  "flows.skills.none": "You have no skills turned on. Turn one on in Copilot's Skills.",
+  "flows.skills.unavailable": "Skills cannot be listed here.",
+  "flows.skills.unusable": "{name} (off or unavailable)",
 };

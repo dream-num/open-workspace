@@ -441,4 +441,9 @@ export default {
   "flows.table.starterLead": "流程开启后，表格中每新增一条记录，流程就以你的身份读取并启动一次。",
   "flows.table.table": "表格或命名范围",
   "flows.table.unreadable": "无法读取该电子表格：请检查链接，并确认你有权打开它。",
+  "flows.skills.label": "技能",
+  "flows.skills.hint": "应用你在 Copilot 中开启的技能。其说明会被视为你本人的指示。",
+  "flows.skills.none": "你没有开启任何技能。请在 Copilot 的“技能”中开启。",
+  "flows.skills.unavailable": "此处无法列出技能。",
+  "flows.skills.unusable": "{name}（已关闭或不可用）",
 };

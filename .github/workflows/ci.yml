@@ -192,6 +192,25 @@ jobs:
           done
           curl -fsS "$WORKSPACE_COVERS_URL/health/ready"
           pnpm test:e2e tests/covers.spec.ts
+      - name: A call carries media through the separate media service
+        if: matrix.shard == 2 && matrix.storage == 'local'
+        env:
+          WORKSPACE_RTC_MEDIA_URL: http://127.0.0.1:3030
+          WORKSPACE_TEST_EXPECT_MEDIA: ready
+        run: |
+          # The service and the workspace share a secret, and the workspace signs join grants with a key: both made here.
+          export WORKSPACE_RTC_MEDIA_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_GRANT_KEY="$(openssl rand -hex 32)"
+          pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+          test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          WORKSPACE_RTC_LISTEN_IP=127.0.0.1 WORKSPACE_RTC_WORKERS=1 node --experimental-strip-types services/media/main.ts &
+          media_pid=$!
+          trap 'kill "$media_pid" || true' EXIT
+          for attempt in $(seq 1 30); do
+            curl -fsS "$WORKSPACE_RTC_MEDIA_URL/health/ready" && break
+            sleep 1
+          done
+          curl -fsS "$WORKSPACE_RTC_MEDIA_URL/health/ready"
+          pnpm test:e2e tests/meet-media.spec.ts
       - if: matrix.storage == 's3'
         run: |
           .github/scripts/start-seaweedfs.sh

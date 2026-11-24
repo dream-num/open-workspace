@@ -37,7 +37,7 @@ test("each app's capabilities are listed on HTTP, MCP, the command line and flow
   const modules = (await capability("workspace.module.list", {}, ada)).body as { id: string; state: string }[];
   assert.deepEqual(modules.filter((module) => module.state === "not_loaded"), []);
   const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as CatalogEntry[];
-  assert.deepEqual([...new Set(catalog.map((entry) => entry.module))].sort(), ["admin", "automation", "calendar", "chat", "copilot", "drive", "identity", "knowledge", "localization", "meet", "models", "notifications", "office", "organization", "recording", "rtc", "sites", "translation", "workspace"]);
+  assert.deepEqual([...new Set(catalog.map((entry) => entry.module))].sort(), ["admin", "authorization", "automation", "calendar", "chat", "copilot", "drive", "identity", "knowledge", "localization", "meet", "models", "notifications", "office", "organization", "recording", "rtc", "sites", "translation", "workspace"]);
 
   // Over HTTP: each capability says, for each channel, that it is served there or why it is not.
   for (const entry of catalog) {

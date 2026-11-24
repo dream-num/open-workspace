@@ -13,6 +13,8 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
       return (await on.query<{ resource_id: string }>(`SELECT DISTINCT resource_id FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND (${clauses.join(" OR ")}) ORDER BY resource_id`, values))
         .rows.map((row) => row.resource_id);
     },
+    grantsOf: async (on, workspace, subject) => (await on.query<GrantDbRow>(
+      "SELECT * FROM grants WHERE workspace_id = $1 AND subject_kind = $2 AND subject_id = $3 ORDER BY resource_type, resource_id", [workspace, ...subjectColumns(subject)])).rows.map(grantRow),
     async putGrant(on, workspace, grant) {
       await on.query(`INSERT INTO grants (workspace_id, resource_type, resource_id, subject_kind, subject_id, role, granted_by, granted_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (workspace_id, resource_type, resource_id, subject_kind, subject_id) DO UPDATE SET role = excluded.role, granted_by = excluded.granted_by, granted_at = excluded.granted_at`,

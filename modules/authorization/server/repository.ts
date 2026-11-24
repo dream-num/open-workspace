@@ -31,6 +31,8 @@ export interface AccessRepository {
   grants(workspace: string, type: string, resources: string[]): Promise<GrantRow[]>;
   /** The resources of a type granted to any of these subjects. */
   granted(workspace: string, type: string, subjects: Subject[]): Promise<string[]>;
+  /** Every grant that names this subject, across the types of resource, for listing what it was given (K6). */
+  grantsOf(workspace: string, subject: Subject): Promise<GrantRow[]>;
   /** Gives a subject a role on a resource, or changes the one it has. */
   putGrant(workspace: string, grant: GrantRow): Promise<void>;
   removeGrant(workspace: string, type: string, resource: string, subject: Subject): Promise<void>;

@@ -1,5 +1,5 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
+import { administeredColumns, grantRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type ProtectedPlaceDbRow, type SettingDbRow } from "../schema/access.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAccess(database: SqliteDatabase): AccessRepository {
@@ -13,6 +13,10 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT (workspace_id, resource_type, resource_id, key) DO UPDATE SET value = excluded.value, changed_by = excluded.changed_by, changed_at = excluded.changed_at,
       version = resource_settings.version + 1, by_administrator = excluded.by_administrator, lock_json = excluded.lock_json`);
+  const putProtection = sql(`INSERT INTO protected_places (workspace_id, resource_type, resource_id, approvers, reverify_hours, export_verify, approval_days, protected_by, protected_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, resource_type, resource_id) DO UPDATE SET approvers = excluded.approvers, reverify_hours = excluded.reverify_hours,
+      export_verify = excluded.export_verify, approval_days = excluded.approval_days, protected_by = excluded.protected_by, protected_at = excluded.protected_at`);
   const store = repositoryOf<AccessRepository>(database, {
     grants: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
       ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow) : [],
@@ -40,6 +44,14 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
         sql(`DELETE FROM ${table} WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})`).run(workspace, type, ...resources);
       }
     },
-  }, { readJoins: ["grants", "settings"] });
+    protections: (workspace, type, resources) => {
+      if (resources && !resources.length) return [];
+      const where = ["workspace_id = ?", ...(type ? ["resource_type = ?"] : []), ...(resources ? [`resource_id IN (${marks(resources.length)})`] : [])];
+      return (sql(`SELECT * FROM protected_places WHERE ${where.join(" AND ")} ORDER BY protected_at, resource_id`)
+        .all(workspace, ...(type ? [type] : []), ...(resources ?? [])) as unknown as ProtectedPlaceDbRow[]).map(protectedPlaceRow);
+    },
+    putProtection: (workspace, place) => void putProtection.run(workspace, place.type, place.id, place.approvers, place.reverifyHours, place.exportVerify ? 1 : 0, place.approvalDays, place.by, place.at),
+    removeProtection: (workspace, type, resource) => Number(sql("DELETE FROM protected_places WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?").run(workspace, type, resource).changes) > 0,
+  }, { readJoins: ["grants", "settings", "protections"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

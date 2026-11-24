@@ -49,3 +49,5 @@ In the workspace database, in both of its forms, every row with its workspace.
 ## Open
 
 - How long a decision may be cached, and what clears it
+- EN2: an approval names the protected place it was asked for; a file under two protected places needs an approval for each. A copy of protected content made inside the workspace (Make a copy) asks what an export asks, and the copy is protected only if it lands under a protected place.
+- EN2: an open collaboration connection keeps the context it opened with; it stays open while the key's standing has a proof from the last five minutes, which the page's requests renew. Asking the connection itself for a new proof needs a message the collaboration protocol does not have.

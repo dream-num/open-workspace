@@ -1,5 +1,5 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
+import { administeredColumns, grantRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type ProtectedPlaceDbRow, type SettingDbRow } from "../schema/access.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 export function postgresAccess(database: PostgresDatabase): AccessRepository {
@@ -38,6 +38,24 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async forget(on, workspace, type, resources) {
       for (const table of ["grants", "resource_settings"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3)`, [workspace, type, resources]);
     },
-  }, { readJoins: ["grants", "settings"] });
+    async protections(on, workspace, type, resources) {
+      if (resources && !resources.length) return [];
+      const values: unknown[] = [workspace];
+      const where = ["workspace_id = $1"];
+      if (type) { values.push(type); where.push(`resource_type = $${values.length}`); }
+      if (resources) { values.push(resources); where.push(`resource_id = ANY($${values.length})`); }
+      return (await on.query<ProtectedPlaceDbRow>(`SELECT * FROM protected_places WHERE ${where.join(" AND ")} ORDER BY protected_at, resource_id`, values)).rows.map(protectedPlaceRow);
+    },
+    async putProtection(on, workspace, place) {
+      await on.query(`INSERT INTO protected_places (workspace_id, resource_type, resource_id, approvers, reverify_hours, export_verify, approval_days, protected_by, protected_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (workspace_id, resource_type, resource_id) DO UPDATE SET approvers = excluded.approvers, reverify_hours = excluded.reverify_hours,
+          export_verify = excluded.export_verify, approval_days = excluded.approval_days, protected_by = excluded.protected_by, protected_at = excluded.protected_at`,
+      [workspace, place.type, place.id, place.approvers, place.reverifyHours, place.exportVerify ? 1 : 0, place.approvalDays, place.by, place.at]);
+    },
+    async removeProtection(on, workspace, type, resource) {
+      return ((await on.query("DELETE FROM protected_places WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3", [workspace, type, resource])).rowCount ?? 0) > 0;
+    },
+  }, { readJoins: ["grants", "settings", "protections"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

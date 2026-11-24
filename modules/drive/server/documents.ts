@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Action } from "@open-workspace/core/access";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ContentUse } from "@open-workspace/core/protection";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
@@ -30,13 +32,26 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     const file = all.find((entry) => entry.id === id);
     if (!file || isTrashed(all, file)) return undefined;
     const { owner: _owner, ownerName: _name, ...entry } = file;
+    // A protected file's name and place are its entry; its first lines are content, held back (EN2).
+    if (await access.isProtected(caller.workspace, id)) {
+      const { preview: _preview, ...bare } = entry;
+      return { ...bare, protected: true };
+    }
     return entry;
   }
+  /** The actions that reach a file's content, and what each is for, for the protection's condition (EN2). */
+  const contentUse = (action: Action): ContentUse | undefined => {
+    if (action === "download" || action === "print") return "download";
+    if (action === "export" || action === "duplicate" || action === "copy") return "export";
+    if (["read", "comment", "edit", "read_history", "restore_version"].includes(action)) return "collaborate";
+    return undefined;
+  };
   return {
     find,
     read: async (caller, id) => {
       const file = await find(caller, id);
       if (!file) throw new CatalogError("The file is unavailable.");
+      await access.guard(caller, id, "open");
       // A mounted file has no snapshot here: its content is its source's, read there at each opening (sources.ts).
       if (file.source) throw new CatalogError(`${file.name} is kept outside the workspace and only reads here.`);
       const stored = await repository.content(caller.workspace, id);
@@ -74,6 +89,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     upload: async (caller, source, file, bytes, publication) => {
       const id = randomUUID();
       await access.check(caller, source, "export");
+      await access.guard(caller, source, "export");
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       const largest = await uploads.largest(caller);
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
@@ -111,8 +127,19 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         throw error;
       }
     },
-    allowed: (caller, id, action) => access.may(caller, id, action),
-    capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,
+    async allowed(caller, id, action) {
+      if (!await access.may(caller, id, action)) return false;
+      const use = contentUse(action);
+      return !use || access.reaches(caller, id, use);
+    },
+    // What may be done with a protected file's content needs an approved browser: without one there is nothing to do
+    // in it, and an editor open without one is put out (EN2, ENT-025).
+    capabilities: async (caller, id) => {
+      const view = await access.view(caller, id);
+      if (!view) return undefined;
+      return view.protected && !await access.reaches(caller, id, "collaborate") ? undefined : view.capabilities;
+    },
+    protect: (caller, id, use) => access.guard(caller, id, use),
     async entry(workspace, id) {
       const catalog = await repository.catalog(workspace);
       const file = catalog.find((entry) => entry.id === id);
@@ -123,6 +150,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     async bytes(caller, id) {
       const file = await find(caller, id);
       if (!file || file.kind !== "upload" || !await access.may(caller, id, "export")) return undefined;
+      await access.guard(caller, id, "export");
       const content = await repository.content(caller.workspace, id);
       const key = blobOf(id, content);
       return key && content ? { key, size: content.size ?? file.size, sha256: content.sha256, type: content.mediaType ?? file.mediaType ?? "application/octet-stream" } : undefined;

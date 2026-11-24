@@ -30,6 +30,9 @@ import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { checkLogoutToken, LogoutTokenError, seenTokens } from "./back-channel.ts";
+import { browserEvents } from "@open-workspace/core/protection";
+import { BROWSER_KEYS, principalBrowser, type BrowserKeys } from "@open-workspace/server-core/browsers";
+import { browserSettings, browsersServer } from "./browsers.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -88,9 +91,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
   return {
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
-      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings],
-      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents)],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
+      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
@@ -99,6 +102,8 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       });
       services.provide(IDENTITY, signIn.identity);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
+      // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
+      services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
       services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
       return signIn.serve(context);
@@ -107,6 +112,11 @@ export function accountModule(installation?: InstallationSessions): ServerModule
 }
 
 export const identity = accountModule();
+
+/** Where no browser can be kept: none stands, so protected content reaches nobody. */
+const noBrowsers: BrowserKeys = {
+  standing: async () => undefined, list: async () => [], decide: async () => undefined, revoke: async () => undefined, forget: async () => {},
+};
 
 /** An installation may supply its own console sign-in route while sharing standard sessions and OAuth. */
 export interface InstallationSessions {
@@ -132,7 +142,7 @@ const everyoneInFirst: Memberships = {
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
   extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; serviceAccounts: ServiceAccounts; serve(context: ServerContext): RunningModule } {
+  { identity: Identity; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -286,6 +296,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Which callers are service accounts, for the modules that ask (K6). Without the store of apps there are none.
   const serviceAccounts: ServiceAccounts = apps?.services.port ?? { of: async () => undefined, people: async () => [] };
 
+  // Approved browsers (EN2, decision 0044): keys, WebAuthn, proofs and revoking from another browser (browsers.ts).
+  const browserSide = repository.browsers && !installation ? browsersServer({
+    page, repository, browsers: repository.browsers, memberships, holderOf, events: extra.events, audit: extra.audit, configuration: extra.configuration,
+  }) : undefined;
+
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
     // The workspace's own accounts have no address to go to: the page shows their steps itself.
     ...(own ? [{ id: OWN_ACCOUNTS, kind: "password" as const, name: "Open Workspace account" }] : []),
@@ -295,7 +310,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
     async identify(request) {
       if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
       const holder = await holderOf(request);
-      return holder && (await principalOf(holder)).principal;
+      if (!holder) return undefined;
+      const { principal } = await principalOf(holder);
+      // A session's request may carry a proof by one of its person's browser keys; a program's never does.
+      const browser = request && browserSide ? await browserSide.browserOf(request, holder.user.id) : undefined;
+      return browser ? { ...principal, [principalBrowser]: browser } : principal;
     },
     methods,
     async session(request): Promise<Session> {
@@ -447,8 +466,12 @@ export function accounts(config: Config, repository: AccountsRepository, members
 
       apps?.serve(app);
       selfKept?.serve(app);
+      browserSide?.serve(app);
       return {
-        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+        capabilities: [
+          ...extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...browserSide?.capabilities ?? [],
+        ],
         notes: () => installation ? [] : [
           ...(own ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),
@@ -457,5 +480,5 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, serviceAccounts, serve: signIn.serve };
+  return { identity, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

@@ -9,6 +9,7 @@ import { callbackSchema } from "@open-workspace/core/subscription";
 import type { AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
+import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
 
 /*
@@ -174,8 +175,10 @@ export function contextFor(principal: RequestPrincipal, channel: ExecutionContex
   const { user, kind, scopes, workspace, via } = principal;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.");
   const localization = principal[principalLocalization];
+  // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
+  const browser = (principal as WithBrowser)[principalBrowser];
   return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}) };
+    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */

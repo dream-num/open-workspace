@@ -36,6 +36,7 @@
     "./operations": "./src/operations.ts",
     "./organization": "./src/organization.ts",
     "./people": "./src/people.ts",
+    "./protection": "./src/protection.ts",
     "./resource": "./src/resource.ts",
     "./service-account": "./src/service-account.ts",
     "./skills": "./src/skills.ts",

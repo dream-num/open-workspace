@@ -3,6 +3,11 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { ShieldCheck } from "@open-workspace/client-core/ui/icons";
 
+import { installProofs } from "./proofs";
+
+// Requests that reach protected files carry this browser's proof, from wherever on the page they are made (EN2).
+installProofs();
+
 registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**

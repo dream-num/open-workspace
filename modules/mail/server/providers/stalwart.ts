@@ -1,7 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  MailAbilities, MailProvider, MailProviderState, MailSummary, OutgoingMessage, RecipientOutcome, SendOutcome,
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
+  OutgoingMessage, RecipientOutcome, SendOutcome,
 } from "@open-workspace/mail-contracts";
+import { textOfHtml } from "../text.ts";
 
 /*
  * Stalwart over JMAP (MAIL-002; RFC 8620, RFC 8621; decision 0027). The workspace's server is the only one that talks
@@ -34,8 +36,37 @@ export const stalwartAbilities: MailAbilities = {
 };
 
 type Invocation = [string, Record<string, unknown>, string];
-interface Session { apiUrl: string; accountId: string }
+interface Session {
+  apiUrl: string;
+  accountId: string;
+  /** Where blobs go up and come down, as paths with `{accountId}`, `{blobId}`, `{name}` and `{type}` in them. */
+  uploadUrl: string;
+  downloadUrl: string;
+  /** Every account the login sees: its own, and the groups it belongs to, by their names. */
+  accounts: Record<string, { name: string; isPersonal?: boolean }>;
+}
 type Fetch = typeof fetch;
+
+/** The properties a list shows, and the ones reading a message adds. */
+const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "preview", "keywords", "hasAttachment"];
+const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues"];
+interface JmapAddress { email: string; name?: string | null }
+interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number }
+interface JmapEmail {
+  id: string; threadId?: string; messageId?: string[] | null; from?: JmapAddress[] | null; to?: JmapAddress[] | null; cc?: JmapAddress[] | null; bcc?: JmapAddress[] | null;
+  replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
+  inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; attachments?: JmapPart[];
+  bodyValues?: Record<string, { value: string }>;
+}
+const emails = (list: JmapAddress[] | null | undefined) => (list ?? []).map((entry) => entry.email.toLowerCase());
+/** A Message-ID as JMAP keeps it: without its angle brackets. */
+const bareId = (messageId: string) => messageId.trim().replace(/^<|>$/g, "");
+
+/** The path of a session's address with its variables filled in; the address itself is the workspace's (see session). */
+function fill(template: string, values: Record<string, string>) {
+  const path = template.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, "");
+  return path.replace(/\{(\w+)\}/g, (_whole, name: string) => encodeURIComponent(values[name] ?? ""));
+}
 
 /** How long one call to the instance may take before it is given up as not answering. */
 const TIMEOUT_MS = 10_000;
@@ -64,7 +95,14 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   }
 
   async function call(login: string, apiPath: string, using: string[], methodCalls: Invocation[]): Promise<Invocation[]> {
-    const response = await http(apiPath, login, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ using: [CORE, ...using], methodCalls }) });
+    let response: Response;
+    try {
+      response = await http(apiPath, login, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ using: [CORE, ...using], methodCalls }) });
+    } catch (error) {
+      // A request that may have reached the instance and was not answered in time is said as such: a send may have gone.
+      if (error instanceof WorkspaceError && /aborted|timeout/i.test(error.message)) throw new WorkspaceError("unavailable", `The mail server did not answer in time: ${error.message}`, { retryable: true });
+      throw error;
+    }
     if (!response.ok) throw unavailable(`The mail server answered ${response.status} to a JMAP request.`);
     const answer = await response.json() as { methodResponses?: Invocation[] };
     const responses = answer.methodResponses ?? [];
@@ -82,22 +120,96 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   async function session(address: string): Promise<Session> {
     const response = await http("/.well-known/jmap", as(address));
     if (!response.ok) throw unavailable(`The mail server has no mailbox ${address} (${response.status}).`);
-    const value = await response.json() as { apiUrl?: string; primaryAccounts?: Record<string, string> };
+    const value = await response.json() as { apiUrl?: string; uploadUrl?: string; downloadUrl?: string; primaryAccounts?: Record<string, string>; accounts?: Session["accounts"] };
     const accountId = value.primaryAccounts?.[MAIL];
     if (!value.apiUrl || !accountId) throw unavailable(`The mail server gave ${address} no mail account.`);
-    return { apiUrl: new URL(value.apiUrl, `${base}/`).pathname, accountId };
+    return {
+      apiUrl: new URL(value.apiUrl, `${base}/`).pathname, accountId, accounts: value.accounts ?? {},
+      uploadUrl: value.uploadUrl ?? "/jmap/upload/{accountId}/", downloadUrl: value.downloadUrl ?? "/jmap/download/{accountId}/{blobId}/{name}?accept={type}",
+    };
+  }
+
+  /**
+   * Where a mailbox is reached: as itself, or for a shared one through its member's own login, where Stalwart shows
+   * the group as an account shared with them. The account is found by the group's address, or by its local part
+   * where the session names it so (modules/mail/DESIGN.md, "Open").
+   */
+  async function reach(access: MailboxAccess) {
+    const address = access.address.trim().toLowerCase();
+    const login = (access.via ?? access.address).trim().toLowerCase();
+    const current = await session(login);
+    if (!access.via || login === address) return { login, session: current, accountId: current.accountId, own: current.accountId };
+    const local = address.slice(0, address.lastIndexOf("@"));
+    const found = Object.entries(current.accounts).find(([, account]) => !account.isPersonal && [address, local].includes(account.name.trim().toLowerCase()));
+    if (!found) throw new WorkspaceError("forbidden", `The mail server does not give ${login} the shared mailbox ${address}.`);
+    return { login, session: current, accountId: found[0], own: current.accountId };
+  }
+  type Reached = Awaited<ReturnType<typeof reach>>;
+  const jmap = (where: Reached, methodCalls: Invocation[], using: string[] = [MAIL]) => call(as(where.login), where.session.apiUrl, using, methodCalls);
+
+  /** The folders of an account by their roles, and the roles by the folders. */
+  async function folders(where: Reached, accountId = where.accountId) {
+    const list = (result(await jmap(where, [["Mailbox/get", { accountId, ids: null, properties: ["id", "name", "role"] }, "m"]]), "m").list ?? []) as { id: string; role?: string | null }[];
+    const byRole = (role: string) => list.find((box) => box.role === role)?.id;
+    return { inbox: byRole("inbox"), drafts: byRole("drafts"), sent: byRole("sent"), roleOf: (id: string) => list.find((box) => box.id === id)?.role ?? undefined };
+  }
+
+  const summary = (email: JmapEmail): MailSummary => ({
+    id: email.id, ...(email.messageId?.[0] ? { messageId: email.messageId[0] } : {}), from: emails(email.from)[0] ?? "", to: emails(email.to),
+    subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), preview: email.preview ?? "", unread: !email.keywords?.$seen,
+    ...(email.threadId ? { threadId: email.threadId } : {}), hasAttachment: Boolean(email.hasAttachment),
+  });
+  function message(email: JmapEmail, roleOf: (id: string) => string | undefined): MailMessage {
+    const text = (email.textBody ?? []).map((part) => {
+      const value = part.partId ? email.bodyValues?.[part.partId]?.value ?? "" : "";
+      return part.type === "text/html" ? textOfHtml(value) : value;
+    }).join("\n");
+    const known = new Set<MailFolder>(["inbox", "sent", "drafts"]);
+    return {
+      ...summary(email), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
+      attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({ blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0 })),
+      inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
+      folders: Object.keys(email.mailboxIds ?? {}).map(roleOf).filter((role): role is MailFolder => known.has(role as MailFolder)),
+    };
+  }
+
+  /** Puts bytes into an account the login may write, as a blob a message can name. */
+  async function upload(where: Reached, accountId: string, file: { name: string; type: string; bytes: Uint8Array }): Promise<MailAttachment> {
+    const response = await http(fill(where.session.uploadUrl, { accountId }), as(where.login), { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file.bytes });
+    if (!response.ok) throw unavailable(`The mail server would not keep the file ${file.name} (${response.status}).`);
+    const blob = await response.json() as { blobId: string; type?: string; size?: number };
+    return { blobId: blob.blobId, name: file.name, type: file.type || blob.type || "application/octet-stream", size: blob.size ?? file.bytes.byteLength };
+  }
+
+  /** The messages with this Message-ID in an account, with whether each is a draft not sent yet. */
+  async function byMessageId(where: Reached, accountId: string, messageId: string) {
+    const responses = await jmap(where, [
+      ["Email/query", { accountId, filter: { header: ["Message-ID", bareId(messageId)] }, limit: 10 }, "q"],
+      ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: ["id", "keywords", "mailboxIds"] }, "g"],
+    ]);
+    return (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => ({ id: email.id, draft: Boolean(email.keywords?.$draft) }));
+  }
+
+  /** A shared mailbox's copy of a message its member sent: moved from the member's account into its Sent. */
+  async function fileInShared(where: Reached, emailId: string) {
+    const { sent } = await folders(where);
+    const responses = await jmap(where, [["Email/copy", {
+      fromAccountId: where.own, accountId: where.accountId, onSuccessDestroyOriginal: true,
+      create: { copy: { id: emailId, mailboxIds: sent ? { [sent]: true } : {}, keywords: { $seen: true } } },
+    }, "c"]]);
+    const copied = result(responses, "c", "Email/copy") as { notCreated?: Record<string, { type: string; description?: string }> };
+    if (copied.notCreated?.copy) throw unavailable(`The mail server would not keep the message in the shared mailbox's sent mail: ${copied.notCreated.copy.description ?? copied.notCreated.copy.type}.`);
   }
 
   /** Management, as the instance's administrator. */
   const admin = (methodCalls: Invocation[]) => call(connection.user, "/jmap/", [STALWART], methodCalls);
 
-  async function mailboxes(address: string) {
-    const current = await session(address);
-    const responses = await call(as(address), current.apiUrl, [MAIL], [["Mailbox/get", { accountId: current.accountId, ids: null, properties: ["id", "name", "role"] }, "m"]]);
-    const list = (result(responses, "m").list ?? []) as { id: string; role?: string | null }[];
-    const role = (name: string) => list.find((box) => box.role === name)?.id;
-    return { session: current, inbox: role("inbox"), drafts: role("drafts"), sent: role("sent") };
+  /** The instance's accounts as the administrator sees them: people and groups. */
+  async function registry() {
+    return result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
+      { id: string; "@type"?: string; name: string; emailAddress?: string; memberGroupIds?: Record<string, boolean> | string[] }[];
   }
+  const groupIds = (value: Record<string, boolean> | string[] | undefined) => Array.isArray(value) ? value : Object.keys(value ?? {}).filter((key) => (value as Record<string, boolean>)[key]);
 
   return {
     /** The domains the instance holds. */
@@ -112,48 +224,123 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         .map((entry) => ({ id: entry.id, address: entry.emailAddress!.toLowerCase(), name: entry.name }));
     },
     async list(address: string, limit: number): Promise<MailSummary[]> {
-      const { session: current, inbox } = await mailboxes(address);
-      if (!inbox) return [];
-      const responses = await call(as(address), current.apiUrl, [MAIL], [
-        ["Email/query", { accountId: current.accountId, filter: { inMailbox: inbox }, sort: [{ property: "receivedAt", isAscending: false }], limit }, "q"],
-        ["Email/get", { accountId: current.accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: ["id", "messageId", "from", "to", "subject", "receivedAt", "preview", "keywords"] }, "g"],
+      return (await this.search({ address }, { folder: "inbox", limit })).messages;
+    },
+    /** Email/query with every condition given together, within a folder or the whole mailbox (MAIL-027). */
+    async search(access: MailboxAccess, query: MailSearch): Promise<MailPage> {
+      const where = await reach(access);
+      const folder = query.folder ?? "inbox";
+      const box = folder === "all" ? undefined : (await folders(where))[folder];
+      if (folder !== "all" && !box) return { messages: [], total: 0, position: 0 };
+      const filter: Record<string, unknown> = {
+        ...(box ? { inMailbox: box } : {}),
+        ...Object.fromEntries((["from", "to", "subject", "body", "text"] as const).filter((key) => query[key]?.trim()).map((key) => [key, query[key]!.trim()])),
+        ...(query.after !== undefined ? { after: new Date(query.after).toISOString() } : {}),
+        ...(query.before !== undefined ? { before: new Date(query.before).toISOString() } : {}),
+        ...(query.hasAttachment !== undefined ? { hasAttachment: query.hasAttachment } : {}),
+      };
+      const position = query.position ?? 0;
+      const responses = await jmap(where, [
+        ["Email/query", { accountId: where.accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], position, limit: query.limit, calculateTotal: true }, "q"],
+        ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: SUMMARY }, "g"],
       ]);
-      const emails = result(responses, "g", "Email/get").list as { id: string; messageId?: string[]; from?: { email: string }[]; to?: { email: string }[]; subject?: string; receivedAt: string; preview?: string; keywords?: Record<string, boolean> }[];
-      return emails.map((email) => ({
-        id: email.id, messageId: email.messageId?.[0], from: email.from?.[0]?.email ?? "", to: (email.to ?? []).map((entry) => entry.email),
-        subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), preview: email.preview ?? "", unread: !email.keywords?.$seen,
-      }));
+      const found = result(responses, "q", "Email/query") as { total?: number; position?: number };
+      const list = result(responses, "g", "Email/get").list as JmapEmail[];
+      return { messages: list.map(summary), total: found.total ?? list.length, position: found.position ?? position };
+    },
+    /** The conversation of a message, oldest first, with each message's text and files. */
+    async thread(access: MailboxAccess, id: string): Promise<MailThread | undefined> {
+      const where = await reach(access);
+      const first = result(await jmap(where, [["Email/get", { accountId: where.accountId, ids: [id], properties: ["id", "threadId"] }, "e"]]), "e").list as JmapEmail[];
+      const threadId = first[0]?.threadId ?? first[0]?.id;
+      if (!threadId) return undefined;
+      const responses = await jmap(where, [
+        ["Thread/get", { accountId: where.accountId, ids: [threadId] }, "t"],
+        ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "t", name: "Thread/get", path: "/list/*/emailIds" }, properties: FULL, fetchTextBodyValues: true }, "g"],
+      ]);
+      const { roleOf } = await folders(where);
+      const messages = (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => message(email, roleOf)).sort((left, right) => left.receivedAt - right.receivedAt);
+      if (!messages.length) return undefined;
+      return { id: threadId, subject: messages[0].subject, messages };
+    },
+    async mark(access: MailboxAccess, ids: string[], seen: boolean) {
+      const where = await reach(access);
+      const responses = await jmap(where, [["Email/set", { accountId: where.accountId, update: Object.fromEntries(ids.map((id) => [id, { "keywords/$seen": seen ? true : null }])) }, "u"]]);
+      const answer = result(responses, "u", "Email/set") as { notUpdated?: Record<string, { type: string }> };
+      const missing = Object.keys(answer.notUpdated ?? {});
+      if (missing.length) throw new WorkspaceError("not_found", `The mailbox has no message ${missing.join(", ")}.`);
+    },
+    async download(access: MailboxAccess, attachment: MailAttachment): Promise<Uint8Array> {
+      const where = await reach(access);
+      const response = await http(fill(where.session.downloadUrl, { accountId: where.accountId, blobId: attachment.blobId, name: attachment.name, type: attachment.type }), as(where.login));
+      if (!response.ok) throw unavailable(`The mail server did not give the file ${attachment.name} (${response.status}).`);
+      return new Uint8Array(await response.arrayBuffer());
     },
     /**
-     * Sends as the mailbox: the message is made in its Drafts and submitted in one request, and moved to Sent once
-     * submitted (RFC 8621, sections 4.6 and 7.5). Each recipient's answer from the instance's RCPT stage is kept.
+     * Sends as the mailbox: the message is made in the sender's own Drafts and submitted in one request, and moved to
+     * Sent once submitted (RFC 8621, sections 4.6 and 7.5). Each recipient's answer from the instance's RCPT stage is
+     * kept. Sent as a shared mailbox, it is submitted from the member's own account, which Stalwart lets members do,
+     * and then moved into the shared mailbox's Sent, since Stalwart keeps it only in the member's (MAIL-024).
+     * With `retry`, the Message-ID is looked for first, so that a send that timed out is never delivered twice.
      */
-    async send(address: string, message: OutgoingMessage): Promise<SendOutcome> {
-      const { session: current, drafts, sent } = await mailboxes(address);
-      if (!drafts) throw unavailable(`The mailbox ${address} has no Drafts folder to send from.`);
-      const identities = result(await call(as(address), current.apiUrl, [MAIL, SUBMISSION], [["Identity/get", { accountId: current.accountId, ids: null }, "i"]]), "i").list as { id: string; email: string }[];
-      const identity = identities.find((entry) => entry.email.toLowerCase() === message.from.toLowerCase());
-      if (!identity) throw new WorkspaceError("forbidden", `The mail server does not let ${address} send as ${message.from}.`);
-      const recipients = [...message.to, ...message.cc ?? []].map((entry) => entry.trim().toLowerCase());
-      const responses = await call(as(address), current.apiUrl, [MAIL, SUBMISSION], [
-        ["Email/set", { accountId: current.accountId, create: { draft: {
+    async send(mailbox: string | MailboxAccess, message: OutgoingMessage, options: { retry?: boolean } = {}): Promise<SendOutcome> {
+      const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
+      const where = await reach(access);
+      const shared = where.accountId !== where.own;
+      const own = { ...where, accountId: where.own };
+      const recipients = [...message.to, ...message.cc ?? [], ...message.bcc ?? []].map((entry) => entry.trim().toLowerCase());
+      if (options.retry) {
+        const mine = await byMessageId(own, where.own, message.messageId);
+        const filed = shared ? await byMessageId(where, where.accountId, message.messageId) : [];
+        const submitted = filed[0] ?? mine.find((email) => !email.draft);
+        if (submitted) {
+          // The first attempt went out; a copy still in the member's account is filed where the shared mailbox keeps it.
+          if (shared && !filed.length) await fileInShared(where, submitted.id);
+          return { send: message.send, messageId: message.messageId, state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })), found: true };
+        }
+        const unsent = mine.filter((email) => email.draft).map((email) => email.id);
+        if (unsent.length) await jmap(own, [["Email/set", { accountId: where.own, destroy: unsent }, "d"]]);
+      }
+      const { drafts, sent } = await folders(own);
+      if (!drafts) throw unavailable(`The mailbox ${where.login} has no Drafts folder to send from.`);
+      const identities = result(await jmap(own, [["Identity/get", { accountId: where.own, ids: null }, "i"]], [MAIL, SUBMISSION]), "i").list as { id: string; email: string }[];
+      let identity = identities.find((entry) => entry.email.toLowerCase() === message.from.toLowerCase())?.id;
+      if (!identity && shared) {
+        const made = result(await jmap(own, [["Identity/set", { accountId: where.own, create: { from: { email: message.from.toLowerCase(), name: "" } } }, "n"]], [MAIL, SUBMISSION]), "n") as { created?: Record<string, { id: string }> };
+        identity = made.created?.from?.id;
+      }
+      if (!identity) throw new WorkspaceError("forbidden", `The mail server does not let ${where.login} send as ${message.from}.`);
+      const files: MailAttachment[] = [];
+      for (const file of message.attachments ?? []) {
+        if ("bytes" in file) files.push(await upload(own, where.own, file));
+        else files.push(file);
+      }
+      // A forwarded file lives in the shared mailbox's account: the member's account needs its own handle on it.
+      const borrowed = shared ? (message.attachments ?? []).filter((file): file is MailAttachment => !("bytes" in file)).map((file) => file.blobId) : [];
+      if (borrowed.length) await jmap(own, [["Blob/copy", { fromAccountId: where.accountId, accountId: where.own, blobIds: borrowed }, "b"]]);
+      const responses = await jmap(own, [
+        ["Email/set", { accountId: where.own, create: { draft: {
           mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },
           from: [{ email: message.from }], to: message.to.map((email) => ({ email })), ...(message.cc?.length ? { cc: message.cc.map((email) => ({ email })) } : {}),
-          subject: message.subject, messageId: [message.messageId.replace(/^<|>$/g, "")],
+          ...(message.bcc?.length ? { bcc: message.bcc.map((email) => ({ email })) } : {}),
+          subject: message.subject, messageId: [bareId(message.messageId)],
+          ...(message.inReplyTo ? { inReplyTo: [bareId(message.inReplyTo)] } : {}), ...(message.references?.length ? { references: message.references.map(bareId) } : {}),
           bodyValues: { body: { value: message.text } }, textBody: [{ partId: "body", type: "text/plain" }],
+          ...(files.length ? { attachments: files.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
         } } }, "e"],
         ["EmailSubmission/set", {
-          accountId: current.accountId, create: { submission: { identityId: identity.id, emailId: "#draft" } },
+          accountId: where.own, create: { submission: { identityId: identity, emailId: "#draft" } },
           onSuccessUpdateEmail: { "#submission": { [`mailboxIds/${drafts}`]: null, ...(sent ? { [`mailboxIds/${sent}`]: true } : {}), "keywords/$draft": null } },
         }, "s"],
-      ]);
-      const draft = result(responses, "e", "Email/set") as { notCreated?: Record<string, { type: string; description?: string }> };
+      ], [MAIL, SUBMISSION]);
+      const draft = result(responses, "e", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
       if (draft.notCreated?.draft) throw unavailable(`The mail server would not keep the message: ${draft.notCreated.draft.description ?? draft.notCreated.draft.type}.`);
       const submitted = result(responses, "s", "EmailSubmission/set") as {
         created?: Record<string, { id: string; deliveryStatus?: Record<string, { smtpReply: string }> }>;
         notCreated?: Record<string, { type: string; description?: string }>;
       };
       const created = submitted.created?.submission;
+      if (created && shared && draft.created?.draft) await fileInShared(where, draft.created.draft.id);
       const outcomes: RecipientOutcome[] = recipients.map((recipient) => {
         if (!created) return { address: recipient, state: "refused", reply: submitted.notCreated?.submission?.description ?? submitted.notCreated?.submission?.type };
         const reply = created.deliveryStatus?.[recipient]?.smtpReply;
@@ -166,12 +353,56 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         state: accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused", recipients: outcomes,
       };
     },
+    /** Whether the instance holds a person's mailbox at this address. */
+    async hasMailbox(address: string) {
+      return (await this.accounts()).some((account) => account.address === address.trim().toLowerCase());
+    },
+    /**
+     * Makes a shared mailbox: a group account of Stalwart 1.x (`x:Account` of type Group), which cannot sign in and
+     * which its members see in their own sessions. One there already for the address is taken as it is.
+     */
+    async createShared(address: string, name: string) {
+      const wanted = address.trim().toLowerCase();
+      const at = wanted.lastIndexOf("@");
+      const domain = (await this.domains()).find((entry) => entry.name === wanted.slice(at + 1));
+      if (!domain) throw new WorkspaceError("invalid_input", `The mail server does not hold the domain of ${wanted}. Its domains are listed in Admin › Apps › Mail.`);
+      const there = (await registry()).find((entry) => entry.emailAddress?.toLowerCase() === wanted);
+      if (there) {
+        if ((there["@type"] ?? "User") !== "Group") throw new WorkspaceError("conflict", `${wanted} is a person's mailbox on the mail server, not a shared one.`);
+        return;
+      }
+      const made = result(await admin([["x:Account/set", { create: { group: { "@type": "Group", name: wanted.slice(0, at), domainId: domain.id, description: name } } }, "c"]]), "c") as { notCreated?: Record<string, { type: string; description?: string }> };
+      if (made.notCreated?.group) throw unavailable(`The mail server would not make ${wanted}: ${made.notCreated.group.description ?? made.notCreated.group.type}.`);
+    },
+    /** Adds a person's account to a shared mailbox's group, or takes it out (`memberGroupIds` of the person's account). */
+    async setSharedMember(shared: string, member: string, belongs: boolean) {
+      const list = await registry();
+      const group = list.find((entry) => entry["@type"] === "Group" && entry.emailAddress?.toLowerCase() === shared.trim().toLowerCase());
+      if (!group) throw new WorkspaceError("not_found", `The mail server has no shared mailbox ${shared}.`);
+      const person = list.find((entry) => (entry["@type"] ?? "User") === "User" && entry.emailAddress?.toLowerCase() === member.trim().toLowerCase());
+      if (!person) throw new WorkspaceError("not_found", `The mail server has no mailbox ${member}.`);
+      if (groupIds(person.memberGroupIds).includes(group.id) === belongs) return;
+      const answer = result(await admin([["x:Account/set", { update: { [person.id]: { [`memberGroupIds/${group.id}`]: belongs ? true : null } } }, "u"]]), "u") as { notUpdated?: Record<string, { type: string }> };
+      if (answer.notUpdated?.[person.id]) throw unavailable(`The mail server would not change ${member}'s shared mailboxes: ${answer.notUpdated[person.id].type}.`);
+    },
+    /**
+     * Gives a shared mailbox up: every member is taken out of its group. The group and its mail stay on the instance,
+     * for its administrators to keep or delete there (modules/mail/DESIGN.md, "Open").
+     */
+    async removeShared(address: string) {
+      const list = await registry();
+      const group = list.find((entry) => entry["@type"] === "Group" && entry.emailAddress?.toLowerCase() === address.trim().toLowerCase());
+      if (!group) return;
+      const members = list.filter((entry) => groupIds(entry.memberGroupIds).includes(group.id));
+      if (!members.length) return;
+      await admin([["x:Account/set", { update: Object.fromEntries(members.map((entry) => [entry.id, { [`memberGroupIds/${group.id}`]: null }])) }, "u"]]);
+    },
   };
 }
 export type StalwartClient = ReturnType<typeof stalwartClient>;
 
 /** Stalwart as a provider of the contract, reaching each organization's own instance (decision 0027, item 3). */
-export function stalwartProvider(connectionOf: (workspace: string) => Promise<StalwartConnection | { reason: string } | undefined>, options: { fetch?: Fetch } = {}): MailProvider & { client(workspace: string): Promise<StalwartClient> } {
+export function stalwartProvider(connectionOf: (workspace: string) => Promise<StalwartConnection | { reason: string } | undefined>, options: { fetch?: Fetch; timeoutMs?: number } = {}): MailProvider & { client(workspace: string): Promise<StalwartClient> } {
   async function client(workspace: string) {
     const connection = await connectionOf(workspace);
     if (!connection) throw new WorkspaceError("not_configured", "The organization has no mail server. An administrator sets one in Admin › Apps › Mail.");
@@ -194,6 +425,14 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
       }
     },
     async list(workspace, mailbox, query) { return (await client(workspace)).list(mailbox, query.limit); },
-    async send(workspace, mailbox, message) { return (await client(workspace)).send(mailbox, message); },
+    async send(workspace, mailbox, message, sendOptions) { return (await client(workspace)).send(mailbox, message, sendOptions); },
+    async search(workspace, mailbox, query) { return (await client(workspace)).search(mailbox, query); },
+    async thread(workspace, mailbox, id) { return (await client(workspace)).thread(mailbox, id); },
+    async mark(workspace, mailbox, ids, seen) { return (await client(workspace)).mark(mailbox, ids, seen); },
+    async download(workspace, mailbox, attachment) { return (await client(workspace)).download(mailbox, attachment); },
+    async createShared(workspace, address, name) { return (await client(workspace)).createShared(address, name); },
+    async setSharedMember(workspace, shared, member, belongs) { return (await client(workspace)).setSharedMember(shared, member, belongs); },
+    async removeShared(workspace, address) { return (await client(workspace)).removeShared(address); },
+    async hasMailbox(workspace, address) { return (await client(workspace)).hasMailbox(address); },
   };
 }

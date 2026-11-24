@@ -66,6 +66,11 @@ export interface WorkspaceFile {
   size?: number;
   /** Set for a file mounted from an outside source: its content and permissions are the source's, and it only reads here. */
   source?: FileSource;
+  /**
+   * Under a protected place (EN2, decision 0044): its content opens only in an approved browser, and lists show its
+   * name without a preview or a cover.
+   */
+  protected?: boolean;
 }
 
 /** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */

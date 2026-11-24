@@ -7,9 +7,9 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
 
-function requireAdministrator(context: ExecutionContext) {
+export function requireAdministrator(context: ExecutionContext, what = "its translation glossaries") {
   if (!administers(context.role) && !context.scopes.includes("admin")) {
-    throw new WorkspaceError("forbidden", "Only an organization administrator can manage its translation glossaries.");
+    throw new WorkspaceError("forbidden", `Only an organization administrator can manage ${what}.`);
   }
 }
 

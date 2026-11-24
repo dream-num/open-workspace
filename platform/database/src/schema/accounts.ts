@@ -178,3 +178,87 @@ export const agentAccountRow = (row: AgentAccountRow) => ({
 });
 /** An agent's account with its person's name, as every read of one answers. */
 export const agentAccountSelect = "SELECT a.*, u.name AS person_name FROM agent_accounts a LEFT JOIN users u ON u.id = a.person_id";
+
+/*
+ * Approved browsers (EN2, decision 0044): each browser's public key by its thumbprint, the authenticators that tie a
+ * person to a key, the approvals of keys for protected places, and the once-only values of the proofs: nonces given,
+ * ids of proofs seen, DBSC's challenges and credentials (by their hash). An approval is one row per organization, key
+ * and place; a new request replaces one that was declined, revoked or lapsed.
+ */
+const browserTables = (big: string) => `
+  CREATE TABLE browser_keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    jwk TEXT NOT NULL,
+    hardware INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    system TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    verified_at ${big} NOT NULL,
+    proved_at ${big},
+    revoked_at ${big},
+    revoked_by TEXT
+  );
+  CREATE INDEX browser_keys_user ON browser_keys (user_id);
+  CREATE TABLE browser_authenticators (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    public_key TEXT NOT NULL,
+    algorithm INTEGER NOT NULL,
+    sign_count ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    used_at ${big}
+  );
+  CREATE INDEX browser_authenticators_user ON browser_authenticators (user_id);
+  CREATE TABLE browser_approvals (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    key_id TEXT NOT NULL REFERENCES browser_keys (id) ON DELETE CASCADE,
+    place_type TEXT NOT NULL,
+    place_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    requested_at ${big} NOT NULL,
+    decided_by TEXT,
+    decided_at ${big},
+    expires_at ${big},
+    UNIQUE (workspace_id, key_id, place_type, place_id)
+  );
+  CREATE INDEX browser_approvals_user ON browser_approvals (user_id);
+  CREATE INDEX browser_approvals_place ON browser_approvals (workspace_id, place_type, place_id);
+  CREATE TABLE browser_once (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    key_id TEXT,
+    expires_at ${big} NOT NULL
+  );
+  CREATE INDEX browser_once_key ON browser_once (key_id);
+  CREATE INDEX browser_once_expiry ON browser_once (expires_at);
+`;
+accountsMigrations.push({ id: 193, name: "approved browsers: keys, authenticators, approvals and once-only values", sqlite: browserTables("INTEGER"), postgres: browserTables("BIGINT") });
+
+export interface BrowserKeyDbRow {
+  id: string; user_id: string; jwk: string; hardware: number | boolean; name: string; system: string; created_at: number | string; verified_at: number | string;
+  proved_at: number | string | null; revoked_at: number | string | null; revoked_by: string | null;
+}
+export const browserKeyRow = (row: BrowserKeyDbRow) => ({
+  id: row.id, user: row.user_id, jwk: row.jwk, hardware: Boolean(Number(row.hardware)), name: row.name, system: row.system,
+  createdAt: Number(row.created_at), verifiedAt: Number(row.verified_at),
+  ...(row.proved_at === null ? {} : { provedAt: Number(row.proved_at) }),
+  ...(row.revoked_at === null ? {} : { revokedAt: Number(row.revoked_at) }), ...(row.revoked_by === null ? {} : { revokedBy: row.revoked_by }),
+});
+export interface AuthenticatorDbRow { id: string; user_id: string; public_key: string; algorithm: number; sign_count: number | string; created_at: number | string; used_at: number | string | null }
+export const authenticatorRow = (row: AuthenticatorDbRow) => ({
+  id: row.id, user: row.user_id, publicKey: row.public_key, algorithm: Number(row.algorithm), signCount: Number(row.sign_count), createdAt: Number(row.created_at),
+  ...(row.used_at === null ? {} : { usedAt: Number(row.used_at) }),
+});
+export interface ApprovalDbRow {
+  id: string; workspace_id: string; user_id: string; key_id: string; place_type: string; place_id: string; state: string; requested_at: number | string;
+  decided_by: string | null; decided_at: number | string | null; expires_at: number | string | null;
+}
+export const approvalRow = (row: ApprovalDbRow) => ({
+  id: row.id, workspace: row.workspace_id, user: row.user_id, key: row.key_id, place: { type: row.place_type, id: row.place_id },
+  state: row.state as "pending" | "approved" | "declined" | "revoked", requestedAt: Number(row.requested_at),
+  ...(row.decided_by === null ? {} : { decidedBy: row.decided_by }), ...(row.decided_at === null ? {} : { decidedAt: Number(row.decided_at) }),
+  ...(row.expires_at === null ? {} : { expiresAt: Number(row.expires_at) }),
+});

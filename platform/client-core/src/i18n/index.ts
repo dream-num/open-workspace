@@ -135,7 +135,42 @@ function activateLocale(locale: Locale, remember: boolean) {
 /** Chinese sets a space between its characters and a Latin word or a number next to them, as in "New PDF" written in Chinese. */
 const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2");
 
-function lookup(id: string, locale: Locale) {
+/*
+ * The organization's published texts for its language (G3.2, GLB-023): the pack version its localization context
+ * names, above the release's catalogs. An entry counts only while its source is still the release's English for that
+ * message: after an upgrade changes a message, its old translation is passed over and the release's text shows until
+ * the pack is brought up to date (GLB-024). Set together with the language, so that one never shows with the other's.
+ */
+interface OrganizationTexts { locale: Locale; revision: string; entries: ReadonlyMap<string, { source: string; text: string }> }
+let organization: OrganizationTexts | undefined;
+let textsRevision = 0;
+/** Messages of the organization's pack whose source is no longer the release's: kept for the operations view. */
+const stale = new Set<string>();
+
+/** The revision of the texts the page shows: the release's, or an organization's pack (`pack:<locale>:<version>:<hash>`). */
+export const catalogRevision = () => organization?.revision ?? "bundled";
+
+/** Puts an organization's texts above the release's, or takes them away, and draws again. */
+export function setOrganizationTexts(texts: OrganizationTexts | undefined) {
+  if (organization?.revision === texts?.revision && organization?.locale === texts?.locale) return;
+  organization = texts;
+  stale.clear();
+  textsRevision++;
+  listeners.forEach((listener) => listener());
+}
+
+/** The organization's text of a message, when its pack has one written for the release's current source. */
+function organizationText(id: string, locale: Locale, english: string | undefined) {
+  if (organization?.locale !== locale) return undefined;
+  const entry = organization.entries.get(id);
+  if (!entry) return undefined;
+  if (english === undefined || entry.source !== english) { stale.add(id); return undefined; }
+  return entry.text;
+}
+
+function lookup(id: string, locale: Locale, english = texts.get(FALLBACK_LANGUAGE)?.get(id)) {
+  const own = organizationText(id, locale, english);
+  if (own !== undefined) return { text: own, tag: locale };
   for (const tag of chainOf(locale)) {
     const text = texts.get(tag)?.get(id);
     if (text !== undefined) return { text, tag };
@@ -163,7 +198,7 @@ export function translate(id: string, locale: Locale = current, params?: Message
  */
 export function translateText(id: string, english: string, locale: Locale = current, params?: MessageParams): string {
   inline.set(id, english);
-  const found = lookup(id, locale);
+  const found = lookup(id, locale, english);
   return found ? render(found.tag, found.text, params) : render(FALLBACK_LANGUAGE, english, params);
 }
 
@@ -185,21 +220,36 @@ export function declareMessages(messages: Iterable<readonly [string, string]>) {
 export function missingMessages(locale: Locale = current): { id: string; english: string }[] {
   const own = texts.get(locale);
   const every = new Map([...texts.get(FALLBACK_LANGUAGE) ?? [], ...inline]);
-  return [...every].filter(([id]) => !own?.has(id)).map(([id, english]) => ({ id, english }));
+  return [...every].filter(([id, english]) => !own?.has(id) && organizationText(id, locale, english) === undefined).map(([id, english]) => ({ id, english }));
 }
-Object.defineProperty(globalThis, "openWorkspaceMessages", { value: { missing: missingMessages, getLocale }, configurable: true });
+/**
+ * The English source of every message the page knows: the catalogs of every module registered, and the texts kept in
+ * code that were declared or shown so far. What a language pack is checked and counted against (GLB-024).
+ */
+export async function englishMessages(): Promise<ReadonlyMap<string, string>> {
+  await loadLocale(FALLBACK_LANGUAGE);
+  return new Map([...texts.get(FALLBACK_LANGUAGE) ?? [], ...inline]);
+}
+
+/** The organization's messages passed over because the release changed their source since they were translated. */
+export const staleMessages = () => [...stale];
+Object.defineProperty(globalThis, "openWorkspaceMessages", { value: { missing: missingMessages, stale: staleMessages, getLocale, catalogRevision }, configurable: true });
 
 export { nounParams };
 
+function subscribeTexts(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function useLocale() {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }, getLocale);
+  return useSyncExternalStore(subscribeTexts, getLocale);
 }
 
 /** The translate function bound to the current language; the component draws again when the language changes. */
 export function useT() {
   const locale = useLocale();
+  // An organization's texts can change while the language stays.
+  useSyncExternalStore(subscribeTexts, () => textsRevision);
   return (id: string, params?: MessageParams) => translate(id, locale, params);
 }

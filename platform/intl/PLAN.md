@@ -18,6 +18,7 @@ Needs: G1.
 
 1. Compiling and formatting with `intl-messageformat`; refusing wrong syntax, wrong placeholders and markup that is not registered. Done in `messages.ts`: markup is never interpreted, and `compareCatalogs` reports a translation's missing, extra and unparsable messages and changed arguments
 2. The extraction script and the check in `pnpm check`. Done: `scripts/messages.mjs` refuses an id in no catalog, a message nobody uses, and words shown without an id
+3. The checks of a language pack (G3.2). Done in `packs.ts`: an entry's id, syntax, arguments against its own source, added markup and empty text refuse it; a glossary's terms not used warn; `coverage` counts a language complete only with a reviewed text of the current source for every message
 
 Proves: GAT-09.
 

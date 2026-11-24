@@ -106,6 +106,8 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
       // Outside subscriptions are the host's, as tasks are (X1).
       ...["subscription.create", "subscription.list", "subscription.get", "subscription.update", "subscription.delete", "subscription.rotate", "subscription.test",
         "delivery.list", "event.list"].map((id) => `workspace.${id} ready`),
+      // The last restore with its hold, and the journal of revocations, are the deployment's own (EN3).
+      "workspace.restore.get ready", "workspace.restore.release ready", "workspace.journal.check ready",
       // The cluster is the host's too (N2): its machines and join tokens, for the deployment's administrators.
       ...["cluster.get", "cluster.token.create", "cluster.token.list", "cluster.token.revoke", "cluster.node.remove"].map((id) => `workspace.${id} ready`),
       // The skills agents read, and the rest of an answer MCP cut, are the host's too (X7).

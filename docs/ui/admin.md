@@ -140,6 +140,18 @@ The page uses the console's rows as they are (`.ad-setting`: name and descriptio
 
 Not compared with Google: every size and color of this page, the place of the logo in Drive's header, and the header at 390px. Admin's own stylesheet still writes its colors out (`admin.css`, not among the four U1 migrated), so the console's buttons and navigation keep Google's blue under a brand; the preview, the product bar and the launcher follow it.
 
+## Language packs (G3.2)
+
+Admin › Account › Language packs, built on 2026-11-25. **No Google screen was opened or measured for it**: Google's Admin console has no language packs, and the screens issue #19 names (the account-level language setting in the console, and the Language page of a person's Google Account settings for the list layout) remain to be captured at 1440×900 and 390×844 and compared.
+
+The page uses the console's own measured parts and nothing new in size or color, except two status colors:
+
+- **The overview.** The title and lead as every console page; a line that says how the deployment provides packs; a table (`.ad-table`, rows 12px by 24px padding, 1px #dadce0 border, radius 8px) of the 19 interface languages: the language's own name with its tag in mono 12px, what the release has of it as a status pill (`.ad-status`: complete green as the console's, partial #fef7e0 on #b06000, not translated #f1f3f4 on #444746), the organization's pack as "Version 3 · 12 texts, 12 reviewed", and Manage (`.ad-button`, 36px, radius 18px) or, where the deployment does not manage packs, why not.
+- **A language.** A back link to the overview above the title; Coverage with its status pill and the counts; Texts with a row of fields (`.ad-field`, 40px inputs, radius 4px, 8px apart, wrapping), a Reviewed switch and Add text; Upload a pack and Download all texts; the pack's texts as a table, the first 200; the glossary ID field (360px); Check and Publish (the console's primary button); the findings, problems in the error color and warnings in the hint color; Versions as a table with Publish again on every row but the current.
+- **On a phone** (up to 600px) the fields of a text stand one under the other at full width.
+
+Not compared with Google: every size and color above, at both widths, in light theme.
+
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.
@@ -287,6 +299,15 @@ Fields are 40px high, radius 4px, 1px `#747775`, 14px/20px, their labels 500 12p
 
 Not measured: Google's Drive log events with its filters and export were not captured for this package. What differs from the search card measured on 2026-11-23 (above): Google adds filters one by one as chips from "+ Add a filter" and searches with SEARCH; here the common filters are always shown and the log follows them as they change. Google's "Export all" goes to Sheets or CSV in the background; here it is a file the page downloads, at most 10,000 records, with `truncated` saying when there were more.
 
+## Operations (EN3)
+
+Reporting › Backup and restore (`client/restore.tsx`, the deployment's administrators only) and Security › Why can or cannot (`client/access.tsx`), recorded 2026-11-25 without a window measured.
+
+- **Backup and restore.** The last restore as a facts table (the console's two-column `rg-facts` table: restored, from the backup taken, restored apart, journal, invalidated, outside subscriptions paused), a status line above it (held: the region pages' caution, `rg-caution`; released: `ad-message`), then "Applied again" and "Passed over" as the console's tables with the entry's number, when it was taken away, what, and for what was passed over why. Held, a primary "Release the hold" asks again in place, with the consequence and Release and Cancel, as the region move asks before it starts. Below, the journal of revocations: where it is written, how many entries, the last, and every problem as a list in the error style. Never restored, it says so with the command that takes a backup.
+- **Why can or cannot.** The audit page's filter row (`ad-filters`, `ad-field`, 40px fields) with Person (a select of the organization's members) and File (an id or a link), and a primary Explain. The answer: the role in one line, then a table of Open, Change, Download and Share with Yes or No as the console's chips (`ad-status`, `refused` for No) and every reason on a line of its own, its kind as a chip, as Drive's Manage access says why a setting is unavailable. Then the file's settings, protection and approved browsers, and access taken away.
+
+Not measured: no Google page was opened for EN3. Google's console has no page for restoring a deployment of one's own, and the nearest to "why can or cannot" are the Investigation tool and Drive's Manage access, neither captured. Every size and color above is one this console already records (Audit, Data regions); what differs from Google is the whole of the restore page, which follows the region pages' layout. The next person with access captures Drive's Manage access explanation at 1440x900 and 390x844 and records it here.
+
 ## Group administrators
 
 W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.
@@ -307,3 +328,10 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 | Onboarding | A card 347px wide, radius 12px, on `#f8fafd`, holding a white card of radius 18px with a 1px edge of `rgb(225 227 225 / .8)` |
 | Sections | Cards 351px wide at x 19.5, radius 12px, on `#f0f4f9`; the title 22px/28px; "View all" 500 14px/20px `#3367d6` in a target 40px high with radius 20px |
 | Main menu | A drawer 256×844, white, over a scrim of `rgb(0 0 0 / .54)`; rows 256×48 with 14px labels, the current page on a tinted row with a blue label; groups open with a caret at the left |
+
+## Protected files (EN2)
+
+Security › Protected files ([AdminProtected.tsx](../../modules/drive/client/AdminProtected.tsx)) holds what the console splits between Context-Aware Access (access levels assigned to apps) and Devices › Endpoints (approving a device): a form that protects a shared drive, folder or spreadsheet with who approves browsers, the hours after which WebAuthn is asked again (16), the days an approval lasts (90) and whether each export asks again (on); a table "Protected places" with Remove protection; and a table "Browsers" with the person, the browser (its name and system, whether its key is in hardware, when it asked), its approvals for the places the viewer approves for, and Approve, Decline and Revoke. An administrator's Revoke ends the browser; a shared drive manager's ends only her Drive's approvals (EAT-12). The page uses the console's existing fields, switches, buttons and tables (`ad-input`, `ad-switch`, `ad-button`, `ad-table`) recorded above: no new measures.
+
+Not measured: Context-Aware Access and Devices › Endpoints were not captured for this package (the agent that built it had no access to the console). What differs, from Google's published help rather than a measure: Google assigns access levels made of conditions (device policy, IP ranges) to apps and organizational units; here a protection is put on a place in Drive and has one condition, an approved browser. Google approves devices from a list of endpoints with their details page; here a browser waiting is a row of the same table. A shared drive's manager, who is not an administrator, does not reach the console: she approves through the capabilities over HTTP or the command line until Drive's Manage shared drive panel offers it (modules/drive/DESIGN.md, Open). The next person with access measures both console pages at 1440x900 and 390x844 and records them here.
+

@@ -27,7 +27,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -48,6 +48,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
+    // Protected places the caller manages (EN2); protecting and approving are people's, not tools.
+    "authorization_protection_list",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
@@ -64,6 +66,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
+    // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
+    "automation_connection_operations", "automation_connection_read", "automation_connection_write",
+    "automation_connector_add", "automation_connector_change", "automation_connector_connect", "automation_connector_delete",
+    "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
@@ -96,8 +102,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_todo_create", "flowsfixture_todo_list",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
-    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1).
-    "mail_status_get", "mail_mailbox_list",
+    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
+    // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
+    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
+    "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -119,6 +127,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
+    // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
+    "localization_catalog_texts",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",

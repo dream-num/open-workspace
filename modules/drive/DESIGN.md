@@ -111,3 +111,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - A catalog too large to read whole needs the order in the database: a stored sort key per collation, or the databases' own ICU collations, which SQLite does not have. Until then a request reads the organization's catalog, as every other Drive capability does
 - Readings such as pinyin, and Traditional and Simplified Chinese found by one another, need data that is a dependency; `AliasProvider` is their place
 - `drive.admin.file.search` still finds by a part of the name in any case, as its description says, and was left as it is
+- EN2: a shared drive's manager approves browsers and protects places through `authorization.approval.*` and `authorization.protection.*` over HTTP and the command line; Admin › Security › Protected files reaches administrators only. The Manage shared drive panel should offer both to its managers.
+- EN2: covers of protected files are not drawn on the page and their previews are not listed; a cover drawn before a place was protected may still be in the browser's cache of covers (`platform/client-core/src/covers.tsx`), which this package could not change.

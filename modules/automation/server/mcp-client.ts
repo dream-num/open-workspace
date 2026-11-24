@@ -1,0 +1,155 @@
+import { createHash } from "node:crypto";
+import type { JsonSchema } from "@open-workspace/core/capability";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
+import { RetryLater } from "@open-workspace/server-core/tasks";
+import { send, Unreachable, type OutsideRequest, type OutsideTransport } from "./outside.ts";
+
+/*
+ * The workspace as the client of an outside MCP server (X8; AGF-022). The MCP SDK's client speaks the protocol and its
+ * OAuth functions sign in as the MCP specification describes; every request they make goes through `guardedFetch`,
+ * which is the transport outside connections for flows use (outside.ts): https, or plain HTTP to this machine for the
+ * tests; never a loopback, link-local or reserved address; private networks only where the deployment allows; the
+ * host resolved again for each request; no redirect followed; the answer read up to a megabyte.
+ *
+ * The SDK is loaded when a connector is first reached, never with the server's first module.
+ */
+
+/** A fetch, as the SDK takes one. */
+export type FetchLike = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+/** A tool as the server listed it. */
+export interface ListedTool {
+  name: string;
+  title?: string;
+  description?: string;
+  input: JsonSchema;
+  /** It declared itself read-only (`annotations.readOnlyHint`). Silence means it writes. */
+  reads: boolean;
+}
+
+/** What the workspace presents to the server: a bearer token or a key in a header, or nothing. */
+export type Presented = { header: string; value: string } | undefined;
+
+/** The server refused what was presented, or wants a sign-in: the person signs in again. */
+export class SignInNeeded extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
+/** What identifies a tool as an administrator allowed it: its description, its input and whether it reads. */
+export function fingerprint(tool: Pick<ListedTool, "description" | "input" | "reads">): string {
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])])) : value;
+  return createHash("sha256").update(JSON.stringify(canonical({ description: tool.description ?? "", input: tool.input, reads: tool.reads }))).digest("hex");
+}
+
+/**
+ * A fetch over the guarded transport. A GET that asks for a stream of events is answered 405 here: the workspace
+ * calls a tool and reads its answer, and never keeps a stream open to a server.
+ */
+export function guardedFetch(options: { rules(): Promise<AddressRules>; transport?: OutsideTransport; timeoutMs: number; seen?(status: number): void }): FetchLike {
+  const transport = options.transport ?? send;
+  return async (input, init = {}) => {
+    const request = typeof input === "string" || input instanceof URL ? undefined : input as unknown as Request;
+    const url = request ? request.url : String(input);
+    const method = (init.method ?? request?.method ?? "GET").toUpperCase();
+    const headers: Record<string, string> = {};
+    new Headers(init.headers ?? request?.headers).forEach((value, name) => { headers[name] = value; });
+    if (method === "GET" && /text\/event-stream/i.test(headers.accept ?? "")) return new Response(null, { status: 405 });
+    const given = init.body;
+    const body = given === undefined || given === null ? undefined : typeof given === "string" ? given : given instanceof URLSearchParams ? given.toString() : String(given);
+    let answer;
+    try {
+      answer = await transport({ method: method as OutsideRequest["method"], url, headers, ...(body !== undefined ? { body } : {}), timeoutMs: options.timeoutMs, rules: await options.rules(), ...(init.signal ? { signal: init.signal } : {}) });
+    } catch (error) {
+      throw error instanceof Unreachable ? error : new Unreachable(error instanceof Error ? error.message : String(error));
+    }
+    options.seen?.(answer.status);
+    const status = answer.status >= 200 && answer.status <= 599 ? answer.status : 502;
+    const out = new Headers();
+    for (const [name, value] of Object.entries(answer.headers)) {
+      if (Array.isArray(value)) for (const each of value) out.append(name, each);
+      else if (typeof value === "string") out.set(name, value);
+    }
+    const empty = status === 204 || status === 205 || status === 304 || method === "HEAD";
+    return new Response(empty ? null : answer.text, { status, headers: out });
+  };
+}
+
+const sdk = () => Promise.all([
+  import("@modelcontextprotocol/sdk/client/index.js"),
+  import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+]);
+export const oauthSdk = () => import("@modelcontextprotocol/sdk/client/auth.js");
+
+export interface McpClientOptions {
+  rules(): Promise<AddressRules>;
+  transport?: OutsideTransport;
+  /** How long one request may take. */
+  timeoutMs?: number;
+}
+
+/** What a tool answered: its structured content, or its text, and whether it said it failed. */
+export interface ToolAnswer { data: unknown; isError: boolean }
+
+export function createMcpClient(options: McpClientOptions) {
+  const timeoutMs = options.timeoutMs ?? 30_000;
+
+  /** Connects, does one thing and closes. A 401, or a 403 that asks for a sign-in, is `SignInNeeded`. */
+  async function session<T>(address: string, presented: Presented, work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>): Promise<T> {
+    const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
+    let refused = 0;
+    const fetch = guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } });
+    const transport = new StreamableHTTPClientTransport(new URL(address), {
+      fetch, redirect: "error", ...(presented ? { requestInit: { headers: { [presented.header]: presented.value } } } : {}),
+    } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]);
+    const client = new Client({ name: "open-workspace", version: "1.0.0" }, { capabilities: {} });
+    try {
+      await client.connect(transport);
+      return await work(client);
+    } catch (error) {
+      if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
+      if (error instanceof Unreachable || (error instanceof Error && error.cause instanceof Unreachable)) throw new RetryLater(`The MCP server could not be reached: ${error.message}`, 30_000, { unavailable: true });
+      if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
+      throw new WorkspaceError("unavailable", `The MCP server failed: ${error instanceof Error ? error.message : String(error)}`, { retryable: true });
+    } finally {
+      await client.close().catch(() => undefined);
+    }
+  }
+
+  return {
+    /** The server's tools, every page of them, at most a thousand. */
+    tools: (address: string, presented: Presented): Promise<ListedTool[]> => session(address, presented, async (client) => {
+      const listed: ListedTool[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await client.listTools(cursor ? { cursor } : undefined);
+        for (const tool of page.tools) {
+          listed.push({
+            name: tool.name, ...(tool.title ? { title: tool.title } : {}), ...(tool.description ? { description: tool.description } : {}),
+            input: (tool.inputSchema ?? { type: "object" }) as JsonSchema, reads: tool.annotations?.readOnlyHint === true,
+          });
+        }
+        cursor = page.nextCursor;
+      } while (cursor && listed.length < 1000);
+      return listed;
+    }),
+
+    /** Calls one tool and answers what it said, as data. */
+    call: (address: string, presented: Presented, name: string, args: Record<string, unknown>): Promise<ToolAnswer> => session(address, presented, async (client) => {
+      const result = await client.callTool({ name, arguments: args }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+      const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+      let data: unknown = result.structuredContent;
+      if (data === undefined) {
+        try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      }
+      return { data, isError: result.isError === true };
+    }),
+
+    /** A fetch for the OAuth requests, over the same guarded transport. */
+    fetch: (): FetchLike => guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs }),
+  };
+}
+
+export type McpClient = ReturnType<typeof createMcpClient>;

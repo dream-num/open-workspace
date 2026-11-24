@@ -149,13 +149,13 @@ A brand is applied while the page runs, as custom properties over the pack's tok
 
 ## 10. Today
 
-There is one interface, Google's, and it is not yet a pack.
+There is one interface, Google's. Since U2 it is installed as a pack (`interfaces/google`) through the pack contract (`platform/client-core/src/interface.ts`, version 1), though its frames and stylesheets still live in the client core.
 
 - The default client's token contexts in `interfaces/google/tokens/` supply the shared shell and product home styles. The editor shell still reads compatibility aliases while its stylesheet and Drive's migrate. The dark context can be exercised with `data-theme="dark"` on the document element.
 - Univer's primary and neutral ramps, in the editors and the light render page, come from the same token set.
 - Components: Base UI for behavior and the project's own stylesheet for the look, which is the split this design keeps.
-- Arrangement: menus and toolbars are data (`platform/client-core/src/ui/menu.ts`), declared and arranged in one file per editor (`modules/office/client/*.menus.ts`).
-- Frames: the shell, the editor shell and the home page are components in `platform/client-core/src`, with Google's layout written into them.
+- Arrangement: menus and toolbars are data (`platform/client-core/src/ui/menu.ts`), declared in one file per editor (`modules/office/client/*.menus.ts`); `ui/arrange.ts` turns them into a catalog of commands by id and an arrangement a pack may replace, and the menus' search always finds every command.
+- Frames: the bar, the editor and the home page are frames with named places (`platform/client-core/src/frames/`), each asking the installed pack first; Google's layout is the platform's own frames. The skin's contract lists the class names and data attributes a skin may style (`skin.ts`), checked on every stylesheet.
 - Brand (U4): an organization's name, logo, mark, color, font, corner shape and navigation links are its configuration (`workspace.brand.*`), set in Admin › Account › Brand and written over the pack's tokens while the page runs ([interfaces/DESIGN.md](../../interfaces/DESIGN.md#brand)). A color that text cannot be read in is refused on saving, with the contrast measured. Density, light or dark by default, the sign-in page and which of the workspace's own entries show are not configuration yet; the product names and marks of the apps stay the workspace's.
 
 ## 11. Order of work

@@ -1,5 +1,6 @@
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { catalogModes } from "@open-workspace/core/language-packs";
 import { FALLBACK_LANGUAGE, interfaceLanguages, productDefaults } from "@open-workspace/core/localization";
 import { localizationSettingKeys as keys } from "@open-workspace/core/localization-settings";
 import { isTimeZone } from "@open-workspace/intl/context";
@@ -7,6 +8,7 @@ import { canonicalize } from "@open-workspace/intl/negotiate";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 
 export const fallbackKey = "localization.fallbackUiLocale";
+export const catalogModeKey = "localization.catalogMode";
 export const availableLanguages = interfaceLanguages.filter((language) => language.state !== "fallback").map((language) => language.tag);
 
 function languageTag(value: ConfigValue) {
@@ -73,6 +75,7 @@ export const settings: ServerConfigDefinition[] = [{
     return tag;
   },
 }, {
-  ...deployment, key: "localization.catalogMode", type: "enum", env: "WORKSPACE_I18N_CATALOG_MODE", default: "bundled", options: ["bundled"],
-  label: "Language pack source", description: "Use the bundled language packs shipped with the workspace.",
+  ...deployment, key: catalogModeKey, type: "enum", env: "WORKSPACE_I18N_CATALOG_MODE", default: "bundled", options: [...catalogModes],
+  label: "Language pack source",
+  description: "bundled: the language packs shipped with the release, which organizations may override. managed: organizations may also publish packs for languages the release does not translate yet.",
 }];

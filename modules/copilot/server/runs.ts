@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { toolName, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
+import { CALLS, OPERATIONS, outsideTools, type OutsideTool } from "./connections.ts";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -214,7 +215,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
   async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
     const catalog = await registry.catalog({ ...acting(live) });
-    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && keep(entry));
+    // The calls through connections are offered one operation at a time, below, never as the bare capability (X8).
+    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
     // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
@@ -222,9 +224,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const asked = stems(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     const first = (entry: CatalogEntry) => entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
-    return [...offered].sort((left, right) => first(left) - first(right)).slice(0, MAX_TOOLS).map((entry): AgentTool => ({
-      name: toolName(entry.id), capability: entry.id, description: entry.description, input: entry.input, effect: entry.effect,
-      async execute(_call, input) {
+    const outside = await outsideTools(registry, catalog, acting(live), keep);
+    const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
+      name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
+      ...(as ? { request: as.request, title: as.title } : {}),
+      async execute(_call, given) {
+        const input = as ? as.request(given) : given;
         try {
           const context = acting(live);
           // What the agent may do during this call is read before it, outside any module's transaction (WA1).
@@ -245,7 +250,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return { text, isError: true };
         }
       },
-    }));
+    });
+    const own = [...offered].sort((left, right) => first(left) - first(right)).slice(0, Math.max(0, MAX_TOOLS - outside.length)).map((entry) => tool(entry));
+    return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }
 
   /** The tool a run gives its answer with: its input is the shape asked for, checked by the provider before it is taken. */
@@ -264,7 +271,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const why = because ?? (tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace.");
     const question: RunAsk = {
       id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
-      question: `May ${live.self?.name ?? "Copilot"} call ${tool.capability}? ${why} ${firstSentence(tool.description)}`,
+      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${why} ${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
@@ -373,8 +380,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).
           const proposal = await options.work.propose(live.base, {
-            capability: tool.capability, input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
-            source: live.background.source, run: live.record.id,
+            capability: tool.capability, input: tool.request ? tool.request(input) : input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
+            source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
           });
           return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as proposal ${proposal.id}. Go on with what you may do, and do not try it again.` });
         }

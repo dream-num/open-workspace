@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
+import type { Connector, ConnectorLink, Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -227,6 +227,37 @@ const agentWatches = `
   CREATE INDEX automation_agent_watches_armed ON automation_agent_watches (workspace_id, armed);
 `;
 
+/*
+ * Connectors and their connections (X8): an MCP server the organization reaches, with the tools read from it, and
+ * each way through it, a person's own or the organization's. Each row keeps its version and the rest as JSON text;
+ * tokens, keys and client secrets are sealed among the secrets and kept here by reference. A person has one
+ * connection per connector; a sign-in that was started is found by the hash of its state.
+ */
+const connectors = `
+  CREATE TABLE automation_connectors (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE TABLE automation_connector_links (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    person_id TEXT,
+    state_hash TEXT,
+    changed_at BIGINT NOT NULL,
+    version INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, connector_id, person_id)
+  );
+  CREATE INDEX automation_connector_links_person ON automation_connector_links (workspace_id, person_id);
+  CREATE INDEX automation_connector_links_state ON automation_connector_links (state_hash);
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
@@ -236,6 +267,7 @@ export const automationMigrations: Migration[] = [
   { id: 77, name: "what the steps of durable runs wait for", sqlite: waits("INTEGER"), postgres: waits("BIGINT") },
   { id: 78, name: "what flows that start on a table have seen of it", sqlite: watches("INTEGER"), postgres: watches("BIGINT") },
   { id: 186, name: "what flows that start on their agent's judgment watch and what it decided", sqlite: agentWatches, postgres: agentWatches },
+  { id: 196, name: "connectors to outside MCP servers and the connections through them", sqlite: connectors, postgres: connectors },
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
@@ -424,4 +456,25 @@ export const agentWatchValues = (watch: AgentWatch) => {
 };
 export const agentWatchRow = (row: AgentWatchRow): AgentWatch => ({
   workspace: row.workspace_id, flow: row.flow_id, armed: Boolean(Number(row.armed)), version: Number(row.version), ...JSON.parse(row.body) as Omit<AgentWatch, "workspace" | "flow" | "armed" | "version">,
+});
+
+export interface ConnectorRow { workspace_id: string; id: string; name: string; version: number | string; body: string }
+export const connectorColumns = "workspace_id, id, name, version, body";
+export const connectorValues = (connector: Connector) => {
+  const { workspace: _workspace, id: _id, name: _name, version: _version, ...body } = connector;
+  return [connector.workspace, connector.id, connector.name, connector.version, JSON.stringify(body)];
+};
+export const connectorRow = (row: ConnectorRow): Connector => ({
+  workspace: row.workspace_id, id: row.id, name: row.name, version: Number(row.version), ...JSON.parse(row.body) as Omit<Connector, "workspace" | "id" | "name" | "version">,
+});
+
+export interface ConnectorLinkRow { workspace_id: string; id: string; connector_id: string; person_id: string | null; state_hash: string | null; changed_at: number | string; version: number | string; body: string }
+export const connectorLinkColumns = "workspace_id, id, connector_id, person_id, state_hash, changed_at, version, body";
+export const connectorLinkValues = (link: ConnectorLink) => {
+  const { workspace: _workspace, id: _id, connector: _connector, changedAt: _changed, version: _version, ...body } = link;
+  return [link.workspace, link.id, link.connector, link.person?.id ?? null, link.pending?.stateHash ?? null, link.changedAt, link.version, JSON.stringify(body)];
+};
+export const connectorLinkRow = (row: ConnectorLinkRow): ConnectorLink => ({
+  workspace: row.workspace_id, id: row.id, connector: row.connector_id, changedAt: Number(row.changed_at), version: Number(row.version),
+  ...JSON.parse(row.body) as Omit<ConnectorLink, "workspace" | "id" | "connector" | "changedAt" | "version">,
 });

@@ -84,6 +84,11 @@ export interface AccessExplanation {
     /** For `agent`: the rule of the person's agent that drew the line, and the level that set it (decision 0042). */
     rule?: string; level?: string;
   } }>;
+  /**
+   * The protected places above the resource, nearest first, and whether its content reaches this caller from where they
+   * ask (EN2, decision 0044): protection adds where from to what the role allows. Absent when nothing protects it.
+   */
+  protection?: { places: { type: string; id: string }[]; allowed: boolean; reason?: string };
 }
 
 /** A setting as it is in effect on one file: its own value, and what limits it. */

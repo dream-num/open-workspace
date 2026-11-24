@@ -20,6 +20,14 @@ export interface AgentTool {
   description: string;
   input: JsonSchema;
   effect: CapabilityDefinition["effect"];
+  /**
+   * What the capability is called with, from what the model gave, where the two differ: an outside service's
+   * operation is offered as a tool of its own and called through the connection's capability (X8). A proposal keeps
+   * this, so that accepting it calls the same.
+   */
+  request?(input: unknown): unknown;
+  /** How a proposal or a question names the call, where the capability's own description would not say which. */
+  title?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
   execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
 }

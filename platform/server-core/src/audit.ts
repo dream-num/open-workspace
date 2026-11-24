@@ -51,6 +51,11 @@ export interface AuditRecord {
      * called from, and for a refused join, why (`JoinRefusal` in platform/core/src/cluster.ts).
      */
     cluster?: { node?: string; name?: string; roles?: string[]; from?: string; refusal?: string; token?: string };
+    /**
+     * For protected content and approved browsers (ENT-027): the browser key's thumbprint, whether it is bound to
+     * hardware, the address the request came from, and why it was refused. Never key material or a proof.
+     */
+    browser?: { key?: string; hardware?: boolean; address?: string; reason?: string; use?: string };
   };
 }
 

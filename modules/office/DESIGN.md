@@ -71,6 +71,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **A document's content language from its content.** The knowledge index still takes a passage's language from the snapshot's `locale`; reading it from the document's settings is G10's or the knowledge module's.
 - A trusted event of the SDK reaches everyone in a room but its origin, so the service cannot tell one editor alone to close; someone put out is evicted, and the page closes the document from its own check. A way to address one member would let Univer show its own message.
 - The PDF UI takes the file’s edit capability in its editor configuration. A file without print permission opens without the SDK’s PDF print plugin.
+- EN2, ENT-025: whether one Univer instance can hold a protected document with offline editing and the local cache off beside others that keep them is not confirmed with the SDK. `enableOfflineEditing` is read when the collaboration client's plugin is registered; each editor here makes its own Univer, so a protected document opens in an instance of its own with `enableOfflineEditing: false`, `ILocalCacheService.disableLocalCache()` and `clearOfflineData` for its unit.
 
 ## T1 acceptance scenarios
 

@@ -28,6 +28,8 @@ Needs: E1.
 
 Proves: MAT-02; MAT-04's switching.
 
+As built: steps 2 to 6, with the search of step 3 for Stalwart (other providers declare what they cannot answer, E3). Step 1 was not done: Gmail's screens could not be captured where E2 was built, so Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Drafts are kept in the page per mailbox, not in the provider's Drafts (DESIGN.md, "Open").
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

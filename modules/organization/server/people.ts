@@ -1,0 +1,238 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { LocaleTag } from "@open-workspace/core/localization";
+import { administers, type Group, type Member } from "@open-workspace/core/organization";
+import {
+  GET_LIMIT, peopleCapabilities, SEARCH_LIMIT, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryRank,
+  type PeopleSearchInput, type PeopleSearchResult,
+} from "@open-workspace/core/people";
+import { contentLanguage, indexText, searchQuery, type IndexedText } from "@open-workspace/intl/search";
+import { intlTextProvider } from "@open-workspace/intl/text";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { AgentSource, DirectoryAgent, SharedPlaces } from "@open-workspace/server-core/directory";
+import type { OrganizationRepository } from "./repository.ts";
+
+/*
+ * The directory every app finds people in (PE1; PEO-001 to PEO-003, PEO-008; decision 0030), and the rule of who may
+ * find whom, which is checked here on every call, whatever the page or a program asks:
+ *
+ * 1. The organization is the caller's: every read is scoped by `context.workspace`, which the server took from the
+ *    caller's session or token after looking up their membership. No input names an organization, so nobody finds
+ *    anyone of another organization, nor learns that an id exists there.
+ * 2. A member (owner, admin, member) finds the organization's active members and guests, its groups, and the agents
+ *    of its active members. Suspended and removed members are found by nobody.
+ * 3. A guest, and a service account (which stands as a guest unless administration was given to it and opened, as
+ *    its principal says), finds only the people it shares a place with, as the modules that keep places answer
+ *    through `DIRECTORY` (platform/server-core/src/directory.ts), and itself. No group, no agent. With no module
+ *    answering, it finds only itself: the rule fails closed. A module that fails to answer is left out, never
+ *    replaced by the organization.
+ * 4. What the caller says of the place (`among`) and of their recent work (`recent`) only orders the answer: it is
+ *    intersected with what rule 2 or 3 lets them find, so naming an id there reveals nothing.
+ * 5. `get` answers only for the ids the caller may find and leaves out the rest, so someone hidden and someone who does
+ *    not exist are answered the same way. Its card shows a person's groups only to a member, who may see groups.
+ *
+ * Matching follows PEO-003 and G5: from the second character typed at the latest, a person is found by the start of
+ * their name and of each word of it, of the reading given for it and its initials, and of their address before the @
+ * (the whole address when an @ is typed), each folded as the reader's language compares (platform/intl/src/search.ts).
+ * A person is found from the moment their membership exists, whether or not they have signed in (PAT-10).
+ */
+
+const DEFAULT_LIMIT = 20;
+
+/** What the caller may find, decided once per call. */
+interface Sight {
+  organization: boolean;
+  /** For a guest: the user ids they may find. */
+  people?: Set<string>;
+}
+
+type Field = "name" | "reading" | "email";
+const QUALITY: Record<Field, number> = { name: 0, reading: 1, email: 2 };
+const KIND_ORDER: Record<DirectoryKind, number> = { person: 0, group: 1, agent: 2 };
+
+/** The initials of a reading, word by word: "Wang Xiao Ming" is found by "wxm". */
+const initials = (reading: string) => reading.split(/[\s\-'·・]+/u).filter(Boolean).map((word) => [...word][0]).join("");
+
+export interface DirectorySources {
+  places(): SharedPlaces[];
+  agents(): AgentSource[];
+  /** A person's time zone, for the card. */
+  timeZone?(workspace: string, userId: string): Promise<string | undefined>;
+  /** Publishes that a member's reading changed, inside the change's transaction. */
+  news?: ReadingNews;
+  log?(error: unknown): void;
+}
+
+export function peopleDirectory(repository: OrganizationRepository, sources: DirectorySources) {
+  const findsOrganization = (context: ExecutionContext) =>
+    context.role !== undefined && context.role !== "guest" && context.actor.kind !== "system";
+
+  async function sight(context: ExecutionContext): Promise<Sight> {
+    if (findsOrganization(context)) return { organization: true };
+    const people = new Set<string>();
+    if (context.actor.kind === "system" || !context.role) return { organization: false, people };
+    people.add(context.actor.id);
+    for (const source of sources.places()) {
+      try {
+        for (const id of await source.peopleSharedWith(context.workspace, context.actor.id)) people.add(id);
+      } catch (error) {
+        sources.log?.(error);
+      }
+    }
+    return { organization: false, people };
+  }
+
+  /** The active members the caller may find, with their roles. */
+  async function people(context: ExecutionContext, seen: Sight, ids?: string[]): Promise<Member[]> {
+    const wanted = ids ?? (seen.organization ? undefined : [...seen.people ?? []]);
+    if (wanted && !wanted.length) return [];
+    const found = await repository.members(context.workspace, wanted);
+    return found.filter((member) => member.state === "active" && (seen.organization || seen.people?.has(member.userId)));
+  }
+
+  async function agents(context: ExecutionContext, seen: Sight, of?: string[]): Promise<DirectoryAgent[]> {
+    if (!seen.organization) return [];
+    const all: DirectoryAgent[] = [];
+    for (const source of sources.agents()) {
+      try { all.push(...await source.agents(context.workspace, of)); } catch (error) { sources.log?.(error); }
+    }
+    return all;
+  }
+
+  const personEntry = (member: Member): DirectoryEntry => ({
+    kind: "person", id: member.userId, name: member.name,
+    ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}),
+    ...(member.reading ? { reading: member.reading } : {}), ...(member.role === "guest" ? { guest: true as const } : {}),
+  });
+  const groupEntry = (group: Group): DirectoryEntry => ({
+    kind: "group", id: group.id, name: group.name, ...(group.email ? { email: group.email } : {}), memberCount: group.memberCount,
+  });
+
+  /** The texts an entry is found by, in the languages they are written in. */
+  function textsOf(entry: DirectoryEntry, language: LocaleTag): IndexedText[] {
+    const texts = [indexText("name", entry.name, contentLanguage(entry.name, language))];
+    if (entry.reading) {
+      const tag = contentLanguage(entry.reading, "und");
+      texts.push(indexText("reading", entry.reading, tag));
+      // The whole reading in one piece and its initials are other spellings of the same name (GLB-048's aliases).
+      const joined = entry.reading.replace(/[\s\-'·・]+/gu, "");
+      if (joined !== entry.reading) texts.push(indexText("reading", joined, tag));
+      const first = initials(entry.reading);
+      if (first.length > 1) texts.push(indexText("reading", first, tag));
+    }
+    if (entry.email) texts.push(indexText("email", entry.email.split("@")[0], "und"));
+    return texts;
+  }
+
+  /** Which field of an entry a question finds, or `undefined`. An empty question finds every entry by its name. */
+  function matched(entry: DirectoryEntry, asked: string, language: LocaleTag): Field | undefined {
+    if (!asked) return "name";
+    if (asked.includes("@")) return entry.email?.toLowerCase().startsWith(asked.toLowerCase()) ? "email" : undefined;
+    const hit = searchQuery(asked).match(textsOf(entry, language));
+    return hit?.field as Field | undefined;
+  }
+
+  async function search(input: PeopleSearchInput, context: ExecutionContext): Promise<PeopleSearchResult> {
+    const seen = await sight(context);
+    const language = context.localization?.uiLocale ?? "en-US";
+    const kinds = new Set<DirectoryKind>(input.kinds?.length ? input.kinds : ["person", "group", "agent"]);
+    const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIMIT), SEARCH_LIMIT);
+    const asked = (input.query ?? "").trim();
+    const among = new Set(input.among ?? []);
+    const recent = new Map((input.recent ?? []).map((id, index) => [id, index] as const));
+
+    const candidates: DirectoryEntry[] = [];
+    const members = kinds.has("person") || kinds.has("agent") ? await people(context, seen) : [];
+    if (kinds.has("person")) candidates.push(...members.map(personEntry));
+    if (kinds.has("group") && seen.organization) candidates.push(...(await repository.groups(context.workspace)).map(groupEntry));
+    if (kinds.has("agent") && seen.organization) {
+      const active = new Map(members.map((member) => [member.userId, member]));
+      for (const agent of await agents(context, seen)) {
+        const person = active.get(agent.of);
+        if (person) candidates.push({ kind: "agent", id: agent.id, name: agent.name, ...(agent.picture ? { picture: agent.picture } : {}), of: agent.of, ofName: person.name });
+      }
+    }
+
+    const collator = intlTextProvider.collator(language, { usage: "sort", sensitivity: "base" });
+    const scored: { entry: DirectoryEntry; tier: number; quality: number }[] = [];
+    for (const entry of candidates) {
+      const field = matched(entry, asked, language);
+      if (!field) continue;
+      // Ranking stays within what the rule lets the caller find: `among` and `recent` only order it.
+      const rank: DirectoryRank = entry.kind === "person" && among.has(entry.id) ? "place" : entry.kind === "person" && recent.has(entry.id) ? "recent" : "directory";
+      const tier = rank === "place" ? 0 : rank === "recent" ? 1 + (recent.get(entry.id) ?? 0) / 1000 : 2;
+      scored.push({ entry: { ...entry, rank }, tier, quality: QUALITY[field] });
+    }
+    scored.sort((left, right) => KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] || left.tier - right.tier
+      || left.quality - right.quality || collator.compare(left.entry.name, right.entry.name) || left.entry.id.localeCompare(right.entry.id));
+    return { results: scored.slice(0, limit).map(({ entry }) => entry), more: scored.length > limit };
+  }
+
+  async function get({ ids }: { ids: string[] }, context: ExecutionContext): Promise<{ people: DirectoryCard[] }> {
+    const asked = [...new Set(ids)].slice(0, GET_LIMIT);
+    const seen = await sight(context);
+    const found = new Map<string, DirectoryCard>();
+    const members = await people(context, seen, asked);
+    const groups = seen.organization ? await repository.groups(context.workspace) : [];
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    for (const member of members) {
+      const card: DirectoryCard = personEntry(member);
+      // Groups are the directory's: a guest sees none of them (decision 0020).
+      if (seen.organization) {
+        const of = await repository.groupsOf(context.workspace, member.userId);
+        card.groups = of.filter((id) => groupNames.has(id)).map((id) => ({ id, name: groupNames.get(id)! }))
+          .sort((left, right) => left.name.localeCompare(right.name));
+      }
+      const zone = await sources.timeZone?.(context.workspace, member.userId).catch(() => undefined);
+      if (zone) card.timeZone = zone;
+      found.set(member.userId, card);
+    }
+    for (const group of groups) {
+      if (!asked.includes(group.id) || found.has(group.id)) continue;
+      found.set(group.id, { ...groupEntry(group), ...(group.description ? { description: group.description } : {}) });
+    }
+    const missing = asked.filter((id) => !found.has(id));
+    if (missing.length && seen.organization) {
+      const active = new Map((await people(context, seen)).map((member) => [member.userId, member]));
+      for (const agent of await agents(context, seen)) {
+        const person = active.get(agent.of);
+        if (person && missing.includes(agent.id)) {
+          found.set(agent.id, { kind: "agent", id: agent.id, name: agent.name, ...(agent.picture ? { picture: agent.picture } : {}), of: agent.of, ofName: person.name });
+        }
+      }
+    }
+    return { people: asked.flatMap((id) => found.get(id) ?? []) };
+  }
+
+  async function update({ userId, reading }: { userId?: string; reading: string }, context: ExecutionContext): Promise<DirectoryCard> {
+    const target = userId ?? context.actor.id;
+    const own = target === context.actor.id && (context.actor.kind === "person" || context.actor.kind === "agent");
+    if (!own && !administers(context.role) && !context.scopes.includes("admin")) {
+      throw new WorkspaceError("forbidden", "Only the organization's administrators set how someone else's name is read.");
+    }
+    const value = reading.trim().replace(/\s+/g, " ") || undefined;
+    return repository.atomically(async (store) => {
+      const member = await store.member(context.workspace, target);
+      if (!member || member.state !== "active") throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+      await store.setReading(context.workspace, target, value);
+      await sources.news?.(context, { userId: target, role: member.role, state: member.state, reading: value ?? "" });
+      const saved = await store.member(context.workspace, target);
+      return personEntry(saved!);
+    });
+  }
+
+  return { search, get, update, sight };
+}
+
+/** The directory's capabilities. */
+export function directoryCapabilities(repository: OrganizationRepository, sources: DirectorySources): Capability[] {
+  const directory = peopleDirectory(repository, sources);
+  return [
+    { definition: peopleCapabilities.search, run: directory.search as Capability["run"] },
+    { definition: peopleCapabilities.get, run: directory.get as Capability["run"] },
+    { definition: peopleCapabilities.update, run: directory.update as Capability["run"] },
+  ];
+}
+
+/** Publishes that a member's reading changed, inside the change's transaction. */
+export type ReadingNews = (context: ExecutionContext, data: { userId: string; role: string; state: string; reading: string }) => Promise<void>;

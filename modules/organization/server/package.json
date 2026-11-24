@@ -6,6 +6,7 @@
   "description": "Organizations, members, invitations, domains and groups on the server",
   "exports": {
     ".": "./index.ts",
+    "./fixture": "./fixture.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"
   },
@@ -19,6 +20,11 @@
       {
         "export": "organization",
         "order": 100
+      },
+      {
+        "export": "directoryFixture",
+        "from": "./fixture",
+        "order": 101
       }
     ]
   }

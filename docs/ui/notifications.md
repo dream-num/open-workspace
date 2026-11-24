@@ -7,10 +7,10 @@ What the bell, its panel and the Notifications page do and what they follow. Bui
 | Part | Follows | State |
 | --- | --- | --- |
 | The bell in the header | The round icon buttons of Google's header, where the launcher and the account picture stand: 40px across, a 24px glyph, the hover and pressed tints of the launcher ([home.md](home.md)) | Built on the launcher's measured values. Google Workspace's own products have no bell in this header to measure: Drive, Docs and Calendar tell by mail and by the browser, and Chat counts on its launcher tile |
-| The panel under the bell | The notification panels Google does have, in the Admin console and in the Cloud console: a title row with an action, entries with a mark, two lines of text and a time, a link to everything | Not measured. The Admin console asks for the password again before it opens, which only the owner types ([references.md](references.md)); the measures below are the workspace's menu and list values |
+| The panel under the bell | The notification panels Google does have, in the Admin console and in the Cloud console: a title row with an action, entries with a mark, two lines of text and a time, a link to everything | The Admin console's Alerts panel was read on 2026-11-23 in the Plus test organization: 448px wide, white, radius 4px, a shadow, a title with a text button at the right, and when empty an illustration over a line of 22px/28px ([admin.md](admin.md#measured-on-2026-11-23)). The measures below are the workspace's menu and list values |
 | Desktop notifications | Gmail › Settings › General › Desktop notifications: the browser asks once, and a switch turns them on and off | Follows its behavior: off until the person allows it, blocked said with the reason |
-| Settings per app | The notification settings each Google product keeps for itself (Drive's Settings › Notifications, Chat's, Calendar's), brought into one table | Not measured: they are separate pages at Google |
-| Phones | Google Account › Security › Your devices: each device with what it is, when it was last used, and a way to remove it | Not measured |
+| Settings per app | The notification settings each Google product keeps for itself (Drive's Settings › Notifications, Chat's, Calendar's), brought into one table | Chat's and Gmail's were read on 2026-11-23 in the Plus test organization. Chat: Settings › Notifications in its 800×600 dialog, cards 527px wide with rows 54px apart, a label, an explanation and a 39×24 switch ([chat.md](chat.md)). Gmail: Settings › General › Desktop notifications, one row of the older form with radios ([mail.md](mail.md)). Drive's and Calendar's were not read |
+| Phones | Google Account › Security › Your devices: each device with what it is, when it was last used, and a way to remove it | Not measured: on 2026-11-24 the page asked for the password again before it opened, which only the owner types |
 
 ## Measures
 
@@ -46,6 +46,8 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 | Phones listed with notifications, not with the account | A device here is a push registration, removed without signing the app out; signing an app out is under "Apps with access" in the account menu |
 | Desktop notifications also while the window has the focus | As Gmail; Google Chat holds them back while its window is in front. Written under "Open" in the module's design |
 
-## Pending reference measurements
+## The references issue #60 asks for
 
-Issue #60 requests signed-in Google Chat and Gmail notification settings and browser notifications at 1440 × 900 and 390 × 844. Those measurements and the side-by-side comparisons remain open. The measurements above describe the existing workspace controls or previously documented layouts.
+Issue #60 asks for the signed-in Google Chat and Gmail notification settings and for browser notifications. The settings are measured, as the table at the top says. A browser notification is drawn by the browser and the operating system from a title, a text and an icon; a page cannot style it and there is nothing of it to measure. Neither Chat nor Gmail's settings has a page for a phone browser that could be read; the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
+
+Set beside them, the workspace differs as the table above says and in two measures. Its panel is 380px wide with 16px corners, the workspace's own popup, where the Admin console's Alerts panel is 448px with 4px corners in that console's older style. Its settings are one switch for desktop notifications and one table of apps by channel with checkboxes, where Chat has cards of labelled switches and Gmail a form of radios, because one module keeps every app's choice.

@@ -112,9 +112,44 @@ const serviceAccounts = (big: string) => `
   CREATE INDEX oauth_tokens_credential ON oauth_tokens (credential_id);
 `;
 
+/*
+ * The workspace as a sign-in service for other tools (K8): the apps an organization's administrators registered,
+ * each with the addresses it returns to after signing out, the details it may receive and its secret's SHA-256; the
+ * keys ID tokens are signed with, each a public JSON Web Key and a reference to its sealed private half; and what an
+ * authorization code carries into the ID token, the request's nonce and when the person signed in.
+ */
+const signInService = (big: string) => `
+  CREATE TABLE sso_apps (
+    id TEXT PRIMARY KEY REFERENCES oauth_clients (id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    logout_uris TEXT NOT NULL,
+    claims TEXT NOT NULL,
+    secret_hash TEXT,
+    secret_set_at ${big},
+    state TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL
+  );
+  CREATE INDEX sso_apps_workspace ON sso_apps (workspace_id);
+  CREATE TABLE signing_keys (
+    kid TEXT PRIMARY KEY,
+    algorithm TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    private_key TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    signs_from ${big} NOT NULL,
+    retired_at ${big},
+    withdrawn_at ${big}
+  );
+  ALTER TABLE oauth_codes ADD COLUMN nonce TEXT;
+  ALTER TABLE oauth_codes ADD COLUMN auth_time ${big};
+`;
+
 export const appsMigrations: Migration[] = [
   { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // The audit log names the app a call came through (AG-03).
   { id: 12, name: "the app behind an audited call", sqlite: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;", postgres: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;" },
   { id: 170, name: "service accounts, their credentials and attempts", sqlite: serviceAccounts("INTEGER"), postgres: serviceAccounts("BIGINT") },
+  { id: 183, name: "sign-in apps of organizations, and the keys ID tokens are signed with", sqlite: signInService("INTEGER"), postgres: signInService("BIGINT") },
 ];

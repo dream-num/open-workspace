@@ -108,11 +108,11 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)", [id, userId, now, expiresAt]);
     },
     async session(on, id, now) {
-      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null }>(`
-        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id FROM sessions
+      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number }>(`
+        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at FROM sessions
         JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
       `, [id, now])).rows;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}) };
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at) };
     },
     async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
     async removeSession(on, id) { await on.query("DELETE FROM sessions WHERE id = $1", [id]); },

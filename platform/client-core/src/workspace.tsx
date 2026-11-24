@@ -21,6 +21,7 @@ const EditorShell = lazy(() => import("./editor/Editor"));
 const SignIn = lazy(() => import("./SignIn"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
 const Consent = lazy(() => import("./Consent"));
+const EndSession = lazy(() => import("./EndSession"));
 // The pages a link opens (K7): making an account from an invitation, getting back in with a recovery link.
 const Join = lazy(() => import("./Join"));
 const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
@@ -153,6 +154,10 @@ export function Workspace() {
   // An app or a device asking for access to the account is answered before anything of the workspace is shown.
   if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
     return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;
+  }
+  // A tool asking to sign the person out of the workspace is answered here too (K8).
+  if (/^\/end-session(\?|$)/.test(route) && who?.principal) {
+    return <Suspense fallback={<main className="message" role="status"/>}><EndSession route={route} user={who.principal.user}/></Suspense>;
   }
   // A service the organization turned off says so where its app would be (EXT-11); the server refuses it anyway.
   const off = (shown: AppManifest | undefined) => shown && turnedOff(shown, who?.servicesOff)

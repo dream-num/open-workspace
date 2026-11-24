@@ -59,6 +59,10 @@ export interface AppCode {
   expiresAt: number;
   /** For a device code: when the program last asked, so that one asking too often is told to slow down. */
   polledAt?: number;
+  /** For a sign-in app's code (K8): the request's `nonce`, put into the ID token as it was given. */
+  nonce?: string;
+  /** For a sign-in app's code (K8): when the person signed in, the ID token's `auth_time`. */
+  authTime?: number;
 }
 
 /** What a token stands for, as identifying a request needs it. */
@@ -71,6 +75,57 @@ export interface TokenHolder {
   user: User;
   /** Set when the token is a service account's own (K6): the account's state and its organization's name, read with the token. */
   service?: { state: StoredServiceAccount["state"]; workspaceName: string };
+  /** Set when the token is a sign-in app's (K8): it reaches the user's details and nothing else of the workspace. */
+  signIn?: true;
+  /** Set when the person's address was verified when they last signed in. */
+  emailVerified?: true;
+}
+
+/**
+ * A tool an organization's administrators registered as a sign-in app (K8). Its id is also its row of
+ * `oauth_clients`, which holds its name, home page and the addresses it returns to after signing in.
+ */
+export interface StoredSsoApp {
+  id: string;
+  workspace: string;
+  name: string;
+  uri?: string;
+  redirectUris: string[];
+  logoutUris: string[];
+  /** The details it may receive: `profile`, `email`, `groups`. */
+  claims: string[];
+  /** The SHA-256 of its secret, in hex, for a confidential app; none for a public one. */
+  secretHash?: string;
+  secretSetAt?: number;
+  state: "active" | "disabled";
+  version: number;
+  createdBy: string;
+  createdAt: number;
+}
+
+/** A sign-in app with how many people allowed it and when it last signed someone in. */
+export interface SsoAppEntry extends StoredSsoApp {
+  /** The name of its organization, read with it. */
+  workspaceName: string;
+  people: number;
+  usedAt?: number;
+}
+
+/** A key that signs ID tokens (K8). Its private half is in the sealed secrets; this row holds only the reference. */
+export interface StoredSigningKey {
+  kid: string;
+  algorithm: string;
+  /** The public half, a JSON Web Key as text. */
+  publicKey: string;
+  /** A reference to the sealed secrets, `secret:<id>`, never the key itself. */
+  privateKey: string;
+  createdAt: number;
+  /** From when it signs. */
+  signsFrom: number;
+  /** When a newer key took over. */
+  retiredAt?: number;
+  /** When it was taken out of the published keys. */
+  withdrawnAt?: number;
 }
 
 /**
@@ -197,6 +252,27 @@ export interface AppsRepository {
   clearCredentialAttempts(key: string): Promise<void>;
   /** Remembers a signed assertion's id until it runs out, and answers false when it was presented before. */
   useAssertion(id: string, expiresAt: number): Promise<boolean>;
+
+  /* ---- sign-in apps and signing keys (K8) ---- */
+
+  /** Adds a sign-in app: its client and its own row, together. */
+  createSsoApp(app: StoredSsoApp): Promise<void>;
+  /** Stores a changed app when its version is `expectedVersion`, with the version after it, and answers whether it did. Its client follows. */
+  updateSsoApp(app: StoredSsoApp, expectedVersion: number): Promise<boolean>;
+  ssoApp(id: string): Promise<SsoAppEntry | undefined>;
+  /** An organization's sign-in apps, by name. */
+  ssoAppsIn(workspace: string): Promise<SsoAppEntry[]>;
+  /** Removes an app with its client, its people's grants, its codes and its tokens. Answers whether it was there. */
+  removeSsoApp(id: string): Promise<boolean>;
+  /** The signing keys not withdrawn, the one that signs from the earliest first. */
+  signingKeys(): Promise<StoredSigningKey[]>;
+  putSigningKey(key: StoredSigningKey): Promise<void>;
+  /** Marks the keys other than `except` that sign from `at` or before, and were not retired, as retired at `at`. */
+  retireSigningKeys(except: string, at: number): Promise<void>;
+  /** Takes every key but `except` out of the published set at `at`, and answers their ids. */
+  withdrawSigningKeys(except: string, at: number): Promise<string[]>;
+  /** Drops the keys withdrawn, and those retired at `retiredBefore` or before, and answers the references of their private halves. */
+  dropSigningKeys(retiredBefore: number): Promise<string[]>;
 
   /** Drops codes that ran out and tokens that ended long ago. */
   sweep(now: number): Promise<void>;

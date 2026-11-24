@@ -31,7 +31,9 @@ export default function AppsWithAccess({ onClose }: { onClose: () => void }) {
   // An app allowed in several organizations has a way out of each, named apart.
   const removal = (entry: Granted) => entry.workspaceName && apps?.some((other) => other.app === entry.app && other.grant !== entry.grant)
     ? t("workspace.removeAccessOfIn", { app: entry.name, organization: entry.workspaceName }) : t("workspace.removeAccessOf", { app: entry.name });
-  const scope = (name: string) => t(name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister");
+  // A sign-in app's grant (K8) names what it was shared: who the person is, the name, the address, the groups.
+  const signInScope: Record<string, string> = { openid: "workspace.appKnowsYou", profile: "workspace.appSeesProfile", email: "workspace.appSeesEmail", groups: "workspace.appSeesGroups" };
+  const scope = (name: string) => t(signInScope[name] ?? (name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister"));
   return <Modal className="file-dialog apps-dialog" labelledBy="apps-title" onClose={onClose}>
     <h2 id="apps-title">{t("workspace.appsWithAccess")}</h2>
     <p>{t("workspace.appsWithAccessLead")}</p>

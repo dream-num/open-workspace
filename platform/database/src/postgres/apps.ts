@@ -1,6 +1,6 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
-  attemptsOf, clientOf, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
+  attemptsOf, clientOf, codeColumns, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
   serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, tokenQuery,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
@@ -50,9 +50,8 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, id]);
     },
     async putCode(on, entry) {
-      await on.query(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, [entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null,
-        entry.redirectUri ?? null, entry.challenge ?? null, entry.state, entry.grantId ?? null, entry.createdAt, entry.expiresAt, entry.polledAt ?? null]);
+      await on.query(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at, nonce, auth_time)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`, codeColumns(entry));
     },
     async code(on, id) { const [row] = (await on.query("SELECT * FROM oauth_codes WHERE id = $1", [id])).rows; return row && codeOf(row); },
     async codeByUserCode(on, userCode) { const [row] = (await on.query("SELECT * FROM oauth_codes WHERE user_code = $1", [userCode])).rows; return row && codeOf(row); },
@@ -125,6 +124,44 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     async clearCredentialAttempts(on, key) { await on.query("DELETE FROM credential_attempts WHERE key = $1", [key]); },
     useAssertion: async (on, id, expiresAt) => (await on.query(
       "INSERT INTO service_account_assertions (id, expires_at) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [id, expiresAt])).rowCount! > 0,
+    async createSsoApp(on, entry) {
+      await on.query("INSERT INTO oauth_clients (id, name, redirect_uris, uri, created_at) VALUES ($1, $2, $3, $4, $5)",
+        [entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt]);
+      await on.query(`INSERT INTO sso_apps (id, workspace_id, logout_uris, claims, secret_hash, secret_set_at, state, version, created_by, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, ssoAppColumns(entry));
+    },
+    async updateSsoApp(on, entry, expectedVersion) {
+      const changed = await on.query(`UPDATE sso_apps SET logout_uris = $1, claims = $2, secret_hash = $3, secret_set_at = $4, state = $5, version = version + 1
+        WHERE id = $6 AND version = $7`, [JSON.stringify(entry.logoutUris), entry.claims.join(" "), entry.secretHash ?? null, entry.secretSetAt ?? null, entry.state, entry.id, expectedVersion]);
+      if (!changed.rowCount) return false;
+      await on.query("UPDATE oauth_clients SET name = $1, uri = $2, redirect_uris = $3 WHERE id = $4", [entry.name, entry.uri ?? null, JSON.stringify(entry.redirectUris), entry.id]);
+      return true;
+    },
+    async ssoApp(on, id) { const [row] = (await on.query<SsoAppRow>(ssoAppQuery("sso_apps.id = $1"), [id])).rows; return row && ssoAppOf(row); },
+    ssoAppsIn: async (on, workspace) => (await on.query<SsoAppRow>(ssoAppQuery("sso_apps.workspace_id = $1"), [workspace])).rows.map(ssoAppOf),
+    async removeSsoApp(on, id) {
+      // Only a sign-in app is removed here: a client of another kind keeps its grants.
+      if (!(await on.query("SELECT 1 FROM sso_apps WHERE id = $1", [id])).rowCount) return false;
+      await on.query("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE client_id = $1)", [id]);
+      await on.query("DELETE FROM oauth_codes WHERE client_id = $1", [id]);
+      await on.query("DELETE FROM oauth_grants WHERE client_id = $1", [id]);
+      await on.query("DELETE FROM oauth_client_policies WHERE client_id = $1", [id]);
+      await on.query("DELETE FROM sso_apps WHERE id = $1", [id]);
+      await on.query("DELETE FROM oauth_clients WHERE id = $1", [id]);
+      return true;
+    },
+    signingKeys: async (on) => (await on.query<SigningKeyRow>("SELECT * FROM signing_keys WHERE withdrawn_at IS NULL ORDER BY signs_from, kid")).rows.map(signingKeyOf),
+    async putSigningKey(on, key) {
+      await on.query("INSERT INTO signing_keys (kid, algorithm, public_key, private_key, created_at, signs_from, retired_at, withdrawn_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        signingKeyColumns(key));
+    },
+    async retireSigningKeys(on, except, at) {
+      await on.query("UPDATE signing_keys SET retired_at = $1 WHERE kid <> $2 AND retired_at IS NULL AND signs_from <= $1", [at, except]);
+    },
+    withdrawSigningKeys: async (on, except, at) => (await on.query<{ kid: string }>(
+      "UPDATE signing_keys SET withdrawn_at = $1 WHERE kid <> $2 AND withdrawn_at IS NULL RETURNING kid", [at, except])).rows.map((row) => row.kid).sort(),
+    dropSigningKeys: async (on, retiredBefore) => (await on.query<{ private_key: string }>(
+      "DELETE FROM signing_keys WHERE withdrawn_at IS NOT NULL OR retired_at <= $1 RETURNING private_key", [retiredBefore])).rows.map((row) => row.private_key),
     async sweep(on, now) {
       await on.query("DELETE FROM oauth_codes WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM oauth_tokens WHERE expires_at <= $1", [now - 24 * 60 * 60 * 1000]);

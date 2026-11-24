@@ -67,7 +67,7 @@ const refusal = async (work: Promise<unknown>) => {
   assert.fail("it was allowed");
 };
 const run = (protection: ReturnType<typeof protectionOf>, id: string, input: object, context: ExecutionContext) =>
-  protection.capabilities.find((capability) => capability.definition.id === id)!.run(input as never, context);
+  protection.capabilities.find((capability) => capability.definition.id === id)!.run(input as never, context) as Promise<unknown>;
 
 test("an unprotected file is not asked about; a protected one is refused to every way in without a browser", async () => {
   const { authorization, protection } = world();

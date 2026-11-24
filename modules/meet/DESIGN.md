@@ -26,7 +26,24 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## How it works
 
-- The page's media is `client/call/`: `signaling.ts` speaks the protocol of `platform/core/src/call-signaling.ts`, `session.ts` decides what is asked of the server and when, and `device.ts` is where the WebRTC engine plugs in. Capture is never started there: a track is handed in after the person's own act.
+- The page's media is `client/call/`, where each file knows one thing:
+
+  | File | Knows |
+  | --- | --- |
+  | `signaling.ts` | The protocol of `platform/core/src/call-signaling.ts`, on one WebSocket |
+  | `session.ts` | What is asked of the server and in which order: transports, producers, consumers, pausing, and setting everything up again |
+  | `device.ts` | The WebRTC engine, mediasoup-client: one device per call, a sending and a receiving peer connection. It is fetched with `import()` when a call with media starts, and a browser it has no handler for gets none |
+  | `local.ts` | When a microphone, a camera or a screen is open, and when it is closed |
+  | `devices.ts` | The browser's devices and what goes wrong getting one |
+
+- **A device is opened only by the person's own act** (RTC-010): pressing its control in the call, or pressing Join with it turned on in the lobby. Loading a page opens nothing, and nothing a server or another person says does. A call opened by its address, as a direct call is after ringing, starts with everything off, since the page cannot tell that from a page that was loaded again.
+- **Off means closed for the camera and a shared screen**: the track is stopped, the camera's light goes out, and turning it on asks the browser again. **A muted microphone is paused and stays open**: nothing of it leaves the device and the media service forwards nothing, and unmuting loses no first word. The browser goes on showing that the page holds the microphone.
+- **What a host stopped is closed, not paused** (RTC-012). The server closes the producer, the session says so, and `local.ts` stops the track at once. It stays off until the person presses the control, which publishes anew; the server clears the stop only where the call's rules let that person publish, and refuses otherwise. The control is disabled, with the reason, where the call's own rules (`rtc.call.get`) do not allow the source; what a host stopped does not disable it.
+- **What the browser suspends is paused** (RTC-058): a phone's browser stops delivering a camera in the background. The source is sent as paused, the page says that it is paused, the others see the person's picture instead of a frozen frame, and it goes on by itself when the browser delivers again. A person's own mute outlasts it.
+- **A track that ends on its own closes its producer** (RTC-011): a device unplugged, or a share stopped from the browser's own bar.
+- **Everything captured is stopped** when the call ends, when the page leaves it, when the tab is closed, and when the media session is replaced. The device never stops a track: the tracks are the page's, so the session can publish them again after the media was set up anew.
+- A phone's other camera goes out through the same producer (RTC-011): the camera in use is closed first, since a phone opens one at a time, and the new track takes its place without a new negotiation.
+- The device's own connection failing (ICE or DTLS) makes the endpoint join again and set everything up anew. Restarting ICE in place is R4's.
 - Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
@@ -38,4 +55,8 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Live lobby and in-call reference measurements and the media transport are pending. Further open points are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)
+- Further open points are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)
+- **Whether a muted microphone stays open.** Built: it is paused and kept open, as Google Meet does, so that unmuting is immediate. The alternative closes it like the camera, so that the browser shows no microphone in use while muted, at the price of asking the browser again and losing the first moment of speech on every unmute. The documents do not settle it.
+- **A call opened by its address starts with devices off.** A direct call's page is entered without a lobby, so there is no act of joining with a device turned on. Whether answering a ringing call should open the microphone, as a phone does, is not settled.
+- **Backgrounds and effects.** Blurring or replacing what is behind a person needs a model that tells the person from the background, which is a heavy asset or a dependency ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)). Nothing of it is built; a filter over the whole picture would not be the thing.
+- **Choosing a device in the call.** The devices chosen in the lobby are used in the call, and a phone turns its camera. The menus beside the microphone and the camera, with the speaker among them, are not built.

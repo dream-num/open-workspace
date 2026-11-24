@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { insertTranscript, joinTranscript, readVoiceClientMessage, VOICE_VERSION } from "./voice.ts";
+import { insertTranscript, joinTranscript, readVoiceClientMessage, speechExcerpt, VOICE_VERSION } from "./voice.ts";
 
 test("finals are joined with a space where words are spaced and with nothing in Chinese and Japanese (VOI-009, VAT-13)", () => {
   assert.equal(joinTranscript(["Let's meet", "on Friday."], "en-US"), "Let's meet on Friday.");
@@ -59,4 +59,14 @@ test("a server session carries everything the client needs to connect", async ()
     assert.equal(ajv.validate(voiceSessionStartSchema, { ...session, engine: "server", ticket, expiresAt: 5000, partials: false }), ajv.validate(voiceClientMessageSchema, message));
     assert.equal(ajv.validate(voiceClientMessageSchema, message), "message" in readVoiceClientMessage(JSON.stringify(message)));
   }
+});
+
+test("a text longer than a voice reads at once is cut where a sentence ends, and says that it was cut (VOI-022)", () => {
+  assert.deepEqual(speechExcerpt("  The total is 1300.  ", 100), { text: "The total is 1300.", complete: true });
+  const long = "One sentence here. Another one follows it. And a third that will not fit in what is read.";
+  assert.deepEqual(speechExcerpt(long, 50), { text: "One sentence here. Another one follows it.", complete: false });
+  // No sentence ends near the limit: the cut falls between two words, or at the limit where there are none.
+  assert.deepEqual(speechExcerpt("alpha beta gamma delta epsilon zeta eta theta", 32), { text: "alpha beta gamma delta epsilon", complete: false });
+  assert.deepEqual(speechExcerpt("x".repeat(40), 30), { text: "x".repeat(30), complete: false });
+  assert.deepEqual(speechExcerpt("\u7b2c\u4e00\u53e5\u8bdd\u5728\u8fd9\u91cc\u3002\u7b2c\u4e8c\u53e5\u8bdd\u5f88\u957f\u5f88\u957f", 9), { text: "\u7b2c\u4e00\u53e5\u8bdd\u5728\u8fd9\u91cc\u3002", complete: false });
 });

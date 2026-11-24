@@ -4,6 +4,9 @@
 //   GET  /v1/models              the models it offers
 //   POST /v1/chat/completions    an answer, streamed when asked; a call of the first tool offered; JSON for a schema
 //   POST /v1/embeddings          a vector for each value
+//   POST /v1/audio/speech        OpenAI's speech API, for reading aloud (V5): a WAV file of silence, one second long
+//                                unless a script's `seconds` says otherwise. Nothing is spoken; the request is kept
+//                                with its `input` and `voice`, so a test sees exactly which text was sent to be read
 //   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { text } | { toolCalls }] }:
 //                                what the next calls of a model answer instead, in order. `text` is the answer to give,
 //                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
@@ -34,6 +37,15 @@ const read = (request) => new Promise((resolve, reject) => {
 });
 const textOf = (content) => typeof content === "string" ? content : (content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
 const tokens = (text) => Math.max(1, Math.ceil(text.length / 4));
+/** A WAV file of silence: 16-bit PCM, mono, 8 kHz, which every browser plays. */
+function silence(seconds) {
+  const bytes = Math.max(1, Math.round(seconds * 8000)) * 2;
+  const file = Buffer.alloc(44 + bytes);
+  file.write("RIFF", 0, "latin1"); file.writeUInt32LE(36 + bytes, 4); file.write("WAVEfmt ", 8, "latin1");
+  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(8000, 24); file.writeUInt32LE(16000, 28);
+  file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34); file.write("data", 36, "latin1"); file.writeUInt32LE(bytes, 40);
+  return file;
+}
 /** A value of a JSON Schema, as small as it can be. */
 function sample(schema) {
   if (!schema || typeof schema !== "object") return null;
@@ -76,11 +88,12 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
         return json(response, 200, { object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "stub" })) });
       }
-      if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
+      if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);
       requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
         tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [],
-        ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}) });
+        ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}),
+        ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);
       const index = queue?.findIndex(item => item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input));
@@ -91,6 +104,12 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       }
       if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
       if (!STUB_MODELS.includes(body.model)) return json(response, 404, { error: { message: `The model ${body.model} does not exist.`, type: "invalid_request_error" } });
+
+      if (url.pathname === "/v1/audio/speech") {
+        const file = silence(scripted?.seconds ?? 1);
+        response.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": file.length });
+        return response.end(file);
+      }
 
       if (url.pathname === "/v1/embeddings") {
         const values = Array.isArray(body.input) ? body.input : [body.input];

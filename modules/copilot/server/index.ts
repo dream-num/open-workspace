@@ -1,6 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { runEventsRoute, COPILOT_RUNS, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
+import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -12,6 +12,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { copilotCapabilities } from "./capabilities.ts";
+import { createReadAloud, readAloudSetting } from "./speech.ts";
 import { createContexts } from "./context.ts";
 import { POLICY, createProfiles, profileSettings } from "./profile.ts";
 import { piProvider } from "./providers/pi.ts";
@@ -80,6 +81,7 @@ const settings: ServerConfigDefinition[] = [
     label: "Keep conversations for (days)",
     description: "How long a conversation with Copilot is kept after its last turn. 548 days by default, the 18 months Google keeps Gemini Apps activity unless a person chooses otherwise.",
   },
+  readAloudSetting,
 ];
 
 export const copilot: ServerModule = {
@@ -95,6 +97,11 @@ export const copilot: ServerModule = {
       // it; this module only declares it, so that an administrator chooses its model and may turn it off.
       id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input",
       description: "Turns what a person says into the prompt in Copilot's composer, as they speak where the model streams. The text is sent as their message; the audio is not kept.",
+    }, {
+      // Answers read aloud (V5; section 7 there). The models module calls the speech model; this module declares the use,
+      // so that an administrator chooses its model and may turn it off, and gives it an answer's text and nothing else.
+      id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud",
+      description: "Reads an answer of Copilot aloud when its person asks for that. It is sent the answer's text, without the calls Copilot made or what they gave back; the audio is not kept. Without a model here, the device's own voice reads where the organization allows engines on the device.",
     }],
   },
   async start({ app, allow, config, isOn }, services) {
@@ -185,7 +192,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: copilotCapabilities({ runs, contexts, profiles, models }),
+      capabilities: copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }),
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => runs.close(),
     };

@@ -229,3 +229,52 @@
   --ow-color-inverse-hover: rgb(0 0 0 / 0.1);
   --ow-color-icon-shade: var(--ow-palette-neutral-0);
 }
+
+:root[data-brand-color]:not([data-theme="dark"]) {
+  --ow-color-primary-hover: color-mix(in srgb, var(--ow-palette-primary-600) 8%, transparent);
+  --ow-color-switch-track: color-mix(in srgb, var(--ow-palette-primary-600) 45%, transparent);
+}
+
+:root[data-brand-color][data-theme="dark"] {
+  --ow-color-primary-hover: color-mix(in srgb, var(--ow-palette-primary-200) 8%, transparent);
+  --ow-color-switch-track: color-mix(in srgb, var(--ow-palette-primary-200) 45%, transparent);
+}
+
+:root[data-shape="soft"] {
+  --ow-radius-12: 8px;
+  --ow-radius-14: 8px;
+  --ow-radius-16: 8px;
+  --ow-radius-18: 8px;
+  --ow-radius-20: 8px;
+  --ow-radius-22: 8px;
+  --ow-radius-24: 8px;
+  --ow-radius-28: 8px;
+  --ow-radius-pill: 8px;
+}
+
+:root[data-shape="square"] {
+  --ow-radius-3: 0px;
+  --ow-radius-4: 0px;
+  --ow-radius-6: 0px;
+  --ow-radius-7: 0px;
+  --ow-radius-8: 0px;
+  --ow-radius-12: 0px;
+  --ow-radius-14: 0px;
+  --ow-radius-16: 0px;
+  --ow-radius-18: 0px;
+  --ow-radius-20: 0px;
+  --ow-radius-22: 0px;
+  --ow-radius-24: 0px;
+  --ow-radius-28: 0px;
+  --ow-radius-pill: 0px;
+}
+
+:root[data-font="system"] {
+  --ow-font-family-display: system-ui, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --ow-font-family-body: system-ui, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+:root[data-font="serif"] {
+  --ow-font-family-display: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --ow-font-family-body: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+}

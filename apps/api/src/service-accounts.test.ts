@@ -6,6 +6,9 @@ import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
 
+/** Reading the organization's brand is Admin's one tool for everyone (U4), and not administration. */
+const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
+
 /*
  * Service accounts and consent (K6, decision 0056; AGF-030 to AGF-032): the acceptance scenarios AGT-24, AGT-25 and
  * AGT-26 of docs/requirements-agent-friendly.md, through HTTP and through MCP, on SQLite and on PostgreSQL.
@@ -212,7 +215,7 @@ for (const engine of engines) {
       // Over MCP its tools are those of a caller that reads and writes; no administrative one is among them.
       const tools = await toolNames(server, it);
       assert.ok(tools.includes("drive_file_list") && tools.includes("drive_folder_create"));
-      assert.deepEqual(tools.filter((name) => /^(identity_serviceaccount|admin_|organization_member_(invite|change)|authorization_grant)/.test(name)), []);
+      assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(identity_serviceaccount|admin_|organization_member_(invite|change)|authorization_grant)/.test(name)), []);
 
       // Its files are those it was given by name: not the folder nobody gave it, and not what every member has.
       const seen = await tool(server, it, "drive_file_list");
@@ -373,7 +376,7 @@ for (const engine of engines) {
       assert.equal((await capability("drive.file.list", {}, it)).status, 401, "a token made for what it had ends when that changes");
       const wider = bearer((await credentials(server, id, issue.credential.secret!)).body.access_token);
       assert.equal((await capability("organization.member.list", {}, wider)).status, 403);
-      assert.equal((await toolNames(server, wider)).some((name) => name.startsWith("admin_")), false);
+      assert.equal((await toolNames(server, wider)).some((name) => name.startsWith("admin_") && !everyone.has(name)), false);
       assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, grace)).status, 200);
       assert.equal(((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].administers, true);
       assert.equal((await capability("organization.member.list", {}, wider)).status, 200);
@@ -389,7 +392,7 @@ for (const engine of engines) {
       const plain = await app("Hedy's assistant", hedy, "read write", "acme");
       const tools = await toolNames(server, plain.headers);
       assert.ok(tools.includes("drive_file_list"));
-      assert.deepEqual(tools.filter((name) => /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
+      assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
       assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
       assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
       assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name), ["Acme's ledger"]);

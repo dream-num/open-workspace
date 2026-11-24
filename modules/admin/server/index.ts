@@ -13,6 +13,8 @@ import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-c
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { BRAND_AREA, brandChanged, brandService } from "./brand.ts";
 import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
 
@@ -195,9 +197,12 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS], events: [groupSettingChanged] },
-  start(_context, services) {
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE], events: [groupSettingChanged, brandChanged] },
+  start(context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
-    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS))] };
+    // The organization's brand (U4): settings like any other, with its images kept through the workspace's storage.
+    const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
+    brand.serve(context);
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities] };
   },
 };

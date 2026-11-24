@@ -5,6 +5,7 @@ import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
 import { runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { answered, stopReading } from "./speech";
 
 /*
  * The conversation the panel and the page show, kept outside any component so that it lives on while the person moves
@@ -102,7 +103,11 @@ function follow(runId: string) {
   source.onmessage = (message) => {
     const event = JSON.parse(message.data) as RunEvent;
     update(runId, (current) => apply(current, event));
-    if (event.type === "run.finished") stop();
+    if (event.type !== "run.finished") return;
+    stop();
+    // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
+    const finished = state.turns.find((each) => each.run.id === runId)?.run;
+    if (finished && event.state === "done") answered(finished);
   };
   source.onerror = () => {
     // The stream ended or broke: read the run as it is, and follow it again while it goes on.
@@ -128,6 +133,8 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 export async function say(prompt: string, input: PromptInput = "text") {
   const text = prompt.trim();
   if (!text) return;
+  // A new prompt ends whatever answer is being read aloud, at once.
+  stopReading();
   const current = running(state);
   const how = input === "voice" ? { input } : {};
   try {
@@ -169,11 +176,13 @@ export async function stop() {
 
 /** A new conversation. A run still going goes on, and stays in the history. */
 export function startOver() {
+  stopReading();
   set({ turns: [] });
 }
 
 /** Opens a conversation from the history, and follows its turn still going. */
 export async function open(session: string) {
+  stopReading();
   try {
     const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
     // A turn still going is replayed from its first event, so that its text is not shown twice.
@@ -186,7 +195,9 @@ export async function open(session: string) {
 
 export async function remove(session: string) {
   await callCapability("copilot.session.remove", { id: session });
-  if (state.session === session) set({ turns: [] });
+  if (state.session !== session) return;
+  stopReading();
+  set({ turns: [] });
 }
 
 export const dismissError = () => set({ ...state, error: undefined });

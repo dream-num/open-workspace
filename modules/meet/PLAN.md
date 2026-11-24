@@ -23,9 +23,14 @@ Needs: R3's signaling in `modules/rtc`.
 
 1. `client/call/signaling.ts`, the client of the signaling protocol, and `client/call/session.ts`, which negotiates a device's media in the order it needs, both tested without a browser ([session.test.ts](client/call/session.test.ts), [signaling.test.ts](client/call/signaling.test.ts))
 2. The room opens the session with the join's grant, says what the media is doing, and has the microphone and camera controls of the call
-3. `client/call/device.ts`, the media device on mediasoup-client: not built, because the dependency is not installed. Until it is, the controls are disabled with the reason and no tile shows video
+3. `client/call/device.ts`, the media device on mediasoup-client 3.26.0, fetched with `import()` when a call with media starts, tested on the library's own stand-in for a browser ([device.test.ts](client/call/device.test.ts))
+4. `client/call/local.ts`, what the device captures and when it stops, tested without a browser ([local.test.ts](client/call/local.test.ts)): devices opened only by the person's act, a muted microphone paused, a camera closed, a host's stop, the browser's suspension, a phone's other camera
+5. The controls of the call enabled where a media service answers: microphone, camera, the phone's camera switch and Present, with the shared screen on the stage; the stage and the bar by the values of [ui/meet.md](../../docs/ui/meet.md)
+6. The scenarios with real media as browser tests for two browser contexts, Chrome's stand-in devices and the real media service ([meet-media.spec.ts](../../tests/meet-media.spec.ts)): the forged unmute of RAT-07, the running call of RAT-33, the phone of RAT-34. They skip unless `WORKSPACE_TEST_EXPECT_MEDIA=ready` says the service is there
 
-`meet.session.join` answers a one-use join grant and keeps no copy of it. What remains for RAT-07, RAT-33 and RAT-34 is everything a browser's media shows: a host's stop seen and heard, the running call beside Google Meet, and the cameras and background of a phone.
+`meet.session.join` answers a one-use join grant and keeps no copy of it.
+
+Step 6 has not run anywhere yet: it needs the media service started beside the test servers and the page's server forwarding the signaling WebSocket, which the file's first comment lists. Until it has, no browser is known to have sent or received a packet, and RAT-07 over real media, RAT-33 and RAT-34 are written, not passed. RAT-33 also asks for a look at the screen beside Google Meet, which no test gives: the stage and the bar take the measured values, and the side panels are still light where Google Meet's are dark. RAT-34's physical devices, a real phone's two cameras and a real browser in the background, are stood in for by Chrome's own stand-in camera, an event of the browser sent by the test, and a frozen page.
 
 ## R5 to R7: A meeting's records
 

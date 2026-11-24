@@ -167,6 +167,51 @@ export interface VoiceState {
   maxSeconds: number;
   /** What the person may change for themselves. */
   may: { ending: boolean; silence: boolean };
+  /**
+   * Whether what is said in this use is tidied before it is sent (VOI-013): the organization turned tidying on for
+   * the use and a model serves it. A composer then asks `models.voice.tidy` with the words said and nothing else, and
+   * shows the person the result as a proposal. Never set for an end-to-end encrypted conversation, whose words stay
+   * on the device.
+   */
+  tidy?: boolean;
+}
+
+/** The capabilities of tidying and of reading aloud, which the composers call by these ids. */
+export const VOICE_TIDY = "models.voice.tidy";
+export const SPEECH_STATE = "models.speech.get";
+
+/** The longest transcript tidied at once, in characters: more than ten minutes of fast speech. */
+export const TIDY_MAX_CHARACTERS = 8000;
+
+/** What `models.voice.tidy` answers: the transcript as proposed, the words as they were said, and whether they differ. */
+export interface VoiceTidied {
+  /** What to put in the composer: the tidied transcript, or the words as said where nothing was changed. */
+  text: string;
+  /** The words as they were said, which the person can go back to. */
+  spoken: string;
+  changed: boolean;
+  /** Why the words stayed as said although a model was asked, in words; left out otherwise. */
+  kept?: string;
+}
+
+/**
+ * What reads text aloud for a person in one use of the kind speech (VOI-022): a speech model the organization
+ * configured, called by the server; or the device's own voice, which the client speaks with where the organization
+ * allows engines on the device. `vendor` is a voice of the browser's or phone's maker, which sends the text to that
+ * company, and is given only where the organization turned the maker's service on. The engines are the voice
+ * input's: one decision of the organization covers what a device hears and what it says.
+ */
+export interface SpeechState {
+  use: string;
+  state: "ready" | "unavailable";
+  /** Why nothing can read aloud, when nothing can. */
+  reason?: string;
+  /** What would read aloud now. With `device` or `vendor` the client speaks and the server receives no text. */
+  engine?: VoiceEngine;
+  /** The engines the organization allows. */
+  engines: VoiceEngine[];
+  /** The most characters read at once. */
+  maxCharacters: number;
 }
 
 
@@ -198,6 +243,20 @@ export function insertTranscript(before: string, after: string, spoken: string, 
   if (!said) return { text: before + after, cursor: before.length };
   const head = before + transcriptGap(before, said, language) + said;
   return { text: head + transcriptGap(head, after, language) + after, cursor: head.length };
+}
+
+/**
+ * The part of a text read aloud at once: all of it, or its start up to the limit, ended where a sentence ends when one
+ * does in the last fifth, so that a voice does not stop in the middle of a word.
+ */
+export function speechExcerpt(text: string, maxCharacters: number): { text: string; complete: boolean } {
+  const whole = text.trim();
+  if (whole.length <= maxCharacters) return { text: whole, complete: true };
+  const head = whole.slice(0, maxCharacters);
+  const ends = [...head.matchAll(/[.!?\u3002\uff01\uff1f\n]/g)].map((found) => found.index + 1).filter((at) => at >= maxCharacters * 0.8);
+  const words = head.lastIndexOf(" ");
+  const at = ends.at(-1) ?? (words >= maxCharacters * 0.8 ? words : maxCharacters);
+  return { text: head.slice(0, at).trim(), complete: false };
 }
 
 const ticketSchema = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -307,5 +366,26 @@ export const voiceStateSchema: JsonSchema = {
     engine: { enum: [...voiceEngines] }, engines: { type: "array", items: { enum: [...voiceEngines] } }, language: { type: "string" },
     ending: { enum: [...voiceEndings] }, silenceSeconds: { type: "number" }, maxSeconds: { type: "integer" },
     may: { type: "object", required: ["ending", "silence"], properties: { ending: { type: "boolean" }, silence: { type: "boolean" } } },
+    tidy: { type: "boolean", description: "Whether what is said in this use is tidied before it is sent, as a proposal the person may undo." },
+  },
+};
+
+/** What tidying a transcript answers, as JSON Schema: the output of the capability `models.voice.tidy`. */
+export const voiceTidiedSchema: JsonSchema = {
+  type: "object", required: ["text", "spoken", "changed"],
+  properties: {
+    text: { type: "string", description: "The transcript as proposed: tidied, or as said where nothing was changed." },
+    spoken: { type: "string", description: "The words as they were said." }, changed: { type: "boolean" },
+    kept: { type: "string", description: "Why the words stayed as said although a model was asked." },
+  },
+};
+
+/** What reads aloud for a person in one use, as JSON Schema: the output of the capability `models.speech.get`. */
+export const speechStateSchema: JsonSchema = {
+  type: "object", required: ["use", "state", "engines", "maxCharacters"],
+  properties: {
+    use: { type: "string" }, state: { enum: ["ready", "unavailable"] }, reason: { type: "string" },
+    engine: { enum: [...voiceEngines], description: "server: a speech model the workspace calls; device: a voice on the caller's device; vendor: a voice of the device maker's service." },
+    engines: { type: "array", items: { enum: [...voiceEngines] } }, maxCharacters: { type: "integer" },
   },
 };

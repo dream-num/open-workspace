@@ -55,6 +55,22 @@
 .cp-failed { margin: 0; }
 .cp-error { display: flex; align-items: center; gap: 8px; } .cp-error button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .cp-note { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+/* An answer read aloud (V5; docs/ui/copilot.md, "Voice"). The button stands under the answer, where Gemini has the
+ * answer's actions, in their size and color; pressed while it reads, as the microphone is while it listens. */
+.cp-read { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; }
+.cp-read .cp-read-button { width: 32px; height: 32px; margin-inline-start: -4px; }
+.cp-read .cp-read-button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
+.cp-read .cp-read-button[aria-disabled="true"] { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.cp-read .cp-read-button[aria-disabled="true"]:hover { background: transparent; }
+.cp-read-status { min-width: 0; overflow-wrap: anywhere; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+/* A tidied transcript waiting to be sent (V5): the words as said above the composer, and the way back to them. */
+.cp-tidy { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-tidy-said { flex: 1 1 auto; min-width: 0; max-height: 64px; margin: 0; overflow: auto; overflow-wrap: anywhere; }
+.cp-tidy-said q { color: var(--ow-color-on-surface); }
+.cp-tidy-undo { flex: 0 0 auto; height: 32px; padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); white-space: nowrap; }
+.cp-tidy-undo:hover { background: var(--ow-color-state-hover-variant); }
 
 .cp-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; margin: 8px 16px 4px; padding: 8px 8px 8px 20px; border-radius: 28px; background: #f0f4f9; }
 /* The field is as wide as its text asks (field-sizing): a short prompt shares the row with the microphone and Send, a
@@ -76,6 +92,9 @@
 .cp-composer .ow-voice-settings { margin-bottom: 4px; }
 .cp-composer .ow-voice-settings > div { bottom: calc(100% + 8px); inset-inline-end: 0; width: max-content; max-width: 280px; box-shadow: var(--ow-elevation-menu);
   font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+/* The person's choice of having answers read aloud, in the voice input's menu: a checkbox before its words. */
+.cp-composer .ow-voice-settings .cp-read-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cp-read-choice small { flex: 0 0 100%; color: var(--ow-color-on-surface-variant); }
 .cp-composer .ow-voice-status { order: 9; flex: 0 0 100%; padding: 0 12px 4px 0; box-sizing: border-box; }
 /* A microphone that cannot listen says why in its tooltip, as every unavailable command does; the line stays for screen readers. */
 .cp-composer .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -122,7 +141,7 @@
 .cp-sources-body { flex: 1; min-height: 0; overflow: auto; }
 .cp-main { display: flex; flex-direction: column; flex: 1; min-width: 0; border-radius: 16px; background: var(--ow-color-surface); border: 1px solid #dde3ea; }
 .cp-page-title { margin: 0; padding: 16px 24px 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
-.cp-wide .cp-scroll, .cp-wide .cp-composer, .cp-wide .cp-notice, .cp-wide .cp-context { width: min(646px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
+.cp-wide .cp-scroll, .cp-wide .cp-composer, .cp-wide .cp-notice, .cp-wide .cp-context, .cp-wide .cp-tidy { width: min(646px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
 .cp-wide .cp-context { align-self: auto; }
 .cp-wide .cp-scroll { padding-inline: 0; }
 .cp-wide .cp-greeting { text-align: center; } .cp-wide .cp-help { text-align: center; } .cp-wide .cp-suggestions { align-items: center; }

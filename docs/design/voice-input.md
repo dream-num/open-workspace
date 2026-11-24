@@ -178,7 +178,9 @@ Measured against the references of [requirements section 2](../requirements-voic
 
 ## 7. Copilot
 
-The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
+The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Built in V2 ([modules/copilot](../../modules/copilot/DESIGN.md)): Copilot keeps a prompt and its answer as one run, so the mark is `input: "voice"` on the run, given on `copilot.run.start` and `copilot.run.steer` by the page and by any program that wrote down what a person said; the model is given the words alone.
+
+Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
 
 A live conversation (VOI-023, P2) would keep one socket open both ways: this session's frames for what the person says, `speak` for the answers, and the run cancelled when the person interrupts. Nothing here prevents it.
 

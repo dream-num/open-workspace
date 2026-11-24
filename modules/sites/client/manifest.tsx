@@ -1,8 +1,9 @@
 import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { AppWindow } from "@open-workspace/client-core/ui/icons";
-import { SITE_KIND } from "@open-workspace/sites-contracts";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { AppWindow, Building } from "@open-workspace/client-core/ui/icons";
+import { COMPANY_HOME, SITE_KIND, type CompanyHome } from "@open-workspace/sites-contracts";
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -46,4 +47,25 @@ export const sites: AppManifest = {
       { id: "help-center", name: "Help center", subtitle: "Work" },
     ],
   }],
+};
+
+/** Whether there is a company home for this person to open, and what it says of landing: asked without its logo. */
+const companyHome = () => callCapability<CompanyHome>("sites.home.get", { logo: false });
+
+/**
+ * The company home (S4): the Site the organization's administrators designated, at an address of the workspace's own,
+ * `#/company`, with the workspace's header and navigation around its published release. It has a place in the launcher
+ * for the people in its audience, and they start on it when they arrive without naming a page, as after signing in,
+ * unless the organization turned that off or nothing is published yet.
+ */
+export const company: AppManifest = {
+  id: COMPANY_HOME.slice(2),
+  name: "Company home",
+  messages: "sites",
+  service: "sites",
+  color: "#1a73e8",
+  icon: Building,
+  Page: lazy(() => import("./Company")),
+  offered: () => companyHome().then(() => true, () => false),
+  landing: () => companyHome().then((home) => home.landing && home.release !== null ? COMPANY_HOME : undefined, () => undefined),
 };

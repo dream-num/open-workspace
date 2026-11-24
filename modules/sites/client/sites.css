@@ -144,3 +144,29 @@
   .ss-status, .ss-bar .ss-icon:nth-of-type(1), .ss-bar .ss-icon:nth-of-type(2) { display: none; }
   .ss-canvas { padding: 8px; }
 }
+
+/* The company home: the workspace's header in the organization's colors, and the published release filling what is left. */
+.ss-company { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.ss-company > .ph-bar { flex: 0 0 auto; background: var(--ss-company-surface, var(--ow-color-surface)); border-bottom: 1px solid var(--ow-color-outline-variant); }
+/* The organization's background is chosen against the light theme's text; the dark theme keeps the workspace's own. */
+:root[data-theme="dark"] .ss-company > .ph-bar { background: var(--ow-color-surface); }
+.ss-company-page { flex: 1; min-height: 0; display: flex; }
+.ss-company-frame { flex: 1; min-height: 0; width: 100%; }
+.ss-company-message { flex: 1; min-height: 0; }
+
+/* Admin › Apps › Sites: the company home's rows, on the console's own classes; these are what a row holds beyond them. */
+.ss-admin-link { display: inline-flex; align-items: center; text-decoration: none; }
+.ss-admin-field { display: block; margin-top: 4px; }
+.ss-admin-brand { display: flex; align-items: center; gap: 12px; }
+.ss-admin-brand img { height: 40px; max-width: 160px; object-fit: contain; }
+.ss-admin-brand i { width: 20px; height: 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-circle); }
+.ss-admin-list, .ss-admin-items, .ss-admin-people, .ss-admin-navigation { margin: 0; padding: 0; list-style: none; }
+.ss-admin-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ss-admin-list li > span:first-child, .ss-admin-items li { display: flex; flex-direction: column; min-width: 0; }
+.ss-admin-list small, .ss-admin-items small { color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
+.ss-admin-items li { padding: 4px 0; }
+.ss-admin-people { display: flex; flex-wrap: wrap; gap: 8px; }
+.ss-admin-people li { height: 32px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); }
+.ss-admin-navigation li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ss-admin-navigation .ad-input { flex: 1 1 140px; min-width: 0; }
+.ss-admin-navigation select.ad-input { flex: 0 1 180px; }

@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Sites in the page",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -14,10 +15,22 @@
     "@open-workspace/sites-contracts": "workspace:*"
   },
   "openWorkspace": {
+    "admin": [
+      {
+        "export": "sitesPages",
+        "from": "./admin",
+        "many": true,
+        "order": 45
+      }
+    ],
     "client": [
       {
         "export": "sites",
         "order": 80
+      },
+      {
+        "export": "company",
+        "order": 4
       }
     ]
   }

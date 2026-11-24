@@ -703,7 +703,7 @@ export const files: ServerModule = {
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
-        repository, authorization, announce,
+        repository, authorization, announce, audit,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
     }

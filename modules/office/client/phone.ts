@@ -13,12 +13,17 @@ import type { FormFactor } from "@open-workspace/client-core/form-factor";
 
 type Constructor = PluginCtor<Plugin>;
 export type PhonePlugins = Map<string, Constructor>;
+/** A desktop plugin and its mobile part, for a mobile part that has a name of its own. */
+export type PhonePair = { desktop: Constructor; mobile: Constructor };
 
-/** The mobile plugins of a product, by the name of the desktop plugin each takes the place of. */
-export function phonePlugins(mobile: Constructor[], ui: { desktop: Constructor; mobile: Constructor }): PhonePlugins {
+/**
+ * The mobile plugins of a product, by the name of the desktop plugin each takes the place of. Most mobile parts carry
+ * their desktop plugin's name; the workbench and Sheets' version history (`UNIVER_SHEETS_HISTORY_MOBILE_UI_PLUGIN` in
+ * Univer 1.6.0) have names of their own and are given as pairs, or they would never be found by the desktop name.
+ */
+export function phonePlugins(mobile: Constructor[], ...pairs: PhonePair[]): PhonePlugins {
   const byName = new Map(mobile.map((plugin) => [plugin.pluginName, plugin]));
-  // The workbench is the one mobile plugin with a name of its own.
-  byName.set(ui.desktop.pluginName, ui.mobile);
+  for (const pair of pairs) byName.set(pair.desktop.pluginName, pair.mobile);
   return byName;
 }
 

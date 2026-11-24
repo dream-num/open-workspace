@@ -50,7 +50,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     ...await placed,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
-    plugins: [...phone ? pluginsForPhone(phone, docPlugins) : docPlugins, ...joined?.plugins ?? []],
+    // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
+    plugins: phone ? pluginsForPhone(phone, [...docPlugins, ...joined?.plugins ?? []]) : [...docPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
   });
 

@@ -27,16 +27,17 @@ The rule is Univer's: a product registers its desktop interface or its mobile on
 
 The Office editors are one module each for both form factors. On a phone they register Univer's mobile workbench and swap every desktop interface plugin for its mobile part by name ([phone.ts](../../modules/office/client/phone.ts), one list per product); a plugin without an interface stays; a desktop interface with no mobile part is left out, as Google's phone editors offer less than their desktop ones. The editor shell then keeps one row: the way home, the name, where it is saved, sharing.
 
-Univer 1.6.0 adds the PDF page overview, editing tools and print menu on a phone. The SDK starts readers in its read-only viewer; printing follows the file’s print permission. These features in the other editors still have only a desktop UI plugin:
+Univer 1.6.0 adds the PDF page overview, editing tools and print menu on a phone. The SDK starts readers in its read-only viewer; printing follows the file’s print permission. Sheets' version history has a mobile part whose name differs from its desktop plugin's, so `phone.sheet.ts` pairs the two, as every list does for the workbench. These features in the other editors still have only a desktop UI plugin, in 1.6.0 and in 1.6.1, the latest release on 2026-11-25:
 
 | Editor | Left out on a phone |
 | --- | --- |
 | Sheets | Notes, pivot charts, slicers |
-| Docs, Smart Docs | References, the table of contents, structured fields |
-| Smart tables | Comments |
-| Whiteboards | Ink, formulas in LaTeX on the board |
+| Docs, Smart Docs | References, the table of contents, structured fields, version history |
+| Slides | Version history |
+| Smart tables | Comments, version history |
+| Whiteboards | Ink, formulas in LaTeX on the board, version history |
 
-Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
+Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`; `modules/office/client/phone.test.ts` fails on the upgrade that brings one and names it. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
 
 ## 2. The protocols native apps speak
 

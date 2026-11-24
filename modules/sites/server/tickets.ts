@@ -23,6 +23,9 @@ export interface Ticket {
   a: string;
   /** When it ends, in milliseconds since 1970. */
   e: number;
+  /** The visitor's language within the Site's, and how it was arrived at (G8): absent for a Site that declares none. */
+  l?: string;
+  ls?: "chosen" | "settings" | "browser" | "default";
 }
 
 /** How long a frame's address opens a Site: an hour, after which the workspace's page asks for another. */

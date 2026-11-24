@@ -270,4 +270,11 @@ export default {
   "copilot.work.hoursCalendar": "Working hours from your calendar: {hours} ({zone})",
   "copilot.work.hoursDefault": "Working hours: {hours}, Monday to Friday ({zone}). Set your own in Calendar.",
   "copilot.work.background": "{name} is working on: {work}",
+  "copilot.work.source.flow": "In a flow",
+  "copilot.work.outcome.decided": "Decided",
+  "copilot.work.sources": "Read {count} sources",
+  "copilot.work.approvals": "Approvals your agent gives for you",
+  "copilot.work.approvalsLead": "Your agent approves the requests of the flows you choose when they ask you, and its answer says it was your agent's.",
+  "copilot.work.approvalsEvery": "Every flow",
+  "copilot.work.approvalsNone": "No flow has asked you to approve anything yet.",
 } satisfies Record<string, string>;

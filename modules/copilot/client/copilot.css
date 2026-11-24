@@ -262,3 +262,7 @@
   .ag-head { flex-wrap: wrap; }
   .ag-actions { width: 100%; }
 }
+
+/* The person's rule of which flows' approvals their agent gives (WA4): a list of switches under the settings. */
+.ag-approvals { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 0; border: 0; }
+.ag-check { display: flex; align-items: center; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }

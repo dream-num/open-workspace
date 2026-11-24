@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -26,7 +26,52 @@ export function hrefOf(resource: ResourceRef | undefined): string | undefined {
   if (!resource) return undefined;
   if (resource.type === FILE_RESOURCE) return `/d/${encodeURIComponent(resource.id)}`;
   if (resource.type === CALENDAR_EVENT_RESOURCE) return "#/calendar";
+  // A flow the agent decided about opens in Flows (WA4).
+  if (resource.type === "automation.flow") return `#/flows/f/${encodeURIComponent(resource.id)}`;
   return undefined;
+}
+
+/** A flow's approval addressed to the person, as automation.decision.list answers it: enough to name the flow. */
+interface Asked { flow: string; name?: string }
+
+/**
+ * The person's own rule of which flows' approvals their agent gives for them (WA4, WSA-029): the flows that asked
+ * them, and every flow. The agent's answer says it was the agent's; the organization's rules still hold.
+ */
+function ApprovalRule() {
+  const t = useT();
+  const [rule, setRule] = useState<{ flows: string[]; version: number }>();
+  const [asked, setAsked] = useState<Asked[]>([]);
+  const [problem, setProblem] = useState("");
+  const load = useCallback(async () => {
+    setRule(await callCapability<{ flows: string[]; version: number }>("copilot.approvals.get").catch(() => undefined));
+    const found = await Promise.all((["pending", "approved", "declined"] as const).map((state) => callCapability<Asked[]>("automation.decision.list", { state, limit: 50 }).catch(() => [] as Asked[])));
+    const flows = new Map<string, Asked>();
+    for (const entry of found.flat()) if (!flows.has(entry.flow)) flows.set(entry.flow, entry);
+    setAsked([...flows.values()]);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (!rule) return null;
+  const choose = async (flows: string[]) => {
+    setProblem("");
+    try { setRule(await callCapability<{ flows: string[]; version: number }>("copilot.approvals.set", { flows, expectedVersion: rule.version })); } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+      await load();
+    }
+  };
+  const every = rule.flows.includes("*");
+  const named: Asked[] = [...asked, ...rule.flows.filter((flow) => flow !== "*" && !asked.some((entry) => entry.flow === flow)).map((flow) => ({ flow }))];
+  return <fieldset className="ag-approvals">
+    <legend className="ag-text">{t("copilot.work.approvals")}</legend>
+    <p className="ag-detail">{t("copilot.work.approvalsLead")}</p>
+    <label className="ag-check"><input type="checkbox" checked={every} onChange={(event) => void choose(event.target.checked ? ["*"] : [])}/>{t("copilot.work.approvalsEvery")}</label>
+    {!every && named.map((entry) => <label key={entry.flow} className="ag-check">
+      <input type="checkbox" checked={rule.flows.includes(entry.flow)} onChange={(event) => void choose(event.target.checked ? [...rule.flows, entry.flow] : rule.flows.filter((flow) => flow !== entry.flow))}/>
+      {entry.name ?? entry.flow}
+    </label>)}
+    {!every && !named.length && <p className="ag-empty">{t("copilot.work.approvalsNone")}</p>}
+    {problem && <p className="cp-error" role="alert">{problem}</p>}
+  </fieldset>;
 }
 
 export default function AgentPage({ app }: AppPageProps) {
@@ -125,6 +170,7 @@ export default function AgentPage({ app }: AppPageProps) {
           <p className="ag-text">{t(status.hours.source === "calendar" ? "copilot.work.hoursCalendar" : "copilot.work.hoursDefault", {
             hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
           })}</p>
+          <ApprovalRule/>
           <a className="ag-link" href="#/copilot">{t("copilot.work.settings")}</a>
         </section>
       </>}
@@ -153,7 +199,8 @@ function Activity({ entry, busy, onUndo }: { entry: ActivityView; busy: boolean;
   return <li className="ag-row" data-outcome={entry.outcome}>
     <div className="ag-text">
       <strong>{entry.title}</strong>
-      <span className="ag-detail">{t(`copilot.work.source.${entry.source.kind}`)}{entry.reason && entry.outcome !== "done" ? ` · ${entry.reason}` : ""}</span>
+      <span className="ag-detail">{t(`copilot.work.source.${entry.source.kind}`)}{entry.reason && (entry.outcome !== "done" || entry.sources?.length) ? ` · ${entry.reason}` : ""}</span>
+      {Boolean(entry.sources?.length) && <span className="ag-detail">{t("copilot.work.sources", { count: String(entry.sources!.length) })}</span>}
     </div>
     <span className="ag-chip" data-outcome={entry.undoneAt ? "undone" : entry.outcome}>{t(entry.undoneAt ? "copilot.work.undone" : `copilot.work.outcome.${entry.outcome}`)}</span>
     <span className="ag-time">{new Date(entry.at).toLocaleString()}</span>

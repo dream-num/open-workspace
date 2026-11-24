@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The identity module's pages: which apps people may give access to their accounts (Admin), and connecting an AI assistant (the account menu)",
+  "description": "The identity module's pages: which apps people may give access to their accounts (Admin), connecting an AI assistant, and signing in and security (the account menu)",
   "exports": {
     ".": "./admin.tsx",
-    "./connect": "./connect.tsx"
+    "./connect": "./connect.tsx",
+    "./security": "./security.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -26,6 +27,11 @@
         "export": "connectAssistant",
         "from": "./connect",
         "order": 116
+      },
+      {
+        "export": "accountSecurity",
+        "from": "./security",
+        "order": 115
       }
     ]
   }

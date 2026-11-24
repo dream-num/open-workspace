@@ -275,8 +275,9 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
           const shown = person(entry.subject);
           const self = entry.subject.kind === "user" && entry.subject.id === me;
           return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{shown.group ? <Users size={18}/> : initial(shown.name)}</span>
-            {/* A group's name shows the group card, as everywhere a group is named (PEO-009). */}
-            <span className="sh-who"><strong>{entry.subject.kind === "group" ? <PersonName id={entry.subject.id} entry={shown}>{shown.name}</PersonName> : shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>
+            {/* A person's or a group's name shows their card, as everywhere one is named (PEO-002, PEO-009). */}
+            <span className="sh-who"><strong>{entry.subject.kind === "group" || entry.subject.kind === "user"
+              ? <PersonName id={entry.subject.id} entry={shown}>{shown.name}</PersonName> : shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>
               {shown.email && <small>{shown.email}</small>}
               {entry.inherited && <small>{t("workspace.share.fromFolder", { name: folderName(entry.inherited) })}</small>}</span>
             {entry.inherited || !(canManage || self) ? <span className="sh-fixed">{roleName(entry.role)}</span>

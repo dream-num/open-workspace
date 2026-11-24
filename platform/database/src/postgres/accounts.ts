@@ -160,5 +160,5 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity" });
+  });
 }

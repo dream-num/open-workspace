@@ -45,9 +45,6 @@ Drive and SDK file bytes use the selected store with either database. SQLite kee
 | `WORKSPACE_SECRET_KEY` | The key the secrets kept in the database are sealed with, 32 bytes in base64 (`openssl rand -base64 32`). Without it a server keeps one in the data directory, `secret.key`. Several servers on one PostgreSQL are given the same key |
 | `WORKSPACE_CONFIG_FILE` | A JSON file of settings by key, such as `{"files.maxUploadMegabytes": 512}`, read before the variables, which override it |
 | `WORKSPACE_DATABASE_URL` | With `postgres`: the database's address, `postgres://user:password@host:5432/name`. Options such as `?sslmode=require` go at its end. It holds a password, so it goes in `.env.local` or the deployment's secrets, never in a file that is committed |
-| `WORKSPACE_DATABASE_REPLICA_URL` | With `postgres`: a read replica's address, for reports and other reads that may be a little late ([below](#postgresql-with-a-standby)). It holds a password |
-| `WORKSPACE_DATABASE_POOL` | With `postgres`: the connections each process keeps at most, 10 by default |
-| `WORKSPACE_DATABASE_FAILOVER_WAIT` | With `postgres`: how long, in seconds, a call waits for the primary while it fails over before it is refused as one to try again, 60 by default |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |
 | `WORKSPACE_WORKER_INTERVAL` | How often, in milliseconds, the worker looks for work nobody told it of: 1000 by default |
@@ -166,23 +163,6 @@ WORKSPACE_DATABASE_URL=postgres://workspace:…@db.example.com:5432/workspace
 An address nothing answers at, or a password that is refused, stops the server at start with the driver's reason, without repeating the address.
 
 For development, `pnpm postgres` starts a PostgreSQL from the `embedded-postgres` package with its data in `.data/postgres`, and prints the two lines to set.
-
-## PostgreSQL with a standby
-
-A cluster of several machines keeps everything authoritative in one PostgreSQL, so that PostgreSQL has a standby that takes over by itself ([cluster design](../design/cluster.md#12-the-database-for-a-company)). Either of these:
-
-- **A managed database** with high availability: Amazon RDS or Aurora Multi-AZ, Cloud SQL with high availability, Azure Database for PostgreSQL with zone-redundant high availability, PolarDB for PostgreSQL and the like. `WORKSPACE_DATABASE_URL` names the address the provider keeps pointing at the primary.
-- **Patroni** on machines of one's own: three PostgreSQL machines with Patroni and an etcd of three, and HAProxy or a virtual address in front that sends connections to the primary only (Patroni's REST API answers `/primary` on the primary alone). `WORKSPACE_DATABASE_URL` names that address. A synchronous standby (`synchronous_mode: true`) loses no committed change in a failover; an asynchronous one may lose the last moments, which the leases' holders and the idempotency keys keep from being done twice.
-
-What the workspace does while the primary fails over:
-
-- A call waits for a primary that may write, trying a new connection with growing pauses, for `WORKSPACE_DATABASE_FAILOVER_WAIT` seconds, 60 by default, about what a managed database's failover takes ([Cloud SQL](https://docs.cloud.google.com/sql/docs/postgres/high-availability)). A standby that answers at the address before it is promoted is recognized and not written to.
-- A change under way when the primary goes is not kept, and is refused with `unavailable` and `retryable`, so the page or a program sends it again; one lost while it was being committed says that whether it was kept is not known, which repeating it with the same idempotency key settles.
-- A connection keeps nothing between transactions, and each is replaced after 30 minutes, so a pooler such as PgBouncer in transaction mode can sit in front. Each process keeps at most `WORKSPACE_DATABASE_POOL` connections; count them for every machine against the database's `max_connections`.
-
-**Read replicas.** `WORKSPACE_DATABASE_REPLICA_URL` names a replica, such as one of Patroni's replicas behind HAProxy's `/replica` check or a managed read replica. Only reads that may be a little late go there: the audit's list and the models' usage reports today. Everything else reads the primary, so a person always reads what they just wrote. A replica that does not answer is left alone for 30 seconds and the primary answers meanwhile.
-
-**Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first.
 
 ## Backing up
 

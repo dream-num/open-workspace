@@ -68,5 +68,5 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
     },
     businessCalendarVersions: async (on, workspace, id) =>
       (await on.query<BusinessCalendarVersionRow>("SELECT * FROM calendar_business_calendar_versions WHERE workspace_id = $1 AND calendar_id = $2 ORDER BY version DESC", [workspace, id])).rows.map(businessCalendarVersionRow),
-  }, { lock: "calendar" });
+  });
 }

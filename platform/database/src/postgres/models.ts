@@ -83,5 +83,5 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       actor ? [workspace, since, actor] : [workspace, since])).rows[0].micros),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
-  }, { lock: "models", late: ["usage"] });
+  });
 }

@@ -52,5 +52,5 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
     async now(on) {
       return Number((await on.query<{ now: string }>("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now")).rows[0].now);
     },
-  }, { lock: "cluster", joins: true });
+  }, { joins: true });
 }

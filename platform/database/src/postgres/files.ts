@@ -132,5 +132,5 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
     async expiredUploads(on, now, limit) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);
     },
-  }, { lock: "drive", readJoins: ["catalog", "teamDrives"] });
+  }, { readJoins: ["catalog", "teamDrives"] });
 }

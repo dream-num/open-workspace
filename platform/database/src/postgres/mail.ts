@@ -75,5 +75,5 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2)", [workspace, before]);
       return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2", [workspace, before])).rowCount ?? 0;
     },
-  }, { lock: "mail" });
+  });
 }

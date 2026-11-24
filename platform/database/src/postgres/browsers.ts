@@ -70,5 +70,5 @@ export function postgresBrowsers(database: PostgresDatabase): BrowsersRepository
     },
     async endFor(on, key) { await on.query("DELETE FROM browser_once WHERE key_id = $1", [key]); },
     async sweep(on, now) { await on.query("DELETE FROM browser_once WHERE expires_at <= $1", [now]); },
-  }, { lock: "identity" });
+  });
 }

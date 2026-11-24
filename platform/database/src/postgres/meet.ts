@@ -16,5 +16,5 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     async putMessage(on, entry) {
       await on.query("INSERT INTO meet_messages (id, workspace_id, meeting_id, call_id, author, author_name, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", messageValues(entry));
     },
-  }, { lock: "meet", readJoins: ["meeting", "meetingByCode"] });
+  }, { readJoins: ["meeting", "meetingByCode"] });
 }

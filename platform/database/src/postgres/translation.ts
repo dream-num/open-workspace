@@ -20,5 +20,5 @@ export function postgresTranslations(database: PostgresDatabase): TranslationRep
         : await on.query("DELETE FROM translation_messages WHERE workspace_id=$1 AND conversation_id=$2 AND message_id=$3", [workspace, conversation, message]);
       return result.rowCount ?? 0;
     },
-  }, { lock: "translation" });
+  });
 }

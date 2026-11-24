@@ -20,7 +20,7 @@ export function postgresRestores(database: PostgresDatabase): RestoreRepository 
       await on.query("UPDATE operations_restores SET state='released', report=$1 WHERE id=$2 AND state='held'", [JSON.stringify(released), id]);
       return restoreOf((await on.query<RestoreRow>("SELECT * FROM operations_restores WHERE id=$1", [id])).rows[0]!);
     },
-  }, { lock: "operations" });
+  });
 }
 
 export function postgresOperations(database: PostgresDatabase): OperationsStore {

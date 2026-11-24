@@ -19,5 +19,5 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
   }
   const statements = Object.fromEntries(Object.entries(chatStatements).map(([name, make]) =>
     [name, (on: Queryable, ...input: unknown[]) => run(on, (make as (...input: unknown[]) => Steps<unknown>)(...input))]));
-  return repositoryOf<ChatRepository>(database, statements as never, { lock: "chat", readJoins: ["memberships", "conversation"], joinMethods: ["claimUploadFolder"] });
+  return repositoryOf<ChatRepository>(database, statements as never, { readJoins: ["memberships", "conversation"], joinMethods: ["claimUploadFolder"] });
 }

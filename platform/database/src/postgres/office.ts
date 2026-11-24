@@ -37,5 +37,5 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
     async exported(on, workspace, id, file) {
       await on.query("UPDATE office_exports SET file_id = $1 WHERE workspace_id = $2 AND id = $3", [file, workspace, id]);
     },
-  }, { lock: "office" });
+  });
 }

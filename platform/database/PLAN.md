@@ -42,21 +42,6 @@ Needs: D1.2.
 
 Proves: A test that moves a seeded SQLite and reads it back: `tools/move.test.ts`.
 
-## N6: The database for a cluster
-
-Needs: N2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), sections 11 and 12; [decision 0017](../../docs/decisions/0017-several-machines.md).
-
-1. A lock per store in place of the one lock: each repository names its store; statements of a store inside another's transaction take its lock shared; the queues, the outbox, the audit log and the idempotency keys take none there; the outbox locks each event, so the events' listeners learn of a commit. Done
-2. One release of difference: the one lock of before, taken shared. Done
-3. A bounded pool with nothing kept between transactions; waiting through a failover, refusals that say to try again. Done, with `WORKSPACE_DATABASE_POOL` and `WORKSPACE_DATABASE_FAILOVER_WAIT`
-4. Read replicas for the reads a repository names `late`, with `WORKSPACE_DATABASE_REPLICA_URL`. Done
-5. Migrations in two releases: `removes` on a step, run once no other machine reads what it removes, and a test that refuses an unmarked one. Done
-6. PostgreSQL with a standby, managed or Patroni, in the installation guide. Done
-
-Proves: CL-05 (the database's share: transactions of two releases on one store never overlap; a step that removes waits for the machines that read it) and CL-07 (writes wait and resume; nothing of a transaction cut off is kept; a lease held before a failover is refused once another machine took it) in `src/postgres/cluster-database.test.ts`, and the transaction rules and every repository's contract on PostgreSQL in `src/postgres/postgres.test.ts`.
-
-Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), and finer locks than a store where a measured load asks ([DESIGN](DESIGN.md#open)).
-
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -60,19 +60,6 @@ export interface Config {
   /** The address of the PostgreSQL database, from WORKSPACE_DATABASE_URL. It may hold a password: never printed. */
   databaseUrl: string | undefined;
   /**
-   * A read replica of that PostgreSQL, from WORKSPACE_DATABASE_REPLICA_URL, for the reads repositories name as ones
-   * that may be a little late (N6). It may hold a password: never printed.
-   */
-  databaseReplicaUrl: string | undefined;
-  /** The connections to PostgreSQL this process keeps at most, from WORKSPACE_DATABASE_POOL; 10 by default. */
-  databasePool: number;
-  /**
-   * How long, in milliseconds, a call waits for PostgreSQL's primary while it fails over before it is refused as one
-   * to try again, from WORKSPACE_DATABASE_FAILOVER_WAIT in seconds: 60 by default, about what a managed database's
-   * failover takes (Cloud SQL's "About high availability").
-   */
-  databaseFailoverWait: number;
-  /**
    * Where the bytes of files are kept (N1, connectors/storage): `local`, the default, in the data directory, or `s3`,
    * an S3-compatible object store, which several machines share. The Univer Server SDK keeps the files it converts
    * and, on PostgreSQL, the blocks of sheets in the same store.
@@ -234,9 +221,6 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
-    databaseReplicaUrl: env.WORKSPACE_DATABASE_REPLICA_URL?.trim() || undefined,
-    databasePool: Math.max(2, Number(env.WORKSPACE_DATABASE_POOL?.trim() || 10) || 10),
-    databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
     storage: storageOf(env, deploymentFile),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,

@@ -13,5 +13,5 @@ export function postgresEmbedding(database: PostgresDatabase): EmbedRepository {
       return row && fromEmbedRow(row);
     },
     async expire(on, now) { await on.query("DELETE FROM embed_sessions WHERE expires_at<=$1", [now]); },
-  }, { lock: "embedding" });
+  });
 }

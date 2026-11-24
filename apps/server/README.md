@@ -17,6 +17,10 @@ On the target machine, install the resulting tarball with npm and run `open-work
 
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
 
+## The local mail test
+
+`open-workspace add mail --test [--data DIRECTORY]` sets up mail on this machine for the demonstration domain `openworkspace.test`, with `alice@openworkspace.test` and `bob@openworkspace.test` ([modules/mail](../../modules/mail/README.md), E1). It fetches Stalwart's official release from upstream, pinned by version and checked by its checksum, keeps it under the data directory with SQLite, makes it listen on the loopback address only and refuse mail to any other domain, and has Alice write to Bob to show it works. The next `open-workspace start` runs it beside the server, and Admin › Apps › Mail shows it. Run again, it keeps the accounts, the mail and the secrets already there. macOS on Apple silicon is the platform it accepts first. Stalwart is never part of this package (decision 0027).
+
 ## Service installation and updates
 
 Use an account with permission to install a boot service. The Linux command writes a systemd system unit. The macOS command writes a system LaunchDaemon. Both run the server as the selected operating-system account. With sudo, the default account is the invoking user. A staged copy survives eviction of the npx cache.

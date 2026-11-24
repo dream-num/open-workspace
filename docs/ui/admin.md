@@ -99,6 +99,12 @@ Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opene
 
 What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
 
+## Mail (E1)
+
+Admin › Apps › Mail (MAIL-010) is Mail's own settings page: rows of the console's measured settings ("A service's settings" below) above Mail's settings, which the console draws. Before a mail server is connected, a Status row says "Not configured" and three rows offer the ways on: the local test's command, an instance of the organization's own (the settings below), and a production instance by the deployment guide, disabled with the step that brings it (E5). Once connected: the status with "Test the connection" and each check's result, the address, the domains with the number of accounts, and in test mode the test mailboxes, with "Open in Web Mail" disabled until E2.
+
+Not measured: Gmail's page in Google's console (Apps › Google Workspace › Gmail, whose closed cards are listed under "Apps" below) was not captured or compared for E1, since the session that built it had no access to Google's products. Its sizes, colors and spacing are the console's measured ones, and the comparison is left to the review.
+
 ## Brand (U4)
 
 Admin › Account › Brand, built on 2026-11-24. **No Google screen was opened or measured for it.** What it follows is Google's published help, [Add your logo to Google Workspace](https://knowledge.workspace.google.com/admin/getting-started/add-your-logo-to-google-workspace), read that day, and the console's own rows as measured [below](#a-services-settings). The screens issue #18 names (Account › Account settings › Personalization, and a custom logo in Drive's header) remain to be captured and compared.

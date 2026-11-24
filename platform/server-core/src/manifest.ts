@@ -1,13 +1,13 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
 import { declarationProblems } from "@open-workspace/core/ontology";
 import { dataKinds } from "./data-policy.ts";
-import { MODEL_USE_ID, modelKinds, modelNeeds } from "./models.ts";
+import { MODEL_USE_ID, modelKinds, modelNeeds, modelRuns } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
 /**
  * What is wrong in the manifests of the modules a server has, loaded or not: a setting, an event or a use of a model
  * outside the module's own name, an event type of the wrong form or declared twice, data that is not described as an
- * object, a use of a kind or with a need nobody knows, a declaration for the knowledge graph the ontology refuses, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
+ * object, a use of a kind or with a need nobody knows, a use in no AI feature or in two, a use of a feature that does not say what it sends, a feature that does not say when it runs, a declaration for the knowledge graph the ontology refuses, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
  * which modules are loaded (missing services, circles) is the host's to check (host.ts).
  */
 export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): string[] {
@@ -51,6 +51,32 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!own(use.id)) continue;
       if (uses.has(use.id)) problems.push(`${manifest.id} declares the use ${use.id} twice.`);
       uses.add(use.id);
+    }
+    // Its AI features (decision 0054): every use in exactly one. What a feature sends is what its uses send (A2's
+    // `sends`), so each of its uses says it; the feature says when it runs.
+    const grouped = new Map<string, string>();
+    const features = new Set<string>();
+    for (const feature of manifest.aiFeatures ?? []) {
+      if (!MODEL_USE_ID.test(feature.id)) problems.push(`${manifest.id} declares the AI feature ${feature.id}, which is not <module>.<name>.`);
+      else if (!own(feature.id)) problems.push(`${manifest.id} declares the AI feature ${feature.id}, which does not start with its id.`);
+      else if (features.has(feature.id)) problems.push(`${manifest.id} declares the AI feature ${feature.id} twice.`);
+      features.add(feature.id);
+      if (!feature.name?.trim() || !feature.description?.trim()) problems.push(`${manifest.id}: the AI feature ${feature.id} says what it does in its name and its description.`);
+      if (!feature.uses?.length) problems.push(`${manifest.id}: the AI feature ${feature.id} names the uses it is made of.`);
+      for (const use of feature.uses ?? []) {
+        if (!(manifest.models ?? []).some((declared) => declared.id === use)) problems.push(`${manifest.id}: the AI feature ${feature.id} names the use ${use}, which the module does not declare.`);
+        else if (grouped.has(use)) problems.push(`${manifest.id}: the use ${use} belongs to both ${grouped.get(use)} and ${feature.id}.`);
+        else grouped.set(use, feature.id);
+      }
+      for (const use of feature.uses ?? []) {
+        const declared = (manifest.models ?? []).find((entry) => entry.id === use);
+        if (declared && !declared.sends?.length) problems.push(`${manifest.id}: the use ${use} of the AI feature ${feature.id} says what it sends.`);
+      }
+      if (!modelRuns.includes(feature.runs)) problems.push(`${manifest.id}: the AI feature ${feature.id} runs ${feature.runs}, which is not one of ${modelRuns.join(", ")}.`);
+      if (feature.runs === "itself" && feature.proposed) problems.push(`${manifest.id}: the AI feature ${feature.id} runs by itself, so the quick set-up never proposes it ticked.`);
+    }
+    for (const use of new Set((manifest.models ?? []).map((declared) => declared.id))) {
+      if (own(use) && !grouped.has(use)) problems.push(`${manifest.id}: the use ${use} belongs to none of its AI features.`);
     }
     // What a module declares for the knowledge graph (KNO-011), by the ontology's own rules.
     if (manifest.knowledge) problems.push(...declarationProblems(manifest.id, manifest.knowledge, manifest.events ?? []).map(problem => problem + "."));

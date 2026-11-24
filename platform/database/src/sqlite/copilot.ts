@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import { runColumns, runRow, runValues, sessionRow, sessionValues, type RunRow, type SessionRow } from "../schema/copilot.ts";
+import { agentColumns, agentRow, agentValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, type AgentRow, type NoteRow, type RunRow, type SessionRow } from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
@@ -20,6 +20,15 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const runs = sql("SELECT r.* FROM copilot_runs r JOIN copilot_sessions s ON s.workspace_id = r.workspace_id AND s.id = r.session_id AND s.user_id = r.user_id WHERE r.workspace_id = ? AND r.session_id = ? AND r.user_id = ? ORDER BY r.started_at, r.id");
   const unfinished = sql("SELECT r.* FROM copilot_runs r JOIN copilot_sessions s ON s.workspace_id = r.workspace_id AND s.id = r.session_id AND s.user_id = r.user_id WHERE r.state IN ('running', 'waiting')");
   const old = sql("DELETE FROM copilot_sessions WHERE workspace_id = ? AND updated_at < ?");
+  const agent = sql("SELECT * FROM copilot_agents WHERE workspace_id = ? AND person_id = ?");
+  const agents = sql("SELECT * FROM copilot_agents WHERE workspace_id = ? ORDER BY created_at, id");
+  const addAgent = sql(`INSERT INTO copilot_agents (${agentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const changeAgent = sql("UPDATE copilot_agents SET name = ?, persona = ?, face = ?, version = ?, updated_at = ? WHERE workspace_id = ? AND person_id = ? AND id = ? AND version = ?");
+  const notes = sql("SELECT * FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC");
+  const putNote = sql(`INSERT INTO copilot_agent_notes (workspace_id, id, person_id, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at WHERE copilot_agent_notes.person_id = excluded.person_id`);
+  const removeNote = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ? AND id = ?");
+  const removeNotes = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ?");
   return repositoryOf<CopilotRepository>(database, {
     putSession(entry) {
       if (!putSession.run(...sessionValues(entry)).changes) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
@@ -35,5 +44,13 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     runs: (workspace, session, user) => (runs.all(workspace, session, user) as RunRow[]).map(runRow),
     unfinished: () => (unfinished.all() as RunRow[]).map(runRow),
     purge: (workspace, before) => Number(old.run(workspace, before).changes),
+    agent: (workspace, person) => { const row = agent.get(workspace, person) as AgentRow | undefined; return row && agentRow(row); },
+    agents: (workspace) => (agents.all(workspace) as AgentRow[]).map(agentRow),
+    putAgent: (entry, expectedVersion) => expectedVersion === 0
+      ? addAgent.run(...agentValues(entry)).changes > 0
+      : changeAgent.run(entry.name, entry.persona, JSON.stringify(entry.face), entry.version, entry.updatedAt, entry.workspace, entry.person, entry.id, expectedVersion).changes > 0,
+    notes: (workspace, person) => (notes.all(workspace, person) as NoteRow[]).map(noteRow),
+    putNote: (entry) => putNote.run(entry.workspace, entry.id, entry.person, entry.text, entry.createdAt, entry.updatedAt).changes > 0,
+    removeNotes: (workspace, person, id) => Number((id === undefined ? removeNotes.run(workspace, person) : removeNote.run(workspace, person, id)).changes),
   });
 }

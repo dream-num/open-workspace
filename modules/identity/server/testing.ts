@@ -173,6 +173,25 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.deepEqual(plain(await store.administrators()), [{ email: "ada@example.com", userId: ada.id, addedAt: 5 }]);
   });
 
+  test(`${name}: a person's agent is one account bound to them, renamed and never handed to another (WA1)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    const account = { workspace: "default", id: "agent-1", person: ada.id, name: "Mochi", createdAt: 10, updatedAt: 10 };
+    assert.equal(await store.putAgentAccount(account), true);
+    assert.equal(await store.putAgentAccount({ ...account, id: "agent-2" }), false, "a person has one agent");
+    assert.equal(await store.putAgentAccount({ ...account, person: "u-grace", name: "Taken" }), false, "an agent is never another person's");
+    assert.equal(await store.putAgentAccount({ ...account, name: "Pixel", updatedAt: 20 }), true);
+    const kept = { ...account, name: "Pixel", personName: "Ada", updatedAt: 20 };
+    assert.deepEqual(plain(await store.agentAccount("default", "agent-1")), kept);
+    assert.deepEqual(plain(await store.agentAccountOf("default", ada.id)), kept);
+    assert.equal(await store.agentAccount("other", "agent-1"), undefined);
+    assert.equal(await store.agentAccountOf("default", "u-grace"), undefined);
+    assert.deepEqual(plain(await store.agentAccounts("default")), [kept]);
+    // Nobody signs in as an agent: it is no user.
+    assert.equal(await store.hasUser("agent-1"), false);
+    assert.equal(await store.memberNamed("default", "Pixel"), false);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

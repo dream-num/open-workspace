@@ -108,6 +108,8 @@ async function seeded(context: TestContext) {
   await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
   await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
   await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
   await models.addUsage({
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
@@ -194,10 +196,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
-    { table: "models_usage", rows: 2 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "models_usage", rows: 2 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
+    { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
-    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
-    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "embed_sessions", rows: 0 },
+    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
@@ -213,6 +216,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
+    { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

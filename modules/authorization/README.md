@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W5, W8, W13, W15, K6 (grants to a service account), EN1 (revocation on every way in), EN2 (protection as a policy extension), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W5, W8, W13, W15, K6 (grants to a service account), WA1 (a person's agent), EN1 (revocation on every way in), EN2 (protection as a policy extension), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The collaboration service asks it on every way in (W8). An organization's administrators manage a resource without a role on it, and lock its settings against its managers (W13). The Drive resolver supplies a W15 access boundary. Drive membership, exclusions, action overrides and ceilings are applied by the same service to catalog, document and editor requests. A file move reads current grants, groups and organization membership inside its write transaction. A grant may name a service account of the organization as it names a member; a service account is only itself as a subject, whatever role its organization lets it hold: no group, no set of people and not "members" (K6, [decision 0056](../../docs/decisions/0056-service-accounts-and-consent.md)). `authorization.grant.list` says, for the organization's administrators, what one subject was given by name. |
+| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The collaboration service asks it on every way in (W8). An organization's administrators manage a resource without a role on it, and lock its settings against its managers (W13). The Drive resolver supplies a W15 access boundary. Drive membership, exclusions, action overrides and ceilings are applied by the same service to catalog, document and editor requests. A file move reads current grants, groups and organization membership inside its write transaction. A grant may name a service account of the organization as it names a member; a service account is only itself as a subject, whatever role its organization lets it hold: no group, no set of people and not "members" (K6, [decision 0056](../../docs/decisions/0056-service-accounts-and-consent.md)). `authorization.grant.list` says, for the organization's administrators, what one subject was given by name. A call that names a person's Workspace Agent on its actor is decided as the person's, so the agent never holds more than its person does at that moment, then cut to the agent's rule for the resource's app, which Copilot registers (`registerAgentLimits`): off shows it nothing, read only leaves it what changes nothing; an agent that is not its actor's, whose person is not an active member, or that nothing holds to rules is refused, and an agent never administers (WA1, decisions 0032 and 0042). |
 
 ## Owns
 
@@ -34,6 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W13 | The organization's administrators manage a resource without a role on it: see its access, put their value on a setting and lock it, give and take roles (`administer*`, migration 13) | done |
 | W15 | Team Drive roles, revocation, creator grants and ceilings (DRV-02, AUTH-01 to AUTH-06) | done |
 | K6 | A grant names a service account; a service account is no member; what a subject was given, `grantedTo` and `authorization.grant.list` | done |
+| WA1 | A person's agent: its person's access at most, cut to its rules, refused once its person leaves | in progress: `server/service.ts`, `server/service.test.ts`, `apps/api/src/workspace-agent.test.ts` |
 | P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
@@ -41,5 +42,6 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ## Rules here
 
 - Unknown and unsupported are refusals
+- A person's agent holds at most what its person holds at that moment, never a grant of its own
 - Imports no domain: modules register their resource types here
 - The public meaning does not change if the engine does

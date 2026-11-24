@@ -25,6 +25,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
   const http = async (id: string, input: object, actor: Headers = ada) => {
     const r = await capability(id, input, actor); assert.equal(r.status, 200, id + " " + JSON.stringify(r.body)); return r.body;
   };
+  // The translator is the model document translation is turned on with (decision 0054): a default is only proposed.
+  const translator = async (connection: string, model: string) => {
+    const { features } = await http("models.feature.list", {}) as { features: { id: string; version: number }[] };
+    const feature = features.find((entry) => entry.id === "translation.documents")!;
+    await http("models.feature.enable", { feature: feature.id, expectedVersion: feature.version, uses: [{ use: "translation.document", model: { connection, model } }] });
+  };
   const task = async (input: object, actor: Headers = ada) => finished((await http("translation.document.create", input, actor)).id, actor);
   async function finished(id: string, actor: Headers) {
     const end = Date.now() + 30000;
@@ -44,7 +50,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
   for (const [preset, model, api] of [["openai-compatible", "gpt-4.1", "/v1"], ["deepl", "deepl-translation", "/v2"]]) {
     const connection = await http("models.connection.create", { preset, name: preset, address: `http://127.0.0.1:${port}${api}`, key: "stub-key-for-tests" });
     assert.equal((await http("models.connection.test", { id: connection.id })).ok, true);
-    await http("models.default.set", { kind: "translation", model: { connection: connection.id, model } });
+    await translator(connection.id, model);
     const key = { ...ada, "idempotency-key": "copy-" + preset };
     const request = { id: source.id, to: "fr", glossary: "names", name: "French" };
     const result = await task(request, key);
@@ -81,7 +87,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
   const gatePort = (gate.address() as import("node:net").AddressInfo).port;
   const slow = await http("models.connection.create", { preset: "deepl", address: "http://127.0.0.1:" + gatePort + "/v2", name: "Slow fixture", key: "synthetic" });
   await http("models.connection.test", { id: slow.id });
-  await http("models.default.set", { kind: "translation", model: { connection: slow.id, model: "deepl-translation" } });
+  await translator(slow.id, "deepl-translation");
   await http("drive.access.grant", { id: source.id, subject: { kind: "user", id: "grace" }, role: "viewer" });
   const during = async (actor: Headers, interrupt: (id: string) => Promise<unknown>) => {
     const arrived = new Promise<void>(resolve => { entered = resolve; });

@@ -1,6 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
+import { agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -135,6 +136,25 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("UPDATE administrators SET user_id = $1 WHERE email = $2 AND user_id IS NULL", [userId, email.toLowerCase()]);
     },
     isAdministrator: async (on, userId) => (await on.query("SELECT 1 FROM administrators WHERE user_id = $1", [userId])).rowCount! > 0,
+    agentAccount: async (on, workspace, id) => {
+      const row = (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 AND a.id = $2`, [workspace, id])).rows[0];
+      return row && agentAccountRow(row);
+    },
+    agentAccountOf: async (on, workspace, person) => {
+      const row = (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 AND a.person_id = $2`, [workspace, person])).rows[0];
+      return row && agentAccountRow(row);
+    },
+    agentAccounts: async (on, workspace) => (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id`, [workspace])).rows.map(agentAccountRow),
+    async putAgentAccount(on, entry) {
+      const added = await on.query("INSERT INTO agent_accounts (workspace_id, id, person_id, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+        [entry.workspace, entry.id, entry.person, entry.name, entry.createdAt, entry.updatedAt]);
+      if (added.rowCount) return true;
+      const renamed = await on.query("UPDATE agent_accounts SET name = $1, updated_at = $2 WHERE workspace_id = $3 AND id = $4 AND person_id = $5",
+        [entry.name, entry.updatedAt, entry.workspace, entry.id, entry.person]);
+      return Boolean(renamed.rowCount);
+    },
+    memberNamed: async (on, workspace, name) => (await on.query(`SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+      WHERE m.workspace_id = $1 AND m.state = 'active' AND (lower(u.name) = lower($2) OR lower(u.name) LIKE lower($2) || ' %') LIMIT 1`, [workspace, name])).rowCount! > 0,
     async sweep(on, now, attemptsBefore) {
       await on.query("DELETE FROM sessions WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);

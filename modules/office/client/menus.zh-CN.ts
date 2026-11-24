@@ -105,6 +105,7 @@ export default {
   "office.menu.file.open": "打开",
   "office.menu.file.page-setup": "页面设置",
   "office.menu.file.print": "打印",
+  "office.menu.file.settings": "设置",
   "office.menu.file.rename": "重命名",
   "office.menu.file.share": "共享",
   "office.menu.file.share.link": "复制链接",

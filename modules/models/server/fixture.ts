@@ -26,6 +26,17 @@ export const modelsFixture: ServerModule = {
       // Voice input has no composer of a module's own until Copilot's and Chat's (V2, V3): the tests speak into this use.
       { id: "modelsfixture.voice", kind: "transcription", label: "Test voice input", description: "Turns what a person says into text for a composer. Declared by the models module's test fixture.", sends: ["recordings"] },
     ],
+    // One feature proposed ticked, one that runs by itself and one that is not proposed: what the quick set-up shows (AI-01).
+    aiFeatures: [
+      { id: "modelsfixture.summaries", name: "Test summaries", uses: ["modelsfixture.summary"], runs: "asked", proposed: true,
+        description: "Summarizes a text a person gives. Declared by the models module's test fixture." },
+      { id: "modelsfixture.indexing", name: "Test indexing", uses: ["modelsfixture.index"], runs: "itself",
+        description: "Turns texts into vectors in the background. Declared by the models module's test fixture." },
+      { id: "modelsfixture.dictation", name: "Test voice input", uses: ["modelsfixture.voice"], runs: "asked",
+        description: "Turns what a person says into text. Declared by the models module's test fixture." },
+      { id: "modelsfixture.documents", name: "Test document summaries", uses: ["modelsfixture.document"], runs: "asked",
+        description: "Summarizes a document a person gives. Declared by the models module's test fixture." },
+    ],
   },
   start(_context, services) {
     const models = services.get(MODELS);

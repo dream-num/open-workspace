@@ -1,6 +1,9 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
+import { agentRuleKeys } from "@open-workspace/copilot-contracts";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -11,7 +14,10 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
+import { createPolicy, policySettings } from "./policy.ts";
+import { createAgents } from "./workspace-agent.ts";
 import { createReadAloud, readAloudSetting } from "./speech.ts";
 import { createContexts } from "./context.ts";
 import { POLICY, createProfiles, profileSettings } from "./profile.ts";
@@ -66,11 +72,8 @@ export const copilotEvents: EventDefinition[] = [
 
 const settings: ServerConfigDefinition[] = [
   ...profileSettings,
-  {
-    key: "copilot.agentExternalActions", version: 1, type: "enum", options: ["forbidden", "ask", "allowed"],
-    label: "Agent actions outside the workspace", description: "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.",
-    default: "ask", scopes: ["organization", "group", "user"], narrows: true, effect: "live",
-  },
+  // The Workspace Agent's rules at four levels (WA1, decision 0042), copilot.agentExternalActions among them as C1 had it.
+  ...policySettings,
   {
     key: "copilot.maxTurns", version: 1, type: "integer", default: 10, minimum: 1, maximum: 50, scopes: ["organization"], narrows: true, effect: "live",
     label: "Model calls in one answer",
@@ -87,21 +90,34 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY], provides: [COPILOT_RUNS],
-    configuration: settings, events: copilotEvents,
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG], provides: [COPILOT_RUNS],
+    configuration: settings, events: [...copilotEvents, ...agentEvents],
     models: [{
-      id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations",
+      id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
     }, {
       // The composer's microphone (V2; docs/design/voice-input.md, section 7). The models module's voice endpoint serves
       // it; this module only declares it, so that an administrator chooses its model and may turn it off.
-      id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input",
+      id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input", sends: ["recordings"],
       description: "Turns what a person says into the prompt in Copilot's composer, as they speak where the model streams. The text is sent as their message; the audio is not kept.",
     }, {
       // Answers read aloud (V5; section 7 there). The models module calls the speech model; this module declares the use,
       // so that an administrator chooses its model and may turn it off, and gives it an answer's text and nothing else.
-      id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud",
+      // An answer may repeat what Copilot read for the person, so it is held to the policy as all of that.
+      id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud", sends: ["typed", "documents", "messages"],
       description: "Reads an answer of Copilot aloud when its person asks for that. It is sent the answer's text, without the calls Copilot made or what they gave back; the audio is not kept. Without a model here, the device's own voice reads where the organization allows engines on the device.",
+    }],
+    // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
+    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
+    aiFeatures: [{
+      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true,
+      description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
+    }, {
+      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked",
+      description: "Turns what a person says into Copilot's prompt with a speech model; the audio goes to the model while they speak.",
+    }, {
+      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked",
+      description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
     }],
   },
   async start({ app, allow, config, isOn }, services) {
@@ -126,6 +142,10 @@ export const copilot: ServerModule = {
     });
 
     configuration.onChange("copilot", async (scope, _at, changes, _reader, context) => {
+      const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key));
+      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "group")) {
+        await events.publish(context, "copilot.policy.changed", { scope: scope === "user" ? "person" : scope, rules, ...(scope === "user" ? { user: context.actor.id } : {}) });
+      }
       const items = changes.map(({ key }) => key).filter((key) => key === "copilot.profile" || key.startsWith("copilot.profile.") || key === POLICY).map((key) => key === "copilot.profile" ? "instructions" : key.replace(/^copilot\.(profile\.)?/, ""));
       if (!items.length || !context || !events || (scope !== "user" && scope !== "organization")) return;
       await events.publish(context, "copilot.profile.changed", { scope: scope === "user" ? "person" : "organization", ...(scope === "user" ? { user: context.actor.id } : {}), items });
@@ -140,9 +160,13 @@ export const copilot: ServerModule = {
       },
     });
     const profiles = createProfiles(configuration);
+    // Each person's Workspace Agent and its rules (WA1). The authorization service holds the agent's calls to them.
+    const policy = createPolicy(configuration, (capability) => registry.definitions().find((entry) => entry.id === capability)?.effect);
+    const memberships = services.find(MEMBERSHIPS);
+    const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
+    authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const runs = createRuns({
-      repository, registry, provider: piProvider(models), contexts, profiles, events, memberships: services.find(MEMBERSHIPS), delegation: services.find(IDENTITY)?.delegation, isOn,
-      externalActions: (context) => configuration.value<"forbidden" | "ask" | "allowed">("copilot.agentExternalActions", placesOf(context.workspace, context.actor.id)),
+      repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents, policy, audit: services.find(AUDIT_LOG),
     async settings(context) {
         const at = placesOf(context.workspace, context.actor.id);
         return {
@@ -152,6 +176,12 @@ export const copilot: ServerModule = {
       },
     });
     services.provide(COPILOT_RUNS, runs);
+    // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
+    events?.listen((event) => {
+      if (event.type !== "organization.member.changed") return;
+      const data = event.data as { userId?: string; removed?: boolean; state?: string };
+      if (data.userId && (data.removed || data.state === "suspended")) runs.lapse(event.workspace, data.userId);
+    });
     // Runs live in the process that started them: what a stopped process left running has ended.
     if (config.worker !== "only") await runs.recover();
 
@@ -192,7 +222,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }),
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy })],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => runs.close(),
     };

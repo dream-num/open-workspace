@@ -1,6 +1,6 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredContent, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -19,6 +19,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let marks = new Map<string, FileMark>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
+  let uploads = new Map<string, StoredUpload>();
+  const uploadOf = (workspace: string, id: string) => uploads.get(id)?.workspace === workspace ? uploads.get(id) : undefined;
   const hasDrive = (workspace: string, id: string) => drives.has(id) && files.get(id)?.workspace === workspace;
   const markKey = (workspace: string, user: string, file: string) => [workspace, user, file].join("\u0000");
   // A star and an opening are a person's mark, not the entry's.
@@ -149,9 +151,57 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
       return keys.filter((key) => named.has(key));
     },
+    async putUpload(upload) {
+      writing();
+      await pause();
+      if (uploads.has(upload.id)) throw new Error("There is already an upload with this id.");
+      uploads.set(upload.id, structuredClone(upload));
+    },
+    async upload(workspace, id) {
+      await pause();
+      const found = uploadOf(workspace, id);
+      return found && structuredClone(found);
+    },
+    async claimUpload(workspace, id, writer, now, until) {
+      writing();
+      await pause();
+      const found = uploadOf(workspace, id);
+      if (!found || found.finishedAt !== undefined) return false;
+      if (found.writer && found.writer !== writer && (found.writingUntil ?? 0) > now) return false;
+      uploads.set(id, { ...found, writer, writingUntil: until });
+      return true;
+    },
+    async recordUpload(workspace, id, writer, kept) {
+      writing();
+      await pause();
+      const found = uploadOf(workspace, id);
+      if (!found || found.writer !== writer) return false;
+      const { writer: _writer, writingUntil: _until, ...rest } = found;
+      uploads.set(id, { ...rest, received: kept.received, pending: structuredClone(kept.pending) });
+      return true;
+    },
+    async finishUpload(workspace, id, writer, at) {
+      writing();
+      await pause();
+      const found = uploadOf(workspace, id);
+      if (!found || found.writer !== writer || found.finishedAt !== undefined) return false;
+      const { writer: _writer, writingUntil: _until, ...rest } = found;
+      uploads.set(id, { ...rest, received: found.size, finishedAt: at });
+      return true;
+    },
+    async removeUpload(workspace, id) {
+      writing();
+      await pause();
+      if (uploadOf(workspace, id)) uploads.delete(id);
+    },
+    async expiredUploads(now, limit) {
+      await pause();
+      return [...uploads.values()].filter((upload) => upload.expiresAt < now)
+        .sort((a, b) => a.expiresAt - b.expiresAt || (a.id < b.id ? -1 : 1)).slice(0, limit).map((upload) => structuredClone(upload));
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members) };
+      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads) };
       try {
         return await change(store);
       } catch (error) {
@@ -160,6 +210,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         marks = before.marks;
         drives = before.drives;
         members = before.members;
+        uploads = before.uploads;
         throw error;
       }
     },

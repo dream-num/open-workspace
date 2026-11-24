@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import { runColumns, runRow, runValues, sessionRow, sessionValues, type RunRow, type SessionRow } from "../schema/copilot.ts";
+import { agentColumns, agentRow, agentValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, type AgentRow, type NoteRow, type RunRow, type SessionRow } from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
@@ -42,6 +42,32 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       await on.query("DELETE FROM copilot_runs WHERE workspace_id = $1 AND session_id = ANY($2)", [workspace, ids]);
       await on.query("DELETE FROM copilot_sessions WHERE workspace_id = $1 AND id = ANY($2)", [workspace, ids]);
       return ids.length;
+    },
+    agent: async (on, workspace, person) => {
+      const row = (await on.query<AgentRow>("SELECT * FROM copilot_agents WHERE workspace_id = $1 AND person_id = $2", [workspace, person])).rows[0];
+      return row && agentRow(row);
+    },
+    agents: async (on, workspace) => (await on.query<AgentRow>("SELECT * FROM copilot_agents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(agentRow),
+    async putAgent(on, entry, expectedVersion) {
+      const result = expectedVersion === 0
+        ? await on.query(`INSERT INTO copilot_agents (${agentColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`, agentValues(entry))
+        : await on.query("UPDATE copilot_agents SET name = $1, persona = $2, face = $3, version = $4, updated_at = $5 WHERE workspace_id = $6 AND person_id = $7 AND id = $8 AND version = $9",
+          [entry.name, entry.persona, JSON.stringify(entry.face), entry.version, entry.updatedAt, entry.workspace, entry.person, entry.id, expectedVersion]);
+      return Boolean(result.rowCount);
+    },
+    notes: async (on, workspace, person) => (await on.query<NoteRow>(
+      "SELECT * FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2 ORDER BY updated_at DESC, id DESC", [workspace, person])).rows.map(noteRow),
+    async putNote(on, entry) {
+      const result = await on.query(`INSERT INTO copilot_agent_notes (workspace_id, id, person_id, text, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at WHERE copilot_agent_notes.person_id = excluded.person_id`,
+        [entry.workspace, entry.id, entry.person, entry.text, entry.createdAt, entry.updatedAt]);
+      return Boolean(result.rowCount);
+    },
+    async removeNotes(on, workspace, person, id) {
+      const result = id === undefined
+        ? await on.query("DELETE FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2", [workspace, person])
+        : await on.query("DELETE FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2 AND id = $3", [workspace, person, id]);
+      return result.rowCount ?? 0;
     },
   });
 }

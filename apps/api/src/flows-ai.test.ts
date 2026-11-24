@@ -94,6 +94,9 @@ async function server(context: TestContext, database: Record<string, string>, mo
     const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY });
     assert.equal((await ok<{ ok: boolean }>("models.connection.test", { id: made.id })).ok, true);
     await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } });
+    // Then every feature the default can serve is turned on with it, as the quick set-up would (decision 0054).
+    const { features } = await ok<{ features: { id: string; uses: { proposal?: object }[] }[] }>("models.feature.list");
+    await ok("models.setup.confirm", { features: features.filter((feature) => feature.uses.every((use) => use.proposal)).map((feature) => feature.id) });
   };
   const functions = async () => {
     const listed = await ok<FlowFunction[]>("automation.function.list");
@@ -110,12 +113,12 @@ const DESCRIPTION = "when a mail with an invoice arrives, extract the amount and
 
 scenario("Ada describes a flow in words and a flowchart is proposed: the mail starter, Extract, Add row, a Check if with two paths and a Chat message on one; nothing is saved and nothing runs (FAT-02)", async (context, database) => {
   const { ok, call, mcp, tools, connect } = await server(context, database);
-  // Without a model for it, describing a flow is not offered, to people or to programs, and says why.
+  // Until an administrator turns it on with a model, describing a flow is not offered, to people or to programs, and says why.
   const before = await ok<{ drafting: { state: string; reason?: string }; templates: { id: string; definition?: object; missing?: string[] }[] }>("automation.template.list");
-  assert.equal(before.drafting.state, "not_configured");
-  assert.match(before.drafting.reason!, /No model is chosen for Flows from words/);
+  assert.equal(before.drafting.state, "not_enabled");
+  assert.match(before.drafting.reason!, /Flows from words is turned off for your organization/);
   assert.ok(!(await tools()).includes("automation_flow_draft"));
-  assert.equal((await call("automation.flow.draft", { description: DESCRIPTION })).body.code, "not_configured");
+  assert.equal((await call("automation.flow.draft", { description: DESCRIPTION })).body.code, "not_enabled");
   await connect();
   assert.ok((await tools()).includes("automation_flow_draft"));
 

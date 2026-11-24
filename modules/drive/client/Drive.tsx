@@ -29,8 +29,10 @@ import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, S
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { drivePages } from "./pages";
+import { uploadInParts } from "./resumable.ts";
 import "./drive.css";
 
 
@@ -296,14 +298,23 @@ export function Drive({ route, files }: AppPageProps) {
       }
       const target = folders.get(location)!;
       const editor = convert ? convertsOnUpload(blob.name) : undefined;
-      if (editor) await createFile(editor, target, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
-      else {
-        const viewer = viewerFor({ name: blob.name, mediaType: blob.type });
-        // The pictures are drawn by a module of their own, loaded only when something is uploaded.
-        const pictures = viewer === "image" || viewer === "video" ? await import("@open-workspace/client-core/thumbnails") : undefined;
-        await createFile("upload", target, { name: blob.name, blob,
-          preview: viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined });
-      }
+      const viewer = editor ? undefined : viewerFor({ name: blob.name, mediaType: blob.type });
+      // The pictures are drawn by a module of their own, loaded only when something is uploaded.
+      const pictures = viewer === "image" || viewer === "video" ? await import("@open-workspace/client-core/thumbnails") : undefined;
+      const preview = viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined;
+      const name = editor ? blob.name.replace(/\.[^.]+$/, "") || blob.name : blob.name;
+      // A large file goes to the server in parts, which go on where they stopped when the connection drops (K4).
+      if (sharingHere() && blob.size > RESUMABLE_ABOVE) {
+        const progress = (key: "drive.uploading" | "drive.uploadGoesOn") => (sent: number, total: number) =>
+          setNotice({ text: t(key, { name: blob.name, sent: formatSize(sent), total: formatSize(total) }) });
+        await uploadInParts(blob, {
+          name, parentId: target, mediaType: blob.type || undefined, preview,
+          ...(editor ? { kind: editor, importName: blob.name } : {}),
+          onProgress: progress("drive.uploading"), onRetry: progress("drive.uploadGoesOn"),
+        });
+        filesChanged();
+      } else if (editor) await createFile(editor, target, { name, blob, importName: blob.name });
+      else await createFile("upload", target, { name: blob.name, blob, preview });
     }
   }
   function receive(list: FileList | null, folder = false) {

@@ -43,6 +43,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: translati
   const provider = await ok("models.connection.create", { preset: "openai-compatible", address: `http://127.0.0.1:${port}/v1`, name: "translation", key: "stub-key-for-tests" });
   assert.equal((await ok("models.connection.test", { id: provider.id })).ok, true);
   await ok("models.default.set", { kind: "translation", model: { connection: provider.id, model: "gpt-4.1" } });
+  // A default is only proposed (decision 0054): translation in Chat is turned on with it.
+  await ok("models.feature.enable", { feature: "translation.chat", expectedVersion: 0 });
   const room = (await ok("chat.conversation.create", { kind: "space", name: "Planning", people: ["grace"] })).id;
   const message = (await ok("chat.message.send", { conversation: room, text: "Internal draft" })).id;
   const input = { conversation: room, message, to: "fr" };

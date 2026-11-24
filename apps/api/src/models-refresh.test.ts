@@ -90,6 +90,7 @@ test("a rejected model call keeps provider error text out of its answer and usag
   const provider = context.mock.method(globalThis, "fetch", catalog);
   await call("models.connection.test", { id });
   assert.equal((await call("models.default.set", { kind: "chat", model: { connection: id, model: "gpt-4.1" } })).status, 200);
+  assert.equal((await call("models.feature.enable", { feature: "modelsfixture.summaries", expectedVersion: 0 })).status, 200);
   const prompt = "private-fixture-prompt";
   provider.mock.mockImplementation(() => Response.json({ error: { message: "fixture-key " + prompt, type: "invalid_request_error" } }, { status: 400 }));
   const refused = await call("modelsfixture.text.summarize", { text: prompt });

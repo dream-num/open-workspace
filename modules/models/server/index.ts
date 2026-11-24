@@ -10,9 +10,10 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
+import { createFeatures, declaredFeatures, featureEvents, featureSettings } from "./features.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { reading } from "./speech.ts";
-import { tidying, tidyUse } from "./tidy.ts";
+import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
 import { readingChoices, voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
 
@@ -29,10 +30,12 @@ import { serveVoice } from "./voice.ts";
 export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY], provides: [MODELS], events: [...modelEvents, ...policyEvents],
-    configuration: [...voiceSettings, ...policySettings],
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY], provides: [MODELS],
+    events: [...modelEvents, ...policyEvents, ...featureEvents],
+    configuration: [...voiceSettings, ...policySettings, ...featureSettings],
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
+    aiFeatures: [tidyFeature],
   },
   start(context, services) {
     const { config, modules = [] } = context;
@@ -46,9 +49,11 @@ export const models: ServerModule = {
     const audit = services.get(AUDIT_LOG);
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region })), configuration);
+    // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
+    let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit,
-      reading: (caller) => readingChoices(configuration, caller),
+      reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
       async personal(context) {
         const ref = refOfKey(await configuration.value<string>(policyKeys.personalModel, placesOf(context.workspace, context.actor.id)) ?? "");
         if (!ref) return undefined;
@@ -63,14 +68,18 @@ export const models: ServerModule = {
     })));
     const events = services.find(EVENTS);
     if (events) tellPolicyChanges(configuration, events);
+    const features = createFeatures({ repository, uses, features: declaredFeatures(modules), configuration, calls, audit, events });
+    featureRefusal = features.refusal;
     const tidy = tidying({ models: calls.service, uses, configuration });
     const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
-    const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
+    // Features are introduced before anything is served: those that arrived, and what an upgraded organization used.
+    const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); }).then(() => features.introduce());
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities, ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy })],
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf }), ...features.capabilities, ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
+        ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy })],
       close: () => voice.close(),
     }));
   },

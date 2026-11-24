@@ -105,13 +105,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const voice = (use: string, actor: Headers, extra: object = {}) => ok<{ state: string; refusal?: string; reason?: string; engine?: string }>("models.voice.get", { use, ...extra }, actor);
     const start = (use: string, actor: Headers, extra: object = {}) => call("POST", VOICE_SESSIONS_ROUTE, { use, ...extra }, actor);
 
-    // Chat declares its two uses of speech recognition; without a model the microphone says why (VOI-006, VOI-010).
+    // Chat declares its two uses of speech recognition; until voice input is turned on, the microphone says why (VOI-006, VOI-010).
     const declared = (await ok<{ uses: { id: string; label: string }[] }>("models.use.list", {})).uses.filter((entry) => entry.id.startsWith("chat."));
     assert.deepEqual(declared.map((entry) => [entry.id, entry.label]), [["chat.voice", "Chat voice input"], ["chat.voiceMessage", "Chat voice message transcripts"]]);
-    assert.deepEqual([(await voice("chat.voice", grace)).state, (await voice("chat.voice", grace)).refusal], ["unavailable", "no_engine"]);
+    assert.deepEqual([(await voice("chat.voice", grace)).state, (await voice("chat.voice", grace)).refusal], ["unavailable", "off"]);
     const connection = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Own speech server", address: speech.url, key: SPEECH_KEY });
     assert.equal((await ok<{ ok: boolean }>("models.connection.test", { id: connection.id })).ok, true);
     await ok("models.default.set", { kind: "transcription", model: { connection: connection.id, model: "whisper-1" } });
+    // A default is only proposed (decision 0054): the microphone listens once voice input is turned on with it.
+    assert.equal((await voice("chat.voice", grace)).refusal, "off");
+    await ok("models.setup.confirm", { features: ["chat.dictation", "chat.voiceTranscripts", "copilot.dictation"] });
     assert.deepEqual([(await voice("chat.voice", grace)).state, (await voice("chat.voice", grace)).engine], ["ready", "server"]);
 
     const space = await ok<ConversationView>("chat.conversation.create", { kind: "space", name: "Standup", people: ["grace", "bob"] });

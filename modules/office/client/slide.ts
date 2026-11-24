@@ -46,6 +46,7 @@ import { localTemplate, templateStyles } from "./templates";
 import { license } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, registerForPhone } from "./phone";
@@ -129,6 +130,9 @@ export const phone = true;
 
 export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
+  const placed = editorLocale(locale);
+  // The content's language is the document's own, set on it, not the reader's (GLB-035).
+  if (options.collaboration) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const type = univerLocale(locale);
@@ -138,6 +142,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
+    ...await placed,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     // Undo across people, permissions and mentions are the collaboration client's.
     ...(together ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),

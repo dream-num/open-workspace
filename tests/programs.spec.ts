@@ -26,7 +26,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "chat", "sites", "copilot", "agui"]);
+  // Localization starts first: the organization module reads people's time zones from it (PE1).
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -45,7 +46,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
+    // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
+    "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    // Files sent in parts (K4): the bytes themselves go over HTTP.
+    "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
@@ -56,6 +61,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
+    // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
+    "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
@@ -105,6 +112,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
+    // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
+    "copilot_agent_get", "copilot_agent_update", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
+    "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -115,7 +125,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "authorization running",
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
       "localization running", "calendar running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);

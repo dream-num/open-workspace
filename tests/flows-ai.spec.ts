@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { turnOff, turnOnWithDefaults } from "./support/features";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -34,6 +35,8 @@ async function use(request: APIRequestContext, id: string, enabled: boolean) {
   const { uses } = await capability<{ uses: { id: string; version: number }[] }>(request, "models.use.list");
   await capability(request, "models.use.update", { use: id, expectedVersion: uses.find((entry) => entry.id === id)!.version, enabled });
 }
+// Copilot is turned on too: FAT-09 runs a flow from its composer.
+const FLOW_FEATURES = ["automation.aiSteps", "automation.flowResearch", "automation.flowDrafts", "copilot.assistant"];
 const chart = (page: Page) => page.getByRole("list", { name: "Steps" });
 const card = (page: Page, pointer: string) => chart(page).locator(".fl-card", { has: page.locator(`[data-pointer="${pointer}"]`) });
 
@@ -43,8 +46,11 @@ test.beforeAll(async ({ request }) => {
   connection = made.id;
   await capability(request, "models.connection.test", { id: connection });
   await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } });
+  // A default is only proposed (decision 0054): the flows' AI features are turned on with it.
+  await turnOnWithDefaults((id, input) => capability(request, id, input), FLOW_FEATURES);
 });
 test.afterAll(async ({ request }) => {
+  await turnOff((id, input) => capability(request, id, input), FLOW_FEATURES);
   await capability(request, "models.connection.remove", { id: connection });
   await stub.close();
 });

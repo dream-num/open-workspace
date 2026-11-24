@@ -77,3 +77,29 @@ export async function accountsServer(context: TestContext, variables: Record<str
   }
   return { server, database, config, data, call, token, form, capability, mcp, person, organization, app, approval };
 }
+
+type Call = (id: string, input: object) => Promise<{ status: number; body: any }>;
+interface ListedFeature { id: string; version: number; uses: { id: string; kind: string; enabled: boolean }[] }
+
+/**
+ * Turns on, for the caller's organization, every AI feature each of whose uses has a default of its kind, with those
+ * defaults: what the defaults by kind did by themselves before features (decision 0054), for tests about something
+ * else that need models to answer. A feature already on is confirmed again with the defaults, so a server that starts
+ * on a database another left behind does not keep models of a connection whose key it cannot open.
+ */
+export async function turnOnWithDefaults(call: Call, only?: string[]) {
+  const listed = await call("models.feature.list", {});
+  if (listed.status !== 200) throw new Error(`models.feature.list: ${JSON.stringify(listed.body)}`);
+  const { defaults, features } = listed.body as { defaults: { kind: string; model?: object }[]; features: ListedFeature[] };
+  const of = (kind: string) => defaults.find((entry) => entry.kind === kind)?.model;
+  const turned: string[] = [];
+  for (const feature of features) {
+    if (only && !only.includes(feature.id)) continue;
+    const uses = feature.uses.filter((use) => use.enabled);
+    if (!uses.length || !uses.every((use) => of(use.kind))) continue;
+    const answer = await call("models.feature.enable", { feature: feature.id, expectedVersion: feature.version, uses: uses.map((use) => ({ use: use.id, model: of(use.kind) })) });
+    if (answer.status !== 200) throw new Error(`models.feature.enable ${feature.id}: ${JSON.stringify(answer.body)}`);
+    turned.push(feature.id);
+  }
+  return turned;
+}

@@ -1,11 +1,15 @@
 import { checkedAudioSeconds } from "./repository.ts";
-import type { KindDefault, ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
+import type { FeatureArrival, FeatureSetting, KindDefault, ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
 
-/* Connections, models, uses and usage in memory: the repository's second implementation, for tests. */
-export function memoryModels(): ModelsRepository {
+/*
+ * Connections, models, uses and usage in memory: the repository's second implementation, for tests. `pending` stands
+ * for the organizations a database's migration found when features were introduced.
+ */
+export function memoryModels(options: { pending?: string[] } = {}): ModelsRepository {
   let state = {
     connections: new Map<string, ModelConnection>(), models: [] as ModelEntry[], defaults: new Map<string, KindDefault>(),
-    uses: new Map<string, UseSetting>(), usage: [] as UsageRecord[],
+    uses: new Map<string, UseSetting>(), usage: [] as UsageRecord[], features: new Map<string, FeatureSetting>(),
+    arrivals: new Map<string, FeatureArrival>(), pending: new Set(options.pending ?? []),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const byId = (left: { id: string; createdAt: number }, right: { id: string; createdAt: number }) => left.createdAt - right.createdAt || left.id.localeCompare(right.id);
@@ -49,6 +53,20 @@ export function memoryModels(): ModelsRepository {
     async audioSeconds(workspace, since) {
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since).reduce((sum, record) => sum + (record.audioSeconds ?? 0), 0);
     },
+    async calls(workspace, since) {
+      const counts: Record<string, number> = {};
+      for (const record of state.usage) if (record.workspace === workspace && record.at >= since) counts[record.use] = (counts[record.use] ?? 0) + 1;
+      return counts;
+    },
+    async features(workspace) {
+      return [...state.features.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => left.feature.localeCompare(right.feature)).map(copy);
+    },
+    async feature(workspace, feature) { const found = state.features.get(`${workspace}\u0000${feature}`); return found && copy(found); },
+    async putFeature(setting) { state.features.set(`${setting.workspace}\u0000${setting.feature}`, copy(setting)); },
+    async arrivals() { return [...state.arrivals.values()].sort((left, right) => left.feature.localeCompare(right.feature)).map(copy); },
+    async putArrival(arrival) { state.arrivals.set(arrival.feature, copy(arrival)); },
+    async pendingMoves() { return [...state.pending].sort(); },
+    async moved(workspace) { state.pending.delete(workspace); },
     async spent(workspace, since, actor) {
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (!actor || record.actor.id === actor))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);

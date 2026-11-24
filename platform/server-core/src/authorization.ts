@@ -1,6 +1,7 @@
 import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, ModuleSubjectKind, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { AgentLimits } from "./agents.ts";
 import { token } from "./module.ts";
 
 /*
@@ -65,6 +66,12 @@ export interface Authorization {
   register(resolver: ResourceResolver): void;
   /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Lets the module that keeps people's Workspace Agents narrow them (decision 0032): a context whose actor names an
+   * agent is decided as its person, then held to what this says the agent may do in the resource's module. Without
+   * it, a context that names an agent is refused. Optional, for implementations made before it.
+   */
+  registerAgentLimits?(limits: AgentLimits): void;
   /** Lets grants name the sets of people a module keeps. Optional, for implementations made before it. */
   registerSubjects?(provider: SubjectProvider): void;
   /** Refuses unless the context may do the action: `not_found` without any role, `forbidden` below the line, with what drew it. */

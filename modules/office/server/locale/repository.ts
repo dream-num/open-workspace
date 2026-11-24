@@ -1,0 +1,46 @@
+import type { CsvImportRecord, ExportContext, SettingsOrigin } from "@open-workspace/core/office-locale";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What the Office module keeps beside the documents, in the workspace database (G6): a document's own locale and
+ * the context each export was made with. The documents themselves are the collaboration service's and Drive's.
+ * The SQL is in platform/database/src/{sqlite,postgres}/office.ts.
+ */
+
+export interface DocumentLocaleRecord {
+  workspace: string;
+  file: string;
+  contentLanguage: string;
+  calculationLocale: string;
+  calculationTimeZone: string;
+  origin: SettingsOrigin;
+  version: number;
+  imported?: CsvImportRecord;
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface ExportRecord extends ExportContext {
+  workspace: string;
+  /** The task's id, or a key of its own for an export that ran outside a task. */
+  id: string;
+}
+
+export interface OfficeRepository {
+  locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
+  /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
+  fixLocale(record: DocumentLocaleRecord): Promise<DocumentLocaleRecord>;
+  /** Writes `record` when the kept settings are still at `expectedVersion`. Answers whether it did. */
+  updateLocale(record: DocumentLocaleRecord, expectedVersion: number): Promise<boolean>;
+  export(workspace: string, id: string): Promise<ExportRecord | undefined>;
+  exportOf(workspace: string, file: string): Promise<ExportRecord | undefined>;
+  /** Keeps an export's context unless one is kept under its id already, and answers the one that is kept. */
+  fixExport(record: ExportRecord): Promise<ExportRecord>;
+  /** Names the file an export made. */
+  exported(workspace: string, id: string, file: string): Promise<void>;
+  atomically<T>(change: (store: OfficeRepository) => Promise<T>): Promise<T>;
+}
+
+export const OFFICE_REPOSITORY = token<OfficeRepository>("office.repository", "where a document's locale and the context of its exports are kept");

@@ -44,11 +44,18 @@ export const chat: ServerModule = {
     // Voice (V3; docs/design/voice-input.md, section 8). Chat only declares the two uses: the models module's voice
     // endpoint serves the composer's microphone, and an administrator chooses each use's model and may turn it off.
     models: [{
-      id: CHAT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Chat voice input",
+      id: CHAT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Chat voice input", sends: ["recordings"],
       description: "Turns what a person says into the text in Chat's composer, as they speak where the model streams. The text is sent as an ordinary message of theirs; the audio is not kept.",
     }, {
-      id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts",
+      id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts", sends: ["recordings"],
       description: "Writes down what is said in a voice message, in the background after it is sent. The transcript becomes the message's text, which its readers open and search finds.",
+    }],
+    aiFeatures: [{
+      id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], runs: "asked",
+      description: "Turns what a person says into the text of their message with a speech model; the audio goes to the model while they speak.",
+    }, {
+      id: "chat.voiceTranscripts", name: "Transcripts of voice messages", uses: [CHAT_VOICE_MESSAGE_USE], runs: "itself",
+      description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
     }],
   },
   async start({ config, app }, services) {

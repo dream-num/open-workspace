@@ -10,7 +10,7 @@ import type { Availability, CapabilityDefinition, JsonSchema } from "@open-works
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability, CallFinding, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /*
@@ -39,14 +39,28 @@ import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /** The uses of a model this module declares, for Admin › Apps › AI models. */
 export const automationModelUses: ModelUseDeclaration[] = [
-  { id: aiUses.step, kind: "chat", needs: ["structured-output"], priority: "batch", label: "AI steps in flows",
+  { id: aiUses.step, kind: "chat", needs: ["structured-output"], sends: ["messages", "documents", "typed"], priority: "batch", label: "AI steps in flows",
     description: "Answers a flow's Ask, Extract, Summarize, Classify, Write and Decide steps from the step's instructions and what the flow collected, such as a mail's text." },
-  { id: aiUses.document, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Documents written by flows",
+  { id: aiUses.document, kind: "chat", needs: ["structured-output"], sends: ["messages", "documents", "typed"], priority: "batch", label: "Documents written by flows",
     description: "Writes a document from a flow step's instructions and earlier steps' values; the step saves it as a new file in the owner's Drive." },
-  { id: aiUses.research, kind: "chat", needs: ["structured-output"], priority: "batch", label: "Research in flows",
+  { id: aiUses.research, kind: "chat", needs: ["structured-output"], sends: ["documents", "messages"], priority: "batch", label: "Research in flows",
     description: "Writes a report on a flow step's question from passages of the workspace's knowledge that the flow's owner may read." },
-  { id: aiUses.draft, kind: "chat", needs: ["structured-output"], label: "Flows from words",
+  { id: aiUses.draft, kind: "chat", needs: ["structured-output"], sends: ["typed"], label: "Flows from words",
     description: "Drafts a flow from a person's description and the list of starters and steps they may use; the person reads and confirms it." },
+];
+
+/**
+ * The features an administrator turns on (decision 0054). A flow runs on its starter, not when someone waits, so its
+ * steps and its research run by themselves and are never proposed ticked; `automation.researchWeb` still says whether
+ * research reads the web once research is on.
+ */
+export const automationFeatures: ModelFeatureDeclaration[] = [
+  { id: "automation.aiSteps", name: "AI steps in flows", uses: [aiUses.step, aiUses.document], runs: "itself",
+    description: "Runs a flow's AI steps and writes its documents when the flow runs, sending the step's instructions and what the flow collected." },
+  { id: "automation.flowResearch", name: "Research in flows", uses: [aiUses.research], runs: "itself",
+    description: "Writes a report on a flow step's question when the flow runs, sending passages of the workspace its owner may read." },
+  { id: "automation.flowDrafts", name: "Flows from words", uses: [aiUses.draft], runs: "asked", proposed: true,
+    description: "Drafts a flow from a person's description, sending the description and the starters and steps they may use." },
 ];
 
 /** How much material one step gives a model, in characters: what is beyond it is left out, and the model is told. */

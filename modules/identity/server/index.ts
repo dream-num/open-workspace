@@ -2,6 +2,7 @@ import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -24,6 +25,7 @@ import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
 import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
 import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
+import { agentAccounts } from "./agents.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -65,7 +67,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
   return {
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
-      provides: [IDENTITY, SERVICE_ACCOUNTS],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
       configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings],
       events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents)],
     },
@@ -76,6 +78,8 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       });
       services.provide(IDENTITY, signIn.identity);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
+      // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
+      services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
       return signIn.serve(context);
     },
   };

@@ -6,11 +6,13 @@
   "description": "Organizations, members, invitations, domains and groups on the server",
   "exports": {
     ".": "./index.ts",
+    "./fixture": "./fixture.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {
@@ -18,6 +20,11 @@
       {
         "export": "organization",
         "order": 100
+      },
+      {
+        "export": "directoryFixture",
+        "from": "./fixture",
+        "order": 101
       }
     ]
   }

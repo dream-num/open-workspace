@@ -3,12 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Turns a localization context into text: language negotiation and fallback, formats by an explicit region and time zone, messages; on both sides, without an interface framework",
+  "description": "Turns a localization context into text: language negotiation and fallback, formats by an explicit region and time zone, messages, the five kinds of time with a clock that is passed, recurrence, iCalendar and working days; on both sides, without an interface framework",
   "exports": {
+    "./business": "./src/business.ts",
     "./context": "./src/context.ts",
     "./format": "./src/format.ts",
+    "./icalendar": "./src/icalendar.ts",
     "./messages": "./src/messages.ts",
-    "./negotiate": "./src/negotiate.ts"
+    "./negotiate": "./src/negotiate.ts",
+    "./recurrence": "./src/recurrence.ts",
+    "./time": "./src/time.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

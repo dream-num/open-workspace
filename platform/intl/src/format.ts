@@ -1,4 +1,5 @@
-import type { LocalizationContext } from "@open-workspace/core/localization";
+import type { LocalDateTime, LocalizationContext, PlainDate, PlainTime } from "@open-workspace/core/localization";
+import { atTime, localDateTime, localMilliseconds, parseLocalDateTime } from "./time.ts";
 
 /*
  * Showing values by a context, never by the runtime's defaults (GLB-020, GLB-028). Numbers, dates, lists and
@@ -17,6 +18,15 @@ export interface Formatters {
   relative(value: number, unit: Intl.RelativeTimeFormatUnit, options?: Intl.RelativeTimeFormatOptions): string;
   /** The calendar day an instant falls on in the context's zone, as `YYYY-MM-DD`. */
   day(value: InstantValue): string;
+  /**
+   * A plain date as the region writes it. No zone is involved: a birthday or an all-day event is the same day for
+   * every reader, and showing it never moves it through midnight somewhere (GLB-029).
+   */
+  plainDate(value: PlainDate, options?: Omit<Intl.DateTimeFormatOptions, "timeZone" | "hour" | "minute" | "second" | "timeStyle" | "timeZoneName">): string;
+  /** A clock time without a date, as the region writes it. */
+  plainTime(value: PlainTime, options?: Omit<Intl.DateTimeFormatOptions, "timeZone" | "dateStyle" | "timeZoneName">): string;
+  /** A local date and time as written on the wall, in no zone: shown as it is, never converted. */
+  localDateTime(value: LocalDateTime, options?: Omit<Intl.DateTimeFormatOptions, "timeZone" | "timeZoneName">): string;
 }
 
 const LIMIT = 64;
@@ -48,6 +58,15 @@ export function formatters(context: LocalizationContext): Formatters {
     if (!format) dates.set(id, format = new Intl.DateTimeFormat(locale, { ...options, timeZone: context.timeZone }));
     return format;
   };
+  // Plain values are shown as they are written: their fields are read as UTC and formatted in UTC, so that no
+  // zone, the context's or the runtime's, comes between the value and the text.
+  const plains = new Map<string, Intl.DateTimeFormat>();
+  const plain = (value: LocalDateTime, options: Intl.DateTimeFormatOptions) => {
+    const id = JSON.stringify(options);
+    let format = plains.get(id);
+    if (!format) plains.set(id, format = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }));
+    return format.format(new Date(localMilliseconds(value)));
+  };
   const dayFormat = new Intl.DateTimeFormat("en-US", { timeZone: context.timeZone, year: "numeric", month: "2-digit", day: "2-digit", calendar: "iso8601", numberingSystem: "latn" });
   const day = (value: InstantValue) => {
     const parts = Object.fromEntries(dayFormat.formatToParts(toDate(value)).map(({ type, value: part }) => [type, part]));
@@ -59,6 +78,9 @@ export function formatters(context: LocalizationContext): Formatters {
     list: (values, options) => new Intl.ListFormat(locale, options).format(values),
     relative: (value, unit, options) => new Intl.RelativeTimeFormat(locale, options).format(value, unit),
     day,
+    plainDate: (value, options) => plain(atTime(value, "00:00"), options && Object.keys(options).length ? options : { dateStyle: "medium" }),
+    plainTime: (value, options) => plain(atTime("2000-01-01", value), options && Object.keys(options).length ? options : { timeStyle: "short" }),
+    localDateTime: (value, options) => plain(localDateTime(parseLocalDateTime(value)), options && Object.keys(options).length ? options : { dateStyle: "medium", timeStyle: "short" }),
   };
   cache.set(key, made);
   if (cache.size > LIMIT) cache.delete(cache.keys().next().value!);

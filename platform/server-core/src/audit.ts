@@ -42,6 +42,8 @@ export interface AuditRecord {
     ending?: string;
     /** For a residency check that refused: what was about to be done with the data, and where (region.ts). */
     residency?: { action: "store" | "process" | "send"; organizationRegion: string; region?: string; destination?: string };
+    /** For something handed from one owner to another (ENT-014): whose it was and whose it became, by their ids. */
+    handover?: { from: string; to: string };
     /** For a call a person's agent was refused or asked about: the rule of the agent's that decided, and who set it (decision 0042). */
     rule?: { key: string; level: string; decision: "forbidden" | "ask" };
   };

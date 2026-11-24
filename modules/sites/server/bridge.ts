@@ -3,7 +3,7 @@
  * page's half of the bridge: it asks the workspace's page around the frame, by `postMessage` to that origin alone, and
  * takes answers only from it. It holds nothing secret: what it can ask is what the workspace's page answers for this
  * Site and this visitor, each request checked again on the server. It sets the Site's theme as CSS custom properties,
- * and gives the page `window.workspace`.
+ * for the company home also its header's colors and logo, and gives the page `window.workspace`.
  *
  * Plain JavaScript, as it runs in whatever the page is; written once here and served as it is.
  */
@@ -47,6 +47,14 @@ export const bridgeScript = String.raw`(() => {
       style.setProperty("--ow-site-surface", theme.surface);
       style.setProperty("--ow-site-text", theme.text);
       style.setProperty("--ow-site-font", theme.font);
+    }
+    // The company home's own colors and logo, as Admin keeps them, for a page that wants to match its header.
+    const home = found && found.home;
+    if (home) {
+      const style = document.documentElement.style;
+      if (home.theme && home.theme.primary) style.setProperty("--ow-home-primary", home.theme.primary);
+      if (home.theme && home.theme.surface) style.setProperty("--ow-home-surface", home.theme.surface);
+      if (home.logo) style.setProperty("--ow-home-logo", "url(\"" + home.logo + "\")");
     }
     document.dispatchEvent(new CustomEvent("workspace:ready", { detail: found }));
   }, () => undefined);

@@ -58,9 +58,12 @@ export const entryName = (entry: Pick<Entry, "id" | "name" | "messages">) => tra
  * placeholders nothing has replaced. `settings` names the modules that declare settings, with their names.
  */
 export function entries(contributed: AdminPage[], settings: { module: string; name: string }[]): Entry[] {
+  // A module that contributes its settings page itself (`<module>.settings`) has one entry, its own, and the console
+  // draws the module's settings under what the page shows.
+  const own = new Set(contributed.map((page) => page.id));
   const all: Entry[] = [
     { ...overview, href: `#/admin/p/${overview.id}`, messages: "admin" },
-    ...settings.map(({ module, name }, index) => module === "workspace" || module === "localization"
+    ...settings.filter(({ module }) => !own.has(settingsPageOf(module))).map(({ module, name }, index) => module === "workspace" || module === "localization"
       ? { id: `${module}.settings`, section: "account" as const, name, order: module === "workspace" ? 10 : 30, href: `#/admin/${module}`, messages: "admin" }
       : { id: `${module}.settings`, section: "apps" as const, name, order: 100 + index, href: `#/admin/${module}`, messages: "admin" }),
     ...contributed.map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
@@ -70,6 +73,11 @@ export function entries(contributed: AdminPage[], settings: { module: string; na
   }
   return all.sort((left, right) => left.order - right.order);
 }
+
+/** The id of the page a module's settings are on, which a module contributes to put something of its own above them. */
+export const settingsPageOf = (module: string) => `${module}.settings`;
+/** The module whose settings a contributed page stands above, when its id says it is that module's settings page. */
+export const settingsModuleOf = (page: string) => page.endsWith(".settings") ? page.slice(0, -".settings".length) : undefined;
 
 /** The page of a part of the console that is not built yet. */
 export function Planned({ entry }: { entry: Entry }) {

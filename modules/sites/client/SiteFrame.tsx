@@ -15,8 +15,10 @@ import { frameInfo, openFrame, type Frame } from "./api";
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site: string; version?: number; page?: string }
 
-export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
+export function SiteFrame({ target, title, className, onOpened, reload = 0, ownNavigation = true }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
+  /** false where the workspace draws the navigation itself, around the frame, as it does for the company home. */
+  ownNavigation?: boolean;
 }) {
   const t = useT();
   const frameName = useId();
@@ -92,7 +94,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
   const root = new URL(frame.url);
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
   return <div className={`ss-frame-shell ${className ?? ""}`}>
-    {navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>
+    {ownNavigation && navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>
       {navigation.map(({ label, target }, index) => {
         if ("page" in target) return <a key={index} href={siteRoot + target.page} target={frameName}>{label}</a>;
         if ("url" in target) return <a key={index} href={target.url} target="_blank" rel="noopener noreferrer">{label}</a>;

@@ -128,6 +128,8 @@ export interface CapabilityOptions {
   limits(context: ExecutionContext): Promise<Limits>;
   origin?: string;
   publishing(context: ExecutionContext, site: string): Promise<void>;
+  /** Told when a release was published or restored, for what is recorded beside it. */
+  released?(context: ExecutionContext, site: string, action: "publish" | "restore"): Promise<void>;
   now?(): number;
 }
 
@@ -376,6 +378,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const entry = (await access.entryOf(context.workspace, id))!;
       const project = await drafts.project(context, id);
       const { release, address: name } = await drafts.publish(context, id, entry.name, { version: asked ?? project.version }, address);
+      await options.released?.(context, id, "publish");
       return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
     }),
     capability<{ site: string; release: string }>({
@@ -387,6 +390,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       await publishing(context, id);
       const entry = (await access.entryOf(context.workspace, id))!;
       const { release, address: name } = await drafts.publish(context, id, entry.name, { restore: earlier });
+      await options.released?.(context, id, "restore");
       return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
     }),
     capability<{ site: string }>({

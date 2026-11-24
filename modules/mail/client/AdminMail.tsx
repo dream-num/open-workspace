@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import type { MailConnectionTest, MailOverview } from "@open-workspace/mail-contracts";
+import type { MailConnectionTest, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 
 /*
  * Admin › Apps › Mail (MAIL-010, MAT-01): how the organization's mail stands, as rows of the console's settings.
@@ -10,8 +10,97 @@ import type { MailConnectionTest, MailOverview } from "@open-workspace/mail-cont
  * of the organization's own (the settings the console draws under this page), and a production instance by the
  * deployment guide, which comes with E5 and is shown disabled with why. Once connected it shows the state, the address,
  * the domains and the accounts, and tests the connection. Everything goes through Mail's capabilities, so the audit
- * log says who looked and who tested; the instance's credentials never reach this page.
+ * log says who looked and who tested; the instance's credentials never reach this page. From E2 it also gives people
+ * mailboxes the instance holds, and makes shared mailboxes with their members' rights (MAIL-010, MAIL-024).
  */
+
+interface Member { userId: string; name: string; email?: string }
+
+/** People's mailboxes: who has which mailbox on the instance, given and taken away here (MAIL-010). */
+function PeopleMailboxes({ overview, members, onChange }: { overview: MailOverview; members: Member[]; onChange: () => void }) {
+  const t = useT();
+  const [user, setUser] = useState("");
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState("");
+  const bind = async (input: { user: string; address: string; bound: boolean }) => {
+    setError("");
+    try { await callCapability("mail.admin.binding.set", input); onChange(); setAddress(""); } catch (failure) { setError(errorText(failure)); }
+  };
+  return <>
+    {overview.bindings?.length ? <table className="ad-table" aria-label={t("mail.admin.people")}>
+      <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th/></tr></thead>
+      <tbody>{overview.bindings.map((binding) => <tr key={`${binding.user} ${binding.address}`}>
+        <td>{binding.name}</td><td>{binding.address}</td>
+        <td><button type="button" className="ad-link" onClick={() => void bind({ user: binding.user, address: binding.address, bound: false })}>{t("mail.admin.takeAway")}</button></td>
+      </tr>)}</tbody>
+    </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
+    <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void bind({ user, address, bound: true }); }}>
+      <label className="ad-field">{t("mail.admin.person")}
+        <select className="ad-input" value={user} required onChange={(event) => setUser(event.target.value)}>
+          <option value="">{t("mail.admin.choosePerson")}</option>
+          {members.map((member) => <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
+        </select></label>
+      <label className="ad-field">{t("mail.admin.mailbox")}
+        <input className="ad-input" type="email" required value={address} list="mail-admin-addresses" onChange={(event) => setAddress(event.target.value)}/></label>
+      <datalist id="mail-admin-addresses">{overview.testMailboxes.map((mailbox) => <option key={mailbox.address} value={mailbox.address}/>)}</datalist>
+      <button type="submit" className="ad-button">{t("mail.admin.give")}</button>
+    </form>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+  </>;
+}
+
+/** Shared mailboxes with each member's rights, apart: reading, sending as, managing (MAIL-024). */
+function SharedMailboxes({ overview, members }: { overview: MailOverview; members: Member[] }) {
+  const t = useT();
+  const [shared, setShared] = useState<SharedMailbox[]>();
+  const [error, setError] = useState("");
+  const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
+  const [adding, setAdding] = useState<Record<string, string>>({});
+  const load = useCallback(() => { void callCapability<{ shared: SharedMailbox[] }>("mail.shared.list").then((answer) => setShared(answer.shared), (failure) => setError(errorText(failure))); }, []);
+  useEffect(load, [load]);
+  const run = async (work: () => Promise<unknown>) => {
+    setError("");
+    try { await work(); load(); } catch (failure) { setError(errorText(failure)); }
+  };
+  const set = (mailbox: string, user: string, rights: { read: boolean; sendAs: boolean; manage: boolean }) =>
+    run(() => callCapability("mail.shared.member.set", { mailbox, user, ...rights }));
+  const domain = overview.domains[0];
+  return <>
+    {shared?.map((mailbox) => <section key={mailbox.address} className="ad-edit" aria-label={mailbox.address}>
+      <h4>{mailbox.name} &lt;{mailbox.address}&gt;</h4>
+      {mailbox.members.length ? <table className="ad-table" aria-label={t("mail.admin.membersOf", { address: mailbox.address })}>
+        <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.read")}</th><th>{t("mail.admin.sendAs")}</th><th>{t("mail.admin.manage")}</th><th/></tr></thead>
+        <tbody>{mailbox.members.map((member) => <tr key={member.user}>
+          <td>{member.name}</td>
+          {(["read", "sendAs", "manage"] as const).map((right) => <td key={right}>
+            <input type="checkbox" checked={member[right]} aria-label={t(`mail.admin.right.${right}`, { name: member.name })}
+              onChange={(event) => void set(mailbox.address, member.user, { read: member.read, sendAs: member.sendAs, manage: member.manage, [right]: event.target.checked })}/>
+          </td>)}
+          <td><button type="button" className="ad-link" onClick={() => void set(mailbox.address, member.user, { read: false, sendAs: false, manage: false })}>{t("mail.admin.removeMember", { name: member.name })}</button></td>
+        </tr>)}</tbody>
+      </table> : <p className="ad-hint">{t("mail.admin.noMembers")}</p>}
+      <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void set(mailbox.address, adding[mailbox.address] ?? "", { read: true, sendAs: false, manage: false }); }}>
+        <label className="ad-field">{t("mail.admin.addMember")}
+          <select className="ad-input" required value={adding[mailbox.address] ?? ""} onChange={(event) => setAdding({ ...adding, [mailbox.address]: event.target.value })}>
+            <option value="">{t("mail.admin.choosePerson")}</option>
+            {members.filter((member) => !mailbox.members.some((entry) => entry.user === member.userId)).map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
+          </select></label>
+        <button type="submit" className="ad-button">{t("mail.admin.add")}</button>
+        <button type="button" className="ad-button" onClick={() => void run(() => callCapability("mail.shared.remove", { mailbox: mailbox.address }))}>{t("mail.admin.removeShared")}</button>
+      </form>
+    </section>)}
+    {shared && !shared.length && <div className="ad-value">{t("mail.admin.none")}</div>}
+    <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void run(async () => { await callCapability("mail.shared.create", { address, name }); setAddress(""); setName(""); }); }}>
+      <label className="ad-field">{t("mail.admin.sharedAddress")}
+        <input className="ad-input" type="email" required value={address} placeholder={domain ? `support@${domain}` : undefined} onChange={(event) => setAddress(event.target.value)}/></label>
+      <label className="ad-field">{t("mail.admin.sharedName")}
+        <input className="ad-input" value={name} onChange={(event) => setName(event.target.value)}/></label>
+      <button type="submit" className="ad-button">{t("mail.admin.createShared")}</button>
+    </form>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+  </>;
+}
 
 function Row({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   return <section className="ad-setting" aria-labelledby={`mail-admin-${id}`}>
@@ -26,6 +115,8 @@ export default function AdminMail() {
   const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
   const [tested, setTested] = useState<MailConnectionTest>();
+  const [members, setMembers] = useState<Member[]>([]);
+  useEffect(() => { void callCapability<Member[]>("organization.member.list").then(setMembers, () => setMembers([])); }, []);
   const load = useCallback(() => {
     setError("");
     void callCapability<MailOverview>("mail.admin.overview.get").then(setOverview, (failure) => setError(errorText(failure)));
@@ -95,9 +186,16 @@ export default function AdminMail() {
           {overview.testMailboxes.length ? <ul className="ad-value" aria-label={t("mail.admin.testMailboxes")}>
             {overview.testMailboxes.map((mailbox) => <li key={mailbox.address}>{mailbox.name} &lt;{mailbox.address}&gt;</li>)}
           </ul> : <div className="ad-value">{t("mail.admin.none")}</div>}
-          <div className="ad-actions"><button type="button" className="ad-button" disabled aria-describedby="mail-admin-webmail-why">{t("mail.admin.openWebMail")}</button></div>
-          <p className="ad-hint" id="mail-admin-webmail-why">{t("mail.admin.webMailLater")}</p>
+          <div className="ad-actions"><a className="ad-button" href="#/mail">{t("mail.admin.openWebMail")}</a></div>
         </Row>}
+        {overview.ready && <>
+          <Row id="people" title={t("mail.admin.people")} hint={t("mail.admin.peopleHint")}>
+            <PeopleMailboxes overview={overview} members={members} onChange={load}/>
+          </Row>
+          <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
+            <SharedMailboxes overview={overview} members={members}/>
+          </Row>
+        </>}
       </>}
     </div>}
     <h2>{t("mail.admin.settings")}</h2>

@@ -162,6 +162,23 @@ export interface TranscriptStream {
   done: Promise<TranscriptResult>;
   partials?: boolean;
 }
+export interface SpeakInput {
+  /** A use of the kind `speech`, such as `copilot.speech`. */
+  use: string;
+  /** What to read aloud, as plain text: what the caller's permissions already let the person read. */
+  text: string;
+  /** The language of the text, as a tag such as en-US, for engines that take it. */
+  language?: string;
+  /** A voice of the engine by its name; without it, the organization's. */
+  voice?: string;
+  priority?: "interactive" | "batch";
+  signal?: AbortSignal;
+}
+/**
+ * Speech as an engine made it: the audio in memory with its media type, kept nowhere. An organization limits how
+ * much is read at once; `characters` says how much of the text was, and `complete` whether that was all of it.
+ */
+export interface SpokenAudio extends AudioBytes { characters: number; complete: boolean }
 export interface TranslateInput {
   use: string; texts: string[]; from?: string; to: string;
   /** Organization glossary id and terms resolved by the requesting module for that actor and language pair. */
@@ -185,6 +202,11 @@ export interface ModelService {
   transcribe(input: TranscribeInput, context: ExecutionContext): Promise<TranscriptResult>;
   /** A streaming engine holds its interactive slot until the input ends or the caller cancels it. */
   streamTranscribe(input: StreamTranscribeInput, context: ExecutionContext): Promise<TranscriptStream>;
+  /**
+   * Reads a text aloud through a use of the kind `speech` (design/voice-input.md, sections 4 and 7): the audio comes
+   * back in memory and is kept nowhere. Only the text is sent to the model.
+   */
+  speak(input: SpeakInput, context: ExecutionContext): Promise<SpokenAudio>;
   /** Translates an ordered batch through the organization’s configured translation use. */
   translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;
   /**

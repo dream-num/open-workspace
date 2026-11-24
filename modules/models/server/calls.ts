@@ -653,6 +653,8 @@ export function createCalls(options: CallsOptions): Calls {
       }
       return { text: text(), done, partials: session.partials };
     },
+    // Reading aloud comes with the next step of V5; until then the port says so.
+    speak: async () => { throw new WorkspaceError("unsupported", "Reading text aloud is not called through the models module yet."); },
     async translate(input, context) {
       const use = uses.get(input.use);
       if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);

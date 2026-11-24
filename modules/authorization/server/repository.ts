@@ -45,13 +45,12 @@ export interface AccessRepository {
   atomically<T>(change: (store: AccessRepository) => Promise<T>): Promise<T>;
   /**
    * Protected places (EN2): the protections of these resources of a type, or every protection of the organization.
-   * Optional, for stores made before them; without it nothing is protected and nothing can be.
    */
-  protections?(workspace: string, type?: string, resources?: string[]): Promise<ProtectionRow[]>;
+  protections(workspace: string, type?: string, resources?: string[]): Promise<ProtectionRow[]>;
   /** Protects a place or changes its protection. */
-  putProtection?(workspace: string, place: ProtectionRow): Promise<void>;
+  putProtection(workspace: string, place: ProtectionRow): Promise<void>;
   /** Takes protection off a place: answers whether it was protected. */
-  removeProtection?(workspace: string, type: string, resource: string): Promise<boolean>;
+  removeProtection(workspace: string, type: string, resource: string): Promise<boolean>;
   /** Runs designated permission reads inside a workspace transaction already in progress. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
 }

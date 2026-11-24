@@ -52,19 +52,18 @@ export function accessRepositoryContract(name: string, make: () => AccessReposit
 
   test(`${name}: a place's protection is kept with its setting, changed in place and taken off (EN2)`, async () => {
     const store = await make();
-    assert.ok(store.protections && store.putProtection && store.removeProtection, "the store keeps protected places");
     const finance = { type: "drive.file", id: "d1", approvers: "managers" as const, reverifyHours: 16, exportVerify: true, approvalDays: 90, by: "hedy", at: 100 };
-    await store.putProtection!("default", finance);
-    await store.putProtection!("default", { ...finance, id: "f9", approvers: "administrators", exportVerify: false, at: 101 });
-    await store.putProtection!("other", { ...finance, id: "d1", at: 102 });
-    assert.deepEqual(await store.protections!("default"), [finance, { ...finance, id: "f9", approvers: "administrators", exportVerify: false, at: 101 }]);
-    assert.deepEqual(await store.protections!("default", "drive.file", ["d1", "f2"]), [finance]);
-    assert.deepEqual(await store.protections!("default", "drive.file", []), []);
-    await store.putProtection!("default", { ...finance, reverifyHours: 1, at: 200 });
-    assert.deepEqual((await store.protections!("default", "drive.file", ["d1"])).map((place) => [place.reverifyHours, place.at]), [[1, 200]]);
-    assert.equal(await store.removeProtection!("default", "drive.file", "d1"), true);
-    assert.equal(await store.removeProtection!("default", "drive.file", "d1"), false);
-    assert.deepEqual((await store.protections!("default")).map((place) => place.id), ["f9"]);
-    assert.equal((await store.protections!("other")).length, 1, "each organization's own");
+    await store.putProtection("default", finance);
+    await store.putProtection("default", { ...finance, id: "f9", approvers: "administrators", exportVerify: false, at: 101 });
+    await store.putProtection("other", { ...finance, id: "d1", at: 102 });
+    assert.deepEqual(await store.protections("default"), [finance, { ...finance, id: "f9", approvers: "administrators", exportVerify: false, at: 101 }]);
+    assert.deepEqual(await store.protections("default", "drive.file", ["d1", "f2"]), [finance]);
+    assert.deepEqual(await store.protections("default", "drive.file", []), []);
+    await store.putProtection("default", { ...finance, reverifyHours: 1, at: 200 });
+    assert.deepEqual((await store.protections("default", "drive.file", ["d1"])).map((place) => [place.reverifyHours, place.at]), [[1, 200]]);
+    assert.equal(await store.removeProtection("default", "drive.file", "d1"), true);
+    assert.equal(await store.removeProtection("default", "drive.file", "d1"), false);
+    assert.deepEqual((await store.protections("default")).map((place) => place.id), ["f9"]);
+    assert.equal((await store.protections("other")).length, 1, "each organization's own");
   });
 }

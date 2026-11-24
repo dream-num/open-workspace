@@ -209,4 +209,13 @@ export interface ConsentRequestView {
   person: { id: string; name: string; email?: string };
   scopes: string[];
   refusal?: string;
+  /**
+   * Set for a tool an administrator registered as a sign-in app (K8): it asks to sign the person in and receive the
+   * details in `scopes`, in the one organization it is registered for, which `workspaces` alone holds.
+   */
+  signIn?: boolean;
+  /** The person allowed this already: the page answers for them unless the tool asked to be asked again. */
+  granted?: boolean;
+  /** The tool asks for a sign-in more recent than the session's: the page signs the person out and back in to this request. */
+  reauthenticate?: boolean;
 }

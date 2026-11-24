@@ -1,5 +1,5 @@
 import { API } from "./api.ts";
-import { trackSources, type CallSnapshot, type ProducerView, type TrackSource } from "./call.ts";
+import { trackSources, type CallSnapshot, type IceServer, type ProducerView, type TrackSource } from "./call.ts";
 import type { JsonSchema } from "./capability.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { MediaDtlsParameters, MediaIceCandidate, MediaIceParameters, MediaRtpCapabilities, MediaRtpParameters } from "./media-service.ts";
@@ -153,7 +153,12 @@ export interface SignalingPayloads {
   /** One sending and one receiving transport per endpoint. The receiving one states what the device can receive. */
   "transport.create": { request: { direction: "send" | "recv"; rtpCapabilities?: MediaRtpCapabilities }; result: { transport: TransportDescription } };
   "transport.connect": { request: { transport: string; dtlsParameters: MediaDtlsParameters }; result: { connected: true } };
-  "transport.restartIce": { request: { transport: string }; result: { iceParameters: MediaIceParameters } };
+  /**
+   * Restarts ICE on one's own transport, as when the device's network changed (R4; RTC-034): the server's new ICE
+   * parameters, and the STUN and TURN servers with credentials made now, so that a call longer than a credential's
+   * lifetime still reaches a relay.
+   */
+  "transport.restartIce": { request: { transport: string }; result: { iceParameters: MediaIceParameters; iceServers?: IceServer[] } };
   /** Publishes a track on the connected sending transport. Each source is checked as its own action (RTC-021). */
   "producer.create": { request: { transport: string; source: TrackSource; rtpParameters: MediaRtpParameters; paused?: boolean }; result: { producer: string } };
   "producer.pause": { request: { producer: string }; result: { paused: true } };

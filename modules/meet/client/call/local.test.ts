@@ -335,3 +335,48 @@ test("capture ends with the session it was for: an ended or replaced session, th
   await local.toggle("camera");
   assert.equal(made.length, 5);
 });
+
+test("another microphone or camera chosen in the call goes out through the same producer; an unplugged or refused one is said (RTC-010, RAT-06)", async () => {
+  const { capture, asked, made, answer } = browser();
+  const call = sessionOf();
+  const local = createLocalMedia({ capture });
+  local.attach(call.session);
+  local.join({ microphone: true, camera: false }, { microphone: "mic-a" });
+  await settled();
+  assert.deepEqual(asked, [["microphone", { microphone: "mic-a" }]]);
+
+  // Muted, then switched: the new microphone replaces the old in its producer, the old is closed, and it stays muted.
+  await local.toggle("microphone");
+  answer.before = () => { assert.equal(made[0].readyState, "ended", "the microphone in use is closed first"); };
+  await local.choose("microphone", "mic-b");
+  answer.before = undefined;
+  assert.deepEqual(asked.at(-1), ["microphone", { microphone: "mic-b" }]);
+  assert.deepEqual([call.did.at(-1), local.state().microphone, local.state().chosen.microphone], ["replace microphone microphone-2", "muted", "mic-b"]);
+  assert.equal(call.did.filter((entry) => entry.startsWith("publish")).length, 1, "no second producer");
+
+  // A camera chosen while it is off opens nothing; it is the one opened when the person turns the camera on.
+  const before = asked.length;
+  await local.choose("camera", "cam-b");
+  assert.deepEqual([asked.length, local.state().camera, local.state().chosen.camera], [before, "off", "cam-b"]);
+  await local.toggle("camera");
+  assert.deepEqual(asked.at(-1), ["camera", { microphone: "mic-b", camera: "cam-b" }]);
+  // The speaker is only remembered: nothing is captured for it.
+  await local.choose("speaker", "speaker-b");
+  assert.deepEqual([asked.length, local.state().chosen.speaker], [before + 1, "speaker-b"]);
+
+  // The chosen camera is in use elsewhere: the camera is off, the page says why, and its producer is closed.
+  answer.problem = "busy";
+  await local.choose("camera", "cam-c");
+  assert.deepEqual([local.state().camera, local.state().problem, call.did.at(-1)], ["off", { source: "camera", id: "meet.device.busy" }, "unpublish camera"]);
+  answer.problem = undefined;
+
+  // The microphone is unplugged: its track ends, its producer is closed, and the page says so.
+  const mic = made.find((track) => track.id === "microphone-2")!;
+  mic.say("ended");
+  await settled();
+  assert.deepEqual([local.state().microphone, local.state().problem, call.did.at(-1)], ["off", { source: "microphone", id: "meet.microphone.ended" }, "unpublish microphone"]);
+  // Permission refused: nothing is opened, and no agent or server act gets around it.
+  answer.problem = "denied";
+  await local.toggle("microphone");
+  assert.deepEqual([local.state().microphone, local.state().problem], ["off", { source: "microphone", id: "meet.device.denied" }]);
+});

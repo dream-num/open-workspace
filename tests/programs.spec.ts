@@ -26,7 +26,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "chat", "sites", "copilot", "agui"]);
+  // Localization starts first: the organization module reads people's time zones from it (PE1).
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.

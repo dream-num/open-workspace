@@ -53,7 +53,8 @@ async function use(admin: Page, id: string, change: object) {
   await call(admin, "models.use.update", { use: id, expectedVersion: found.version, ...change });
 }
 
-const CHAT_FEATURES = ["chat.dictation", "chat.voiceTranscripts"];
+// Copilot's voice input too: VAT-09 sees it go on listening while Chat's is off.
+const CHAT_FEATURES = ["chat.dictation", "chat.voiceTranscripts", "copilot.dictation"];
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");

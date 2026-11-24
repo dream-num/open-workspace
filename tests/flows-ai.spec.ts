@@ -35,7 +35,8 @@ async function use(request: APIRequestContext, id: string, enabled: boolean) {
   const { uses } = await capability<{ uses: { id: string; version: number }[] }>(request, "models.use.list");
   await capability(request, "models.use.update", { use: id, expectedVersion: uses.find((entry) => entry.id === id)!.version, enabled });
 }
-const FLOW_FEATURES = ["automation.aiSteps", "automation.flowResearch", "automation.flowDrafts"];
+// Copilot is turned on too: FAT-09 runs a flow from its composer.
+const FLOW_FEATURES = ["automation.aiSteps", "automation.flowResearch", "automation.flowDrafts", "copilot.assistant"];
 const chart = (page: Page) => page.getByRole("list", { name: "Steps" });
 const card = (page: Page, pointer: string) => chart(page).locator(".fl-card", { has: page.locator(`[data-pointer="${pointer}"]`) });
 

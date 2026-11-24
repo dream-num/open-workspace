@@ -159,7 +159,7 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   await connect(page);
   await tab(page, "Features").click();
   // Test summaries is turned on with gpt-4.1, chosen since no default proposes one, then gets gpt-4.1-mini to fall back on.
-  await fixtureRow(page, "Test summaries").getByRole("switch", { name: "Turn on Test summaries" }).check();
+  await fixtureRow(page, "Test summaries").getByRole("switch", { name: "Turn on Test summaries" }).click();
   const turnOn = page.getByRole("dialog", { name: "Turn on Test summaries" });
   await expect(turnOn.getByRole("button", { name: "Turn on", exact: true })).toBeDisabled();
   await turnOn.getByLabel("Model for Test summaries").selectOption({ label: "gpt-4.1 · Stand-in" });
@@ -203,7 +203,8 @@ test("a feature turned off is shown off with the reason, and its capability is n
   const toggle = summaries.getByRole("switch", { name: "Turn on Test summaries" });
   await expect(summaries).toContainText("Proposed: gpt-4.1 · Stand-in");
   // Turning it on opens its uses with the model proposed, which is confirmed.
-  await toggle.check();
+  // The switch opens the uses to confirm: it shows on once they are, so it is pressed rather than checked.
+  await toggle.click();
   const turnOn = page.getByRole("dialog", { name: "Turn on Test summaries" });
   await expect(turnOn.getByLabel("Model for Test summaries")).toHaveValue(/\/gpt-4\.1$/);
   await expect(turnOn).toContainText("It runs when a person or a program asks.");
@@ -212,7 +213,7 @@ test("a feature turned off is shown off with the reason, and its capability is n
   await expect(summaries).toContainText("Ready");
   expect(await toolNames(request)).toContain("modelsfixture_text_summarize");
 
-  await toggle.uncheck();
+  await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(summaries).toContainText("Off");
   const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
@@ -224,7 +225,7 @@ test("a feature turned off is shown off with the reason, and its capability is n
   expect(await toolNames(request)).not.toContain("modelsfixture_text_summarize");
 
   // On again, with the model it held proposed, it is offered again.
-  await toggle.check();
+  await toggle.click();
   await page.getByRole("dialog", { name: "Turn on Test summaries" }).getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(toggle).toBeChecked();
   expect((await summarize(request)).status).toBe(200);

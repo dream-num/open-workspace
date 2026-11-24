@@ -76,7 +76,7 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   const listed = await openPanel(page);
   const face = listed.getByRole("img", { name: agent.label }).last();
   await expect(face).toBeVisible();
-  await expect(listed.getByText(agent.label, { exact: true })).toBeVisible();
+  await expect(listed.locator(".cp-agent-label").filter({ hasText: agent.label })).toBeVisible();
 
   await listed.getByRole("button", { name: "Name and face" }).click();
   const identity = listed.getByRole("form", { name: "Your agent" });

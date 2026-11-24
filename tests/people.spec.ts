@@ -41,7 +41,7 @@ test("the group page finds people as one types, by name and by reading, and name
     // From the keyboard: two characters of the address, the first option is active, Enter picks it.
     await picker.fill("ka");
     await expect(picker).toHaveAttribute("aria-activedescendant", /.+/);
-    await expect(hedy.getByRole("option", { name: /Katherine Johnson/ })).toHaveAttribute("aria-selected", "true");
+    await expect(hedy.getByRole("listbox").getByRole("option", { name: /Katherine Johnson/ })).toHaveAttribute("aria-selected", "true");
     await picker.press("Enter");
     await expect(members.getByRole("row", { name: /Katherine Johnson/ })).toBeVisible();
     // Whoever is in the group already is not offered again.
@@ -68,7 +68,7 @@ test("the group page finds people as one types, by name and by reading, and name
     // On a phone the same field picks.
     await hedy.setViewportSize({ width: 390, height: 844 });
     await picker.fill("he");
-    await expect(hedy.getByRole("option", { name: /Hedy Lamarr/ })).toBeVisible();
+    await expect(hedy.getByRole("listbox").getByRole("option", { name: /Hedy Lamarr/ })).toBeVisible();
   } finally {
     for (const id of made) await call(hedy, "organization.group.delete", { id }).catch(() => undefined);
     await call(grace, "organization.people.update", { reading: "" }).catch(() => undefined);
@@ -92,7 +92,8 @@ test("a guest is offered only the people of the places they share (PAT-02)", asy
     expect(await offered("gr")).toEqual(["Grace Hopper"]);
     expect(await offered("hedy")).toEqual([]);
     // Naming someone as being in the place does not make them found.
-    expect((await call<PeopleSearchResult>(katherine, "organization.people.search", { query: "h", among: [id("Hedy Lamarr")] })).results).toEqual([]);
+    // ("h" finds Grace Hopper, whom Katherine shares a place with; Hedy is not found for being named.)
+    expect((await call<PeopleSearchResult>(katherine, "organization.people.search", { query: "h", among: [id("Hedy Lamarr")] })).results.map((entry) => entry.name)).toEqual(["Grace Hopper"]);
     // The card of someone hidden and of no one at all are the same answer.
     expect(await call(katherine, "organization.people.get", { ids: [id("Hedy Lamarr")] })).toEqual(await call(katherine, "organization.people.get", { ids: ["nobody"] }));
   } finally {

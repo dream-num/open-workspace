@@ -35,9 +35,12 @@ Proves: GAT-13 to GAT-16 together with the calendar and automation modules; GAT-
 
 Needs: G1.
 
-1. Graphemes, segmentation and collation, with tests in Chinese, Japanese, Korean, Arabic and with emoji sequences
+1. Graphemes, segmentation and collation, with tests in Chinese, Japanese, Korean, Arabic and with emoji sequences. Done in `text.ts`, with the direction of a text and its isolation
+2. Search per content language over a derived index, with aliases. Done in `search.ts`
+3. Page cursors bound to their sort context. Done in `paging.ts`
+4. The font manifest and the families per script. Done in `fonts.ts`, tested with a stand-in manifest; no font ships with this step
 
-Proves: GAT-24, GAT-25 together with the client core.
+Proves: GAT-24, GAT-25 together with the client core; GAT-26 together with Drive. The tests are `text.test.ts`, `search.test.ts`, `paging.test.ts` and `fonts.test.ts`, each case named by its scenario.
 
 ## Every step
 

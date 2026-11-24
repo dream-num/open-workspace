@@ -75,6 +75,18 @@ Needs: M1.2.
 3. The Admin page: whether the homeserver runs, its version and how much it stores; conversations and their members without their messages; the policy for encryption, federation and retention; when the last backup was made
 4. The meeting card, which starts or joins a meeting when `modules/meet` provides that ability
 
+## V3: Voice input and voice messages
+
+Needs: V1 (the shared voice input and the voice service), M1.
+
+1. The contract: the two uses, the voice clip of a message, `may.voiceMessage` and `voiceMessageSeconds` of a conversation, `chat.message.transcribed`
+2. The provider: a recording kept in its media store, the voice message as an event other Matrix clients read, the transcript as a related event; the same in the Matrix stand-in
+3. The service: `chat.voice.send` and `chat.voice.get`, the transcript in the background through `chat.voiceMessage`, the index's column on both databases (migration 114), `chat.voiceMessages`
+4. The composer: the shared voice input with `chat.voice`, in place of Send on a phone, the choice between text and a voice message, the recorder; the voice message in the timeline with play and its transcript
+5. Left for later steps, each under [Open](DESIGN.md#open): the shorter keeping of recordings, transcripts as tasks, Opus, voice in encrypted conversations
+
+Proves: VAT-04, VAT-09, VAT-11, VAT-15 and VAT-17 of [the voice requirements](../../docs/requirements-voice-input.md#5-acceptance-scenarios), in `server/voice.test.ts`, `apps/api/src/chat-voice.test.ts` on both databases and `tests/chat-voice.spec.ts`. VAT-17's "quoted" waits for quoting.
+
 ## Optional integration pilots after the first release
 
 ### GitHub notifications and app events

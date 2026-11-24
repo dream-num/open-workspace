@@ -1,4 +1,4 @@
-import { historyPolicy, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
+import { historyPolicy, VOICE_MESSAGE_SECONDS, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
 import type { MatrixSettings } from "./providers/matrix.ts";
@@ -9,6 +9,8 @@ import type { MatrixSettings } from "./providers/matrix.ts";
  * number open it takes Google Workspace's published default, named beside it.
  */
 
+/** The models module's setting for the longest voice message (modules/models/server/voice-settings.ts). */
+const VOICE_MESSAGE_SECONDS_KEY = "models.voice.messageMaxSeconds";
 const organization = ["organization"] as const;
 const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
   ({ version: 1, scopes: [...organization], effect: "live", ...definition });
@@ -56,6 +58,8 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many days messages of spaces are kept; 0 keeps them, Google Workspace's default (CHAT-071). Older ones are removed for everyone." }),
   setting({ key: "chat.messages.perMinute", type: "integer", default: 60, minimum: 1, narrows: true, label: "Messages a minute",
     description: "How many messages one person may send in a minute (CHAT-015): 60, the Google Chat API's limit of writes a minute in a space." }),
+  setting({ key: "chat.voiceMessages", type: "boolean", default: true, narrows: true, label: "Voice messages",
+    description: "Whether people may send voice messages: a recording kept with its message, with its transcript as the message's text where a speech model is chosen for the use chat.voiceMessage (VOI-033). Apart from the composer's voice input, which is the switch of the use chat.voice in Admin › Apps › AI models. On by default, as in Google Chat." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -112,6 +116,14 @@ export function chatSettingsOf(reader: SettingsReader) {
       return { directDays: await value<number>(workspace, "chat.retention.directDays"), spaceDays: await value<number>(workspace, "chat.retention.spaceDays") };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
+    /**
+     * Whether voice messages may be sent, and the longest one. The length is the models module's setting for
+     * recordings, read by its name so that one number holds for both; without that module it is Google Chat's.
+     */
+    async voice(workspace: string) {
+      const longest = await reader.value<number>(VOICE_MESSAGE_SECONDS_KEY, { organization: workspace }).catch(() => undefined);
+      return { messages: await value<boolean>(workspace, "chat.voiceMessages"), maxSeconds: longest ?? VOICE_MESSAGE_SECONDS };
+    },
   };
 }
 export type ChatSettings = ReturnType<typeof chatSettingsOf>;

@@ -1,4 +1,4 @@
-import { conversationKinds, historyModes, notifyLevels, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { conversationKinds, historyModes, notifyLevels, transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel } from "@open-workspace/chat-contracts";
 import { callViewSchema } from "@open-workspace/core/call";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -48,9 +48,11 @@ const conversation: JsonSchema = {
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
-    last: { type: "object", properties: { id: { type: "string" }, sender: person, sentAt: { type: "integer" }, snippet: { type: "string" } } },
+    last: { type: "object", properties: { id: { type: "string" }, sender: person, sentAt: { type: "integer" }, snippet: { type: "string" }, voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." } } },
     may: { type: "object", description: "What the caller may do here, each with its reason when not.", additionalProperties: permission },
     history: { type: "object", properties: { member: policy, guest: policy } },
+    voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
+    encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
   },
 };
 const fileCard: JsonSchema = {
@@ -61,13 +63,26 @@ const mention: JsonSchema = {
   type: "object", required: ["user", "start", "length"], description: "A person mentioned by id, and where their name is in the text, in UTF-16 code units.",
   properties: { user: { type: "string" }, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } },
 };
+const waveform: JsonSchema = {
+  type: "array", maxItems: 1024, items: { type: "number", minimum: 0, maximum: WAVEFORM_MAX },
+  description: `Loudness over time, for the bars of a player: values from 0 to ${WAVEFORM_MAX}. More than ${WAVEFORM_BARS} are reduced to ${WAVEFORM_BARS}.`,
+};
+const voice: JsonSchema = {
+  type: "object", required: ["seconds", "mediaType", "size", "waveform", "transcript"],
+  description: "A voice message's recording. Read its bytes with chat.voice.get. Once `transcript` is ready the message's text is what was said.",
+  properties: {
+    seconds: { type: "number" }, mediaType: { type: "string" }, size: { type: "integer" }, waveform: { type: "array", items: { type: "integer" } },
+    transcript: { type: "string", enum: [...transcriptStates], description: "pending while it is made; ready; none when there is none to make; failed." },
+    language: { type: "string" },
+  },
+};
 const meeting: JsonSchema = { type: "object", description: "A meeting card: its title and the link that joins it.", properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" } } };
 const message: JsonSchema = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
   properties: {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
-    position: { type: "integer" }, sender: person, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`." },
-    mentions: { type: "array", items: mention }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting,
+    position: { type: "integer" }, sender: person, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
+    mentions: { type: "array", items: mention }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, voice,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
@@ -247,6 +262,27 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
     }),
+    command({
+      id: "chat.voice.send", idempotent: true,
+      description: "Posts a voice message in a conversation the caller is in, in the main timeline or as a reply in a thread: a recording, kept with the message. Where a speech model serves the use chat.voiceMessage its transcript is made in the background and becomes the message's text, which chat.message.search finds; the event chat.message.transcribed says when. Refused where the organization turned voice messages off, and beyond the longest recording the conversation names (voiceMessageSeconds). The same `id` posts once.",
+      input: object({
+        conversation: conversationId, audio: { type: "string", minLength: 4, description: "The recording, in base64." },
+        mediaType: { type: "string", description: `The recording's container: ${voiceMediaTypes.join(", ")}; parameters such as codecs are ignored. A WAV file of 16-bit PCM is what every speech model reads.` },
+        seconds: { type: "number", exclusiveMinimum: 0, description: "How long it lasts. A WAV file says so itself; for any other container this is believed." },
+        waveform, language: { type: "string", maxLength: 35, description: "The language spoken, as a tag such as en-US, for the transcript." },
+        thread: string("The root of the thread to reply in."),
+        id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
+      }, ["conversation", "audio", "mediaType"]),
+      output: message,
+    }, (input, context) => chat.sendVoice(context, input as never)),
+    query({
+      id: "chat.voice.get", description: "Reads the recording of a voice message the caller may read: its bytes in base64 with their media type, size and length. The transcript is the message's text, from chat.message.get. Not found once the message was removed.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "message", "mediaType", "size", "seconds", "audio"],
+        properties: { conversation: { type: "string" }, message: { type: "string" }, mediaType: { type: "string" }, size: { type: "integer" }, seconds: { type: "number" }, audio: { type: "string", description: "The recording, in base64." } },
+      },
+    }, (input, context) => chat.voice(context, input as { conversation: string; message: string })),
     command({
       id: "chat.message.edit", idempotent: true,
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by user id and place in the new text.",

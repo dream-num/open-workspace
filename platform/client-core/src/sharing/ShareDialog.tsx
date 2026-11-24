@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import type { WorkspaceFile } from "../model";
 import { errorText, Modal } from "../shell";
 import { filesChanged } from "../storage";
+import { composing, embedded } from "../text";
 import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Users, X } from "../ui/icons";
 import "./sharing.css";
 
@@ -135,6 +136,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     if (done) { setPicked([]); setView("people"); }
   }
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Enter that confirms an input method's candidate adds nobody, and Backspace inside it removes no one.
+    if (composing(event)) return;
     if (event.key === "Enter" && suggestions[0]) { event.preventDefault(); add(suggestions[0]); }
     else if (event.key === "Backspace" && !query && picked.length) setPicked(picked.slice(0, -1));
   };
@@ -168,8 +171,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
 
   const heading = <div className="sh-head">
     {view !== "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.back")} title={t("workspace.share.back")}
-      onClick={() => { setView("people"); setPicked([]); setFailure(""); }}><ArrowLeft size={24}/></button>}
-    <h2 id={title}>{view === "settings" ? t("workspace.share.settingsFor", { name: file.name }) : t("workspace.share.shareName", { name: file.name })}</h2>
+      onClick={() => { setView("people"); setPicked([]); setFailure(""); }}><ArrowLeft size={24} className="ow-mirror"/></button>}
+    <h2 id={title}>{view === "settings" ? t("workspace.share.settingsFor", { name: embedded(file.name) }) : t("workspace.share.shareName", { name: embedded(file.name) })}</h2>
     {/* The workspace has no help pages of its own yet: the help button of Google's dialog is there, greyed out. */}
     {view !== "settings" && <button type="button" className="sh-icon" disabled aria-label={t("workspace.share.help")} title={t("workspace.share.helpUnavailable")}><CircleHelp size={24}/></button>}
     {view === "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.settings")} title={t("workspace.share.settings")}

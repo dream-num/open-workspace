@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./admin-files.css";
+import { UserText } from "@open-workspace/client-core/text";
 
 /*
  * Apps › Files in Admin (W13; docs/design/permissions.md, section 5): the organization's administrators find any of
@@ -80,7 +81,7 @@ export default function AdminFiles() {
     {found && found.length > 0 && <table className="ad-table" aria-label={t("drive.adminFiles.title")}>
       <thead><tr><th>{t("drive.adminFiles.name")}</th><th>{t("drive.adminFiles.owner")}</th><th>{t("drive.adminFiles.location")}</th><th>{t("drive.adminFiles.modified")}</th></tr></thead>
       <tbody>{found.map((file) => <tr key={file.id}>
-        <td><button type="button" className="df-link" onClick={() => void show(file.id)}>{file.name}</button>
+        <td><button type="button" className="df-link" onClick={() => void show(file.id)}><UserText>{file.name}</UserText></button>
           <br/><span className="ad-lead">{describe(file.kind, locale).label}{file.trashed ? ` · ${t("drive.adminFiles.inTrash")}` : ""}</span></td>
         <td>{file.owner.name ?? nameOf(file.owner.id)}</td>
         <td>{file.path.length ? file.path.map((folder) => folder.name).join(" › ") : t("drive.adminFiles.top")}</td>
@@ -105,7 +106,7 @@ function FileDetails({ file, access, busy, failure, who, nameOf, members, date, 
     : setting.byAdministrator ? t("drive.adminFiles.setBy", { name: nameOf(setting.byAdministrator.id) }) : t(`drive.adminFiles.from.${setting.from}`);
   return <>
     <button type="button" className="ad-button df-back" onClick={onBack}>{t("drive.adminFiles.back")}</button>
-    <h1>{file.name}</h1>
+    <h1><UserText>{file.name}</UserText></h1>
     <p className="ad-lead">{t("drive.adminFiles.detailsLead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     <table className="ad-table" aria-label={t("drive.adminFiles.details")}>

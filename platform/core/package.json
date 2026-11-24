@@ -35,6 +35,7 @@
     "./notification": "./src/notification.ts",
     "./organization": "./src/organization.ts",
     "./people": "./src/people.ts",
+    "./protection": "./src/protection.ts",
     "./resource": "./src/resource.ts",
     "./service-account": "./src/service-account.ts",
     "./sign-in-service": "./src/sign-in-service.ts",

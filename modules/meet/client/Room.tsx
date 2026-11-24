@@ -177,7 +177,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     const button = toggleButton(source);
     // On a phone the camera turns instead, and a phone's browser offers no choice of speaker: no settings half there.
     if (phone) return button;
-    return <DeviceGroup source={source} devices={devices} chosen={own.chosen} disabled={!!notice} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
+    return <DeviceGroup source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
   };
   const toggleButton = (source: "microphone" | "camera") => {
     const on = own[source] === "on";
@@ -338,8 +338,10 @@ const canChooseSpeaker = () => typeof HTMLMediaElement !== "undefined" && "setSi
  * The microphone or the camera with its settings half: a menu of the devices to switch to in the call, and, beside the
  * microphone, the speakers (docs/ui/meet.md, Control bar). Choosing one is the person's own act (RTC-010).
  */
-function DeviceGroup({ source, devices, chosen, disabled, onChoose, children }: {
-  source: "microphone" | "camera"; devices: Devices; chosen: LocalMediaState["chosen"]; disabled: boolean;
+function DeviceGroup({ source, devices, chosen, why, onChoose, children }: {
+  source: "microphone" | "camera"; devices: Devices; chosen: LocalMediaState["chosen"];
+  /** Why the devices cannot be chosen now: the call carries no media. */
+  why?: string;
   onChoose(kind: "microphone" | "camera" | "speaker", id: string): void; children: ReactNode;
 }) {
   const t = useT();
@@ -366,7 +368,7 @@ function DeviceGroup({ source, devices, chosen, disabled, onChoose, children }: 
     </div>;
   };
   return <div className="mc-group" ref={group}>
-    <button type="button" className="mc-settings" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><ChevronUp size={20}/></button>
+    <button type="button" className="mc-settings" aria-label={label} title={why ?? label} aria-haspopup="menu" aria-expanded={open} disabled={!!why} onClick={() => setOpen(!open)}><ChevronUp size={20}/></button>
     {children}
     {open && <div className="mc-menu" role="menu" aria-label={label}>
       {source === "microphone" ? list("microphone", devices.microphones) : list("camera", devices.cameras)}

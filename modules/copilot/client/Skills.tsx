@@ -1,0 +1,189 @@
+import { useEffect, useState } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { errorText } from "@open-workspace/client-core/shell";
+import { BookOpen, Copy, Plus, Sparkles, UserPlus } from "@open-workspace/client-core/ui/icons";
+import { administers } from "@open-workspace/core/organization";
+import { SKILL_LIMITS, skillCapabilities as ids, type SkillTemplate, type SkillText, type SkillView } from "@open-workspace/core/skills";
+import { changeSkill, loadSkills, useSkills } from "./skill-store";
+
+/*
+ * The person's skills (WA6, WSA-006), after Workspace Studio's Skills page (docs/ui/flows.md, "What Studio can do"):
+ * a skill is made by writing it, from a template, or by describing it to the agent, which drafts it to read and
+ * change; it is off until turned on; then @ and its name in Copilot applies it. A skill shared with the person is read
+ * and copied; the organization's are on for everyone; an administrator publishes a skill for the organization.
+ */
+
+type Editing = { kind: "new"; text: SkillText } | { kind: "open"; id: string };
+
+/** A skill's three parts, to write or change. */
+function SkillForm({ text, onChange, disabled }: { text: SkillText; onChange(text: SkillText): void; disabled?: boolean }) {
+  const t = useT();
+  return <>
+    <div className="cp-field">
+      <label htmlFor="cp-skill-name">{t("copilot.skills.name")}</label>
+      <input id="cp-skill-name" value={text.name} maxLength={SKILL_LIMITS.name} disabled={disabled} onChange={(event) => onChange({ ...text, name: event.target.value })}/>
+    </div>
+    <div className="cp-field">
+      <label htmlFor="cp-skill-line">{t("copilot.skills.line")}</label>
+      <input id="cp-skill-line" value={text.description} maxLength={SKILL_LIMITS.description} disabled={disabled} placeholder={t("copilot.skills.linePlaceholder")}
+        onChange={(event) => onChange({ ...text, description: event.target.value })}/>
+    </div>
+    <div className="cp-field">
+      <label htmlFor="cp-skill-instructions">{t("copilot.skills.instructions")}</label>
+      <textarea id="cp-skill-instructions" rows={10} value={text.instructions} maxLength={SKILL_LIMITS.instructions} disabled={disabled}
+        onChange={(event) => onChange({ ...text, instructions: event.target.value })}/>
+    </div>
+  </>;
+}
+
+/** One skill opened: its parts, whether it is on, and what the person may do with it. */
+export function SkillEditor({ id, onClose, onOpen }: { id: string; onClose?: () => void; onOpen?: (id: string) => void }) {
+  const t = useT();
+  const admin = administers(useSession()?.principal?.workspace?.role);
+  const [skill, setSkill] = useState<SkillView>();
+  const [text, setText] = useState<SkillText>({ name: "", description: "", instructions: "" });
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const take = (view: SkillView) => { setSkill(view); setText({ name: view.name, description: view.description, instructions: view.instructions }); };
+  useEffect(() => { void callCapability<SkillView>("copilot.skill.get", { id }).then(take, (failure: unknown) => setError(errorText(failure))); }, [id]);
+  const act = async (capability: string, input: object, said: string) => {
+    setError(""); setNote("");
+    try { const view = await changeSkill(capability, input); take(view); setNote(said); return view; } catch (failure) { setError(errorText(failure)); return undefined; }
+  };
+  if (!skill) return <section className="cp-skill" role="status">{error || t("copilot.loading")}</section>;
+  const changed = text.name !== skill.name || text.description !== skill.description || text.instructions !== skill.instructions;
+  return <section className="cp-skill" aria-label={skill.name}>
+    {onClose && <button type="button" className="cp-link" onClick={onClose}>{t("copilot.back")}</button>}
+    <h3>{skill.name}</h3>
+    <p className="cp-skill-meta">{skill.scope === "organization" ? t("copilot.skills.byOrganization") : skill.mine ? t("copilot.skills.yours") : t("copilot.skills.sharedBy", { name: skill.owner.name })}</p>
+    {skill.mine && <label className="cp-skill-switch">
+      <input type="checkbox" role="switch" checked={skill.state === "on"} aria-label={t("copilot.skills.turnOnNamed", { name: skill.name })}
+        onChange={(event) => void act(event.target.checked ? ids.turnOn : ids.turnOff, { id: skill.id }, t(event.target.checked ? "copilot.skills.turnedOn" : "copilot.skills.turnedOff"))}/>
+      {t(skill.state === "on" ? "copilot.skills.on" : "copilot.skills.off")}
+    </label>}
+    {skill.reason && <p className="cp-note" role="note">{skill.reason}</p>}
+    {skill.active && <p className="cp-skill-how">{t("copilot.skills.howToUse", { name: skill.name })}</p>}
+    <form className="cp-profile" onSubmit={(event) => { event.preventDefault(); void act(ids.update, { id: skill.id, ...text, expectedRevision: skill.revision }, t("copilot.skills.saved")); }}>
+      <SkillForm text={text} onChange={setText} disabled={!skill.canEdit}/>
+      {note && <p className="cp-outcome" role="status">{note}</p>}
+      {error && <p className="cp-error" role="alert">{error}</p>}
+      <div className="cp-profile-actions">
+        {!skill.canEdit && <button type="button" className="secondary" onClick={() => void callCapability<SkillView>("copilot.skill.copy", { id: skill.id })
+          .then(async (copy) => { await loadSkills(true); onOpen?.(copy.id); }, (failure: unknown) => setError(errorText(failure)))}><Copy size={18}/>{t("copilot.skills.copy")}</button>}
+        {skill.scope === "personal" && skill.mine && <button type="button" className="secondary" onClick={() => setSharing(!sharing)}><UserPlus size={18}/>{t("copilot.skills.share")}</button>}
+        {admin && skill.scope === "personal" && <button type="button" className="secondary" onClick={() => void act(ids.publish, { id: skill.id }, t("copilot.skills.published")).then(() => callCapability<SkillView>("copilot.skill.get", { id: skill.id }).then(take))}>
+          {t("copilot.skills.publish")}</button>}
+        {skill.canEdit && <button type="submit" className="primary" disabled={!changed}>{t("copilot.skills.save")}</button>}
+      </div>
+    </form>
+    {sharing && <div className="cp-skill-share">
+      <PeoplePicker label={t("copilot.skills.shareWith")} placeholder={t("copilot.skills.shareWith")} kinds={["person"]}
+        onPick={(person) => void act(ids.share, { id: skill.id, people: [person.id] }, t("copilot.skills.sharedWith", { name: person.name }))}/>
+      <p className="cp-help">{t("copilot.skills.shareHelp")}</p>
+    </div>}
+  </section>;
+}
+
+function NewSkill({ start, onMade, onCancel }: { start: SkillText; onMade(view: SkillView): void; onCancel(): void }) {
+  const t = useT();
+  const [text, setText] = useState(start);
+  const [error, setError] = useState("");
+  return <form className="cp-profile cp-skill" aria-label={t("copilot.skills.newTitle")} onSubmit={(event) => {
+    event.preventDefault();
+    setError("");
+    void changeSkill(ids.create, text).then(onMade, (failure: unknown) => setError(errorText(failure)));
+  }}>
+    <h3>{t("copilot.skills.newTitle")}</h3>
+    <p className="cp-help">{t("copilot.skills.startsOff")}</p>
+    <SkillForm text={text} onChange={setText}/>
+    {error && <p className="cp-error" role="alert">{error}</p>}
+    <div className="cp-profile-actions">
+      <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
+      <button type="submit" className="primary" disabled={!text.name.trim() || !text.description.trim() || !text.instructions.trim()}>{t("copilot.skills.create")}</button>
+    </div>
+  </form>;
+}
+
+/** Describing a skill to the agent, which drafts it for the person to read and change before it is made. */
+function Describe({ onDrafted, onCancel }: { onDrafted(text: SkillText): void; onCancel(): void }) {
+  const t = useT();
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return <form className="cp-profile cp-skill" aria-label={t("copilot.skills.describe")} onSubmit={(event) => {
+    event.preventDefault();
+    setBusy(true); setError("");
+    void callCapability<SkillText>("copilot.skill.draft", { description: words }).then(onDrafted, (failure: unknown) => setError(errorText(failure))).finally(() => setBusy(false));
+  }}>
+    <div className="cp-field">
+      <label htmlFor="cp-skill-describe">{t("copilot.skills.describeLabel")}</label>
+      <textarea id="cp-skill-describe" rows={4} value={words} maxLength={4000} placeholder={t("copilot.skills.describePlaceholder")} onChange={(event) => setWords(event.target.value)}/>
+    </div>
+    {busy && <p role="status">{t("copilot.skills.drafting")}</p>}
+    {error && <p className="cp-error" role="alert">{error}</p>}
+    <div className="cp-profile-actions">
+      <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
+      <button type="submit" className="primary" disabled={!words.trim() || busy}>{t("copilot.skills.draft")}</button>
+    </div>
+  </form>;
+}
+
+function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: string }): void; onCancel(): void }) {
+  const t = useT();
+  const [templates, setTemplates] = useState<SkillTemplate[]>();
+  const [error, setError] = useState("");
+  useEffect(() => { void callCapability<SkillTemplate[]>("copilot.skill.template.list").then(setTemplates, (failure: unknown) => setError(errorText(failure))); }, []);
+  // The workspace's templates are shown in the page's language by their id; the organization's as published.
+  const named = (template: SkillTemplate, part: "name" | "description") => template.source === "workspace" ? t(`copilot.skillTemplate.${template.id}.${part}`) : template[part];
+  return <section className="cp-skill" aria-label={t("copilot.skills.templates")}>
+    <h3>{t("copilot.skills.templates")}</h3>
+    {error && <p className="cp-error" role="alert">{error}</p>}
+    <ul className="cp-skill-cards">{(templates ?? []).map((template) => <li key={template.id} className="cp-skill-card">
+      <strong>{named(template, "name")}</strong><span>{named(template, "description")}</span>
+      <button type="button" className="cp-link" aria-label={t("copilot.skills.customizeNamed", { name: named(template, "name") })}
+        onClick={() => onPick({ ...template, name: named(template, "name"), template: template.id })}>{t("copilot.skills.customize")}</button>
+    </li>)}</ul>
+    <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
+  </section>;
+}
+
+export function Skills({ open: first }: { open?: string } = {}) {
+  const t = useT();
+  const { skills, error } = useSkills();
+  const [editing, setEditing] = useState<Editing | undefined>(first ? { kind: "open", id: first } : undefined);
+  const [mode, setMode] = useState<"describe" | "templates">();
+  const blank = { name: "", description: "", instructions: "" };
+  if (editing?.kind === "open") return <SkillEditor key={editing.id} id={editing.id} onClose={() => setEditing(undefined)} onOpen={(id) => setEditing({ kind: "open", id })}/>;
+  if (editing?.kind === "new") return <NewSkill start={editing.text} onMade={(view) => setEditing({ kind: "open", id: view.id })} onCancel={() => setEditing(undefined)}/>;
+  if (mode === "describe") return <Describe onDrafted={(text) => { setMode(undefined); setEditing({ kind: "new", text }); }} onCancel={() => setMode(undefined)}/>;
+  if (mode === "templates") return <Templates onPick={({ name, description, instructions }) => { setMode(undefined); setEditing({ kind: "new", text: { name, description, instructions } }); }} onCancel={() => setMode(undefined)}/>;
+  const groups = [
+    { key: "yours", skills: (skills ?? []).filter((skill) => skill.scope === "personal" && skill.mine) },
+    { key: "organization", skills: (skills ?? []).filter((skill) => skill.scope === "organization") },
+    { key: "shared", skills: (skills ?? []).filter((skill) => skill.scope === "personal" && !skill.mine) },
+  ];
+  return <div className="cp-skills">
+    <p className="cp-intro">{t("copilot.skills.intro")}</p>
+    <div className="cp-skills-new" role="group" aria-label={t("copilot.skills.newTitle")}>
+      <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={18}/>{t("copilot.skills.write")}</button>
+      <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={18}/>{t("copilot.skills.fromTemplate")}</button>
+      <button type="button" className="secondary" onClick={() => setMode("describe")}><Sparkles size={18}/>{t("copilot.skills.describe")}</button>
+    </div>
+    {error && <p className="cp-error" role="alert">{error}</p>}
+    {skills && !skills.length && <p className="cp-help">{t("copilot.skills.none")}</p>}
+    {groups.filter((group) => group.skills.length).map((group) => <section key={group.key} aria-label={t(`copilot.skills.group.${group.key}`)}>
+      <h3 className="cp-skills-heading">{t(`copilot.skills.group.${group.key}`)}</h3>
+      <ul className="cp-skill-list">{group.skills.map((skill) => <li key={skill.id} data-state={skill.state}>
+        <button type="button" className="cp-skill-open" onClick={() => setEditing({ kind: "open", id: skill.id })}>
+          <strong>{skill.name}</strong><span>{skill.description}</span>
+        </button>
+        {skill.mine && <input type="checkbox" role="switch" checked={skill.state === "on"} aria-label={t("copilot.skills.turnOnNamed", { name: skill.name })}
+          onChange={(event) => void changeSkill(event.target.checked ? ids.turnOn : ids.turnOff, { id: skill.id }).catch(() => loadSkills(true))}/>}
+      </li>)}</ul>
+    </section>)}
+  </div>;
+}

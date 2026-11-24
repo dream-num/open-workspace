@@ -7,8 +7,10 @@ registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () =
 /*
  * Admin › Apps › Workspace Agent (WSA-041): the organization's agents with their state. The agents' rules for the
  * organization and each group are Copilot's settings, which the console draws beside it with their locks, and which a
- * group's administrators see for their group.
+ * group's administrators see for their group. Admin › Apps › Skills lists the skills the organization published (WA6).
  */
 export const copilotPages: AdminPage[] = [
   { id: "copilot.agents", section: "apps", name: "Workspace Agent", messages: "copilot", order: 45, Page: lazy(() => import("./AdminAgents")) },
+  // The organization's published skills (WA6), each taken away from here.
+  { id: "copilot.skills", section: "apps", name: "Skills", messages: "copilot", order: 46, Page: lazy(() => import("./AdminSkills")) },
 ];

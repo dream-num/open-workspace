@@ -2,14 +2,34 @@ import type { RtcRepository } from "@open-workspace/rtc-server/repository";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
-  type CallRow, type EndpointRow, type InvitationRow, type ParticipantRow,
+  bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
+  type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
 } from "../schema/rtc.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 const marks = (count: number, from = 1) => Array.from({ length: count }, (_, index) => `$${index + from}`).join(", ");
 
 export function postgresRtc(database: PostgresDatabase): RtcRepository {
+  const one = <Row, Out>(rows: Row[], read: (row: Row) => Out) => rows[0] === undefined ? undefined : read(rows[0]);
   return repositoryOf<RtcRepository>(database, {
+    binding: async (on, workspace, id) => one((await on.query<BindingRow>("SELECT * FROM rtc_room_bindings WHERE workspace_id = $1 AND call_id = $2", [workspace, id])).rows, bindingRow),
+    async putBinding(on, entry) {
+      await on.query(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`, bindingValues(entry));
+    },
+    bindings: async (on, states, limit) => (await on.query<BindingRow>(
+      "SELECT * FROM rtc_room_bindings WHERE state = ANY($1) ORDER BY updated_at, workspace_id, call_id LIMIT $2", [states, limit])).rows.map(bindingRow),
+    mediaObject: async (on, workspace, id) => one((await on.query<MediaObjectRow>("SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows, mediaObjectRow),
+    openMediaObjects: async (on, workspace, id) => (await on.query<MediaObjectRow>(
+      "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND state <> 'closed' ORDER BY created_at, id", [workspace, id])).rows.map(mediaObjectRow),
+    mediaObjectsSince: async (on, workspace, id, version) => (await on.query<MediaObjectRow>(
+      "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND version > $3 ORDER BY version, created_at, id", [workspace, id, version])).rows.map(mediaObjectRow),
+    mediaObjectByOperation: async (on, workspace, id, endpointId, operationId) => one((await on.query<MediaObjectRow>(
+      "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND endpoint_id = $3 AND operation_id = $4", [workspace, id, endpointId, operationId])).rows, mediaObjectRow),
+    mediaObjectByHandle: async (on, workspace, id, handle) => one((await on.query<MediaObjectRow>(
+      "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND handle = $3", [workspace, id, handle])).rows, mediaObjectRow),
+    async putMediaObject(on, entry) {
+      await on.query(`INSERT INTO rtc_media_objects (${mediaObjectColumns}) VALUES (${marks(21)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${mediaObjectUpdate}`, mediaObjectValues(entry));
+    },
     call: async (on, workspace, id) => { const row = (await on.query<CallRow>("SELECT * FROM rtc_calls WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && callRow(row); },
     async putCall(on, entry) { await on.query(`INSERT INTO rtc_calls (${callColumns}) VALUES (${marks(18)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${callUpdate}`, callValues(entry)); },
     callByOperation: async (on, workspace, operationId) => {

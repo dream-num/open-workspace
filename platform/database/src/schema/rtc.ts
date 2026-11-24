@@ -1,5 +1,5 @@
 import type { CallPolicy } from "@open-workspace/core/call";
-import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord } from "@open-workspace/rtc-server/repository";
+import type { CallRecord, EndpointRecord, InvitationRecord, MediaObjectRecord, ParticipantRecord, RoomBindingRecord } from "@open-workspace/rtc-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -100,11 +100,66 @@ const emptyCalls = `
     (SELECT 1 FROM rtc_endpoints e WHERE e.workspace_id = rtc_calls.workspace_id AND e.call_id = rtc_calls.id AND e.state <> 'left');
   CREATE INDEX rtc_calls_empty ON rtc_calls (empty_since, workspace_id, id) WHERE state = 'active' AND empty_since IS NOT NULL;
 `;
+/*
+ * Where a call's media is and what its endpoints have there (R3; RTC-015, RTC-019, RTC-024). One binding per call,
+ * with the epoch and the media version; one row per transport, producer and consumer, under the epoch it was made
+ * for. An endpoint's operation makes one object, and the media service's handle names one object of a call.
+ */
+const media = (big: string) => `
+  CREATE TABLE rtc_room_bindings (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    media_epoch INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    node TEXT,
+    boot TEXT,
+    room_handle TEXT,
+    capabilities TEXT,
+    version ${big} NOT NULL,
+    lease_expires_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, call_id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX rtc_room_bindings_state ON rtc_room_bindings (state, updated_at);
+  CREATE TABLE rtc_media_objects (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    media_epoch INTEGER NOT NULL,
+    connection_epoch INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    direction TEXT,
+    source TEXT,
+    transport_id TEXT,
+    producer_id TEXT,
+    handle TEXT,
+    state TEXT NOT NULL,
+    connected INTEGER NOT NULL,
+    operation_id TEXT NOT NULL,
+    capabilities TEXT,
+    close_reason TEXT,
+    version ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    closed_at ${big},
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, call_id, endpoint_id, operation_id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX rtc_media_objects_changes ON rtc_media_objects (workspace_id, call_id, version);
+  CREATE INDEX rtc_media_objects_open ON rtc_media_objects (workspace_id, call_id, created_at) WHERE state <> 'closed';
+  CREATE UNIQUE INDEX rtc_media_objects_handle ON rtc_media_objects (workspace_id, call_id, handle) WHERE handle IS NOT NULL;
+`;
 export const rtcMigrations: Migration[] = [
   { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 122, name: "recover and index empty call deadlines", sqlite: emptyCalls, postgres: emptyCalls },
+  { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
 ];
-export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints"] as const;
+export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects"] as const;
 
 const optional = <T>(value: T | null) => value === null ? undefined : value;
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
@@ -173,4 +228,42 @@ export const endpointRow = (row: EndpointRow): EndpointRecord => ({
   id: row.id, workspace: row.workspace_id, call: row.call_id, participant: row.participant_id, user: row.user_id, clientKind: row.client_kind as EndpointRecord["clientKind"],
   mode: row.mode as EndpointRecord["mode"], state: row.state as EndpointRecord["state"], connectionEpoch: Number(row.connection_epoch), deviceRef: row.device_ref, protocolVersion: row.protocol_version, createdAt: Number(row.created_at),
   seenAt: Number(row.seen_at), ...set("leftAt", number(row.left_at)),
+});
+
+export interface BindingRow {
+  workspace_id: string; call_id: string; provider: string; media_epoch: number; state: string; operation_id: string; node: string | null; boot: string | null;
+  room_handle: string | null; capabilities: string | null; version: number | string; lease_expires_at: number | string; updated_at: number | string;
+}
+export const bindingColumns = "workspace_id, call_id, provider, media_epoch, state, operation_id, node, boot, room_handle, capabilities, version, lease_expires_at, updated_at";
+export const bindingUpdate = "provider = excluded.provider, media_epoch = excluded.media_epoch, state = excluded.state, operation_id = excluded.operation_id, node = excluded.node, boot = excluded.boot, room_handle = excluded.room_handle, capabilities = excluded.capabilities, version = excluded.version, lease_expires_at = excluded.lease_expires_at, updated_at = excluded.updated_at";
+export const bindingValues = (entry: RoomBindingRecord) => [
+  entry.workspace, entry.call, entry.provider, entry.mediaEpoch, entry.state, entry.operationId, entry.node ?? null, entry.boot ?? null, entry.roomHandle ?? null,
+  entry.capabilities === undefined ? null : JSON.stringify(entry.capabilities), entry.version, entry.leaseExpiresAt, entry.updatedAt,
+];
+export const bindingRow = (row: BindingRow): RoomBindingRecord => ({
+  workspace: row.workspace_id, call: row.call_id, provider: row.provider, mediaEpoch: Number(row.media_epoch), state: row.state as RoomBindingRecord["state"],
+  operationId: row.operation_id, ...set("node", optional(row.node)), ...set("boot", optional(row.boot)), ...set("roomHandle", optional(row.room_handle)),
+  ...set("capabilities", row.capabilities === null ? undefined : JSON.parse(row.capabilities) as RoomBindingRecord["capabilities"]),
+  version: Number(row.version), leaseExpiresAt: Number(row.lease_expires_at), updatedAt: Number(row.updated_at),
+});
+
+export interface MediaObjectRow {
+  workspace_id: string; id: string; call_id: string; endpoint_id: string; participant_id: string; media_epoch: number; connection_epoch: number; kind: string;
+  direction: string | null; source: string | null; transport_id: string | null; producer_id: string | null; handle: string | null; state: string; connected: number;
+  operation_id: string; capabilities: string | null; close_reason: string | null; version: number | string; created_at: number | string; closed_at: number | string | null;
+}
+export const mediaObjectColumns = "workspace_id, id, call_id, endpoint_id, participant_id, media_epoch, connection_epoch, kind, direction, source, transport_id, producer_id, handle, state, connected, operation_id, capabilities, close_reason, version, created_at, closed_at";
+export const mediaObjectUpdate = "handle = excluded.handle, state = excluded.state, connected = excluded.connected, capabilities = excluded.capabilities, close_reason = excluded.close_reason, version = excluded.version, closed_at = excluded.closed_at";
+export const mediaObjectValues = (entry: MediaObjectRecord) => [
+  entry.workspace, entry.id, entry.call, entry.endpoint, entry.participant, entry.mediaEpoch, entry.connectionEpoch, entry.kind, entry.direction ?? null, entry.source ?? null,
+  entry.transport ?? null, entry.producer ?? null, entry.handle ?? null, entry.state, entry.connected ? 1 : 0, entry.operationId,
+  entry.capabilities === undefined ? null : JSON.stringify(entry.capabilities), entry.closeReason ?? null, entry.version, entry.createdAt, entry.closedAt ?? null,
+];
+export const mediaObjectRow = (row: MediaObjectRow): MediaObjectRecord => ({
+  workspace: row.workspace_id, id: row.id, call: row.call_id, endpoint: row.endpoint_id, participant: row.participant_id, mediaEpoch: Number(row.media_epoch),
+  connectionEpoch: Number(row.connection_epoch), kind: row.kind as MediaObjectRecord["kind"], ...set("direction", optional(row.direction) as MediaObjectRecord["direction"]),
+  ...set("source", optional(row.source) as MediaObjectRecord["source"]), ...set("transport", optional(row.transport_id)), ...set("producer", optional(row.producer_id)),
+  ...set("handle", optional(row.handle)), state: row.state as MediaObjectRecord["state"], connected: Number(row.connected) === 1, operationId: row.operation_id,
+  ...set("capabilities", row.capabilities === null ? undefined : JSON.parse(row.capabilities) as MediaObjectRecord["capabilities"]),
+  ...set("closeReason", optional(row.close_reason)), version: Number(row.version), createdAt: Number(row.created_at), ...set("closedAt", number(row.closed_at)),
 });

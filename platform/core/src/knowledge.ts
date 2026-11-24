@@ -53,6 +53,8 @@ export interface KnowledgeSearchInput {
   module?: string;
   type?: string;
   place?: ResourceRef;
+  /** Only passages of an entity of the graph: of the resource it is, and of the sources that state a fact about it. */
+  entity?: string;
   cursor?: string;
   limit?: number;
 }
@@ -90,6 +92,7 @@ export const knowledgeCapabilities = {
     ...query, id: "knowledge.search", openWorld: true,
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
+      entity: { ...nonempty, description: "An entity's id, as knowledge.entity.get gives it: only passages of the resource it is and of the sources that state a fact about it." },
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
     output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
   },
@@ -97,6 +100,153 @@ export const knowledgeCapabilities = {
     ...query, id: "knowledge.passage.get", openWorld: false,
     description: "Reads one passage at its source location after checking the caller’s current access and the source revision.",
     input: object({ id: nonempty }), output: knowledgePassageSchema,
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
+/*
+ * The knowledge graph (KG2; KNO-020, KNO-021, KNO-030): entities and the relations between them, each taken from
+ * sources. An entity is a resource, a file, a message, a project, or a principal, a member, a group, an agent; its type
+ * is one of the ontology's (ontology.ts). Every answer is cut to the caller: a relation is shown only with a source the
+ * caller may read and two ends the caller may see, and an entity only through such a source.
+ */
+
+/** Where a fact was taken from. `module`: a module's event stated it; a model's reading of the text comes with KG3. */
+export interface KnowledgeSource {
+  resource: ResourceRef;
+  origin: "module";
+  /** The passage that is the source as a whole, its name or its text, to read with `knowledge.passage.get`. */
+  passage?: { id: string; anchor: PassageAnchor };
+}
+
+export interface KnowledgeEntity {
+  id: string;
+  /** One of the types `knowledge.ontology.describe` lists. */
+  type: string;
+  /** What it is called, where the caller may read that: a file's name, a message's text, a member's name. */
+  name?: string;
+  /** The resource it is, to open with its module's capabilities. */
+  resource?: ResourceRef;
+  /** The member, group or agent it is, by id. */
+  principal?: string;
+  /** Sources the caller may read that state something about it; the first few. */
+  sources: KnowledgeSource[];
+}
+
+/** `from` and `to` are entity ids; read the relation's type from the first to the second. */
+export interface KnowledgeRelation {
+  id: string;
+  type: string;
+  from: string;
+  to: string;
+  sources: KnowledgeSource[];
+}
+
+/** An entity by its id, or by what it is: its type with the resource or the principal. */
+export interface EntityReference { id?: string; type?: string; resource?: ResourceRef; principal?: string }
+export interface EntitySearchInput { query: string; type?: string; limit?: number }
+export interface EntitySearchResult { entities: KnowledgeEntity[] }
+export interface EntityRelatedInput extends EntityReference { relations?: string[]; depth?: number; limit?: number; cursor?: string }
+export interface EntityNeighbourhood {
+  entity: KnowledgeEntity;
+  /** The relations reached, nearest first; each end is `entity` or one of `entities`. */
+  relations: KnowledgeRelation[];
+  entities: KnowledgeEntity[];
+  nextCursor?: string;
+}
+
+export interface DescribedType {
+  id: string;
+  /** `core`, or the module that declares it. */
+  module: string;
+  description: string;
+  sameAs?: string;
+  kindOf?: string;
+  properties: { id: string; description: string; sameAs?: string }[];
+  /** The resource types whose resources are entities of this type, as the installed modules feed them. */
+  resources: string[];
+}
+export interface DescribedRelation {
+  id: string;
+  module: string;
+  description: string;
+  sameAs?: string;
+  inverseOf?: string;
+  from?: string[];
+  to?: string[];
+  /** The events that state it, as the installed modules declare them. Empty: nothing feeds it yet. */
+  events: string[];
+}
+export interface OntologyDescription { types: DescribedType[]; relations: DescribedRelation[] }
+
+export interface KnowledgeAnswerInput { question: string; module?: string; type?: string; place?: ResourceRef; limit?: number }
+export interface KnowledgeAnswer {
+  /** False when nothing the caller may read answers the question; then there is no answer and no source. */
+  found: boolean;
+  answer?: string;
+  /** The passages the answer was built from, each at its source. */
+  sources: KnowledgePassage[];
+}
+
+const sourceSchema = object({
+  resource, origin: { type: "string", enum: ["module"] },
+  passage: object({ id: nonempty, anchor: passageAnchorSchema }),
+}, ["resource", "origin"]);
+export const knowledgeEntitySchema = object({
+  id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty, sources: { type: "array", items: sourceSchema },
+}, ["id", "type", "sources"]);
+export const knowledgeRelationSchema = object({ id: nonempty, type: nonempty, from: nonempty, to: nonempty, sources: { type: "array", items: sourceSchema } });
+
+// Flat on purpose: some MCP clients refuse a tool whose input is a choice between shapes. The capability says which
+// fields go together and refuses the rest.
+const entityReference = {
+  id: { ...nonempty, description: "The entity's id, as a search or a relation gives it. Alone, or leave it out and give type with resource or principal." },
+  type: { ...nonempty, description: "The entity's type, as knowledge.ontology.describe lists it: needed with resource or principal." },
+  resource: { ...resource, description: "The resource the entity is, such as a file or a message." },
+  principal: { ...nonempty, description: "The id of the member, group or agent the entity is." },
+};
+const words = { type: "array", items: nonempty };
+const typeSchema = object({
+  id: nonempty, module: nonempty, description: nonempty, sameAs: nonempty, kindOf: nonempty,
+  properties: { type: "array", items: object({ id: nonempty, description: nonempty, sameAs: nonempty }, ["id", "description"]) }, resources: words,
+}, ["id", "module", "description", "properties", "resources"]);
+const relationTypeSchema = object({
+  id: nonempty, module: nonempty, description: nonempty, sameAs: nonempty, inverseOf: nonempty, from: words, to: words, events: words,
+}, ["id", "module", "description", "events"]);
+
+export const knowledgeAnswerUse = "knowledge.answer";
+
+export const knowledgeGraphCapabilities = {
+  describe: {
+    ...query, id: "knowledge.ontology.describe", openWorld: false,
+    description: "Lists what the organization's knowledge graph may hold: the types of entity and of relation, what each means, the schema.org term it corresponds to, which resources are entities of a type and which events state a relation. The core's and those of the modules turned on for the caller's organization. Start here, then search and follow relations.",
+    input: object({}),
+    output: object({ types: { type: "array", items: typeSchema }, relations: { type: "array", items: relationTypeSchema } }),
+  },
+  entity: {
+    ...query, id: "knowledge.entity.get", openWorld: false,
+    description: "Reads one entity of the knowledge graph, by its id or by its type with the resource or the principal it is: its type, its name where the caller may read it, and sources the caller may read that state something about it. An entity nothing the caller may read speaks of answers not_found.",
+    input: object(entityReference, []), output: knowledgeEntitySchema,
+  },
+  search: {
+    ...query, id: "knowledge.entity.search", openWorld: false,
+    description: "Finds entities of the knowledge graph by the words of the resources they are, such as a file's name or a message's text, among what the caller may currently read, best match first, optionally of one type. People are found with the organization's directory and read here by knowledge.entity.get with type Person and their id.",
+    input: object({ query: { ...nonempty, maxLength: 2000 }, type: nonempty, limit: { type: "integer", minimum: 1, maximum: 50 } }, ["query"]),
+    output: object({ entities: { type: "array", items: knowledgeEntitySchema } }),
+  },
+  related: {
+    ...query, id: "knowledge.entity.related", openWorld: false,
+    description: "Follows the relations of an entity, optionally only of some types, to a depth of one to three: the relations with the sources each was taken from, and the entities at their other ends. Only relations with a source the caller may read and two ends the caller may see are followed and returned; nothing is reached through one that is not.",
+    input: object({ ...entityReference, relations: { ...words, maxItems: 20, description: "Only relations of these types, as knowledge.ontology.describe lists them." },
+      depth: { type: "integer", minimum: 1, maximum: 3 }, limit: { type: "integer", minimum: 1, maximum: 200 }, cursor: nonempty }, []),
+    output: object({ entity: knowledgeEntitySchema, relations: { type: "array", items: knowledgeRelationSchema },
+      entities: { type: "array", items: knowledgeEntitySchema }, nextCursor: nonempty }, ["entity", "relations", "entities"]),
+  },
+  answer: {
+    ...query, id: "knowledge.answer", openWorld: true,
+    description: "Answers a question from the passages the caller may currently read, with the model the organization chose for knowledge answers, and returns the answer with the passages it was built from, each at its source. It says found false, with no answer, when nothing the caller may read answers the question.",
+    input: object({ question: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
+      limit: { type: "integer", minimum: 1, maximum: 20, description: "The most passages handed to the model. Default 8." } }, ["question"]),
+    output: object({ found: { type: "boolean" }, answer: { type: "string" }, sources: { type: "array", items: knowledgePassageSchema } }, ["found", "sources"]),
   },
 } satisfies Record<string, CapabilityDefinition>;
 

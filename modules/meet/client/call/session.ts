@@ -1,0 +1,341 @@
+import { CALL_DEFAULTS, type CallAction, type ProducerView, type TrackSource } from "@open-workspace/core/call";
+import { supportedCodecs, type ConsumerDescription, type SignalingEvent, type SignalingSnapshot, type TransportDescription } from "@open-workspace/core/call-signaling";
+import type { MediaDtlsParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import { openSignaling, SignalingRefused, type Signaling, type SignalingOptions } from "./signaling.ts";
+
+/*
+ * A device's media in a call (RTC-030, RTC-031, RTC-034): what it publishes, what it receives, and the order both
+ * are negotiated in. The WebRTC work itself, turning the router's parameters into a peer connection, is the media
+ * device's (`MediaDevice`, device.ts); this decides what is asked of the server and when.
+ *
+ * - The order is the one media needs: the session, the device loaded with what the router speaks, the receiving
+ *   transport, a consumer for each track, the transport's connection when the device first needs it, and only then
+ *   the consumer's resume, once its track is there, so that no first frame is lost and no tile stays black.
+ * - A track this device cannot use is not shown as if it worked: its tile says the codec is the reason.
+ * - A track a host stopped is gone, and is said to be: the page stops capturing, and publishing again is the
+ *   person's own act (RTC-012).
+ * - When the server places the media again, everything is set up again under the new epoch, and what was being
+ *   published is published again. When the connection is lost, the same endpoint asks for a new grant and resumes
+ *   with what it kept.
+ * - Capture is never started here: a track is handed in by the page, after the person's own act (RTC-010).
+ */
+
+export interface DeviceProducer { pause(): void; resume(): void; close(): void }
+export interface DeviceSendTransport { produce(track: MediaStreamTrack, source: TrackSource): Promise<DeviceProducer>; close(): void }
+export interface DeviceRecvTransport { consume(consumer: ConsumerDescription): Promise<MediaStreamTrack>; close(): void }
+/** What the page's WebRTC engine does for a call. Its transports call the handlers when they need the server. */
+export interface MediaDevice {
+  /** Takes what the call's router speaks, and answers what this device can receive. */
+  load(routerRtpCapabilities: MediaRtpCapabilities): Promise<MediaRtpCapabilities>;
+  sendTransport(description: TransportDescription, handlers: { connect(dtlsParameters: MediaDtlsParameters): Promise<void>; produce(source: TrackSource, rtpParameters: MediaRtpParameters): Promise<string> }): DeviceSendTransport;
+  recvTransport(description: TransportDescription, handlers: { connect(dtlsParameters: MediaDtlsParameters): Promise<void> }): DeviceRecvTransport;
+}
+
+/**
+ * `connecting`: the session is being opened. `live`: media can be published and received. `reconnecting`: the
+ * connection was lost, or the media is being placed again. `no_device`: the page has no media device, so it follows
+ * the call and carries no media. `unsupported`: the device has none of the codecs a call carries. `ended`: the
+ * session is over, with the reason.
+ */
+export type MediaPhase = "connecting" | "live" | "reconnecting" | "no_device" | "unsupported" | "ended";
+/** Why a track is not shown: this device lacks its codec, it is one video too many, or it could not be set up. */
+export type TrackProblem = "unsupported_codec" | "limit" | "failed";
+export interface RemoteTrack { producer: ProducerView; track?: MediaStreamTrack; problem?: TrackProblem }
+export interface CallMediaState {
+  phase: MediaPhase;
+  /** Why the session ended, in the server's words. */
+  reason?: string;
+  /** Every track of the call, one's own too, as the server lists them. */
+  producers: ProducerView[];
+  /** The others' tracks, each with what is received of it or why nothing is. */
+  remote: RemoteTrack[];
+  /** What this device publishes. */
+  local: Partial<Record<TrackSource, { producer: string; paused: boolean }>>;
+  /** Sources that stopped without the person's asking, with why: `stopped` by a host, `policy`, `handover`. */
+  stopped: Partial<Record<TrackSource, string>>;
+  actions: CallAction[];
+}
+
+export interface CallMediaOptions {
+  callId: string;
+  endpointId: string;
+  mediaEpoch: number;
+  grant: string;
+  /** The page's media device, or none where the page has no engine for it. */
+  device?: MediaDevice;
+  /** Joins the call again with the same endpoint after the connection was lost, for a new grant. Nothing: the call is over for this device. */
+  rejoin(): Promise<{ grant: string; mediaEpoch: number } | undefined>;
+  /** The call's people, rules or state changed: the page reads the call again. */
+  onCallChanged?(): void;
+  /** Opens the signaling channel; a test gives its own. */
+  signaling?(options: SignalingOptions): Signaling;
+  /** Waits between attempts to reconnect; a test does not wait. */
+  delay?(ms: number): Promise<void>;
+}
+export interface CallMedia {
+  state(): CallMediaState;
+  subscribe(listener: () => void): () => void;
+  /** Publishes a track the page captured. Refused where the call does not let this person publish it. */
+  publish(source: TrackSource, track: MediaStreamTrack): Promise<void>;
+  /** Stops publishing a source. The page stops capturing it. */
+  unpublish(source: TrackSource): Promise<void>;
+  /** Leaves the call's media and closes the session. Leaving the call itself is the page's `rtc.call.leave`. */
+  leave(): Promise<void>;
+}
+
+const RETRIES = [1000, 2000, 4000];
+
+export function startCallMedia(options: CallMediaOptions): CallMedia {
+  const { device, endpointId } = options;
+  const open = options.signaling ?? openSignaling;
+  const delay = options.delay ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const listeners = new Set<() => void>();
+  let signaling: Signaling | undefined;
+  let phase: MediaPhase = "connecting";
+  let reason: string | undefined;
+  let producers: ProducerView[] = [];
+  let actions: CallAction[] = [];
+  let version = 0;
+  let left = false;
+  let capabilities: MediaRtpCapabilities | undefined;
+  let recv: { id: string; transport: DeviceRecvTransport } | undefined;
+  let send: { id: string; transport: DeviceSendTransport } | undefined;
+  /** By producer: the consumer this device has of it and its track, or why it has none. */
+  const received = new Map<string, { consumer?: string; track?: MediaStreamTrack; problem?: TrackProblem }>();
+  /** By source: what this device publishes. The track is kept to publish it again after the media was placed again. */
+  const published = new Map<TrackSource, { producer: string; device: DeviceProducer; track: MediaStreamTrack; paused: boolean }>();
+  const stopped: Partial<Record<TrackSource, string>> = {};
+  let snapshotState: CallMediaState | undefined;
+
+  const changed = () => { snapshotState = undefined; for (const listener of [...listeners]) listener(); };
+  // Negotiation is one thing after another: a step that waits for the server holds the ones behind it.
+  let steps: Promise<void> = Promise.resolve();
+  const step = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = steps.then(work);
+    steps = next.then(() => undefined, () => undefined);
+    return next;
+  };
+
+  function tearDown() {
+    try { recv?.transport.close(); } catch { /* It is given up either way. */ }
+    try { send?.transport.close(); } catch { /* It is given up either way. */ }
+    recv = undefined; send = undefined;
+    received.clear();
+  }
+  function take(snapshot: SignalingSnapshot) {
+    producers = snapshot.producers;
+    actions = snapshot.you.actions;
+    version = snapshot.mediaVersion;
+    if (signaling) signaling.mediaEpoch = snapshot.mediaEpoch;
+  }
+
+  /** Receives a track: the consumer first, then its track from the device, and only then its resume (RTC-030). */
+  async function receive(producer: ProducerView) {
+    if (!recv || !signaling || producer.endpoint === endpointId || received.has(producer.id)) return;
+    const videos = producers.filter((other) => other.source === producer.source && received.get(other.id)?.consumer).length;
+    if (producer.kind === "video" && videos >= CALL_DEFAULTS.videos) { received.set(producer.id, { problem: "limit" }); return changed(); }
+    received.set(producer.id, {});
+    try {
+      const { consumer } = await signaling.request("consumer.create", { transport: recv.id, producer: producer.id });
+      const track = await recv.transport.consume(consumer);
+      await signaling.request("consumer.resume", { consumer: consumer.id });
+      if (received.has(producer.id)) received.set(producer.id, { consumer: consumer.id, track });
+    } catch (error) {
+      const refused = error instanceof SignalingRefused ? error.reason : undefined;
+      // A track that ended meanwhile is simply gone; one this device cannot use says so on its tile.
+      if (refused === "stale_epoch" || (error instanceof SignalingRefused && error.code === "not_found")) received.delete(producer.id);
+      else if (received.has(producer.id)) received.set(producer.id, { problem: refused === "unsupported_codec" ? "unsupported_codec" : refused === "limit" ? "limit" : "failed" });
+    }
+    changed();
+  }
+  /** The producer the server made for a source, as the device's transport was answered while it produced. */
+  const producerOf = new Map<TrackSource, string>();
+  async function sending() {
+    if (send) return send;
+    const { transport } = await signaling!.request("transport.create", { direction: "send" });
+    send = { id: transport.id, transport: device!.sendTransport(transport, {
+      connect: async (dtlsParameters) => { await signaling!.request("transport.connect", { transport: transport.id, dtlsParameters }); },
+      produce: async (source, rtpParameters) => {
+        const { producer } = await signaling!.request("producer.create", { transport: transport.id, source, rtpParameters });
+        producerOf.set(source, producer);
+        return producer;
+      },
+    }) };
+    return send;
+  }
+  /** Publishes a track: the device connects the sending transport when it first needs it, then asks for the producer. */
+  async function produce(source: TrackSource, track: MediaStreamTrack) {
+    const made = await (await sending()).transport.produce(track, source);
+    published.set(source, { producer: producerOf.get(source) ?? "", device: made, track, paused: false });
+    delete stopped[source];
+  }
+
+  /** Sets the media up from a snapshot: the device, the receiving transport, every track, and what was published. */
+  async function negotiate(snapshot: SignalingSnapshot) {
+    take(snapshot);
+    if (!device) { phase = "no_device"; return changed(); }
+    capabilities ??= await device.load(snapshot.routerRtpCapabilities);
+    const usable = supportedCodecs(capabilities);
+    if (!usable.audio.length && !usable.video.length) { phase = "unsupported"; return changed(); }
+    const description = (await signaling!.request("transport.create", { direction: "recv", rtpCapabilities: capabilities })).transport;
+    recv = { id: description.id, transport: device.recvTransport(description, {
+      connect: async (dtlsParameters) => { await signaling!.request("transport.connect", { transport: description.id, dtlsParameters }); },
+    }) };
+    phase = "live";
+    changed();
+    for (const producer of snapshot.producers) await receive(producer);
+    // What this device was publishing is published again: the tracks are still the page's.
+    for (const [source, local] of [...published]) {
+      published.delete(source);
+      await produce(source, local.track).catch(() => { stopped[source] = "failed"; });
+    }
+    changed();
+  }
+
+  function apply(event: SignalingEvent) {
+    if (!signaling) return;
+    for (const change of event.changes) {
+      if (change.type === "media.epoch") {
+        // Everything of the old epoch is gone at the server: set it up again from what the call is now.
+        signaling.mediaEpoch = change.mediaEpoch;
+        tearDown();
+        if (device) phase = "reconnecting";
+        void step(async () => {
+          const synced = await signaling!.request("session.sync", {});
+          if (synced.snapshot) await negotiate(synced.snapshot);
+        }).catch(failed);
+      } else if (change.type === "producer.added" || change.type === "producer.changed") {
+        producers = [...producers.filter((producer) => producer.id !== change.producer.id), change.producer];
+        const own = change.producer.endpoint === endpointId ? published.get(change.producer.source) : undefined;
+        if (own) { own.producer = change.producer.id; own.paused = change.producer.paused; }
+        else void step(() => receive(change.producer));
+      } else if (change.type === "producer.removed") {
+        const gone = producers.find((producer) => producer.id === change.producer);
+        producers = producers.filter((producer) => producer.id !== change.producer);
+        received.delete(change.producer);
+        const local = gone?.endpoint === endpointId ? published.get(gone.source) : undefined;
+        if (gone && local && (local.producer === gone.id || !local.producer)) {
+          // Not by this device's asking: a host stopped it, the rules changed, the seat moved. The page stops capturing.
+          try { local.device.close(); } catch { /* Closed at the server already. */ }
+          published.delete(gone.source);
+          if (change.reason !== "closed") stopped[gone.source] = change.reason;
+        }
+      } else if (change.type === "consumer.closed") {
+        if (received.get(change.producer)?.consumer === change.consumer) received.delete(change.producer);
+      } else if (change.type === "transport.closed") {
+        // The connection of a transport was lost at the server. Recovering it properly is R4's; here it is set up again.
+        if (recv?.id === change.transport) {
+          try { recv.transport.close(); } catch { /* Lost already. */ }
+          recv = undefined;
+          received.clear();
+          phase = "reconnecting";
+          void step(async () => { const synced = await signaling!.request("session.sync", {}); if (synced.snapshot) await negotiate(synced.snapshot); }).catch(failed);
+        } else if (send?.id === change.transport) {
+          for (const [source] of published) stopped[source] = change.reason;
+          published.clear();
+          send = undefined;
+        }
+      } else if (change.type === "call.changed") options.onCallChanged?.();
+    }
+    version = Math.max(version, event.mediaVersion);
+    changed();
+  }
+
+  function failed(error: unknown) {
+    if (left || phase === "ended") return;
+    // A request that found the session gone ends it; anything else leaves the call followed, without media.
+    if (error instanceof SignalingRefused && error.reason === "stale_session") { phase = "ended"; reason = error.message; }
+    changed();
+  }
+
+  async function connect(grant: string, mediaEpoch: number, resume: boolean) {
+    const channel = open({
+      callId: options.callId, endpointId, mediaEpoch,
+      onChanges: (event) => { if (signaling === channel) apply(event); },
+      onClosed: (error) => { if (signaling === channel) void lost(error); },
+    });
+    signaling = channel;
+    const kept = resume && !!recv;
+    const snapshot = await channel.request("session.open", { grant, ...(kept ? { resume: true } : {}) });
+    const mine = new Set(snapshot.own.transports.map((transport) => transport.id));
+    if (kept && snapshot.mediaEpoch === mediaEpoch && recv && mine.has(recv.id) && (!send || mine.has(send.id))) {
+      // The server kept what this device has: only what changed meanwhile is caught up with.
+      take(snapshot);
+      for (const id of [...received.keys()]) if (!snapshot.producers.some((producer) => producer.id === id)) received.delete(id);
+      phase = "live";
+      changed();
+      for (const producer of snapshot.producers) await receive(producer);
+      return;
+    }
+    tearDown();
+    await negotiate(snapshot);
+  }
+
+  async function lost(error?: { message: string }) {
+    signaling = undefined;
+    if (left) return;
+    if (error) { phase = "ended"; reason = error.message; tearDown(); return changed(); }
+    phase = "reconnecting";
+    changed();
+    for (const wait of RETRIES) {
+      await delay(wait);
+      if (left) return;
+      try {
+        const again = await options.rejoin();
+        if (!again) break;
+        await step(() => connect(again.grant, again.mediaEpoch, true));
+        return;
+      } catch { /* Tried again after a longer wait. */ }
+    }
+    if (left) return;
+    phase = "ended";
+    reason = undefined;
+    tearDown();
+    changed();
+  }
+
+  void step(() => connect(options.grant, options.mediaEpoch, false)).catch((error: unknown) => {
+    if (left) return;
+    phase = "ended";
+    reason = error instanceof Error ? error.message : undefined;
+    changed();
+  });
+
+  return {
+    state() {
+      snapshotState ??= {
+        phase, ...(reason ? { reason } : {}), producers, actions, stopped: { ...stopped },
+        remote: producers.filter((producer) => producer.endpoint !== endpointId).map((producer) => {
+          const entry = received.get(producer.id);
+          return { producer, ...(entry?.track ? { track: entry.track } : {}), ...(entry?.problem ? { problem: entry.problem } : {}) };
+        }),
+        local: Object.fromEntries([...published].map(([source, local]) => [source, { producer: local.producer, paused: local.paused }])),
+      };
+      return snapshotState;
+    },
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    publish: (source, track) => step(async () => {
+      if (!device || phase !== "live" || !signaling) throw new SignalingRefused({ code: "unavailable", message: "Audio and video are not set up for this call yet.", reason: "media_unavailable" });
+      if (published.has(source)) return;
+      try { await produce(source, track); } finally { changed(); }
+    }),
+    unpublish: (source) => step(async () => {
+      const local = published.get(source);
+      if (!local) return;
+      published.delete(source);
+      try { local.device.close(); } catch { /* Gone already. */ }
+      changed();
+      if (local.producer && signaling) await signaling.request("producer.close", { producer: local.producer }).catch(() => undefined);
+    }),
+    async leave() {
+      left = true;
+      const channel = signaling;
+      signaling = undefined;
+      tearDown();
+      published.clear();
+      phase = "ended";
+      changed();
+      if (channel) { await channel.request("session.leave", {}).catch(() => undefined); channel.close(); }
+    },
+  };
+}

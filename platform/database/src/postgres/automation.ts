@@ -2,8 +2,8 @@ import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
-  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow,
 } from "../schema/automation.ts";
 
 const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
@@ -58,6 +58,20 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     settleCallback: async (on, id, state, at, body) => ((await on.query("UPDATE automation_callbacks SET state = $1, settled_at = $2, body = $3 WHERE id = $4 AND state = 'pending'",
       [state, at, body === undefined ? null : JSON.stringify(body), id])).rowCount ?? 0) > 0,
+    addWait: async (on, wait) => ((await on.query(`INSERT INTO automation_waits (${waitColumns}) VALUES (${places(waitColumns)}) ON CONFLICT DO NOTHING`, waitValues(wait))).rowCount ?? 0) > 0,
+    waitOf: async (on, run, step) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE run_id = $1 AND step_key = $2", [run, step])).rows[0]; return row && waitRow(row); },
+    wait: async (on, workspace, id) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && waitRow(row); },
+    async waits(on, workspace, { kind, state, eventType, limit }) {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      if (kind) { values.push(kind); where.push(`kind = $${values.length}`); }
+      if (state) { values.push(state); where.push(`state = $${values.length}`); }
+      if (eventType) { values.push(eventType); where.push(`event_type = $${values.length}`); }
+      values.push(limit);
+      return (await on.query<WaitRow>(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(waitRow);
+    },
+    settleWait: async (on, id, state, at, body, by) => ((await on.query("UPDATE automation_waits SET state = $1, settled_at = $2, body = $3, settled_by = $4 WHERE id = $5 AND state = 'pending'",
+      [state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id])).rowCount ?? 0) > 0,
 
 
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),

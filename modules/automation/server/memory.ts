@@ -1,11 +1,11 @@
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
   let state = {
     adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
-    connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(),
+    connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
@@ -124,6 +124,23 @@ export function memoryAutomation(): AutomationRepository {
       const found = state.callbacks.get(id);
       if (!found || found.state !== "pending") return false;
       state.callbacks.set(id, { ...found, state: to, settledAt: at, ...(body !== undefined ? { body: copy(body) } : {}) });
+      return true;
+    },
+    async addWait(wait) {
+      if ([...state.waits.values()].some((entry) => entry.run === wait.run && entry.step === wait.step)) return false;
+      state.waits.set(wait.id, copy(wait));
+      return true;
+    },
+    async waitOf(run, step) { const found = [...state.waits.values()].find((entry) => entry.run === run && entry.step === step); return found && copy(found); },
+    async wait(workspace, id) { const found = state.waits.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
+    async waits(workspace, { kind, state: wanted, eventType, limit }) {
+      return [...state.waits.values()].filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    },
+    async settleWait(id, to, at, body, by) {
+      const found = state.waits.get(id);
+      if (!found || found.state !== "pending") return false;
+      state.waits.set(id, { ...found, state: to, settledAt: at, ...(body !== undefined ? { body: copy(body) } : {}), ...(by ? { settledBy: copy(by) } : {}) });
       return true;
     },
 

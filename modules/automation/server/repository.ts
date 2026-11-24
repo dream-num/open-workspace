@@ -3,6 +3,7 @@ import type {
   ApprovalState, ConnectionApproval, ConnectionData, ConnectionHealth, ConnectionLimits, ConnectionOperation, ConnectionProof, ConnectionUsers,
 } from "@open-workspace/automation-contracts/connections";
 import type { FlowStepWait } from "@open-workspace/automation-contracts";
+import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -62,8 +63,13 @@ export interface DocumentFlow {
   createdAt: number;
   enabled: boolean;
   activeRevision?: number;
-  /** Whom its runs run as: whoever turned the active revision on (AG-08). */
-  enabledBy?: { id: string; name: string };
+  /**
+   * Whom its runs run as: whoever turned the active revision on (AG-08), or for an organization's flow the service
+   * account an administrator chose (F3), marked by `kind`.
+   */
+  enabledBy?: RunActor;
+  /** An organization's flow: the administrator who had it run as a service account, and when (F3). */
+  service?: { by: { id: string; name: string }; at: number };
   /** The event type the active revision starts on, so that an event finds its flows at once. */
   starterEvent?: string;
   paused?: { reason: string; at: number; by?: string };
@@ -93,6 +99,9 @@ export interface FlowRevisionRecord {
   verified: boolean;
 }
 
+/** Whom a run runs as: a person, or a service account of the organization for an organization's flow (F3). */
+export interface RunActor { id: string; name: string; kind?: "person" | "agent" | "service" | "system" }
+
 /** One run of a flow kept as a file. Its state is its own: a run waits, fails and is resumed apart from its tasks. */
 export interface DocumentRun {
   id: string;
@@ -108,7 +117,7 @@ export interface DocumentRun {
   correlationId: string;
   /** The task running it now. */
   task?: string;
-  actor: { id: string; name: string };
+  actor: RunActor;
   reason?: string;
   error?: FlowRunError;
   /** What it was started with: the events, or the values a person gave. */
@@ -138,6 +147,40 @@ export interface StepRecord {
   path?: string;
   /** What a step that calls through an outside connection waits for, while it waits (X6). */
   wait?: FlowStepWait;
+  /** What a step of a durable run waits for, while it waits: a time, an event, a decision (F3). */
+  awaiting?: FlowStepAwait;
+  /** For a `try`: the failure its `catch` took, and the step that failed, so that a run read again takes the same path (F3). */
+  caught?: { key: string; error: FlowRunError };
+}
+
+/**
+ * What one step of a run waits for (F3; EVT-04), kept so that a server that stops loses no wait: a time, one event,
+ * or a person's decision. One per step of a run; it ends once, as received (the event came, the decision was given,
+ * the time came) or expired (a listen or a decision gave up), or cancelled with its run.
+ */
+export interface RunWait {
+  id: string;
+  workspace: string;
+  run: string;
+  flow: string;
+  /** The step's key in its run. */
+  step: string;
+  kind: "time" | "event" | "decision";
+  state: "pending" | "received" | "expired" | "cancelled";
+  createdAt: number;
+  /** When it ends by itself. */
+  until: number;
+  /** For `event`: the type it waits for, and the rest of the filter. */
+  eventType?: string;
+  filter?: Record<string, unknown>;
+  /** For `decision`: who may answer, what they are asked, and whom the run runs as. */
+  approvers?: { id: string; name?: string }[];
+  message?: string;
+  actor?: RunActor;
+  /** What ended it: the event, or the answer. */
+  body?: unknown;
+  settledAt?: number;
+  settledBy?: { id: string; name: string };
 }
 
 /*
@@ -274,6 +317,16 @@ export interface AutomationRepository {
    * ended it. Two callbacks at once, or a callback and the time running out, end it once.
    */
   settleCallback(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown): Promise<boolean>;
+
+  /** Adds a step's wait, unless the step has one already: answers whether it was added. */
+  addWait(wait: RunWait): Promise<boolean>;
+  /** The wait of one step of a run. */
+  waitOf(run: string, step: string): Promise<RunWait | undefined>;
+  wait(workspace: string, id: string): Promise<RunWait | undefined>;
+  /** An organization's waits, newest first: by kind, state and the event type they wait for. */
+  waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; limit: number }): Promise<RunWait[]>;
+  /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
+  settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string }): Promise<boolean>;
 
   /** Install a W7 row as a Drive file and initial document revision in the same transaction as its creation. */
   adoptFlow(workspace: string, id: string): Promise<void>;

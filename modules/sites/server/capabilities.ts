@@ -60,9 +60,22 @@ const fileInput: JsonSchema = {
     encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for non-media bytes." },
   },
 };
+/** A Site's languages (G8, GLB-053). */
+const languagesSchema: JsonSchema = {
+  type: "object", required: ["supported", "default", "routing"], additionalProperties: false,
+  description: "The languages the Site's pages are written in. A visitor is shown one of them: the one they choose, else the one their settings or their browser ask for, else the default; never the author's. With prefix, the pages of a language other than the default are under a folder named by its tag, such as fr-FR/index.html, and a page missing there is the default's. With single, one set of pages serves every language and is marked with the visitor's.",
+  properties: {
+    supported: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 2, maxLength: 64 }, description: "BCP 47 tags, such as en-US, fr-FR, ar-SA." },
+    default: { type: "string", minLength: 2, maxLength: 64, description: "One of supported." },
+    routing: { enum: ["prefix", "single"] },
+  },
+};
 const settingsInput: JsonSchema = {
   type: "object", additionalProperties: false, description: "How the workspace draws the Site, kept with the version.",
-  properties: { theme: { ...themeSchema, type: ["object", "null"] }, navigation: navigationSchema, logo: { type: ["string", "null"], description: "A path of the Site's files, or an https address." } },
+  properties: {
+    theme: { ...themeSchema, type: ["object", "null"] }, navigation: navigationSchema, logo: { type: ["string", "null"], description: "A path of the Site's files, or an https address." },
+    languages: { ...languagesSchema, type: ["object", "null"], description: `${languagesSchema.description as string} null takes the declaration away.` },
+  },
 };
 const fileSchema: JsonSchema = {
   type: "object", required: ["path", "size", "type", "hash"],
@@ -89,6 +102,7 @@ const projectSchema: JsonSchema = {
     published: { anyOf: [releaseSchema, { type: "null" }] }, updatedAt: { type: "number" }, updatedBy: person, access: accessFlags, driveId: { type: "string" },
     preview: { type: "string", description: "The address of the draft's preview, for its editors and publishers." },
     publishedUrl: { type: ["string", "null"], description: "The published address, once the Site is published." },
+    languages: languagesSchema,
   },
 };
 const versionSchema: JsonSchema = {
@@ -179,7 +193,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
       published: release ? releaseOf(release) : null, updatedAt: canPreview ? project.updatedAt : release!.publishedAt,
       updatedBy: canPreview ? project.updatedBy : release!.publishedBy, access: rights,
-      ...(entry.driveId ? { driveId: entry.driveId } : {}),
+      ...(entry.driveId ? { driveId: entry.driveId } : {}), ...(shown.settings.languages ? { languages: shown.settings.languages } : {}),
       ...(rights.canEdit || rights.canPublish ? { preview: link(sitesAddresses.preview(id, project.version)) } : {}),
       publishedUrl: release && project.address ? link(sitesAddresses.published(project.address)) : null,
     };
@@ -320,7 +334,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; baseVersion: number; upload?: string; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
       ...command, id: "sites.draft.update", idempotent: false,
-      description: "Changes a Site's draft, based on the version the change was made from (sites.project.get gives it): either files, the whole new set, or put and remove, the files that change; and settings, its theme, navigation and logo. Answers with the new draft version and the address of its preview. A draft that changed since baseVersion is refused as a conflict that names its current version. Nothing is published.",
+      description: "Changes a Site's draft, based on the version the change was made from (sites.project.get gives it): either files, the whole new set, or put and remove, the files that change; and settings, its theme, navigation, logo and languages. Answers with the new draft version and the address of its preview. A draft that changed since baseVersion is refused as a conflict that names its current version. Nothing is published.",
       input: {
         type: "object", required: ["site", "baseVersion"], additionalProperties: false,
         properties: {

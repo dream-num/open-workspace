@@ -4,7 +4,7 @@ import {
   FolderPlus, FolderUp, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, Star, Trash2, X,
   StarFilled,
-  ArrowRight, Link, UserPlus, Users,
+  ArrowRight, Link, Lock, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -435,6 +435,12 @@ export function Drive({ route, files }: AppPageProps) {
           "separator" as const,
           { id: "open.tab", label: t("drive.openInNewTab"), icon: <ExternalLink size={20}/>, run: () => { window.open(filePath(file), "_blank", "noopener"); } },
         ] satisfies Entry[] }, "separator" as const] : []),
+      // A protected file opens only in an approved browser: this one asks for approval on the account's security page.
+      ...(one && file.protected ? [{ id: "approve-browser", label: t("drive.askForThisBrowser"), icon: <Lock size={20}/>, run: () => perform(async () => {
+        const explained = await callCapability<{ protection?: { places: { type: string; id: string }[] } }>("drive.access.explain", { id: file.id });
+        const places = explained.protection?.places ?? [];
+        window.location.hash = `#/security?protect=${places.map((place) => `${place.type}:${place.id}`).join(",")}`;
+      }, "") }, "separator" as const] : []),
       ...(one && !isContainer(file.kind) ? [{ id: "download", label: t("drive.download"), icon: <Download size={20}/>, ...denied(can(file, "canDownload")), run: () => save(file) }] : []),
       ...(one ? [{ id: "rename", label: t("drive.rename"), icon: <Pencil size={20}/>, ...denied(can(file, "canEdit")), run: () => setAction({ type: "name", file }) }] : []),
       ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>, ...denied(can(file, "canDuplicate")),
@@ -561,19 +567,22 @@ export function Drive({ route, files }: AppPageProps) {
     ...(isContainer(file.kind) && !trash && can(file, "canCreateChild") ? dropTarget(file.id, file.id) : {}),
     "data-drop": dropOn === file.id || undefined,
   });
+  /** A protected file's mark (EN2): its content opens only in an approved browser, and no cover of it is drawn here. */
+  const shield = (file: WorkspaceFile) => file.protected ? <Lock size={14} className="dr-protected" role="img" aria-label={t("drive.protected")}/> : null;
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
   const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
-    <FileMark file={file} size={24}/><strong title={file.name}><UserText>{file.name}</UserText></strong>
+    <FileMark file={file} size={24}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{shield(file)}
     {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
-      {isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
+      {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
+        : isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
     </div>
@@ -583,7 +592,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>

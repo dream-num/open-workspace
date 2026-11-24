@@ -1,4 +1,5 @@
 import type { AccessSetting, Role, Subject } from "@open-workspace/core/access";
+import type { ProtectedPlace } from "@open-workspace/core/protection";
 import { token } from "@open-workspace/server-core/module";
 
 /* Where grants and the settings of resources are kept (W5). Every row belongs to an organization. */
@@ -42,6 +43,14 @@ export interface AccessRepository {
   /** Forgets everything of these resources. */
   forget(workspace: string, type: string, resources: string[]): Promise<void>;
   atomically<T>(change: (store: AccessRepository) => Promise<T>): Promise<T>;
+  /**
+   * Protected places (EN2): the protections of these resources of a type, or every protection of the organization.
+   */
+  protections(workspace: string, type?: string, resources?: string[]): Promise<ProtectionRow[]>;
+  /** Protects a place or changes its protection. */
+  putProtection(workspace: string, place: ProtectionRow): Promise<void>;
+  /** Takes protection off a place: answers whether it was protected. */
+  removeProtection(workspace: string, type: string, resource: string): Promise<boolean>;
   /** Runs designated permission reads inside a workspace transaction already in progress. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
 }
@@ -51,3 +60,6 @@ export const ACCESS_REPOSITORY = token<AccessRepository>("authorization.reposito
 /** A subject as one key, for maps and rows. */
 export const subjectKey = (subject: Subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
 export const sameSubject = (left: Subject, right: Subject) => subjectKey(left) === subjectKey(right);
+
+/** A protected place as it is kept: its setting and who protected it. */
+export type ProtectionRow = Omit<ProtectedPlace, "name" | "kind" | "driveId">;

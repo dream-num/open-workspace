@@ -288,11 +288,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!(file.kind in unitTypes)) throw new WorkspaceError("invalid_input", `${file.name} is not a document of the editors.`);
     return file;
   }
+  /**
+   * A protected document's content reaches only an approved browser with a fresh proof (EN2, decision 0044): a program,
+   * an agent or a tool is told why, before anything is read. The service's own checks hold it back too (`allowed`).
+   */
+  const protectedFor = (caller: Caller, id: string, use: "open" | "collaborate") => documents?.protect?.(caller, id, use);
 
   const opening = new Map<string, Promise<{ type: UniverType; revision: number }>>();
   const collaboration: Collaboration = {
     async open(caller, id, initial) {
       const file = await fileFor(caller, id);
+      if (file.protected) await protectedFor(caller, id, "open");
       const found = await unitOf(id);
       if (found) {
         if (!found.file || found.file.workspace !== caller.workspace) throw new WorkspaceError("conflict", "This document's collaboration data belongs elsewhere.");
@@ -319,12 +325,14 @@ export function setUpCollaboration(options: CollaborationOptions) {
     },
     async read(caller, id) {
       const file = await fileFor(caller, id);
+      if (file.protected) await protectedFor(caller, id, "collaborate");
       const { type } = await collaboration.open(caller, id);
       const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context } });
       return { snapshot: await dataOf(type, loaded), revision: loaded.targetRevision, kind: file.kind };
     },
     async submit(caller, id, mutations, baseRevision, change) {
       if (!mutations.length) return baseRevision;
+      if ((await fileFor(caller, id)).protected) await protectedFor(caller, id, "collaborate");
       const { type } = await collaboration.open(caller, id);
       const stable = change && "submissionId" in change ? change.submissionId : undefined;
       const notification = change && !("submissionId" in change) && caller.context

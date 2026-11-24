@@ -12,6 +12,8 @@ import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
+import { postgresLanguagePacks } from "../postgres/language-packs.ts";
+import { sqliteLanguagePacks } from "../sqlite/language-packs.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
@@ -142,6 +144,10 @@ async function seeded(context: TestContext) {
   await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   // A conversation with Copilot, with one turn that read the sheet.
   await sqliteGlossaries(database).put("default", { id: "terms", from: "en", to: "fr", version: 3, terms: [{ source: "Workshop", target: "Atelier" }] });
+  await sqliteLanguagePacks(database).add("default", {
+    version: { locale: "en-US", version: 1, kind: "override", hash: "a".repeat(64), entries: 1, reviewed: 1, publishedBy: "ada", publishedAt: "2026-11-25T08:00:00.000Z" },
+    entries: { "drive.moveToTrash": { source: "Move to trash", text: "Move to bin", reviewed: true } },
+  });
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
@@ -185,14 +191,14 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
-    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 },
-    { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
+    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
+    { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
@@ -221,7 +227,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
-    { table: "translation_messages", rows: 0 },
+    { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
+    { table: "language_packs", rows: 1 },
+    { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 },
+    { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -236,6 +245,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
+  assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));

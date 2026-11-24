@@ -331,3 +331,4 @@ section:first-child > .dr-group { margin-top: 8px; }
 }
 :root[data-form-factor="mobile"] .dr-list.dr-drives-list th:nth-child(2),
 :root[data-form-factor="mobile"] .dr-list.dr-drives-list td:nth-child(2) { display: table-cell; }
+.dr-protected { flex: none; margin-inline-start: 4px; color: var(--ow-color-on-surface-variant); }

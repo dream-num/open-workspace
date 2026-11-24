@@ -11,6 +11,7 @@ import type { AccessRepository } from "@open-workspace/authorization-server/repo
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
 import type { TodoRepository } from "@open-workspace/todos-server/repository";
+import type { MailRepository } from "@open-workspace/mail-server/repository";
 import type { RegionRepository } from "@open-workspace/region-server/repository";
 import type { ChatRepository } from "@open-workspace/chat-server/repository";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
@@ -24,15 +25,18 @@ import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { TranslationRepository } from "@open-workspace/translation-server/repository";
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
+import type { LanguagePackRepository } from "@open-workspace/server-core/language-packs";
 import type { EmbedRepository } from "@open-workspace/server-core/embedding";
 import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { ConfigRepository } from "@open-workspace/server-core/config/repository";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import type { SubscriptionRepository } from "@open-workspace/server-core/subscriptions/repository";
+import type { ClusterRepository } from "@open-workspace/server-core/cluster/repository";
 import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import { postgresAccounts } from "./postgres/accounts.ts";
+import { postgresBrowsers } from "./postgres/browsers.ts";
 import { postgresApps } from "./postgres/apps.ts";
 import { postgresAccess } from "./postgres/access.ts";
 import { postgresAutomation } from "./postgres/automation.ts";
@@ -43,8 +47,10 @@ import { postgresCopilot } from "./postgres/copilot.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresCalendar } from "./postgres/calendar.ts";
 import { postgresTodos } from "./postgres/todos.ts";
+import { postgresMail } from "./postgres/mail.ts";
 import { postgresRegions } from "./postgres/region.ts";
 import { postgresGlossaries } from "./postgres/glossaries.ts";
+import { postgresLanguagePacks } from "./postgres/language-packs.ts";
 import { postgresEmbedding } from "./postgres/embedding.ts";
 import { postgresFiles } from "./postgres/files.ts";
 import { postgresModels } from "./postgres/models.ts";
@@ -53,11 +59,13 @@ import { postgresOrganization } from "./postgres/organization.ts";
 import { postgresSites } from "./postgres/sites.ts";
 import { postgresOffice } from "./postgres/office.ts";
 import { postgresSubscriptions } from "./postgres/subscriptions.ts";
+import { postgresCluster } from "./postgres/cluster.ts";
 import { postgresTranslations } from "./postgres/translation.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
 import type { CollaborationObjects } from "./objects.ts";
 import { workspaceMigrations } from "./schema/index.ts";
 import { sqliteAccounts } from "./sqlite/accounts.ts";
+import { sqliteBrowsers } from "./sqlite/browsers.ts";
 import { sqliteApps } from "./sqlite/apps.ts";
 import { sqliteAccess } from "./sqlite/access.ts";
 import { sqliteAutomation } from "./sqlite/automation.ts";
@@ -68,8 +76,10 @@ import { sqliteCopilot } from "./sqlite/copilot.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteCalendar } from "./sqlite/calendar.ts";
 import { sqliteTodos } from "./sqlite/todos.ts";
+import { sqliteMail } from "./sqlite/mail.ts";
 import { sqliteRegions } from "./sqlite/region.ts";
 import { sqliteGlossaries } from "./sqlite/glossaries.ts";
+import { sqliteLanguagePacks } from "./sqlite/language-packs.ts";
 import { sqliteEmbedding } from "./sqlite/embedding.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteModels } from "./sqlite/models.ts";
@@ -78,8 +88,12 @@ import { sqliteOrganization } from "./sqlite/organization.ts";
 import { sqliteSites } from "./sqlite/sites.ts";
 import { sqliteOffice } from "./sqlite/office.ts";
 import { sqliteSubscriptions } from "./sqlite/subscriptions.ts";
+import { sqliteCluster } from "./sqlite/cluster.ts";
 import { sqliteTranslations } from "./sqlite/translation.ts";
 import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
+import { sqliteOperations } from "./sqlite/operations.ts";
+import { postgresOperations } from "./postgres/operations.ts";
+import type { OperationsStore } from "./schema/operations.ts";
 
 /*
  * The database a deployment chose (decision 0004), with the answer to every module's repository interface and the
@@ -96,6 +110,8 @@ export interface WorkspaceDatabase {
   files: FilesRepository;
   embedding: EmbedRepository;
   glossaries: GlossaryRepository;
+  /** The organizations' published language packs (G3.2). */
+  languagePacks: LanguagePackRepository;
   knowledge: KnowledgeRepository;
   meet: MeetRepository;
   accounts: AccountsRepository;
@@ -106,6 +122,8 @@ export interface WorkspaceDatabase {
   calendar: CalendarRepository;
   /** Lists and to-dos (L2). */
   todos: TodoRepository;
+  /** People's and shared mailboxes and sends (E2); the mail is its provider's. */
+  mail: MailRepository;
   /** The regions the operator registered, each organization's region and the moves between regions (G9). */
   region: RegionRepository;
   /** Who has been given what on each file, the files' settings, and each person's marks are the files' (W5). */
@@ -126,11 +144,15 @@ export interface WorkspaceDatabase {
   /** What each person is told, their choices per app and the phones push reaches (K3). */
   notifications: NotificationsRepository;
   config: ConfigRepository;
+  /** The cluster's row, its roster of machines and its join tokens (N2). */
+  cluster: ClusterRepository;
   /**
    * The platform's own stores: tasks, the outbox of events, the audit log, idempotency keys (decision 0021), and the
    * outside subscriptions the outbox is delivered to (X1).
    */
   work: { tasks: TaskRepository; outbox: OutboxRepository; audit: AuditRepository; idempotency: IdempotencyRepository; subscriptions: SubscriptionRepository };
+  /** The deployment's restores, and what a restore does to every session and subscription at once (EN3). */
+  operations: OperationsStore;
   /**
    * Opened when first asked for, so that a server without the modules that use it makes nothing for it. With the
    * deployment's object store, the SDK keeps its files there, and on PostgreSQL the blocks of sheets (N1).
@@ -159,11 +181,12 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), todos: postgresTodos(database), region: postgresRegions(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
       },
+      operations: postgresOperations(database),
       collaboration: (objects) => collaboration ??= postgresCollaboration(database, objects),
       async ping() {
         await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
@@ -177,11 +200,12 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),
     },
+    operations: sqliteOperations(database),
     collaboration: (objects) => collaboration ??= sqliteCollaboration(options.directory, objects),
     // The file is opened in this process and answers at once, or throws once it is closed.
     async ping() {

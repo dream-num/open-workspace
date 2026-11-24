@@ -111,6 +111,38 @@ export interface SiteAccess {
   canManage: boolean;
 }
 
+/*
+ * A Site's languages (G8; GLB-053, GLB-044). A Site says which languages its pages are written in, which one it falls
+ * back to, and how a page in another language is found; each language's direction follows from its tag. A visitor's
+ * language is worked out within these, from what they choose, their own settings and their browser, and never from the
+ * author's. The setting is part of the draft's version, so a release fixes it with the pages.
+ */
+
+/** How a page in a language other than the default is found. `prefix`: under a folder named by the tag, such as `fr-FR/index.html`, falling back to the default's page. `single`: one set of pages, marked with the language. */
+export const languageRoutings = ["prefix", "single"] as const;
+export type LanguageRouting = (typeof languageRoutings)[number];
+export interface SiteLanguages {
+  /** BCP 47 tags, the default among them, at most 20. */
+  supported: string[];
+  default: string;
+  routing: LanguageRouting;
+}
+/** The most languages one Site declares. */
+export const MOST_SITE_LANGUAGES = 20;
+
+/** The languages written right to left, by their primary subtag: Arabic, Persian, Hebrew, Urdu, Pashto, Dhivehi, Yiddish, Sindhi, Kurdish (Sorani), Uyghur. */
+const rightToLeft = new Set(["ar", "fa", "he", "iw", "ur", "ps", "dv", "yi", "sd", "ckb", "ug"]);
+/** The direction a language is written in, from its tag; a script subtag says it where it is given. */
+export function directionOfTag(tag: string): "ltr" | "rtl" {
+  const parts = tag.toLowerCase().split("-");
+  const script = parts.find((part, index) => index > 0 && part.length === 4);
+  if (script) return ["arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg"].includes(script) ? "rtl" : "ltr";
+  return rightToLeft.has(parts[0]) ? "rtl" : "ltr";
+}
+
+/** How a visitor's language was arrived at: what they chose here, their settings, their browser, or the Site's default. */
+export type LanguageSource = "chosen" | "settings" | "browser" | "default";
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -132,6 +164,8 @@ export interface SiteProject {
   access: SiteAccess;
   /** The team Drive it is in, when it is in one. */
   driveId?: string;
+  /** The languages the draft declares (G8). Absent: the Site declares none, and its pages say their own. */
+  languages?: SiteLanguages;
 }
 
 export const proposalKinds = ["branding", "navigation", "binding"] as const;
@@ -308,6 +342,11 @@ export interface SiteInfo {
   logo: string | null;
   /** When the Site is the company home: its name, colors and logo as Admin keeps them, for its pages to match. */
   home?: { name: string; theme: HomeTheme; logo: string | null };
+  /**
+   * The language this visitor is shown, its direction and how it was arrived at, with the languages the Site offers
+   * (G8, GLB-053): the visitor's, worked out within the Site's, never its author's. Absent where the Site declares none.
+   */
+  language?: { tag: string; direction: "ltr" | "rtl"; source: LanguageSource; supported: { tag: string; direction: "ltr" | "rtl" }[] };
 }
 
 /** The theme as the CSS custom properties a Site's pages read. */
@@ -504,12 +543,21 @@ export type BoundValue = string | number | boolean | null;
 export interface BoundRecords {
   binding: string;
   fields: Pick<BindingField, "header" | "type">[];
+  /**
+   * How the values are to be read (G8, GLB-042): a number is a number, a date a plain date such as 2026-11-24, worked
+   * out from the workbook's own date system; the workbook's own locale is said so that a page shows them in its visitor's
+   * format, never by parsing what a sheet displays. Absent where the workbook's settings cannot be read.
+   */
+  format?: BoundFormat;
   records: Record<string, BoundValue>[];
   /** How many records match the filters, on every page. */
   total: number;
   page: number;
   pageSize: number;
 }
+
+/** A workbook's own settings, as bound values are read by them. */
+export interface BoundFormat { dateSystem: "1900" | "1904"; contentLanguage: string; calculationLocale: string; calculationTimeZone: string }
 
 export const filterOperators = ["equals", "contains", "above", "below"] as const;
 export interface BoundFilter { field: string; operator: (typeof filterOperators)[number]; value: string | number | boolean }

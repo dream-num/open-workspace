@@ -6,6 +6,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { accountStep, createPasskey, failureText, passkeysHere, RESET_TICKET } from "@open-workspace/client-core/own-account";
 import { KeyRound, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { BrowsersSection } from "./BrowsersSection";
 import "./connect.css";
 
 /**
@@ -145,6 +146,7 @@ export default function Security({ app }: AppPageProps) {
           </div>}
         </section>
       </>}
+      <BrowsersSection/>
     </main>
   </div>;
 }

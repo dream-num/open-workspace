@@ -1,0 +1,230 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { renameSync } from "node:fs";
+import {
+  CONTROL_PORT, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type JoinAnswer,
+} from "@open-workspace/core/cluster";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import { createClusterService } from "@open-workspace/server-core/cluster";
+import { callNode } from "@open-workspace/server-core/cluster/control";
+import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "@open-workspace/server-core/cluster/join";
+import { nodeFilePath, readNodeFile, writeNodeFile } from "@open-workspace/server-core/cluster/node-file";
+import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
+import { readConfig, type Config } from "@open-workspace/server-core/config";
+import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
+import { createEvents } from "@open-workspace/server-core/events";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { handOver } from "./cluster.ts";
+import { installed } from "./modules.ts";
+import { version } from "./server.ts";
+
+/*
+ * The cluster from a terminal on its machines (N2; design, section 8):
+ *
+ *   open-workspace init --url https://work.example.com --address 10.0.0.1:3011
+ *   open-workspace token create --roles worker --expires 1h
+ *   open-workspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
+ *   open-workspace status | leave | node remove <id> | token list | token revoke <id>
+ *
+ * `init`, `token`, `status` and `node remove` run on a machine that holds the stores: they open the cluster's database
+ * as the server does and act as the operator of that machine, audited like Admin. `join` needs only the cluster's
+ * address and a token. The same actions are capabilities for Admin › Cluster and for programs (workspace.cluster.*).
+ */
+
+export interface Terminal {
+  out(line: string): void;
+  err(line: string): void;
+  fetch: typeof fetch;
+}
+const standard: Terminal = { out: (line) => process.stdout.write(`${line}\n`), err: (line) => process.stderr.write(`${line}\n`), fetch };
+
+export class Usage extends Error {}
+
+const features = () => installed.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
+const operator = (): ExecutionContext => ({
+  workspace: "default", actor: { id: `operator@${hostname()}`, name: `The operator of ${hostname()}`, kind: "system" }, scopes: ["read", "write", "admin"],
+  channel: "cli", requestId: randomUUID(),
+});
+
+/** The cluster as the server keeps it, opened from this machine's settings. */
+async function openCluster(config: Config) {
+  const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl });
+  const key = () => secretKey(config.secretKey, join(config.data, "secret.key"));
+  const tasks = createTasks({ repository: database.work.tasks });
+  const events = createEvents({ outbox: database.work.outbox, tasks });
+  events.declare("workspace", clusterEvents);
+  const cluster = createClusterService({
+    repository: database.cluster, audit: database.work.audit, events, sealer: sealer(key), version, features: features(),
+    stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node, handOver: handOver(config, key),
+    release: (node, at) => database.work.tasks.releaseHeld(`${node}/`, at),
+  });
+  return { cluster, database, close: () => database.close() };
+}
+
+/** `1h`, `30m`, `2d`, or minutes. */
+function minutes(text: string | undefined) {
+  if (text === undefined) return undefined;
+  const found = /^(\d+)\s*([mhd]?)$/.exec(text.trim());
+  if (!found) throw new Usage(`--expires takes a duration such as 30m, 1h or 2d, not ${text}.`);
+  return Number(found[1]) * ({ "": 1, m: 1, h: 60, d: 1440 } as Record<string, number>)[found[2]];
+}
+function roles(text: string | undefined): ClusterRole[] {
+  const named = (text ?? "").split(",").map((role) => role.trim()).filter(Boolean);
+  const wrong = named.filter((role) => !clusterRoles.includes(role as ClusterRole));
+  if (!named.length || wrong.length) throw new Usage(`--roles names one or more of ${clusterRoles.join(", ")}${wrong.length ? `, not ${wrong.join(", ")}` : ""}.`);
+  return named as ClusterRole[];
+}
+const address = (text: string | undefined) => {
+  const chosen = text ?? `${hostname()}:${CONTROL_PORT}`;
+  if (!/^[^\s/]+:\d{1,5}$/.test(chosen)) throw new Usage(`--address is host:port, where the other machines reach this one, not ${chosen}.`);
+  return chosen;
+};
+
+/** Joins the cluster at `url` with `token`; writes the node file in `data`. Answers what the machine was given. */
+export async function joinCluster(input: { url: string; token: string; roles: ClusterRole[]; name: string; address: string; data: string; version: string; features: string[] }, terminal: Pick<Terminal, "fetch"> = standard) {
+  const token = parseJoinToken(input.token);
+  if (!token) throw new Usage("That is not a join token: it starts with owj_. Make one in Admin › Cluster, or with open-workspace token create.");
+  const made = makeJoinRequest(token, { name: input.name, roles: input.roles, address: input.address, version: input.version, features: input.features });
+  const response = await terminal.fetch(new URL(clusterRoutes.join, input.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(made.request) });
+  const body = await response.json() as JoinAnswer & { message?: string; refusal?: string; code?: string };
+  if (!response.ok) throw new WorkspaceError((body.code as never) ?? "internal", `The cluster refused this machine${body.refusal ? ` (${body.refusal})` : ""}: ${body.message ?? response.statusText}`);
+  const given = openJoinAnswer(body, token, made.request.claims, made.exchangeKey);
+  writeNodeFile(input.data, {
+    cluster: body.cluster, node: body.node, name: input.name, roles: input.roles, address: input.address, certificate: body.certificate,
+    privateKey: made.privateKey, authority: body.authority, control: given.control, url: input.url, environment: given.environment, joinedAt: new Date().toISOString(),
+  });
+  return { node: body.node, cluster: body.cluster, given };
+}
+
+export async function runCluster(args: string[], env: NodeJS.ProcessEnv = process.env, terminal: Terminal = standard): Promise<number> {
+  const [command, ...rest] = args;
+  const config = () => readConfig(env);
+  if (command === "join") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
+      token: { type: "string" }, roles: { type: "string" }, name: { type: "string" }, address: { type: "string" }, data: { type: "string" },
+    } });
+    const [url] = positionals;
+    if (!url || !values.token) throw new Usage("open-workspace join <address of the cluster> --token owj_… --roles worker [--name NAME] [--address HOST:PORT]");
+    const data = resolve(values.data ?? env.WORKSPACE_DATA ?? ".data");
+    if (readNodeFile(data)) throw new Usage(`This machine is in a cluster already (${nodeFilePath(data)}). Leave it first with open-workspace leave.`);
+    const name = values.name ?? hostname();
+    const joined = await joinCluster({ url, token: values.token, roles: roles(values.roles), name, address: address(values.address), data, version, features: features() }, terminal);
+    terminal.out(`Joined cluster ${joined.cluster} as ${name} (${joined.node}).`);
+    terminal.out(holdsStores(roles(values.roles))
+      ? "Start it with open-workspace start, or at boot with open-workspace service install."
+      : "Its configuration is in the node file; start the service of its role with it.");
+    return 0;
+  }
+  if (command === "leave") {
+    const settings = config();
+    const node = settings.node;
+    if (!node) throw new Usage("This machine is not in a cluster.");
+    if (holdsStores(node.roles)) {
+      const opened = await openCluster(settings);
+      try {
+        await opened.cluster.drain(node.node);
+        await opened.cluster.leave(node.node);
+      } finally { await opened.close(); }
+    } else {
+      let left = false;
+      for (const control of node.control) {
+        const answer = await callNode(node, control, "/cluster/leave", {}).catch(() => undefined);
+        if (answer?.status === 200) { left = true; break; }
+      }
+      if (!left) throw new WorkspaceError("unavailable", "No machine of the cluster answered. Try again, or have an administrator remove this machine in Admin › Cluster.");
+    }
+    renameSync(nodeFilePath(settings.data), `${nodeFilePath(settings.data)}.left`);
+    terminal.out(`${node.name} left the cluster.`);
+    return 0;
+  }
+
+  const local = async <T>(work: (cluster: Awaited<ReturnType<typeof openCluster>>["cluster"], settings: Config) => Promise<T>) => {
+    const settings = config();
+    const opened = await openCluster(settings);
+    try { return await work(opened.cluster, settings); } finally { await opened.close(); }
+  };
+  if (command === "init") {
+    const { values } = parseArgs({ args: rest, options: { url: { type: "string" }, address: { type: "string" }, name: { type: "string" } } });
+    return await local(async (cluster, settings) => {
+      if (settings.node) throw new Usage(`This machine is in cluster ${settings.node.cluster} already.`);
+      if (!cluster.shared) {
+        throw new Usage("A cluster's machines share PostgreSQL and an S3-compatible object store: start this machine with WORKSPACE_DATABASE=postgres and WORKSPACE_STORAGE=s3 first. One machine needs no init.");
+      }
+      const url = values.url ?? settings.url;
+      if (!url) throw new Usage("open-workspace init --url <the address people open the workspace at> [--address HOST:PORT]");
+      const keys = makeNodeKeys();
+      const name = values.name ?? hostname();
+      const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address: address(values.address), publicKey: keys.publicKey }, operator().actor);
+      writeNodeFile(settings.data, {
+        cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address: first.node.address, certificate: first.node.certificate,
+        privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, joinedAt: new Date().toISOString(),
+      });
+      terminal.out(`Cluster ${first.cluster.id}, version ${first.cluster.version}; this machine is ${name} (${first.node.id}).`);
+      terminal.out(`Its authority's fingerprint is ${first.cluster.fingerprint}. Make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with open-workspace token create.`);
+      return 0;
+    });
+  }
+  if (command === "token" && rest[0] === "create") {
+    const { values } = parseArgs({ args: rest.slice(1), options: { roles: { type: "string" }, expires: { type: "string" }, uses: { type: "string" }, note: { type: "string" } } });
+    return await local(async (cluster) => {
+      const made = await cluster.createToken(operator(), { roles: roles(values.roles), expiresInMinutes: minutes(values.expires), uses: values.uses ? Number(values.uses) : undefined, note: values.note });
+      terminal.out(made.token);
+      terminal.err(`For ${made.view.roles.join(", ")}, until ${made.view.expiresAt}, ${made.view.usesLeft} use${made.view.usesLeft === 1 ? "" : "s"}. It is shown this once.`);
+      return 0;
+    });
+  }
+  if (command === "token" && (rest[0] === "list" || rest[0] === "revoke")) {
+    return await local(async (cluster) => {
+      if (rest[0] === "revoke") {
+        if (!rest[1]) throw new Usage("open-workspace token revoke <id>");
+        const revoked = await cluster.revokeToken(operator(), rest[1]);
+        terminal.out(`Token ${revoked.id} is revoked.`);
+        return 0;
+      }
+      for (const token of await cluster.listTokens()) terminal.out(`${token.id}  ${token.state.padEnd(7)}  ${token.roles.join(",").padEnd(16)}  until ${token.expiresAt}  ${token.usesLeft} left`);
+      return 0;
+    });
+  }
+  if (command === "node" && rest[0] === "remove") {
+    if (!rest[1]) throw new Usage("open-workspace node remove <id>");
+    return await local(async (cluster) => {
+      const removed = await cluster.remove(operator(), rest[1]);
+      terminal.out(`${removed.name} (${removed.id}) is removed: the others refuse it, and what it held went back to the queues.`);
+      return 0;
+    });
+  }
+  if (command === "status") {
+    return await local(async (cluster, settings) => {
+      const view = await cluster.view();
+      terminal.out(`Cluster ${view.id}, version ${view.version}, ${view.features.length} features; stores ${view.stores.database} and ${view.stores.objects}${view.stores.shared ? "" : " (one machine)"}.`);
+      if (settings.node) terminal.out(`This machine: ${settings.node.name} (${settings.node.node}).`);
+      for (const node of view.nodes) {
+        terminal.out(`${node.id}  ${node.name.padEnd(16)}  ${node.roles.join(",").padEnd(18)}  ${node.address.padEnd(21)}  ${node.state === "active" && !node.reachable ? "unreachable" : node.state}  ${node.heartbeatAt ?? ""}`);
+      }
+      if (!view.nodes.length) terminal.out("No machine has joined yet.");
+      return 0;
+    });
+  }
+  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove and status.`);
+}
+
+/** The commands as the installed `open-workspace` runs them; answers the exit code. */
+export async function main(args: string[]) {
+  try {
+    return await runCluster(args);
+  } catch (error) {
+    // The database's address may hold a password, so only the reason is printed.
+    standard.err(error instanceof Error ? error.message : String(error));
+    return error instanceof Usage ? 2 : error instanceof JoinAnswerRefused || error instanceof WorkspaceError ? 4 : 1;
+  }
+}
+
+/** The commands the cluster adds to `open-workspace`. */
+export const clusterCommands = ["init", "token", "join", "leave", "node", "status"];
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

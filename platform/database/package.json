@@ -6,6 +6,7 @@
   "description": "The databases and all SQL: the repositories of the modules",
   "exports": {
     "./open": "./src/open.ts",
+    "./operations": "./src/operations.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/automation": "./src/postgres/automation.ts",
@@ -48,6 +49,7 @@
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/knowledge-server": "workspace:*",
+    "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/notifications-server": "workspace:*",

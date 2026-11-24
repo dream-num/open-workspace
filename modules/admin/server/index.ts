@@ -17,6 +17,9 @@ import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { BRAND_AREA, brandChanged, brandService } from "./brand.ts";
 import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
+import { accessCapabilities } from "./access.ts";
+import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 
 /*
  * Admin (ADM-01 to ADM-06): the settings of every module, as the configuration service resolves them, for the
@@ -197,12 +200,13 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE], events: [groupSettingChanged, brandChanged] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS], events: [groupSettingChanged, brandChanged] },
   start(context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
     // The organization's brand (U4): settings like any other, with its images kept through the workspace's storage.
     const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
     brand.serve(context);
-    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities] };
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,
+      ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

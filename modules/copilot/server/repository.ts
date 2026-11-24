@@ -1,6 +1,6 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type {
-  ActivityView, AgentFace, AgentPersona, FailureView, ProposalState, ProposalView, RunState, RunStep, RunTarget, RunView, WorkSource,
+  ActivityView, AgentFace, AgentPersona, FailureView, ProposalState, ProposalView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
 import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
@@ -37,6 +37,8 @@ export interface StoredRun {
   artifacts: ResourceRef[];
   /** The skills it was given (WA6). */
   skills?: UsedSkill[];
+  /** The time it reads its prompt in and the expressions it found (G8, migration 206). */
+  time?: RunTime;
 }
 
 /*

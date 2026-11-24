@@ -140,6 +140,22 @@ Needs: WA1, F2. Requirements: WSA-006; FLW-016 where it names skills; AGF-018 fo
 
 Left: skills in the agent's work on its own (WA2's background runs); a fast model choosing which skills fit; an administrator switching off one person's skill. All under Open in the design.
 
+## G8: Time and language in Copilot's context
+
+Needs: G3, G4, C1. Requirements: GLB-051, GLB-052.
+
+1. The contracts: the frame a task reads time in, the expressions it found and their typed values, what a task names for itself (`contracts/time.ts`; `time` on a run, `timeZone`, `firstDayOfWeek`, `businessCalendar` and `language` on `StartRun`). Done.
+2. Reading times: English and Chinese expressions worked out under the frame, both readings kept where people read a phrase two ways, working days only with a named business calendar (`server/time.ts`). Done.
+3. A run: the frame fixed when it starts and kept (migration 206), the model given it with the values and the target document's own settings, the reply's language by the task first; a call that changes something refused while a time is ambiguous; what the person says settles it (`server/runs.ts`, `server/prompt.ts`). Done.
+4. For programs: `copilot.time.resolve`, and the frame in `copilot.context.resolve`. Done.
+5. The page: under each prompt, the zone and week rule a turn read its times in, each value, and the readings to choose from. Done, written and not run in the browser; not compared with Gemini, which shows no such thing.
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| GAT-28 | Copilot interprets "next Monday", outside MCP starts a task, the task resumes later: zone, week rule and target explicit; ambiguities clarified; an old context never replaces current permissions | `server/time.test.ts`, `server/runs.test.ts`; `apps/api/src/copilot-time.test.ts` over HTTP and MCP on both databases; `tests/copilot.spec.ts`, written and not run |
+
+Left for G10: the support matrix's line for Copilot's languages of time, and more languages than English and Chinese.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

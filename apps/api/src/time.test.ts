@@ -200,7 +200,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A member cannot make it, over either way in; over MCP administration is not offered at all until the organization opens it.
     const denied = await app.capability("calendar.businesscalendar.save", { id: "company", rules: next, expectedVersion: 1 }, grace);
     assert.deepEqual([denied.status, denied.body.code], [403, "forbidden"]);
-    const tools = (await app.mcp("tools/list", {}, (await app.app("Lister", hedy)).headers)).body.result.tools.map((entry: { name: string }) => entry.name);
+    // The list comes in pages; every page is read.
+    const lister = (await app.app("Lister", hedy)).headers;
+    const tools: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await app.mcp("tools/list", cursor ? { cursor } : {}, lister)).body.result as { tools: { name: string }[]; nextCursor?: string };
+      tools.push(...page.tools.map((entry) => entry.name));
+      cursor = page.nextCursor;
+    } while (cursor);
     assert.ok(tools.includes("calendar_businesscalendar_get") && tools.includes("calendar_workingday_add") && tools.includes("calendar_time_resolve") && tools.includes("calendar_workinghours_save"));
     assert.ok(!tools.includes("calendar_businesscalendar_save"));
     // Made from a version that is no longer the newest, it is refused; made from the newest, it is version 2 and published.

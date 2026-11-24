@@ -3,6 +3,7 @@ import type { AutomationRepository } from "@open-workspace/automation-server/rep
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
+  connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -79,7 +80,41 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     ON CONFLICT (workspace_id, flow_id) DO UPDATE SET armed = excluded.armed, version = excluded.version, body = excluded.body`);
   const changeAgentWatch = sql("UPDATE automation_agent_watches SET armed = ?, version = ?, body = ? WHERE workspace_id = ? AND flow_id = ? AND version = ?");
   const removeAgentWatch = sql("DELETE FROM automation_agent_watches WHERE workspace_id = ? AND flow_id = ?");
+  const connectors = sql("SELECT * FROM automation_connectors WHERE workspace_id = ? ORDER BY name, id");
+  const connector = sql("SELECT * FROM automation_connectors WHERE workspace_id = ? AND id = ?");
+  const addConnector = sql(`INSERT INTO automation_connectors (${connectorColumns}) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const changeConnector = sql("UPDATE automation_connectors SET name = ?, version = ?, body = ? WHERE workspace_id = ? AND id = ? AND version = ?");
+  const removeConnector = sql("DELETE FROM automation_connectors WHERE workspace_id = ? AND id = ?");
+  const removeConnectorLinks = sql("DELETE FROM automation_connector_links WHERE workspace_id = ? AND connector_id = ?");
+  const connectorLink = sql("SELECT * FROM automation_connector_links WHERE workspace_id = ? AND id = ?");
+  const connectorLinkBySignIn = sql("SELECT * FROM automation_connector_links WHERE state_hash = ?");
+  const addConnectorLink = sql(`INSERT INTO automation_connector_links (${connectorLinkColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const changeConnectorLink = sql("UPDATE automation_connector_links SET person_id = ?, state_hash = ?, changed_at = ?, version = ?, body = ? WHERE workspace_id = ? AND id = ? AND version = ?");
+  const removeConnectorLink = sql("DELETE FROM automation_connector_links WHERE workspace_id = ? AND id = ?");
   return repositoryOf<AutomationRepository>(database, {
+    connectors: (workspace) => (connectors.all(workspace) as ConnectorRow[]).map(connectorRow),
+    connector: (workspace, id) => { const row = connector.get(workspace, id) as ConnectorRow | undefined; return row && connectorRow(row); },
+    putConnector: (entry, expectedVersion) => {
+      const [workspace, id, name, version, body] = connectorValues(entry);
+      if (expectedVersion === undefined) return addConnector.run(workspace, id, name, version, body).changes > 0;
+      return changeConnector.run(name, version, body, workspace, id, expectedVersion).changes > 0;
+    },
+    removeConnector: (workspace, id) => { removeConnectorLinks.run(workspace, id); removeConnector.run(workspace, id); },
+    connectorLinks: (workspace, filter = {}) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (filter.connector) { where.push("connector_id = ?"); values.push(filter.connector); }
+      if (filter.person) { where.push("person_id = ?"); values.push(filter.person); }
+      return (sql(`SELECT * FROM automation_connector_links WHERE ${where.join(" AND ")} ORDER BY changed_at, id`).all(...values as never[]) as ConnectorLinkRow[]).map(connectorLinkRow);
+    },
+    connectorLink: (workspace, id) => { const row = connectorLink.get(workspace, id) as ConnectorLinkRow | undefined; return row && connectorLinkRow(row); },
+    connectorLinkBySignIn: (stateHash) => { const row = connectorLinkBySignIn.get(stateHash) as ConnectorLinkRow | undefined; return row && connectorLinkRow(row); },
+    putConnectorLink: (link, expectedVersion) => {
+      const [workspace, id, connectorId, person, stateHash, changedAt, version, body] = connectorLinkValues(link);
+      if (expectedVersion === undefined) return addConnectorLink.run(workspace, id, connectorId, person, stateHash, changedAt, version, body).changes > 0;
+      return changeConnectorLink.run(person, stateHash, changedAt, version, body, workspace, id, expectedVersion).changes > 0;
+    },
+    removeConnectorLink: (workspace, id) => void removeConnectorLink.run(workspace, id),
     tableWatch: (workspace, flowId) => { const row = tableWatch.get(workspace, flowId) as WatchRow | undefined; return row && watchRow(row); },
     tableWatches: (workspace, file) => (tableWatches.all(workspace, file) as WatchRow[]).map(watchRow),
     putTableWatch: (watch) => void putTableWatch.run(...watchValues(watch) as never[]),

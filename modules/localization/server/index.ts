@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { glossaryChanged } from "@open-workspace/core/glossaries";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { catalogPublished, type CatalogMode } from "@open-workspace/core/language-packs";
 import {
   localizationPreferencesCapabilities as definitions, localizationPreferencesChanged as changed, localizationSettingKeys as keys,
   type LocalizationPreferencesChanged, type LocalizationPreferencesInput, type LocalizationPreferencesReset, type LocalizationPreferencesUpdate,
@@ -9,11 +10,13 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { GLOSSARIES, GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { LOCALIZATION, subjectOf } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { manageGlossaries } from "./glossaries.ts";
+import { currentPacks, manageCatalogs } from "./packs.ts";
 import { createPreferences, defaultLanguage, offeredLanguages, places } from "./preferences.ts";
-import { fallbackKey, settings, timeZone } from "./settings.ts";
+import { catalogModeKey, fallbackKey, settings, timeZone } from "./settings.ts";
 
 function person(context: ExecutionContext, input: LocalizationPreferencesInput) {
   const subject = subjectOf(context);
@@ -26,7 +29,8 @@ function person(context: ExecutionContext, input: LocalizationPreferencesInput) 
 export const localization: ServerModule = {
   manifest: {
     id: "localization", version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY], provides: [LOCALIZATION, GLOSSARIES], configuration: settings, events: [changed, glossaryChanged],
+    requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY, LANGUAGE_PACK_REPOSITORY], provides: [LOCALIZATION, GLOSSARIES], configuration: settings,
+    events: [changed, glossaryChanged, catalogPublished],
   },
   async start(_context, services) {
     const configuration = services.get(CONFIGURATION);
@@ -37,11 +41,14 @@ export const localization: ServerModule = {
     const configuredLanguage = await configuration.resolve(keys.uiLocale);
     const allowedUiLocales = offeredLanguages(deployment);
     const fallback = (await configuration.resolve(fallbackKey)).value as string;
+    const mode = (await configuration.resolve(catalogModeKey)).value as CatalogMode;
+    const packs = services.get(LANGUAGE_PACK_REPOSITORY);
     if (configuredLanguage.source !== "default" && !allowedUiLocales.includes(String(configuredLanguage.value))) {
       throw new SettingError("WORKSPACE_I18N_DEFAULT_UI_LOCALE needs a language offered by WORKSPACE_I18N_SUPPORTED_UI_LOCALES.");
     }
 
-    const read = createPreferences(configuration);
+    const current = currentPacks(packs, mode);
+    const read = createPreferences(configuration, (workspace, locale) => current.pack(workspace, locale));
     services.provide(LOCALIZATION, {
       resolve: async (subject) => (await read(subject)).context,
       defaultLanguage: (organization) => defaultLanguage(configuration, organization),
@@ -88,7 +95,7 @@ export const localization: ServerModule = {
         return { context: resolved, trace };
       },
     }];
-    capabilities.push(...manageGlossaries(glossaries, events));
+    capabilities.push(...manageGlossaries(glossaries, events), ...manageCatalogs({ repository: packs, events, glossaries, mode, changed: current.changed }));
     return { capabilities, status: () => ({ allowedUiLocales, fallback }) };
   },
 };

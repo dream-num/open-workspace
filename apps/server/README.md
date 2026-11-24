@@ -17,6 +17,10 @@ On the target machine, install the resulting tarball with npm and run `open-work
 
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
 
+## A cluster
+
+On the first machine, started with PostgreSQL and an S3-compatible store, `open-workspace init --url https://work.example.com --address 10.0.0.1:3011` makes it the cluster's first machine and writes its node file under the data directory (`cluster/node.json`, readable by its user alone). `open-workspace token create --roles worker` prints a token once; Admin › Account › Cluster makes them too. On the next machine, `open-workspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011` checks the cluster's authority against the token, keeps the certificate and the settings its roles were given, and `open-workspace start` or `service install` runs it with them. `status`, `leave`, `node remove <id>`, `token list` and `token revoke <id>` complete them ([docs/design/cluster.md](../../docs/design/cluster.md), section 8). The cluster's machines talk to each other on the port of `--address`, which a firewall opens between them only.
+
 ## The local mail test
 
 `open-workspace add mail --test [--data DIRECTORY]` sets up mail on this machine for the demonstration domain `openworkspace.test`, with `alice@openworkspace.test` and `bob@openworkspace.test` ([modules/mail](../../modules/mail/README.md), E1). It fetches Stalwart's official release from upstream, pinned by version and checked by its checksum, keeps it under the data directory with SQLite, makes it listen on the loopback address only and refuse mail to any other domain, and has Alice write to Bob to show it works. The next `open-workspace start` runs it beside the server, and Admin › Apps › Mail shows it. Run again, it keeps the accounts, the mail and the secrets already there. macOS on Apple silicon is the platform it accepts first. Stalwart is never part of this package (decision 0027).

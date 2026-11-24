@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ClusterRecord, ClusterRepository, NodeRecord, TokenRecord } from "./repository.ts";
+
+/* What every store of the cluster does, run against each (memory here, both databases in platform/database). */
+
+export const clusterRecord = (id = "c1", change: Partial<ClusterRecord> = {}): ClusterRecord => ({
+  id, version: "1.0.0", features: ["drive", "office"], authority: { certificate: "-----BEGIN CERTIFICATE-----", sealedKey: "sealed" },
+  fingerprint: "fp", createdAt: 1, updatedAt: 1, ...change,
+});
+export const nodeRecord = (id: string, change: Partial<NodeRecord> = {}): NodeRecord => ({
+  id, name: `machine-${id}`, roles: ["api", "worker"], address: "10.0.0.1:3011", version: "1.0.0", features: ["drive", "office"],
+  state: "active", load: {}, serial: `S-${id}`, certificate: "pem", expiresAt: 1_000_000, joinedAt: 1, changedAt: 1, ...change,
+});
+export const tokenRecord = (id: string, change: Partial<TokenRecord> = {}): TokenRecord => ({
+  id, lookup: `L-${id}`, sealedSecret: "sealed", roles: ["media"], workspace: "default", createdBy: { id: "olga", name: "Olga" },
+  createdAt: 1, expiresAt: 1000, usesLeft: 1, uses: 0, ...change,
+});
+
+export function clusterRepositoryContract(name: string, make: () => ClusterRepository | Promise<ClusterRepository>) {
+  test(`${name}: the cluster's row is made once, and the first one made is the one kept`, async () => {
+    const store = await make();
+    assert.equal(await store.cluster(), undefined);
+    const first = await store.createCluster(clusterRecord("c1"));
+    assert.deepEqual(first, clusterRecord("c1"));
+    assert.deepEqual(await store.createCluster(clusterRecord("c2", { fingerprint: "other" })), clusterRecord("c1"));
+    await store.updateCluster({ version: "1.1.0", features: ["drive"], updatedAt: 5 });
+    assert.deepEqual(await store.cluster(), clusterRecord("c1", { version: "1.1.0", features: ["drive"], updatedAt: 5 }));
+    assert.equal(typeof await store.now(), "number");
+  });
+
+  test(`${name}: machines are kept as they joined, found by serial, beat, drain and once removed stay removed`, async () => {
+    const store = await make();
+    await store.createCluster(clusterRecord());
+    const full = nodeRecord("n1", { token: "t1", load: { cpu: 0.5, memory: 0.25, rooms: 3 }, heartbeatAt: 2 });
+    await store.addNode(full);
+    await store.addNode(nodeRecord("n2", { joinedAt: 3, roles: ["media"] }));
+    assert.deepEqual(await store.node("n1"), full);
+    assert.equal(await store.node("none"), undefined);
+    assert.equal((await store.nodeBySerial("S-n2"))?.id, "n2");
+    assert.deepEqual((await store.nodes()).map((node) => node.id), ["n1", "n2"]);
+    const beat = await store.heartbeat("n2", 10, { cpu: 0.1 });
+    assert.deepEqual([beat?.heartbeatAt, beat?.load], [10, { cpu: 0.1 }]);
+    assert.equal((await store.setNodeState("n2", "draining", 11))?.state, "draining");
+    assert.equal((await store.heartbeat("n2", 12, {}))?.heartbeatAt, 12);
+    const removed = await store.setNodeState("n1", "removed", 13);
+    assert.deepEqual([removed?.state, removed?.changedAt], ["removed", 13]);
+    assert.equal((await store.heartbeat("n1", 14, { cpu: 1 }))?.heartbeatAt, 2, "a removed machine's heartbeat is not written");
+    assert.equal((await store.setNodeState("n1", "active", 15))?.state, "removed", "a removed machine does not come back by itself");
+    assert.equal(await store.heartbeat("none", 1, {}), undefined);
+  });
+
+  test(`${name}: a token is spent once per use, never after it expired or was revoked, and listed newest first`, async () => {
+    const store = await make();
+    await store.createCluster(clusterRecord());
+    const full = tokenRecord("t1", { note: "The media machine", roles: ["media", "recorder"] });
+    await store.addToken(full);
+    await store.addToken(tokenRecord("t2", { createdAt: 2, usesLeft: 2 }));
+    await store.addToken(tokenRecord("t3", { createdAt: 3 }));
+    assert.deepEqual(await store.token("t1"), full);
+    assert.equal((await store.tokenByLookup("L-t2"))?.id, "t2");
+    assert.deepEqual((await store.tokens(10)).map((entry) => entry.id), ["t3", "t2", "t1"]);
+    assert.deepEqual((await store.tokens(1)).map((entry) => entry.id), ["t3"]);
+    assert.equal(await store.spendToken("t1", 10), true);
+    assert.equal(await store.spendToken("t1", 10), false, "used");
+    assert.deepEqual([(await store.token("t1"))?.usesLeft, (await store.token("t1"))?.uses], [0, 1]);
+    assert.equal(await store.spendToken("t2", 1000), false, "expired");
+    assert.equal(await store.spendToken("t2", 10), true);
+    assert.equal((await store.revokeToken("t3", 20))?.revokedAt, 20);
+    assert.equal((await store.revokeToken("t3", 30))?.revokedAt, 20, "revoked once");
+    assert.equal(await store.spendToken("t3", 21), false, "revoked");
+    assert.equal(await store.revokeToken("none", 1), undefined);
+  });
+
+  test(`${name}: what a change does inside atomically is undone when it fails`, async () => {
+    const store = await make();
+    await store.createCluster(clusterRecord());
+    await store.addToken(tokenRecord("t1"));
+    await assert.rejects(store.atomically(async (inside) => {
+      assert.equal(await inside.spendToken("t1", 5), true);
+      await inside.addNode(nodeRecord("n1"));
+      throw new Error("refused");
+    }), /refused/);
+    assert.equal((await store.token("t1"))?.usesLeft, 1);
+    assert.equal(await store.node("n1"), undefined);
+  });
+}

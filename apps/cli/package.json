@@ -8,6 +8,9 @@
     "open-workspace": "./src/main.ts"
   },
   "dependencies": {
-    "@open-workspace/core": "workspace:*"
+    "@open-workspace/connector-storage": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/database": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
   }
 }

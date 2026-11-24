@@ -1,0 +1,179 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type {
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingMessage, SendOutcome,
+} from "@open-workspace/mail-contracts";
+import type { MailCredentials } from "../accounts.ts";
+import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
+
+/*
+ * Gmail through its API (E3; MAIL-007, MAT-06), as the person who signed in through the organization's application,
+ * with their token and no one else's. Messages are read whole in Gmail's raw format and parsed by mime.ts, so a file is
+ * named by its place among the parts. Written against Gmail API v1's reference and checked against the stand-in in
+ * tests/support/mail-providers.mjs only, not against Google.
+ */
+
+export const gmailAbilities: MailAbilities = {
+  sharedMailboxes: false, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
+};
+export const gmailReasons: Partial<Record<keyof MailAbilities, string>> = {
+  sharedMailboxes: "Gmail's API opens only the signed-in person's own mailbox; a mailbox delegated in Gmail is not reached through it.",
+  sendAs: "Sending as another address is set up in Gmail itself.",
+  deliveryStatus: "Gmail does not say what became of a message after it took it.",
+  push: "New mail is seen when the list is read again.",
+  manageAccounts: "Gmail's accounts are managed at Google.",
+};
+
+/** Gmail's search has words for all of a message, not for its body alone (support.google.com/mail/answer/7190). */
+export const gmailUnsupported = { body: "Gmail's search has no condition on the text alone: use Has the words, which looks at the whole message." };
+
+const LABEL: Record<Exclude<MailFolder, "all">, string> = { inbox: "INBOX", sent: "SENT", drafts: "DRAFT" };
+type Fetch = typeof fetch;
+interface GmailMessage { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; raw?: string; payload?: { mimeType?: string; headers?: { name: string; value: string }[] } }
+
+/** A value for Gmail's search: quoted when it holds a space, without the quotes it cannot hold. */
+const term = (value: string) => { const clean = value.replace(/"/g, " ").trim(); return /\s/.test(clean) ? `"${clean}"` : clean; };
+
+export function gmailQuery(search: MailSearch): string {
+  const parts: string[] = [];
+  if (search.folder && search.folder !== "all") parts.push(`in:${search.folder === "drafts" ? "drafts" : search.folder}`);
+  if (search.from) parts.push(`from:${term(search.from)}`);
+  if (search.to) parts.push(`to:${term(search.to)}`);
+  if (search.subject) parts.push(`subject:${term(search.subject)}`);
+  if (search.text) parts.push(term(search.text));
+  // Gmail takes seconds since 1970 for after: and before: (support.google.com/mail/answer/7190).
+  if (search.after !== undefined) parts.push(`after:${Math.floor(search.after / 1000)}`);
+  if (search.before !== undefined) parts.push(`before:${Math.floor(search.before / 1000)}`);
+  if (search.hasAttachment === true) parts.push("has:attachment");
+  if (search.hasAttachment === false) parts.push("-has:attachment");
+  return parts.join(" ");
+}
+
+export function gmailProvider(credentials: MailCredentials, options: { fetch?: Fetch } = {}): MailProvider {
+  const fetcher = options.fetch ?? fetch;
+
+  async function api<T>(workspace: string, access: MailboxAccess, path: string, init: RequestInit = {}): Promise<T> {
+    const base = `${(await credentials.endpoints(workspace)).gmail}/gmail/v1/users/me`;
+    const credential = await credentials.oauth(workspace, access);
+    const ask = async (token: string) => {
+      try {
+        return await fetcher(`${base}${path}`, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+      } catch (error) {
+        throw new WorkspaceError("unavailable", `Gmail does not answer: ${(error as Error).message}`, { retryable: true });
+      }
+    };
+    let response = await ask(credential.token);
+    if (response.status === 401) response = await ask(await credential.renew());
+    if (response.status === 401) throw await credentials.lapse(workspace, await credentials.binding(workspace, access), "Google no longer accepts the sign-in.");
+    if (response.status === 404) throw new WorkspaceError("not_found", "Gmail has no such message.");
+    if (response.status === 403) {
+      const said = await response.json().catch(() => ({})) as { error?: { message?: string } };
+      throw new WorkspaceError("forbidden", `Gmail refused: ${said.error?.message ?? "403"}.`);
+    }
+    if (!response.ok) throw new WorkspaceError("unavailable", `Gmail answered ${response.status}.`, { retryable: response.status >= 500 || response.status === 429 });
+    return (response.status === 204 ? {} : await response.json()) as T;
+  }
+
+  const summaryOf = (message: GmailMessage): MailSummary => {
+    const header = (name: string) => message.payload?.headers?.find((entry) => entry.name.toLowerCase() === name.toLowerCase())?.value;
+    const messageId = messageIdsOf(header("Message-ID"))[0];
+    return {
+      id: message.id, threadId: message.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(header("From"))[0] ?? "", to: addressesOf(header("To")),
+      subject: header("Subject") ?? "", receivedAt: Number(message.internalDate ?? 0), preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"),
+    };
+  };
+  async function full(workspace: string, access: MailboxAccess, id: string): Promise<{ message: MailMessage; raw: Buffer }> {
+    const found = await api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=raw`);
+    const raw = Buffer.from(found.raw ?? "", "base64url");
+    const parsed = parseMessage(raw);
+    const labels = found.labelIds ?? [];
+    const folders = (Object.entries(LABEL) as [MailFolder, string][]).filter(([, label]) => labels.includes(label)).map(([folder]) => folder);
+    const messageId = messageIdsOf(parsed.header("message-id"))[0];
+    return {
+      raw,
+      message: {
+        id: found.id, threadId: found.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
+        cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
+        receivedAt: Number(found.internalDate ?? 0), preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), text: parsed.text,
+        attachments: parsed.attachments.map((file) => ({ blobId: `${found.id}/${file.part}`, name: file.name, type: file.type, size: file.size })),
+        hasAttachment: parsed.attachments.length > 0, inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")),
+        draft: labels.includes("DRAFT"), folders: [...folders, "all"],
+      },
+    };
+  }
+  async function ids(workspace: string, access: MailboxAccess, q: string, wanted: number) {
+    const found: string[] = [];
+    let page: string | undefined;
+    let estimate = 0;
+    do {
+      const params = new URLSearchParams({ maxResults: String(Math.min(500, wanted - found.length)), ...(q ? { q } : {}), ...(page ? { pageToken: page } : {}) });
+      const answer = await api<{ messages?: { id: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(workspace, access, `/messages?${params}`);
+      found.push(...(answer.messages ?? []).map((entry) => entry.id));
+      estimate = answer.resultSizeEstimate ?? found.length;
+      page = answer.nextPageToken;
+    } while (page && found.length < wanted);
+    return { found, more: Boolean(page), estimate };
+  }
+
+  const unsupported = () => { throw new WorkspaceError("unsupported", gmailReasons.sharedMailboxes!); };
+
+  const provider: MailProvider = {
+    kind: "gmail",
+    abilities: gmailAbilities,
+    unsupportedConditions: gmailUnsupported,
+    async state() { return { configured: true, ready: true, server: "Gmail" }; },
+    async list(workspace, mailbox, query) {
+      return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
+    },
+    async search(workspace, access, query): Promise<MailPage> {
+      const position = query.position ?? 0;
+      const { found, more, estimate } = await ids(workspace, access, gmailQuery(query), position + query.limit);
+      const page = found.slice(position, position + query.limit);
+      const headers = ["From", "To", "Subject", "Message-ID"].map((name) => `metadataHeaders=${name}`).join("&");
+      const messages = await Promise.all(page.map((id) => api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=metadata&${headers}`)));
+      // Gmail gives an estimate of how many there are while more pages remain (developers.google.com/gmail/api).
+      return { messages: messages.map(summaryOf), total: more ? Math.max(estimate, found.length + 1) : found.length, position };
+    },
+    async thread(workspace, access, id): Promise<MailThread | undefined> {
+      let first: GmailMessage;
+      try { first = await api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=minimal`); } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return undefined;
+        throw error;
+      }
+      const thread = await api<{ id: string; messages?: GmailMessage[] }>(workspace, access, `/threads/${encodeURIComponent(first.threadId)}?format=minimal`);
+      const messages = await Promise.all((thread.messages ?? [first]).map(async (entry) => (await full(workspace, access, entry.id)).message));
+      messages.sort((left, right) => left.receivedAt - right.receivedAt);
+      return { id: thread.id, subject: messages[0]?.subject ?? "", messages };
+    },
+    async mark(workspace, access, messages, seen) {
+      await api(workspace, access, "/messages/batchModify", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: messages, ...(seen ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] }) }),
+      });
+    },
+    async download(workspace, access, attachment: MailAttachment) {
+      const at = attachment.blobId.indexOf("/");
+      const { raw } = await full(workspace, access, attachment.blobId.slice(0, at));
+      const file = parseMessage(raw).attachments.find((entry) => entry.part === attachment.blobId.slice(at + 1));
+      if (!file) throw new WorkspaceError("not_found", "The message has no such file.");
+      return file.bytes;
+    },
+    /** Sends as the person's own address. Tried again, the message is looked for in the sent mail by its Message-ID first. */
+    async send(workspace, mailbox, message: OutgoingMessage, sendOptions): Promise<SendOutcome> {
+      const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
+      const recipients = [...message.to, ...message.cc ?? [], ...message.bcc ?? []];
+      if (sendOptions?.retry) {
+        const found = await ids(workspace, access, `in:sent rfc822msgid:${message.messageId}`, 1);
+        if (found.found.length) return { send: message.send, messageId: message.messageId, submission: found.found[0], state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })), found: true };
+      }
+      const files = await Promise.all((message.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
+      const raw = writeMessage(message, files, { bcc: true });
+      let threadId: string | undefined;
+      if (message.inReplyTo) threadId = (await ids(workspace, access, `rfc822msgid:${message.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined));
+      const sent = await api<{ id: string }>(workspace, access, "/messages/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) }) });
+      // Gmail takes a message for every recipient or refuses it whole; what happens after is not said (deliveryStatus).
+      return { send: message.send, messageId: message.messageId, submission: sent.id, state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })) };
+    },
+    createShared: unsupported, setSharedMember: unsupported, removeShared: unsupported,
+    async hasMailbox() { return false; },
+  };
+  return provider;
+}

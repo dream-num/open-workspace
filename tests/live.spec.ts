@@ -113,11 +113,11 @@ test("a page that lost its connection resumes after the last event it received, 
   await expect(entry(page, "Notes 2")).toBeVisible();
   // It asked for what came after the last event it had, and was sent that change once, not the one it had.
   // Lazy header components can subscribe before or after the initial connection opens.
-  const topics = ["admin.brand.*", "files.file.*", "notifications.notification.created", "notifications.notification.read"];
+  const topics = ["admin.brand.*", "files.file.*", "localization.catalog.published", "notifications.notification.created", "notifications.notification.read"];
   expect(fromPage).toHaveLength(2);
   expect(fromPage[0].every((message) => message.type === "subscribe" && message.after === undefined)).toBe(true);
   expect(fromPage[0].flatMap((message) => message.types).sort()).toEqual(topics);
-  expect(fromPage[1]).toEqual([{ type: "subscribe", types: topics, after: last }]);
+  expect(fromPage[1].map((message) => ({ ...message, types: [...message.types].sort() }))).toEqual([{ type: "subscribe", types: topics, after: last }]);
   expect(about(1)[0].event!.id).not.toBe(last);
   expect(await marked(page)).toBe(true);
 });

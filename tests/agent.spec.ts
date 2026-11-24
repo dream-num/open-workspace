@@ -105,7 +105,7 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
     { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Acme sync", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
     { text: "I made a folder and proposed the sync." },
   ]);
-  expect((await capability(request, "copilot.agent.wake", { task: "Get the Acme work started." })).status).toBe(200);
+  expect((await capability(request, "copilot.agent.wake", { task: "Get the Acme work started: a folder for notes and a calendar event for the sync." })).status).toBe(200);
   await page.goto("/#/agent");
   const main = agentPage(page);
   const proposal = main.locator(".ag-proposal[data-capability='calendar.event.create']");

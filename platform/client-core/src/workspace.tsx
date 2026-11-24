@@ -15,6 +15,7 @@ import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE, GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { listFiles, subscribe } from "./storage";
+import { catalogPublished } from "@open-workspace/core/language-packs";
 
 // The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
 const EditorShell = lazy(() => import("./editor/Editor"));
@@ -88,6 +89,8 @@ export function Workspace() {
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [localized]);
+  // An organization's newly published texts show without a reload, in the version its context names (GLB-017).
+  useLiveEvents(localized ? [catalogPublished.type] : [], () => void refreshLocalization().catch(() => {}));
 
   useEffect(() => {
     if (!scope) return;

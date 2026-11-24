@@ -20,7 +20,8 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       if (!folder || !isContainer(folder.kind) || isTrashed(files, folder)) return undefined;
       return ancestry(files, folder).map(parent => fileRef(place.workspace, parent.id));
     } },
-    events: ["files.file.created", "files.file.saved", "files.file.changed", "files.file.deleted", "files.file.transferred"],
+    // A place protected or no longer protected changes what of its files the index may hold (EN2).
+    events: ["files.file.created", "files.file.saved", "files.file.changed", "files.file.deleted", "files.file.transferred", "authorization.protection.changed"],
     async existing(workspace, after, limit) {
       const ids = (await store.catalog(workspace)).map(file => file.id).filter(id => !after || id > after).sort();
       const resources = ids.slice(0, limit).map(id => fileRef(workspace, id));
@@ -30,6 +31,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const { workspace } = event;
       const data = event.data as { id?: string; ids?: string[]; fields?: string[]; kind?: string };
       if (event.type === "files.file.deleted") return (data.ids ?? []).map(id => fileRef(workspace, id));
+      if (event.type === "authorization.protection.changed") {
+        const place = (event.data as { type?: string; resource?: string });
+        if (place.type !== FILE_RESOURCE_TYPE || !place.resource) return [];
+        const files = await store.catalog(workspace);
+        return files.filter(file => file.id === place.resource || ancestry(files, file).some(parent => parent.id === place.resource)).map(file => fileRef(workspace, file.id));
+      }
       if (!data.id || (event.type === "files.file.changed" && !data.fields?.some(field => ["name", "parentId", "trashedAt"].includes(field)))) return [];
       const affected = [fileRef(workspace, data.id)];
       if (event.type === "files.file.changed" && isContainer(data.kind ?? "") && data.fields?.some(field => field === "parentId" || field === "trashedAt")) {
@@ -51,8 +58,11 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       });
       if (!saved) return undefined;
       // Release the file transaction before parsing a potentially large editor snapshot.
-      const { file, content, places, revision } = saved;
-      const passages = content?.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
+      const { file, content, places } = saved;
+      // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
+      const shielded = await access.isProtected(resource.workspace, file.id);
+      const revision = shielded ? `${saved.revision}:protected` : saved.revision;
+      const passages = !shielded && content?.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
       return { resource, places, revision, updatedAt: file.modifiedAt, passages };
     },
@@ -63,9 +73,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const catalog = await store.catalog(context.workspace, ids);
       const visible = await access.reach(callerOf(context), catalog);
       const entries = new Map(catalog.map(file => [file.id, file]));
+      const shielded = await access.protectedIds(context.workspace, catalog);
       return resources.map(ref => {
         const file = current(ref, context.workspace) && visible.has(ref.id) ? entries.get(ref.id) : undefined;
-        return file && !isTrashed(catalog, file) ? revisionOf(file, ancestry(catalog, file)) : undefined;
+        if (!file || isTrashed(catalog, file)) return undefined;
+        const revision = revisionOf(file, ancestry(catalog, file));
+        return shielded.has(file.id) ? `${revision}:protected` : revision;
       });
     },
   };

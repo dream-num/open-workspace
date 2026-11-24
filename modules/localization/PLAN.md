@@ -33,11 +33,11 @@ Proves: GAT-09, GAT-10.
 
 Needs: G3.1, G2.
 
-1. Packs an administrator publishes (`managed`), with versions and rollback
-2. Overrides and a glossary per organization, validated like a pack
-3. The other 17 languages finalized at once, reviewed, and offered
+1. Packs an administrator publishes (`managed`), with versions and rollback. Built: `localization.catalog.*` on both databases, the published event, `catalogRevision` naming the pack, Admin › Account › Language packs; a managed language is not offered yet (DESIGN.md, Open)
+2. Overrides and a glossary per organization, validated like a pack. Built: an override pack checked like any other, with the organization's glossary (the one translation uses, A3) checked as warnings; the page shows an override only while its source is current
+3. The other 17 languages finalized at once, reviewed, and offered. Not done: it needs people to translate and review
 
-Proves: GAT-03, GAT-08, GAT-11.
+Proves: GAT-03 (partly: coverage counts only reviewed texts of the current source; the ten languages' real translations are step 3), GAT-08 (`apps/api/src/language-packs.test.ts`, `tests/language-packs.spec.ts`), GAT-11 (`tests/language-packs.spec.ts`).
 
 ## Every step
 

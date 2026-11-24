@@ -244,6 +244,8 @@ export const files: ServerModule = {
     async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
       const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
+      // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
+      await access.guard(caller, source, "export");
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
@@ -281,7 +283,7 @@ export const files: ServerModule = {
       // A refusal of the authorization service answers as the capabilities do.
       scope.setErrorHandler((error, _request, reply) =>
         error instanceof CatalogError ? reply.code(409).send({ message: error.message })
-          : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send({ code: error.code, message: error.message }) : reply.send(error));
+          : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send(error.toBody()) : reply.send(error));
       // The bytes of a file arrive as a stream and go to the store of bytes without being held in memory.
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
@@ -425,6 +427,9 @@ export const files: ServerModule = {
           return reply.send(Readable.from(opened.bytes));
         }
         const stored = await repository.content(caller.workspace, file.id);
+        // A protected file's content reaches only a browser approved for it, with a fresh proof (EN2), and so does the
+        // answer that it has none yet.
+        await access.guard(caller, file.id, !stored || stored.kind === "snapshot" ? "open" : "download");
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         if (!stored) return reply.code(204).send();
         if (file.driveId) await access.check(caller, file.id, "download");
@@ -605,6 +610,8 @@ export const files: ServerModule = {
           }
           return `${file.name} is a ${type || "binary"} file of ${entry.size ?? "unknown"} bytes kept in ${sources.nameOf(file.source.provider)}. Its content is not text.`;
         }
+        // A program never carries a browser's proof: a protected file is refused it with the reason (ENT-024).
+        await access.guard(callerOf(context), file.id, "open");
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (file.driveId) await access.check(callerOf(context), file.id, "download");

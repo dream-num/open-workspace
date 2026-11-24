@@ -1,6 +1,6 @@
 # Mail, compared with Gmail
 
-The mail module ([modules/mail](../../modules/mail/README.md)) has no interface yet. This page holds Gmail's measures for whoever builds it, so that the first version starts from the reference instead of from memory.
+The mail module ([modules/mail](../../modules/mail/README.md)) draws Web Mail from E2 on, from the measures below; "Web Mail as built" at the end says which it uses and what was not compared.
 
 Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, default density. Nothing was changed in the account, and none of its content is recorded here. Positions are from the window's left edge; the list, the conversation and the composer keep their sizes at other widths, and what stretches is said.
 
@@ -65,4 +65,22 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 ## Not measured
 
-A narrow window, and the settings tabs other than General.
+A narrow window, and the settings tabs other than General. Not captured for E2 either: the account switcher with several accounts and a delegated mailbox, which the work package asked for; the machine E2 was built on had no access to Google's products.
+
+## Web Mail as built (E2)
+
+Built on 2026-11-25 from the measures above, at default density, without a new capture of Gmail ([modules/mail/client/mail.css](../../modules/mail/client/mail.css)).
+
+| Part | Web Mail | Against Gmail |
+| --- | --- | --- |
+| Page and bar | `#f8fafd`; the bar 64px; the search field 720×48, radius 24px, `#e9eef6`, 16px type, a search button at its left and the options button at its right; white with a shadow when focused | As measured. The language, panels and launcher keep the workspace's places |
+| Menu of mailboxes | Before the account at the top right: the current mailbox's 32px picture and its address, then a menu 340px wide, radius 16px, rows 56px with the picture, name, address and, for a shared one, what the person may do there; the current row `#d3e3fd` with a check | Not measured: Gmail's account switcher was not captured. Gmail switches accounts from the account picture; here the workspace's account stays the account, and mailboxes switch in a menu of their own beside it (MAIL-022) |
+| Compose | 142×56 at (8, 72), radius 16px, `#c2e7ff`, 14px/500 `#001d35` | As measured |
+| Navigation | 256px; entries 240×32, radius 0 16px 16px 0, icon at 26px, current `#d3e3fd` and 700 `#001d35`; Inbox, Sent, Drafts, All Mail | No counts beside the entries, no labels: Stalwart's folders are those four here |
+| List | White panel, radius 16px, 16px from the bottom; toolbar 48px with refresh, "1–50 of n" in 12px `#5e5e5e`, newer and older; rows 40px, unread white and 700, read `#f2f6fc`, the inset line `rgba(100,121,143,.12)`; sender 200px with 32px after it; the date in 72px, 12px | No checkbox, star, importance or category tabs: none of them is built. No hover actions |
+| Conversation | Toolbar with back and mark as unread; subject 22px/28px `#1f1f1f` at 72px; picture 40px; sender 14px/20px/700; "to" and the date in 12px `#5e5e5e`; text 13px/19.5px Arial `#222`; files as 48px chips; Reply, Reply all and Forward outlined, 36px high, radius 18px, border `#747775`, 14px/500 `#444746`, 8px apart | No archive, spam, delete, move or labels, which Web Mail does not do yet. Reply is disabled with the reason in a shared mailbox one may only read |
+| Composer | 600px wide, at the bottom 15px from the right, radius 20px 20px 0 0, Gmail's shadow; title bar 40px, 14px/500 `#041e49` on `#f2f6fc` with Minimize and Save & close; From, To with Cc and Bcc, Subject, the text; Send 36px high on `#0b57d0`, radius 18px, Attach, and Discard at the right | The title bar's color and the From row are not Gmail's measures: From is always shown, as MAIL-023 asks. No send options, formatting, Drive, emoji, confidential mode or signature: not offered rather than faked |
+| Search options | A panel under the field, radius 0 0 8px 8px: From, To, Subject, Has the words, a date after and a date until, where to search, Has attachment; a condition the mailbox's provider cannot answer is disabled with the reason | Gmail's panel has "Doesn't have", size and "Date within"; here the two dates stand for "Date within" and the others are not offered. Results have no relevance order or highlighted words |
+| A phone | Under 720px: the navigation opens over the list from the menu button, the address beside the picture is hidden, the composer takes the screen's width | Not compared: Gmail's narrow window was not measured |
+
+The pages were not put side by side with Gmail: that comparison, with the screenshots, is left to the review of the pull request.

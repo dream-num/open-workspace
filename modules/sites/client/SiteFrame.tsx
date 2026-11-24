@@ -56,6 +56,11 @@ interface Listening { changed(file: string): void; reset(): void }
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site: string; version?: number; page?: string }
 
+/** A language's own name, as a language menu shows it; the tag where the browser has none. */
+function languageName(tag: string) {
+  try { return new Intl.DisplayNames([tag], { type: "language" }).of(tag) ?? tag; } catch { return tag; }
+}
+
 /**
  * A Site's page is untrusted and may read what its visitor may read. Its own policy lets it fetch, post and connect
  * nowhere, but a frame may still send itself to another address, and an address can carry data. Where a frame of
@@ -84,6 +89,8 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   const [frame, setFrame] = useState<Frame>();
   const [failure, setFailure] = useState("");
   const [renewal, setRenewal] = useState(0);
+  // The language the visitor chose among the Site's, for this frame only (G8): nothing of theirs or the Site's changes.
+  const [chosen, setChosen] = useState<string>();
   const opened = useRef(onOpened);
   opened.current = onOpened;
   const texts = useRef(t);
@@ -98,13 +105,13 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
     setFailure("");
     setFrame(undefined);
     setNavigation([]);
-    openFrame(target).then((answer) => {
+    openFrame({ ...target, ...(chosen ? { language: chosen } : {}) }).then((answer) => {
       if (!live) return;
       setFrame(answer);
       opened.current?.(answer);
     }, (error: unknown) => { if (live) { setFrame(undefined); setFailure(errorText(error)); } });
     return () => { live = false; };
-  }, [target.site, target.version, target.page, reload, renewal]);
+  }, [target.site, target.version, target.page, reload, renewal, chosen]);
 
   // A frame's address opens the Site for a while; a new one is asked for before it runs out.
   useEffect(() => {
@@ -245,7 +252,14 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   const root = new URL(frame.url);
   confine(root.origin);
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
+  const language = frame.info.language;
   return <div className={`ss-frame-shell ${className ?? ""}`}>
+    {language && language.supported.length > 1 && <div className="ss-frame-language">
+      <label htmlFor={`${frameName}-language`}>{t("sites.frameLanguage")}</label>
+      <select id={`${frameName}-language`} value={language.tag} onChange={(event) => setChosen(event.target.value)}>
+        {language.supported.map(({ tag, direction }) => <option key={tag} value={tag} lang={tag} dir={direction}>{languageName(tag)}</option>)}
+      </select>
+    </div>}
     {ownNavigation && navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>
       {navigation.map(({ label, target }, index) => {
         if ("page" in target) return <a key={index} href={siteRoot + target.page} target={frameName}>{label}</a>;

@@ -16,6 +16,7 @@ import { AgentIntro } from "./AgentIntro";
 import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
+import { TimeNote } from "./TimeNote";
 
 /*
  * The conversation, as Gemini's side panel shows it (docs/ui/copilot.md): what Copilot sees of the open app, a greeting
@@ -135,6 +136,7 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
       {run.prompt}
     </p>
     {working && target && run.target?.name && <p className="cp-target" role="status">{t("copilot.workingOn", { name: run.target.name })}</p>}
+    <TimeNote run={run} onChoose={(text) => void say(text, "text")}/>
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step}/></ul>

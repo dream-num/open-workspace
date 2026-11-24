@@ -1,7 +1,9 @@
+import { AsyncResource } from "node:async_hooks";
 import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
 import { configScopes } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { noticeTopics, settingNotice, type Notices } from "../bus/notices.ts";
 import { token } from "../module.ts";
 import type { DeploymentValues } from "./loader.ts";
 import type { ConfigPlaces, ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
@@ -79,8 +81,24 @@ export function createConfiguration(options: {
   groupsOf?: (organization: string, user: string, transactional: boolean) => Promise<string[]>;
   startedAt?: number;
   now?: () => number;
+  /**
+   * Where a change is told, so that every machine drops its copies of the settings it changed (N3): at once, and
+   * again once the transaction it was made in has committed, in case it was made inside a longer one.
+   */
+  notices?: Notices;
 }): ConfigurationService {
   const { deployment, repository, secrets } = options;
+  const { notices } = options;
+  const tell = (organization: string | undefined, keys: string[]) => {
+    for (const key of keys) notices?.notify(noticeTopics.settings, settingNotice(key, organization));
+  };
+  /**
+   * Bound here, where the service is made, a transaction of its own does not join the caller's but waits its turn
+   * behind it, as the events' listeners do (events/bus.ts): once it runs, the change has committed.
+   */
+  const tellOnceCommitted = AsyncResource.bind((organization: string | undefined, keys: string[]) => {
+    void repository.atomically(async () => undefined).then(() => tell(organization, keys), () => tell(organization, keys));
+  });
   const now = options.now ?? Date.now;
   const startedAt = options.startedAt ?? now();
   const byKey = new Map<string, ServerConfigDefinition>();
@@ -300,7 +318,7 @@ export function createConfiguration(options: {
     },
     async changeMany(scope, at, requests, context) {
       if (!requests.length) return [];
-      return repository.atomically(async (store) => {
+      const changed = await repository.atomically(async (store) => {
         const changed: ChangedSetting[] = [];
         for (const request of requests) {
           const { key } = request;
@@ -332,6 +350,12 @@ export function createConfiguration(options: {
         }
         return changed;
       });
+      if (notices) {
+        const keys = changed.map(({ key }) => key);
+        tell(at.organization, keys);
+        tellOnceCommitted(at.organization, keys);
+      }
+      return changed;
     },
     async history(key, scope, at) {
       const definition = known(key);

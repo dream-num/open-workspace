@@ -6,7 +6,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Search, Star, StarFilled, UserPlus, Users, X,
+  ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -117,6 +117,16 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
   const [error, setError] = useState("");
+  const [calling, setCalling] = useState(false);
+  /** Starts a call here, or goes to the one that runs, and opens it where calls are held: Meet's call page. */
+  async function startCall() {
+    setCalling(true);
+    try {
+      const started = await chatApi.startCall(id);
+      location.hash = `#/meet/call/${encodeURIComponent(started.call.id)}`;
+    } catch (failure) { setError(errorText(failure)); }
+    finally { setCalling(false); }
+  }
   const [openThread, setOpenThread] = useState<string>();
   const [root, setRoot] = useState<ChatMessage>();
   const [replies, setReplies] = useState<ChatMessage[]>([]);
@@ -332,7 +342,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
           if (data.thread === openThread) threadArrivals.current?.changed();
         }
         break;
-      case "message.edited": case "message.removed": case "reaction.changed":
+      case "message.edited": case "message.removed": case "reaction.changed": case "call.changed":
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
         if (data.thread) updateSummary(data.thread);
         break;
@@ -450,6 +460,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
           {view.external && <External/>}</span>
       </div>
       <div className="ch-conversation-tools">
+        {view.may.call.allowed && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")} title={t("chat.call.start")} disabled={calling}
+          onClick={() => void startCall()}><Phone size={20}/></button>}
         <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
         <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
         <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>

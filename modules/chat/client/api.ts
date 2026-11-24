@@ -40,6 +40,8 @@ export const chatApi = {
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
   removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
+  /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
+  startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
   preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) =>
     callCapability<{ pausedUntil: number | null }>("chat.preference.update", input),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),

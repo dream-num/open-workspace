@@ -35,6 +35,8 @@ export interface ChatDeps {
   documents?: Documents;
   authorization?: Authorization;
   events?: Events;
+  /** Whether calls are installed, so that a conversation says whether one can be started from it. */
+  calls?: boolean;
   now?: () => number;
 }
 
@@ -105,7 +107,7 @@ export function createChat(deps: ChatDeps) {
     if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);
   }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
-    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace));
+    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), Boolean(deps.calls));
   }
   const room = (conversation: StoredConversation) => {
     if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
@@ -170,7 +172,7 @@ export function createChat(deps: ChatDeps) {
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests), history,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, Boolean(deps.calls)), history,
       });
     }
     return views;

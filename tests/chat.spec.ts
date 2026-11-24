@@ -579,6 +579,43 @@ test("CAT-40: search finds what the reader may read, opens it in its thread, and
   await expect(results.getByRole("link")).toHaveCount(2);
 });
 
+test("RTC-014: a call started from a direct message shows one card to both, and the card follows the call", async () => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(grace, room.id);
+  await openConversation(ada, room.id);
+  const before = await timeline(grace).getByRole("group", { name: "Call", exact: true }).count();
+  const start = ada.getByRole("button", { name: "Start a call" });
+  // The entry sits with the header's other icon buttons, at their size.
+  await expect(start).toHaveCSS("width", "40px");
+  await expect(start).toHaveCSS("height", "40px");
+  await start.click();
+  // The caller is taken to where calls are held; the other person sees the card arrive in the open conversation.
+  await expect(ada).toHaveURL(/#\/meet\/call\/[\w-]+/);
+  const callId = decodeURIComponent(new URL(ada.url()).hash.split("/").pop()!);
+  const cards = timeline(grace).getByRole("group", { name: "Call", exact: true });
+  await expect(cards).toHaveCount(before + 1);
+  const card = cards.last();
+  await expect(card).toContainText("Ada Lovelace is calling");
+  const join = card.getByRole("link", { name: "Join" });
+  await expect(join).toHaveAttribute("href", `#/meet/call/${callId}`);
+  await expect(join).toHaveCSS("height", "40px");
+  // Declined on another of her devices: the card says so without a reload, and no longer offers to join.
+  await call(grace, "rtc.call.answer", { call: callId, accept: false });
+  await expect(card).toContainText("Call declined");
+  await expect(card.getByRole("link")).toHaveCount(0);
+  await expect(cards).toHaveCount(before + 1);
+  // The caller reads the same card, in her words.
+  await openConversation(ada, room.id);
+  await expect(timeline(ada).getByRole("group", { name: "Call", exact: true }).last()).toContainText("Call declined");
+  // On a phone's width the card stays inside the page.
+  await grace.setViewportSize({ width: 390, height: 844 });
+  await expect(card).toBeInViewport();
+  expect(await grace.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await grace.setViewportSize({ width: 1440, height: 900 });
+});
+
 test("CAT-42: Admin shows the message server and the conversations with their members, never their text", async () => {
   test.setTimeout(120_000);
   const [hedy, ada] = accounts;

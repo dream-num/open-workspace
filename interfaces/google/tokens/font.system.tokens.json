@@ -1,0 +1,10 @@
+{
+  "$description": "A brand's system font (U4): the interface in the typeface of the person's device. Nothing is fetched.",
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "display": {"$value": ["system-ui", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"]},
+      "body": {"$value": ["system-ui", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"]}
+    }
+  }
+}

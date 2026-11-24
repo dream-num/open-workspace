@@ -17,7 +17,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { AutomationRepository, DocumentFlow, DocumentRun } from "./repository.ts";
 import type { startRunner } from "./runner.ts";
-import { verifyFlow, type Limits } from "./verify.ts";
+import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
 
 /*
  * Flows kept as files (F1; FLW-001 to FLW-042). A flow is a Drive file of kind `flow` whose content is its Open
@@ -44,6 +44,8 @@ export interface DocumentOptions {
   tasks: Tasks;
   runner: ReturnType<typeof startRunner>;
   settings: Settings;
+  /** What the steps the engine runs itself find when a flow is checked (X6). */
+  stepVerifiers?: VerifyOptions["steps"];
 }
 
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
@@ -125,9 +127,9 @@ export function documentCapabilities(options: DocumentOptions) {
     };
   }
 
-  async function verify(context: ExecutionContext, definition: FlowDocument) {
+  async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}) });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
@@ -162,7 +164,7 @@ export function documentCapabilities(options: DocumentOptions) {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
-    const { findings } = await verify(context, definition);
+    const { findings } = await verify(context, definition, id);
     const errors = findings.filter((finding) => finding.severity === "error");
     if (errors.length) {
       throw new WorkspaceError("precondition_failed", `${file.name} stays off: ${errors.length === 1 ? "a check" : `${errors.length} checks`} failed. ${errors[0].message} ${errors[0].fix}`);
@@ -204,6 +206,7 @@ export function documentCapabilities(options: DocumentOptions) {
         ...(step.input !== undefined ? { input: ref("input") } : {}), ...(step.output !== undefined ? { output: ref("output") } : {}),
         ...(mine && step.input !== undefined ? { inputValue: step.input } : {}), ...(mine && step.output !== undefined ? { outputValue: step.output } : {}),
         ...(step.preview ? { preview: true as const } : {}), ...(step.confirm ? { confirm: true as const } : {}), ...(step.path !== undefined ? { path: step.path } : {}),
+        ...(step.wait && step.state === "waiting" ? { waiting: step.wait } : {}),
         ...(step.error ? { error: step.error } : {}),
       };
     });
@@ -356,7 +359,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }, async ({ id, revision }, context) => {
       const { flow } = await flows.visible(context, id);
       const definition = await flows.at(context, flow, revision);
-      return { id, revision, findings: (await flows.verify(context, definition)).findings };
+      return { id, revision, findings: (await flows.verify(context, definition, id)).findings };
     }),
     capability<{ id: string; revision: number }>({
       ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,

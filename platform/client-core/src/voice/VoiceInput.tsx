@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { insertTranscript, type VoiceEnding, type VoiceEngine, type VoiceState } from "@open-workspace/core/voice";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
@@ -15,9 +15,14 @@ export interface VoiceInputProps {
   language?: string;
   hints?: string[];
   encrypted?: boolean;
+  /**
+   * What the composer adds to the voice input's menu, under its own choices: Chat's choice between sending text and
+   * sending a voice message (VOI-034). The menu is shown for it even where voice input itself cannot be asked.
+   */
+  children?: ReactNode;
 }
 
-export function VoiceInput({ use, editor, onText, language, hints, encrypted }: VoiceInputProps) {
+export function VoiceInput({ use, editor, onText, language, hints, encrypted, children }: VoiceInputProps) {
   const t = useT();
   const [settings, setSettings] = useState<VoiceState>();
   const [phase, setPhase] = useState<VoicePhase>();
@@ -225,10 +230,10 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
       onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } begin(); }}>
       <Mic aria-hidden="true" size={22} />
     </button>
-    {!phase && settings && <details className="ow-voice-settings">
+    {!phase && (settings || children) && <details className="ow-voice-settings">
       <summary aria-label={t("workspace.voice.settings")} title={t("workspace.voice.settings")}><Settings aria-hidden="true" size={18} /></summary>
       <div>
-        <label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
+        {settings && <><label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
           onBlur={event => { if (event.target.value !== (settings.language ?? "")) void change({ language: event.target.value || null }); }} /></label>
         <label>{t("workspace.voice.ending")}<select value={settings.ending} disabled={!settings.may.ending}
           onChange={event => void change({ ending: event.target.value as VoiceEnding })}>
@@ -241,7 +246,8 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
         </select></label>
         {pack && <button type="button" className="ow-voice-install" disabled={installing} onClick={() => void install()}>
           {installing ? t("workspace.voice.installing", { language: pack.language }) : t("workspace.voice.install", { language: pack.language })}
-        </button>}
+        </button>}</>}
+        {children}
       </div>
     </details>}
     {phase && <>

@@ -39,7 +39,7 @@ function setup(answers: unknown[], more: { knowledge?: boolean; web?: boolean } 
     },
   } as unknown as CapabilityRegistry;
   const ai = startAi({ models, registry, origin: () => "https://workspace.example", researchWeb: async () => more.web ?? false });
-  const run = (id: string, input: object) => ai.capabilities.find((capability) => capability.definition.id === id)!.run(input as Record<string, unknown>, ada);
+  const run = async (id: string, input: object): Promise<unknown> => ai.capabilities.find((capability) => capability.definition.id === id)!.run(input as Record<string, unknown>, ada);
   return { ai, run, asked, calls };
 }
 const refused = (code: string, message: RegExp) => (problem: unknown) => {

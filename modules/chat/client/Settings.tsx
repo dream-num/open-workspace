@@ -46,7 +46,7 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic: Aut
             <span id="ch-automatic-label">{t("chat.settings.automaticTranslation")}</span>
             <small id="ch-automatic-note">{t("chat.settings.automaticTranslationHint")} {note}</small>
           </div>
-          <button type="button" role="switch" className={`ch-switch ${automatic.value ? "on" : ""}`} aria-checked={automatic.value}
+          <button type="button" role="switch" className={`ch-setting-switch ${automatic.value ? "on" : ""}`} aria-checked={automatic.value}
             aria-labelledby="ch-automatic-label" aria-describedby="ch-automatic-note" disabled={busy || Boolean(locked)} onClick={() => void turn()}><span/></button>
         </div>
         {error && <p className="ch-error" role="alert">{error}</p>}

@@ -4,6 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ContentUse } from "@open-workspace/core/protection";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
 import type { AccessBoundary, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -146,8 +147,17 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     return reached;
   }
 
-  function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>, situated: Map<string, Placement>, byId: Map<string, OwnedFile>): FileView {
-    const { owner, ownerName, driveId: _driveId, starred: _starred, openedAt: _openedAt, ...entry } = file;
+  /** Which files of a catalog are under a protected place (EN2): their names show, their previews do not. */
+  async function shieldedAmong(caller: Caller, situated: Map<string, Placement>) {
+    return authorization?.protectedAmong ? authorization.protectedAmong(caller.workspace, FILE, situated) : new Set<string>();
+  }
+
+  function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>, situated: Map<string, Placement>, byId: Map<string, OwnedFile>,
+    shielded = new Set<string>()): FileView {
+    const { owner, ownerName, driveId: _driveId, starred: _starred, openedAt: _openedAt, ...listed } = file;
+    // A protected file's first lines are its content: a list names it and holds them back (ENT-024).
+    const { preview: _preview, ...bare } = listed;
+    const entry = shielded.has(file.id) ? { ...bare, protected: true } : listed;
     const it = reached.get(file.id)!;
     const driveId = file.source ? undefined : situated.get(file.id)?.boundary?.id;
     const driveName = driveId && reached.has(driveId) ? byId.get(driveId)?.name : undefined;
@@ -190,9 +200,35 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     await authorization.check(caller.context, fileRef(caller.workspace, id), action);
   }
 
+  /**
+   * Refuses a file's content unless the caller's request comes from a browser approved for every protected place above
+   * it, with a fresh proof (EN2, decision 0044). Asked after `check` on every way content leaves: the page's routes,
+   * the documents port, the index, the editors' collaboration. Without the authorization service nothing is protected.
+   */
+  async function guard(caller: Caller, id: string, use: ContentUse) {
+    if (!authorization?.protect) return;
+    const context = caller.context ?? { workspace: caller.workspace, actor: { id: caller.user, name: caller.user, kind: "system" as const }, scopes: [], channel: "page" as const, requestId: "" };
+    await authorization.protect(context, fileRef(caller.workspace, id), use);
+  }
+  /** Which files of a catalog are under a protected place, whoever asks: one read of the protections for all of them. */
+  async function protectedIds(workspace: string, catalog: OwnedFile[]) {
+    return authorization?.protectedAmong ? authorization.protectedAmong(workspace, FILE, placementsOf(catalog)) : new Set<string>();
+  }
+  /** Whether a file is under a protected place, whoever asks. */
+  async function isProtected(workspace: string, id: string) {
+    return Boolean(authorization?.protectedPlaces && (await authorization.protectedPlaces(workspace, fileRef(workspace, id))).length);
+  }
+
   return {
     reach,
     check,
+    guard,
+    isProtected,
+    protectedIds,
+    /** Whether the content reaches the caller: `guard` as an answer. */
+    async reaches(caller: Caller, id: string, use: ContentUse) {
+      try { await guard(caller, id, use); return true; } catch (error) { if (isWorkspaceError(error) && error.code === "forbidden") return false; throw error; }
+    },
     /** The catalog as the caller may see it. */
     async visible(caller: Caller) {
       const catalog = await repository.catalog(caller.workspace);
@@ -200,7 +236,8 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const reached = await reach(caller, catalog, situated);
       const marks = await repository.marks(caller.workspace, caller.user);
       const byId = new Map(catalog.map((file) => [file.id, file]));
-      const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId));
+      const shielded = await shieldedAmong(caller, situated);
+      const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId, shielded));
       // A file in a folder its owner put in Trash goes with the folder, also for whoever does not see the folder.
       return { catalog, views: views.filter((view) => isTrashed(views, view) === isTrashed(catalog, byId.get(view.id)!)) };
     },
@@ -211,7 +248,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const reached = await reach(caller, catalog, situated);
       const byId = new Map(catalog.map((file) => [file.id, file]));
       const file = byId.get(id);
-      return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId) : undefined;
+      return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId, await shieldedAmong(caller, situated)) : undefined;
     },
     /** Rechecks the same permission rules while the file transaction holds the write lock. */
     async checkMove(store: FilesRepository, caller: Caller, id: string, parentId: string | null, actions: Action[]) {

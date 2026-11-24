@@ -182,3 +182,9 @@
 .ss-repair { position: fixed; top: 16px; left: 50%; z-index: 40; transform: translateX(-50%); max-width: min(560px, calc(100vw - 32px)); padding: 12px 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); }
 .ss-repair ul { margin: 4px 0 0; padding-inline-start: 20px; }
 @media (max-width: 600px) { .ss-bind-range { grid-template-columns: 1fr; } }
+
+/* A Site's languages (G8): the visitor's choice above the frame, and the author's list in Settings. */
+.ss-frame-language { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 24px; border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
+.ss-languages { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 16px; margin: 8px 0 16px; padding: 0; border: 0; }
+.ss-languages legend { margin-bottom: 8px; font-weight: var(--ow-font-weight-medium); }
+.ss-languages label { display: flex; align-items: center; gap: 8px; }

@@ -2,8 +2,8 @@ import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues,
-  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow,
 } from "../schema/automation.ts";
 
 const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
@@ -15,6 +15,20 @@ const updates = (columns: string, keys: string[]) => columns.split(", ").filter(
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   return repositoryOf<AutomationRepository>(database, {
+    tableWatch: async (on, workspace, flowId) => {
+      const row = (await on.query<WatchRow>("SELECT * FROM automation_table_watches WHERE workspace_id = $1 AND flow_id = $2", [workspace, flowId])).rows[0];
+      return row && watchRow(row);
+    },
+    tableWatches: async (on, workspace, file) =>
+      (await on.query<WatchRow>("SELECT * FROM automation_table_watches WHERE workspace_id = $1 AND file_id = $2 ORDER BY armed_at, flow_id", [workspace, file])).rows.map(watchRow),
+    async putTableWatch(on, watch) {
+      await on.query(`INSERT INTO automation_table_watches (${watchColumns}) VALUES (${places(watchColumns)})
+        ON CONFLICT (workspace_id, flow_id) DO UPDATE SET ${updates(watchColumns, ["workspace_id", "flow_id"])}`, watchValues(watch));
+    },
+    advanceTableWatch: async (on, workspace, flowId, version, { seen, added, checkedAt }) => ((await on.query(
+      "UPDATE automation_table_watches SET seen = $1, added = $2, checked_at = $3, version = version + 1 WHERE workspace_id = $4 AND flow_id = $5 AND version = $6",
+      [seen, added, checkedAt, workspace, flowId, version])).rowCount ?? 0) > 0,
+    async removeTableWatch(on, workspace, flowId) { await on.query("DELETE FROM automation_table_watches WHERE workspace_id = $1 AND flow_id = $2", [workspace, flowId]); },
     connections: async (on, workspace) => (await on.query<ConnectionRow>("SELECT * FROM automation_connections WHERE workspace_id = $1 ORDER BY name, id", [workspace])).rows.map(connectionRow),
     connection: async (on, workspace, id) => {
       const row = (await on.query<ConnectionRow>("SELECT * FROM automation_connections WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

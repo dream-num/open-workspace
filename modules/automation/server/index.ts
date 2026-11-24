@@ -16,7 +16,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
-import { automationModelUses, startAi } from "./ai.ts";
+import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
@@ -192,6 +192,7 @@ export const automation: ServerModule = {
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
+    aiFeatures: automationFeatures,
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);

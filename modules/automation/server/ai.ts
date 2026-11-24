@@ -10,7 +10,7 @@ import type { Availability, CapabilityDefinition, JsonSchema } from "@open-works
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability, CallFinding, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /*
@@ -47,6 +47,20 @@ export const automationModelUses: ModelUseDeclaration[] = [
     description: "Writes a report on a flow step's question from passages of the workspace's knowledge that the flow's owner may read." },
   { id: aiUses.draft, kind: "chat", needs: ["structured-output"], label: "Flows from words",
     description: "Drafts a flow from a person's description and the list of starters and steps they may use; the person reads and confirms it." },
+];
+
+/**
+ * The features an administrator turns on (decision 0054). A flow runs on its starter, not when someone waits, so its
+ * steps and its research run by themselves and are never proposed ticked; `automation.researchWeb` still says whether
+ * research reads the web once research is on.
+ */
+export const automationFeatures: ModelFeatureDeclaration[] = [
+  { id: "automation.aiSteps", name: "AI steps in flows", uses: [aiUses.step, aiUses.document], sends: ["messages", "documents", "typed"], runs: "itself",
+    description: "Runs a flow's AI steps and writes its documents when the flow runs, sending the step's instructions and what the flow collected." },
+  { id: "automation.flowResearch", name: "Research in flows", uses: [aiUses.research], sends: ["documents", "messages"], runs: "itself",
+    description: "Writes a report on a flow step's question when the flow runs, sending passages of the workspace its owner may read." },
+  { id: "automation.flowDrafts", name: "Flows from words", uses: [aiUses.draft], sends: ["typed"], runs: "asked", proposed: true,
+    description: "Drafts a flow from a person's description, sending the description and the starters and steps they may use." },
 ];
 
 /** How much material one step gives a model, in characters: what is beyond it is left out, and the model is told. */

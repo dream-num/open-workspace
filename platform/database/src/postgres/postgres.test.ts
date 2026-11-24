@@ -7,6 +7,7 @@ import { accountsRepositoryContract, appsRepositoryContract } from "@open-worksp
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
 import { subscriptionRepositoryContract } from "@open-workspace/server-core/subscriptions/testing";
+import { clusterRepositoryContract } from "@open-workspace/server-core/cluster/testing";
 import { outboxContract } from "@open-workspace/server-core/events/testing";
 import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
 import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
@@ -24,6 +25,7 @@ import { openPostgres, repositoryOf, type PostgresDatabase } from "./database.ts
 import { postgresFiles } from "./files.ts";
 import { postgresOrganization } from "./organization.ts";
 import { postgresSubscriptions } from "./subscriptions.ts";
+import { postgresCluster } from "./cluster.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { calendarRepositoryContract } from "@open-workspace/calendar-server/testing";
@@ -144,6 +146,7 @@ subscriptionRepositoryContract("postgres", async () => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresSubscriptions(database);
 });
+clusterRepositoryContract("postgres", async () => postgresCluster(await fresh()));
 idempotencyContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");

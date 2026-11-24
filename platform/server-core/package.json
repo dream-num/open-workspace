@@ -14,6 +14,8 @@
     "./authorization": "./src/authorization.ts",
     "./browsers": "./src/browsers.ts",
     "./call-permissions": "./src/call-permissions.ts",
+    "./bus": "./src/bus/bus.ts",
+    "./bus/notices": "./src/bus/notices.ts",
     "./busy": "./src/busy.ts",
     "./calls": "./src/calls.ts",
     "./capabilities": "./src/capabilities.ts",

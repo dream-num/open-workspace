@@ -6,7 +6,8 @@
   "description": "What Drive asks of a connector to an outside source of files: the DriveProvider contract",
   "exports": {
     ".": "./index.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./uploads": "./uploads.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

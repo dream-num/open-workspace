@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | Done | Catalog on the server, uploads, covers on cards, safe saving | done |
 | W4 | Personal files in the organization catalog | done |
-| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | implemented; transaction follow-up in [PR #128](https://github.com/dream-num/open-workspace/pull/128); populated Google Drive measurements tracked in [#5](https://github.com/dream-num/open-workspace/issues/5) |
+| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | done; transaction follow-up in [PR #128](https://github.com/dream-num/open-workspace/pull/128); the populated Google Drive measurements are in [the interface record](../../docs/ui/drive.md) |
 | W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
 | W8 | Version history | planned |
 | N1 | Upload, read, copy and replace file bytes through the local or S3-compatible store. The database commits the immutable key, length and SHA-256. Legacy uploads keep their original keys. | Drive integration implemented. End-to-end storage acceptance is tracked in [#6](https://github.com/dream-num/open-workspace/issues/6). |

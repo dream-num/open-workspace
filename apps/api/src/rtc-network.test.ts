@@ -85,7 +85,7 @@ async function network(t: TestContext, engine: "sqlite" | "postgres", variables:
       await wait(100);
     }
   }
-  const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
+  const events = async (type: string) => (await app.database.work.outbox.list({ workspace: "default", type, limit: 100 })) as unknown as { data: Record<string, unknown> }[];
   return { app, media, port, owner, who, http, tool, start, enter, eventually, roster, events, rtc: app.database.rtc };
 }
 

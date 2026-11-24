@@ -92,6 +92,19 @@ Proves: CL-02, CL-03, CL-08 in `cluster/service.test.ts` and `apps/api/src/clust
 
 Leaves to: N3 (the bus wakes the roster's readers and tells the other machines of a removal), N5 (the gateway that routes from `routable`, roles as processes, draining), N7 (upgrades one machine at a time, rotation of secrets).
 
+## N3: The bus between machines
+
+Needs: N2, K2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), sections 4, 5 and 14.
+
+1. The interface `Bus` and `BUS`, the bus of one machine, a network of buses in memory for the tests (`bus/bus.ts`): done
+2. Committed events relayed to every machine; the live hub caught up from the outbox when the bus is back (`events/bus.ts`, `events/live.ts`): done
+3. Notices and caches (`bus/notices.ts`); the configuration service tells changed settings; the server's copy of the services turned off: done
+4. The bus on the Redis protocol through the `redis` client, `WORKSPACE_BUS`, tests on Valkey standalone and in cluster mode, Valkey in CI: waits for the dependency
+
+Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two servers on PostgreSQL); the bus and notices in `bus/bus.test.ts` and `config/notices.test.ts`.
+
+Leaves to: N4 (collaboration asks `BUS.ready()` before a new session, and the SDK's own pub/sub), N5 (the worker woken and a removal heard through the bus), N6 (learning of a commit without the one lock).
+
 ## W16 group limits
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.

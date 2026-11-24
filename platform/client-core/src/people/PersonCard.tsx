@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
 import { useLocale, useT } from "../i18n";
 import { CalendarDays, Copy } from "../ui/icons";
+import { personActions } from "./actions";
 import { readCard } from "./directory";
 import { Avatar } from "./PeoplePicker";
 import "./people.css";
+
+export { personActions, registerPersonAction, type PersonAction } from "./actions";
 
 /*
  * The person card (PEO-002, PAT-03): wherever a person, group or agent is named, in a list, a message, a comment, a
@@ -17,22 +20,6 @@ import "./people.css";
  * Free and busy come from the calendar with the reader's access (COM-07, PEO-051). The calendar offers no port for it
  * yet, so the card says so instead of guessing.
  */
-
-/** An action an app puts on the card. */
-export interface PersonAction {
-  id: string;
-  /** The label, a message id of the app's catalog. */
-  label: string;
-  icon?: ComponentType<{ size?: number }>;
-  /** Whether it applies to this entry: a person, a group, an agent. */
-  applies?(entry: DirectoryCard): boolean;
-  run(entry: DirectoryCard): void;
-}
-
-const actions = new Map<string, PersonAction>();
-/** Called by an app's manifest: puts its action on every card it applies to. */
-export function registerPersonAction(action: PersonAction) { actions.set(action.id, action); }
-export const personActions = (entry: DirectoryCard) => [...actions.values()].filter((action) => action.applies?.(entry) ?? entry.kind === "person");
 
 /** The card's content, for a card already read. */
 export function PersonCard({ card }: { card: DirectoryCard }) {

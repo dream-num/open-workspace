@@ -50,6 +50,16 @@ Needs: V1.
 
 `tests/voice-device.spec.ts` runs the test composer in Chromium with a stand-in for the browser's recognizer and a tone for the microphone, against a composed workspace server. It checks VAT-11 (an encrypted conversation's microphone disabled with the reason, then heard on the device with no socket for audio and no request carrying audio or a word, and the session in the audit), review, cancel, a recognizer that pauses and one that fails, the longest duration and the silence rule, the pack's download, the vendor's switch, a browser without a recognizer, and the two switches in Admin. No real recognizer and no maker's speech service is used: what Chrome's on-device recognizer does with a real voice was not tried.
 
+## G5 text, direction and fonts
+
+Needs: G1 and G3.
+
+1. `text.ts`: names isolated where they are drawn and inside messages, key handlers that wait for a composition to end, names limited in graphemes, the order and the search of names by `platform/intl` (`names.ts`). Done, in the shell, the editor shell, the toolbar, the Share dialog, the product homes and the embedded picker
+2. Logical sides in every stylesheet of this part but `voice/`, the icons that point along the reading direction mirrored, and `direction.ts` with the test that keeps it so. Done
+3. `fonts.ts`: the fonts per script behind the interface pack's own, from sets the application registers or a manifest the deployment's page names. Done with a stand-in; the font packages are for the owner to add ([DESIGN.md](DESIGN.md#open))
+
+`text.test.ts`, `names.test.ts`, `direction.test.ts` and `fonts.test.ts` run in Node, the last against a stand-in for the few things of a browser it touches. `tests/text.spec.ts` holds GAT-23 to GAT-26 and the fonts on the built page, in Drive: it was written from the markup and not run, since this batch ran no browser. Composition is driven through Chrome's `Input.imeSetComposition`; a real input method on a real keyboard, Safari's order of events, and a screen in Arabic or Persian were not tried.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

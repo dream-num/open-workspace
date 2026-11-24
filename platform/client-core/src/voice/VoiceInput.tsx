@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { insertTranscript, type VoiceEnding, type VoiceState } from "@open-workspace/core/voice";
+import { insertTranscript, type VoiceEnding, type VoiceEngine, type VoiceState } from "@open-workspace/core/voice";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { Mic, Send, Settings, Stop, X } from "../ui/icons";
+import { deviceRecognizers, installDeviceLanguage, type DeviceRecognizers } from "./device";
 import { listen, type ListeningSession, type VoicePhase } from "./session";
 import "./voice.css";
 
@@ -24,6 +25,10 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
   const [status, setStatus] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [level, setLevel] = useState(0);
+  // What this browser can recognize by itself, for the language spoken: asked before the server is, which chooses.
+  const [own, setOwn] = useState<DeviceRecognizers & { language: string }>();
+  const [installing, setInstalling] = useState(false);
+  const engine = useRef<VoiceEngine | undefined>(undefined);
   const active = useRef<ListeningSession | undefined>(undefined);
   const root = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ x: number; y: number; at: number } | undefined>(undefined);
@@ -33,19 +38,38 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
   const resume = useRef(onText);
   resume.current = onText;
 
+  const spoken = useRef<string | undefined>(undefined);
   const refresh = useCallback(async () => {
     const version = ++revision.current;
-    const next = await callCapability<VoiceState>("models.voice.get", { use, encrypted }).catch(() => undefined);
-    if (version === revision.current) setSettings(next);
+    // The server's engine needs nothing of the browser; an engine on the device needs the browser to have one for
+    // the language, so the state is asked with what this browser has. A browser with none asks as it always did.
+    const ask = async (speaking: string) => {
+      const found = { ...await deviceRecognizers(speaking), language: speaking };
+      const state = await callCapability<VoiceState>("models.voice.get", { use, encrypted, ...(found.recognizers.length ? { recognizers: found.recognizers } : {}) }).catch(() => undefined);
+      return { found, state };
+    };
+    let { found, state: next } = await ask(language ?? spoken.current ?? navigator.language);
+    // The person's own language for voice input is the server's to say; the pack is checked again for it.
+    if (!language && next?.language && next.language !== found.language) ({ found, state: next } = await ask(next.language));
+    if (version === revision.current) {
+      spoken.current = next?.language ?? spoken.current;
+      setOwn(found);
+      setSettings(next);
+    }
     return next;
-  }, [use, encrypted]);
+  }, [use, encrypted, language]);
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { revision.current++; active.current?.cancel(); active.current = undefined; window.removeEventListener("focus", refresh); };
   }, [refresh]);
   const blocked = settings?.state !== "ready";
-  const reason = settings?.reason ?? t("workspace.voice.unavailable");
+  // The pack for this language can be fetched to the device, and the organization allows the device to listen.
+  const pack = own?.pack && settings?.engines.includes("device") ? own : undefined;
+  // Where only the device may listen, the missing pack is the reason, and fetching it the way out.
+  const reason = blocked && pack && settings?.refusal === "device_only"
+    ? t("workspace.voice.packNeeded", { language: pack.language })
+    : settings?.reason ?? t("workspace.voice.unavailable");
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘+Shift+S" : "Ctrl+Shift+S";
 
   function apply(spoken: string, ending: VoiceEnding, lang?: string) {
@@ -90,10 +114,14 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
     const from = input.selectionStart ?? input.value.length;
     selected.current = { value: input.value, from, to: input.selectionEnd ?? from };
     setStatus("");
-    active.current = listen({ use, encrypted, language, hints }, {
+    engine.current = undefined;
+    active.current = listen({ use, encrypted, language, hints, ...(own?.recognizers.length ? { recognizers: own.recognizers } : {}) }, {
+      engine(value) { engine.current = value; },
       phase(value) {
         setPhase(value);
-        setStatus(value === "starting" ? t("workspace.voice.starting") : value === "listening" ? t("workspace.voice.listening") : t("workspace.voice.transcribing"));
+        // Where the person is heard is said with the state: on this device, or by the browser maker's service.
+        const listening = engine.current === "device" ? t("workspace.voice.listeningDevice") : engine.current === "vendor" ? t("workspace.voice.listeningVendor") : t("workspace.voice.listening");
+        setStatus(value === "starting" ? t("workspace.voice.starting") : value === "listening" ? listening : t("workspace.voice.transcribing"));
       },
       meter(time, loudness) { setSeconds(Math.floor(time)); setLevel(loudness); },
       words: setText,
@@ -106,8 +134,11 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
         reset();
         if (draft) apply(draft, "review");
         const reasons = { permission: t("workspace.voice.permission"), microphone: t("workspace.voice.microphone"),
-          interrupted: t("workspace.voice.interrupted"), connection: t("workspace.voice.connection"), unavailable: t("workspace.voice.unavailable") };
+          interrupted: t("workspace.voice.interrupted"), connection: t("workspace.voice.connection"), unavailable: t("workspace.voice.unavailable"),
+          device: t("workspace.voice.deviceFailed") };
         setStatus(detail ?? reasons[problem]);
+        // The pack may have gone, or the organization's switch: the microphone says so before the next try.
+        if (problem === "device") void refresh();
       },
     });
   }
@@ -141,12 +172,26 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
 
   async function change(values: { language?: string | null; ending?: VoiceEnding; silenceSeconds?: number }) {
     try {
-      setSettings(await callCapability<VoiceState>("models.voice.set", { use, ...values }));
+      const changed = await callCapability<VoiceState>("models.voice.set", { use, ...values });
       setStatus("");
+      // Another language may have another pack on this device, and the answer above was given without this
+      // browser's recognizers: where there are any, the state is asked again with them.
+      if (own?.recognizers.length || values.language !== undefined) await refresh(); else setSettings(changed);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : reason);
       void refresh();
     }
+  }
+  /** Fetches the language's pack to this device, which the person asked for by pressing the button. */
+  async function install() {
+    if (!pack || installing) return;
+    setInstalling(true);
+    setStatus(t("workspace.voice.installing", { language: pack.language }));
+    const done = await installDeviceLanguage(pack.language);
+    if (!root.current) return;
+    setInstalling(false);
+    setStatus(done ? "" : t("workspace.voice.installFailed"));
+    await refresh();
   }
   const label = phase ? t("workspace.voice.stop") : t("workspace.voice.start");
   return <div ref={root} className="ow-voice">
@@ -191,6 +236,9 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
           <option value={0}>{t("workspace.voice.never")}</option>
           {Array.from({ length: 10 }, (_, index) => index + 1).map(n => <option key={n} value={n}>{n}</option>)}
         </select></label>
+        {pack && <button type="button" className="ow-voice-install" disabled={installing} onClick={() => void install()}>
+          {installing ? t("workspace.voice.installing", { language: pack.language }) : t("workspace.voice.install", { language: pack.language })}
+        </button>}
       </div>
     </details>}
     {phase && <>

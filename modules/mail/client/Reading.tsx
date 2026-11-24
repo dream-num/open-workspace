@@ -1,0 +1,200 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Cover } from "@open-workspace/client-core/covers";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { download, errorText } from "@open-workspace/client-core/shell";
+import { fileAsNow } from "@open-workspace/client-core/storage";
+import { Download, FileSpreadsheet, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
+import type { MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
+import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
+
+/*
+ * What Web Mail draws of a message it reads (E4): its HTML, cleaned on the server, in a frame that runs nothing and
+ * fetches nothing (MAIL-060); its remote pictures held back until the reader asks, then fetched through the workspace
+ * (MAT-10); the cards of the workspace's files it links to, each as the reader may see it now (MAIL-050, MAT-09); an
+ * attached message opened in place (MAIL-040); each recipient's delivery under a sent message (MAIL-030).
+ */
+
+/** The frame's own rules: pictures from data addresses only, inline styles, nothing else; links open in a new tab. */
+const FRAME_HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">`
+  + `<base target="_blank"><style>html,body{margin:0;padding:0}body{font:14px/20px Arial,Helvetica,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>`;
+const unescape = (value: string) => value.replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const dataUrl = (type: string, content: string) => `data:${type};base64,${content}`;
+const quote = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+/** Puts the pictures that are known in place of their placeholders; only data addresses go in. */
+export function filled(html: string, inline: Record<string, string>, remote: Record<number, string>) {
+  return html
+    .replace(/data-cid="([^"]*)"/g, (whole, cid: string) => inline[unescape(cid)]?.startsWith("data:image/") ? `src="${quote(inline[unescape(cid)])}"` : whole)
+    .replace(/data-remote="(\d+)"/g, (whole, index: string) => remote[Number(index)]?.startsWith("data:image/") ? `src="${quote(remote[Number(index)])}"` : whole);
+}
+
+/** A message's cleaned HTML in a sandboxed frame, with Gmail's bar for pictures not displayed. */
+export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
+  html: string; remote: number; inline?: Record<string, string>; label: string; onRemote: () => Promise<RemoteImage[]>;
+}) {
+  const t = useT();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [pictures, setPictures] = useState<Record<number, string>>();
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState("");
+  const document = useMemo(() => `<!doctype html><html><head>${FRAME_HEAD}</head><body>${filled(html, inline, pictures ?? {})}</body></html>`, [html, inline, pictures]);
+  const fit = () => {
+    const inner = frame.current?.contentDocument?.documentElement;
+    if (frame.current && inner) frame.current.style.height = `${Math.max(40, inner.scrollHeight)}px`;
+  };
+  async function show() {
+    setLoading(true);
+    setProblem("");
+    try {
+      const images = await onRemote();
+      setPictures(Object.fromEntries(images.filter((image): image is Extract<RemoteImage, { content: string }> => "content" in image).map((image) => [image.index, dataUrl(image.type, image.content)])));
+      const failed = images.filter((image) => "problem" in image).length;
+      if (failed) setProblem(t("mail.read.someImagesFailed", { count: failed }));
+    } catch (failure) {
+      setProblem(errorText(failure));
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <div className="ml-html">
+    {remote > 0 && !pictures && <div className="ml-images-bar" role="status">
+      <span>{t("mail.read.imagesBlocked")}</span>
+      <button type="button" className="ml-text-button" disabled={loading} onClick={() => void show()}>{t(loading ? "mail.read.imagesLoading" : "mail.read.showImages")}</button>
+    </div>}
+    {problem && <p className="ml-why" role="alert">{problem}</p>}
+    {/* No scripts may run in it; the same origin only lets the page measure its height. */}
+    <iframe ref={frame} className="ml-html-frame" title={label} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={document} onLoad={fit}/>
+  </div>;
+}
+
+/** A message's body: its cleaned HTML with its inline pictures, or its text. */
+export function MessageBody({ mailbox, message }: { mailbox: string; message: MailMessage }) {
+  const t = useT();
+  const [inline, setInline] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!message.html) return;
+    const wanted = message.attachments.filter((file) => file.cid && message.html!.includes(`data-cid="${quote(file.cid)}"`) && file.type.startsWith("image/"));
+    let current = true;
+    void Promise.all(wanted.map(async (file) => [file.cid!, dataUrl(file.type, (await mailApi.attachment(mailbox, message.id, file)).content)] as const))
+      .then((found) => { if (current) setInline(Object.fromEntries(found)); }, () => undefined);
+    return () => { current = false; };
+  }, [mailbox, message.id, message.html]);
+  if (!message.html) return <div className="ml-body-text">{message.text}</div>;
+  return <HtmlBody html={message.html} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)}/>;
+}
+
+/**
+ * A workspace file in a message, as a card (MAIL-050): its current cover and name for a reader who may open it, a
+ * restricted card with nothing of the file for one who may not. Either way it opens in a new tab, where the
+ * workspace's sharing decides.
+ */
+export function FileCard({ card }: { card: MailCard }) {
+  const t = useT();
+  const [file, setFile] = useState<WorkspaceFile | null>();
+  useEffect(() => {
+    if (card.access !== "open") return;
+    let current = true;
+    void fileAsNow(card.file).then((found) => { if (current) setFile(found); }, () => { if (current) setFile(null); });
+    return () => { current = false; };
+  }, [card.file, card.access]);
+  if (card.access !== "open" || file === null) {
+    return <a className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
+      <span className="ml-card-cover" aria-hidden="true"><Lock size={32}/></span>
+      <span className="ml-card-name"><Lock size={16} aria-hidden="true"/><span>{t("mail.card.restricted")}</span></span>
+    </a>;
+  }
+  const name = file?.name ?? card.name ?? "";
+  return <a className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")}>
+    <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><FileSpreadsheet size={40}/></Cover> : <FileSpreadsheet size={40}/>}</span>
+    <span className="ml-card-name"><FileSpreadsheet size={16} aria-hidden="true"/><span>{name}</span></span>
+  </a>;
+}
+
+/** Each recipient's delivery under a sent message (MAIL-030), or why nothing is known (MAIL-031, MAIL-032). */
+export function Delivery({ mailbox, message }: { mailbox: string; message: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [answer, setAnswer] = useState<DeliveryAnswer>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let current = true;
+    void mailApi.delivery(mailbox, message).then((found) => { if (current) setAnswer(found); }, (failure) => { if (current) setProblem(errorText(failure)); });
+    return () => { current = false; };
+  }, [mailbox, message]);
+  if (problem) return <p className="ml-delivery ml-why">{problem}</p>;
+  if (!answer) return null;
+  if (!answer.available) return <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {answer.reason}</span></p>;
+  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  return <section className="ml-delivery" aria-label={t("mail.read.delivery")}>
+    <h3>{t("mail.read.delivery")}</h3>
+    <ul>{answer.recipients.map((record) => <li key={record.recipient} className={`ml-delivery-${record.status}`}>
+      <span className="ml-delivery-who">{record.recipient}</span>
+      <span className="ml-delivery-status">{t(`mail.delivery.${record.status}`)}</span>
+      <span className="ml-muted">{when(record.at)}{record.attempts > 1 ? ` · ${t("mail.read.answers", { count: record.attempts })}` : ""}</span>
+      {record.reason && <span className="ml-why">{record.reason}</span>}
+    </li>)}</ul>
+  </section>;
+}
+
+function Dialog({ label, onClose, children, wide }: { label: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const t = useT();
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [onClose]);
+  return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className={`ml-dialog ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={label}>
+      <header><h2>{label}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
+      <div className="ml-dialog-body">{children}</div>
+    </section>
+  </div>;
+}
+
+/** An attached message opened in place (MAIL-040), under the same cleaning as any message. */
+export function MessagePreview({ mailbox, message, attachment, name, onClose }: { mailbox: string; message: string; attachment: string; name: string; onClose: () => void }) {
+  const t = useT();
+  const locale = useLocale();
+  const [preview, setPreview] = useState<MailPreview>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => { void mailApi.preview(mailbox, message, attachment).then(setPreview, (failure) => setProblem(errorText(failure))); }, [mailbox, message, attachment]);
+  const save = (part: string) => void mailApi.part(mailbox, message, attachment, part).then((file) => download(blobOf(file.content, file.type), file.name), (failure) => setProblem(errorText(failure)));
+  return <Dialog label={preview?.subject || name} onClose={onClose} wide>
+    {problem && <p className="ml-problem" role="alert">{problem}</p>}
+    {!preview && !problem && <p role="status">{t("mail.web.loading")}</p>}
+    {preview && <article className="ml-preview" aria-label={t("mail.read.attachedMessage")}>
+      <dl className="ml-preview-head">
+        <dt>{t("mail.web.from")}</dt><dd>{preview.from}</dd>
+        <dt>{t("mail.web.to")}</dt><dd>{[...preview.to, ...preview.cc].join(", ")}</dd>
+        {preview.date !== undefined && <><dt>{t("mail.read.date")}</dt><dd>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(preview.date))}</dd></>}
+      </dl>
+      {preview.html
+        ? <HtmlBody html={preview.html} remote={preview.remote} label={t("mail.read.body", { from: preview.from })} onRemote={() => mailApi.remote(mailbox, message, attachment)}/>
+        : <div className="ml-body-text">{preview.text}</div>}
+      {preview.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
+        {preview.attachments.map((file) => <li key={file.part}>
+          {file.type.startsWith("image/") ? <Image size={20} aria-hidden="true"/> : <FileText size={20} aria-hidden="true"/>}<span className="ml-file-name">{file.name}</span>
+          <button type="button" className="ml-round small" onClick={() => save(file.part)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
+        </li>)}
+      </ul>}
+    </article>}
+  </Dialog>;
+}
+
+/** Show original (MAIL-040): the message as it is, with its headers, and a download of it as an .eml. */
+export function Original({ mailbox, message, onClose }: { mailbox: string; message: string; onClose: () => void }) {
+  const t = useT();
+  const [file, setFile] = useState<{ name: string; type: string; content: string }>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => { void mailApi.original(mailbox, message).then(setFile, (failure) => setProblem(errorText(failure))); }, [mailbox, message]);
+  const text = useMemo(() => file ? new TextDecoder("utf-8").decode(Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0))) : "", [file]);
+  return <Dialog label={t("mail.read.original")} onClose={onClose} wide>
+    {problem && <p className="ml-problem" role="alert">{problem}</p>}
+    {!file && !problem && <p role="status">{t("mail.web.loading")}</p>}
+    {file && <>
+      <div className="ml-dialog-actions"><button type="button" className="ml-outlined" onClick={() => download(blobOf(file.content, file.type), file.name)}><Download size={18}/>{t("mail.read.downloadOriginal")}</button></div>
+      <pre className="ml-original" aria-label={t("mail.read.original")}>{text}</pre>
+    </>}
+  </Dialog>;
+}

@@ -69,12 +69,66 @@ export interface TokenHolder {
   grant: AppGrant;
   client: AppClient;
   user: User;
+  /** Set when the token is a service account's own (K6): the account's state and its organization's name, read with the token. */
+  service?: { state: StoredServiceAccount["state"]; workspaceName: string };
 }
+
+/**
+ * A service account as it is kept (K6, decision 0056). Its id is also the id of its row among the users, which
+ * gives it a name wherever a person's would stand, and of its client, which its tokens hang on through a grant of
+ * its own. It has no membership: it belongs to `workspace` by this row alone.
+ */
+export interface StoredServiceAccount {
+  id: string;
+  workspace: string;
+  name: string;
+  purpose: string;
+  /** The member who answers for it. */
+  responsible: string;
+  /** The scopes it was given: `read`, `write`, `administer`. */
+  scopes: string[];
+  /** The grant its tokens are made from: revoking it ends them all. */
+  grantId: string;
+  state: "active" | "disabled";
+  version: number;
+  createdBy: string;
+  createdAt: number;
+}
+
+/** A stored account with what is read beside it: names, and when a token of it was last used. */
+export interface ServiceAccountEntry extends StoredServiceAccount {
+  workspaceName: string;
+  responsibleName: string;
+  usedAt?: number;
+}
+
+/**
+ * A credential of a service account. A secret is kept as its SHA-256 and never as itself; a key as its public
+ * half. One that was replaced has `expiresAt`, the end of the overlap; one that was revoked has `revokedAt`.
+ */
+export interface StoredServiceCredential {
+  id: string;
+  accountId: string;
+  kind: "secret" | "key";
+  /** For a secret: its SHA-256, in hex. */
+  secretHash?: string;
+  /** For a key: its public half, a JSON Web Key as text, and the algorithm its signatures use. */
+  publicKey?: string;
+  algorithm?: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt?: number;
+  revokedAt?: number;
+  usedAt?: number;
+}
+
+/** How often a credential was presented wrongly under one key: an account, or an address. */
+export interface CredentialAttempts { failures: number; lastAt: number; blockedUntil: number }
 
 export interface AppsRepository {
   putClient(client: AppClient): Promise<void>;
   client(id: string): Promise<AppClient | undefined>;
-  /** Every app that has a grant in the organization or a policy there, for its administrators. */
+  /** Every app that has a grant in the organization or a policy there, for its administrators. Service accounts are not apps and are left out. */
   clientsIn(workspace: string): Promise<{ client: AppClient; policy?: AppPolicy; people: number }[]>;
   policy(workspace: string, clientId: string): Promise<AppPolicy | undefined>;
   /** `undefined` takes the organization's word back. */
@@ -85,8 +139,8 @@ export interface AppsRepository {
   grant(id: string): Promise<AppGrant | undefined>;
   /** Adds a grant, or replaces the one with the same id. */
   putGrant(grant: AppGrant): Promise<void>;
-  /** A person's grants that stand, with their apps. */
-  grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient }[]>;
+  /** A person's grants that stand, with their apps and the name of the organization each is for. */
+  grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient; workspaceName?: string }[]>;
   /** Active grants to one app in this organization, ordered by grant ID. Includes former members. */
   grantsIn(workspace: string, app: string, after: string, limit: number): Promise<OrganizationAppGrant[]>;
   /** Takes the grant back, and every token made from it. */
@@ -99,12 +153,50 @@ export interface AppsRepository {
   moveCode(id: string, from: AppCode["state"], to: AppCode["state"], grantId?: string): Promise<boolean>;
   pollCode(id: string, now: number): Promise<void>;
 
-  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number): Promise<void>;
+  /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
+  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string): Promise<void>;
   /** What a token stands for, by its hash, whether or not it is still good: the caller checks. */
   token(id: string): Promise<TokenHolder | undefined>;
   revokeToken(id: string, now: number): Promise<void>;
   /** Notes that a grant was used, at most once a minute's worth of precision. */
   touchGrant(id: string, now: number): Promise<void>;
+
+  /* ---- service accounts (K6) ---- */
+
+  /** Adds a service account: its row, its name among the users, its client and the grant its tokens hang on, together. */
+  createServiceAccount(account: StoredServiceAccount): Promise<void>;
+  /**
+   * Stores a changed account when its version is `expectedVersion`, with the version after it, and answers whether
+   * it did. The name and the scopes follow among the users, the client and the grant.
+   */
+  updateServiceAccount(account: StoredServiceAccount, expectedVersion: number): Promise<boolean>;
+  serviceAccount(id: string): Promise<ServiceAccountEntry | undefined>;
+  /** An organization's service accounts, by name. */
+  serviceAccountsIn(workspace: string): Promise<ServiceAccountEntry[]>;
+  putServiceCredential(credential: StoredServiceCredential): Promise<void>;
+  /** An account's credentials that were not revoked, newest first; the caller checks whether one has run out. */
+  serviceCredentials(accountId: string): Promise<StoredServiceCredential[]>;
+  /**
+   * Sets an end to an account's credentials other than `except`, and to the tokens made with them: none of them
+   * is good after `at`. One that ends sooner already keeps its end.
+   */
+  expireServiceCredentials(accountId: string, except: string, at: number): Promise<void>;
+  /** Revokes one credential of an account, or all of them, with every token made with them, and answers which. */
+  revokeServiceCredentials(accountId: string, credentialId: string | undefined, now: number): Promise<string[]>;
+  /** Notes that a credential was used, at most once a minute's worth of precision. */
+  touchServiceCredential(id: string, now: number): Promise<void>;
+  /** Ends every token of a grant without ending the grant, as disabling a service account does. */
+  revokeTokensOf(grantId: string, now: number): Promise<void>;
+
+  /** The failed attempts counted under a key. */
+  credentialAttempts(key: string): Promise<CredentialAttempts | undefined>;
+  /** Counts one more failed attempt, starting again at one when the last was before `resetBefore`, and answers the count. */
+  failCredentialAttempt(key: string, now: number, resetBefore: number): Promise<number>;
+  /** Refuses the key's attempts until `until`. */
+  blockCredentialAttempts(key: string, until: number): Promise<void>;
+  clearCredentialAttempts(key: string): Promise<void>;
+  /** Remembers a signed assertion's id until it runs out, and answers false when it was presented before. */
+  useAssertion(id: string, expiresAt: number): Promise<boolean>;
 
   /** Drops codes that ran out and tokens that ended long ago. */
   sweep(now: number): Promise<void>;

@@ -130,20 +130,26 @@ export type Scope = "read" | "write" | "admin";
 
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of
- * its own. Every route and every tool is given one of these, whichever way the caller proved who it is.
+ * its own; a service is a service account, an organization's own caller that works for no person (decision 0056).
+ * Every route and every tool is given one of these, whichever way the caller proved who it is.
  * `workspace` is the organization the request works in, with the caller's role there; it is absent for someone
- * who signed in and belongs to no organization yet, who can do nothing but accept an invitation.
+ * who signed in and belongs to no organization yet, who can do nothing but accept an invitation. A service account
+ * always has one: the organization it belongs to, and no other.
  */
 export interface Principal {
   user: User;
-  kind: "person" | "agent";
+  kind: "person" | "agent" | "service";
   scopes: Scope[];
   workspace?: WorkspaceSummary;
-  /** Set when an app acts for the person with a token they granted it (K1): what they may do, narrowed by the grant. */
+  /**
+   * Set when an app acts for the person with a token they granted it (K1): what they may do, narrowed by the grant.
+   * For a service account it names the account itself and the standing its tokens hang on, so that work it asked
+   * for which runs later is checked against that standing as an app's is against its grant.
+   */
   via?: Delegation;
 }
 
-/** An app acting for a person, by the grant they gave it in one organization. */
+/** An app acting for a person, by the grant they gave it in one organization; or a service account, by its own standing. */
 export interface Delegation {
   /** The app's client id. */
   client: string;

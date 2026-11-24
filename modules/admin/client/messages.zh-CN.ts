@@ -623,4 +623,10 @@ export default {
   "admin.setting.region.oldCopiesDays.label": "迁移后旧副本的保留天数",
   "admin.setting.region.oldCopiesDays.description": "组织迁出后，留在原区域的副本在被移除前保留多久。",
   "admin.regions.refusals": "策略拒绝的操作都会被记录，包括当时要执行的操作及其目的地：",
+  "admin.setting.identity.credentialOverlapHours.label": "轮换服务账号凭据时的重叠时间",
+  "admin.setting.identity.credentialOverlapHours.description": "服务账号获得新凭据后，之前的凭据最多还能继续使用多少小时。一次轮换可以要求更短的时间，但不能更长。0 表示立即失效。",
+  "admin.setting.identity.credentialAttempts.label": "服务账号登录被放慢前允许的失败次数",
+  "admin.setting.identity.credentialAttempts.description": "服务账号的凭据连续出示错误多少次后，后续尝试会被暂时拒绝。同一地址允许的次数是它的十倍。",
+  "admin.setting.identity.credentialLockoutSeconds.label": "失败次数过多后的首次延迟",
+  "admin.setting.identity.credentialLockoutSeconds.description": "服务账号的凭据出示错误次数过多后，尝试会被拒绝多少秒。之后每失败一次，延迟加倍，最长 15 分钟。",
 } satisfies Record<string, string>;

@@ -21,6 +21,11 @@ export function accessRepositoryContract(name: string, make: () => AccessReposit
       [[{ kind: "group", id: "g1" }, "editor", "ada"], [{ kind: "user", id: "grace" }, "editor", "bob"]]);
     assert.deepEqual(await store.granted("default", "drive.file", [{ kind: "user", id: "grace" }, { kind: "members" }]), ["f1", "f2"]);
     assert.deepEqual(await store.granted("default", "drive.file", [{ kind: "user", id: "eve" }]), []);
+    // Everything one subject was given, across types and in that organization alone (K6).
+    await store.putGrant("default", grant("s1", { type: "sites.site", role: "manager", grantedAt: 201 }));
+    assert.deepEqual((await store.grantsOf("default", { kind: "user", id: "grace" })).map((entry) => [entry.type, entry.resource, entry.role]),
+      [["drive.file", "f1", "editor"], ["sites.site", "s1", "manager"]]);
+    assert.deepEqual(await store.grantsOf("default", { kind: "user", id: "eve" }), []);
     await store.removeGrant("default", "drive.file", "f1", { kind: "user", id: "grace" });
     assert.deepEqual((await store.grants("default", "drive.file", ["f1", "f2"])).map((entry) => entry.resource), ["f1", "f2"]);
     await store.forget("default", "drive.file", ["f1"]);

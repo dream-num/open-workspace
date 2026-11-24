@@ -33,6 +33,7 @@
     "./notification": "./src/notification.ts",
     "./organization": "./src/organization.ts",
     "./resource": "./src/resource.ts",
+    "./service-account": "./src/service-account.ts",
     "./subscription": "./src/subscription.ts",
     "./surface": "./src/surface.ts",
     "./task": "./src/task.ts",

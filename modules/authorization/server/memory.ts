@@ -15,6 +15,10 @@ export function memoryAccess(): AccessRepository {
       return [...new Set(state.grants.filter((grant) => grant.workspace === workspace && grant.type === type && subjects.some((subject) => sameSubject(subject, grant.subject)))
         .map((grant) => grant.resource))].sort();
     },
+    async grantsOf(workspace, subject) {
+      return state.grants.filter((grant) => grant.workspace === workspace && sameSubject(subject, grant.subject))
+        .sort((left, right) => left.type.localeCompare(right.type) || left.resource.localeCompare(right.resource)).map((grant) => copy(strip(grant)));
+    },
     async putGrant(workspace, grant) {
       const there = state.grants.find((entry) => entry.workspace === workspace && entry.type === grant.type && entry.resource === grant.resource && sameSubject(entry.subject, grant.subject));
       if (there) Object.assign(there, { role: grant.role, grantedBy: grant.grantedBy, grantedAt: grant.grantedAt });

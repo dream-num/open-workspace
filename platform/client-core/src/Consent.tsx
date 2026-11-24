@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
+import type { ConsentRequestView } from "@open-workspace/core/service-account";
+import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
 import { useT } from "./i18n";
@@ -12,15 +14,17 @@ import { CircleAlert, ShieldCheck } from "./ui/icons";
  * Google's consent screen: the app's name, the account and organization it would act in, what it would be able to
  * do, and Cancel or Allow. `#/authorize?…` carries an app's authorization request; `#/device` takes the code a
  * program without a browser shows, such as the command line, and then asks the same question.
+ *
+ * The page names the account that is signed in and the organization the grant is for, and lets the person change
+ * either before answering (AGF-030, decision 0056): another account by signing out and in again, which comes back
+ * here; another of their organizations from the list, which asks the server again, since what an app may be given
+ * differs between organizations. The answer carries the account and the organization that were on the screen, and
+ * the server takes no approval without them. Nothing but the request's own parameters is read from the address.
  */
 
-interface Asked {
-  app: { id: string; name: string; uri?: string };
-  workspace: { id: string; name: string };
-  person: { name: string; email?: string };
-  scopes: string[];
-  refusal?: string;
-}
+type Asked = ConsentRequestView;
+/** The parameters of an authorization request. Whatever else the address carries is not part of the request. */
+const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"];
 
 const at = (path: string) => window.location.origin + path;
 async function post<T>(path: string, body: object): Promise<T> {
@@ -37,27 +41,32 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   const device = path === "/device";
   const [code, setCode] = useState(params.code ?? "");
   const [request, setRequest] = useState<Record<string, string> | { userCode: string }>();
+  // The organization the person chose here; until they choose, the server says which one their session works in.
+  const [organization, setOrganization] = useState<string>();
   const [asked, setAsked] = useState<Asked>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<"approved" | "declined">();
 
   // An app's request is asked about at once; a device's once its code is in.
-  useEffect(() => { if (!device) setRequest(params); }, [device, query]);
+  useEffect(() => {
+    if (!device) setRequest(Object.fromEntries(Object.entries(params).filter(([name]) => requestParameters.includes(name))));
+  }, [device, query]);
   useEffect(() => {
     if (!request) return;
     let live = true;
     setError("");
-    void post<Asked>(routes.oauthRequest, request).then((answer) => { if (live) setAsked(answer); })
+    void post<Asked>(routes.oauthRequest, { ...request, ...(organization ? { workspace: organization } : {}) }).then((answer) => { if (live) setAsked(answer); })
       .catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => { live = false; };
-  }, [request]);
+  }, [request, organization]);
 
   async function answer(approve: boolean) {
-    if (!request) return;
+    if (!request || !asked) return;
     setBusy(true);
     try {
-      const done = await post<{ redirect?: string; approved?: boolean }>(routes.oauthConsent, { ...request, approve });
+      // The answer is for the account and the organization that are on the screen.
+      const done = await post<{ redirect?: string; approved?: boolean }>(routes.oauthConsent, { ...request, approve, account: asked.person.id, workspace: asked.workspace.id });
       if (done.redirect) {
         window.location.assign(done.redirect);
         return;
@@ -87,7 +96,8 @@ export default function Consent({ route, user }: { route: string; user: User }) 
         <h1>{heading}</h1>
         {asked && !finished && <p>{t("workspace.consentIn", { name: asked.workspace.name })}</p>}
         {finished && <p>{t(device ? "workspace.consentBackToDevice" : "workspace.consentClose")}</p>}
-        <p className="sign-in-person"><Avatar user={user} size={24}/>{user.email ?? user.name}</p>
+        <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: user.email ?? user.name })}><Avatar user={user} size={24}/>{user.email ?? user.name}</p>
+        {!finished && <button type="button" className="consent-other" disabled={busy} onClick={() => void signOut()}>{t("workspace.consentUseAnotherAccount")}</button>}
       </div>
       <div className="sign-in-ways">
         {error && <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{error}</p>}
@@ -97,6 +107,15 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           <div className="consent-actions"><button type="submit" className="primary" disabled={!code.trim()}>{t("workspace.next")}</button></div>
         </form>}
         {asked && !finished && <>
+          <div className="consent-organization">
+            <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
+            {asked.workspaces.length > 1
+              ? <select id="consent-organization" value={asked.workspace.id} disabled={busy} onChange={(event) => setOrganization(event.target.value)}>
+                {asked.workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select>
+              : <output id="consent-organization">{asked.workspace.name}</output>}
+            <p className="consent-note">{t("workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
+          </div>
           {asked.refusal ? <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{asked.refusal}</p> : <>
             <h2>{t("workspace.consentWillAllow", { app: asked.app.name })}</h2>
             <ul className="consent-scopes">

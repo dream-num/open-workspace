@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import { CLIENT_ASSERTION_TYPE, serviceAccountCapabilities as ops, type ServiceAccount, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import { teamDriveOperations } from "@open-workspace/core/team-drives";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
+
+/*
+ * Service accounts and consent (K6, decision 0056; AGF-030 to AGF-032): the acceptance scenarios AGT-24, AGT-25 and
+ * AGT-26 of docs/requirements-agent-friendly.md, through HTTP and through MCP, on SQLite and on PostgreSQL.
+ *
+ * Every secret here is made by the server under test, in a database that is thrown away with it; none is written
+ * down, and what the tests say about a secret is where it does not appear.
+ */
+
+type Workspace = Awaited<ReturnType<typeof accountsServer>>;
+const engines = ["sqlite", "postgres"] as const;
+const needsPostgres = (engine: (typeof engines)[number]) => engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL ? "requires the PostgreSQL test service" : false;
+
+async function workspace(context: TestContext, engine: (typeof engines)[number], variables: Record<string, string> = {}) {
+  const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (postgres) context.after(() => postgres.stop());
+  return accountsServer(context, { ...variables, ...(postgres ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() } : {}) });
+}
+
+interface Tool { content?: { text?: string }[]; isError?: boolean }
+/** What a tool answered over MCP, and whether it was a refusal. */
+async function tool({ mcp }: Workspace, who: Headers, name: string, args: object = {}) {
+  const answer = await mcp("tools/call", { name, arguments: args }, who);
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  const result = answer.body.result as Tool;
+  const text = (result.content ?? []).map((part) => part.text ?? "").join("\n");
+  // An answer comes as text: JSON, where the capability answers with an object.
+  const value = (): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
+  return { refused: result.isError === true, text, value: value() };
+}
+/** Every tool the caller is listed, page by page. */
+const toolNames = async ({ mcp }: Workspace, who: Headers) => {
+  const names: string[] = [];
+  for (let cursor: string | undefined, pages = 0; pages < 50; pages += 1) {
+    const listed = await mcp("tools/list", cursor ? { cursor } : {}, who);
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    names.push(...(listed.body.result.tools as { name: string }[]).map((entry) => entry.name));
+    cursor = listed.body.result.nextCursor as string | undefined;
+    if (!cursor) break;
+  }
+  return names;
+};
+const basic = (id: string, secret: string): Headers => ({ authorization: `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}` });
+const form = { "content-type": "application/x-www-form-urlencoded" };
+/** A service account asks for a token with its secret, the way RFC 6749 has it: HTTP Basic and a form. */
+const credentials = ({ call }: Workspace, id: string, secret: string, more: Record<string, string> = {}) =>
+  call("POST", "/workspace-api/oauth/token", new URLSearchParams({ grant_type: "client_credentials", ...more }).toString(), { ...form, ...basic(id, secret) });
+
+for (const engine of engines) {
+  test(`${engine}: Ada, in two organizations, connects an assistant to each: the page names account and organization, and a grant reaches only its own (AGT-24)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, engine);
+      const { call, capability, person, organization, database, app, approval, token } = server;
+      await organization("acme", "Acme");
+      const ada = await person("ada", "member");
+      await database.organization.putMember("acme", "ada", "member", "active", "test", Date.now());
+      await organization("elsewhere", "Elsewhere");
+      const work = async (id: string) => assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: id }, ada)).status, 200);
+
+      // Ada has something in each organization.
+      const mine = (await capability("drive.folder.create", { name: "Plans of the first" }, ada)).body.id as string;
+      await work("acme");
+      const acmes = (await capability("drive.folder.create", { name: "Plans of Acme" }, ada)).body.id as string;
+      await work("default");
+
+      // The assistant registers and sends her browser to the authorization endpoint. Nothing it adds to the address
+      // reaches the page: not an answer, not an account, not an organization.
+      const client = (await call("POST", "/workspace-api/oauth/register", {
+        client_name: "Assistant", redirect_uris: ["http://127.0.0.1/callback"], grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+      })).body.client_id as string;
+      const verifier = "v".repeat(64);
+      const request = {
+        response_type: "code", client_id: client, redirect_uri: "http://127.0.0.1:5000/callback", scope: "read write", state: "s-24",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+      };
+      const sent = await call("GET", `/workspace-api/oauth/authorize?${new URLSearchParams({ ...request, approve: "true", account: "ada", workspace: "acme", prompt: "none" })}`);
+      assert.equal(sent.status, 302);
+      const carried = new URLSearchParams(String(sent.headers.location).split("?")[1]);
+      assert.deepEqual([...carried.keys()].sort(), Object.keys(request).sort());
+      assert.equal(new URL(String(sent.headers.location)).origin, PAGE);
+
+      // The page names her account and the organization the grant would be for, and the others she may choose.
+      const asked = (await call("POST", "/workspace-api/oauth/request", request, ada)).body;
+      assert.deepEqual(asked.person, { id: "ada", name: "ada", email: "ada@example.com" });
+      assert.deepEqual(asked.workspace, { id: "default", name: "My organization" });
+      assert.deepEqual(asked.workspaces, [{ id: "default", name: "My organization" }, { id: "acme", name: "Acme" }]);
+      // She chooses Acme on the page and is shown Acme; an organization she is not in is not hers to choose.
+      assert.deepEqual((await call("POST", "/workspace-api/oauth/request", { ...request, workspace: "acme" }, ada)).body.workspace, { id: "acme", name: "Acme" });
+      assert.equal((await call("POST", "/workspace-api/oauth/request", { ...request, workspace: "elsewhere" }, ada)).status, 403);
+
+      // An approval that does not name the account and the organization she was shown approves nothing, whatever
+      // else it carries; neither does one for another account, or one for an organization she is not in.
+      for (const answer of [{ approve: true }, { approve: true, workspace: "default" }, { approve: true, account: "ada" }, { approve: true, account: "grace", workspace: "default" }]) {
+        const refused = await call("POST", "/workspace-api/oauth/consent", { ...request, ...answer }, ada);
+        assert.equal(refused.status, 400, JSON.stringify(answer));
+        assert.equal(refused.body.redirect, undefined);
+      }
+      assert.equal((await call("POST", "/workspace-api/oauth/consent", { ...request, approve: true, account: "ada", workspace: "elsewhere" }, ada)).status, 403);
+      assert.equal((await call("POST", "/workspace-api/oauth/consent", { ...request, approve: true, account: "ada", workspace: "default" }, { cookie: ada.cookie })).status, 403,
+        "an answer that does not come from the workspace's own page is not taken");
+      assert.deepEqual((await capability("identity.app.list", {}, ada)).body, [], "nothing was granted along the way");
+
+      // She approves for the first organization. The connection says which organization it is for.
+      const answered = await call("POST", "/workspace-api/oauth/consent", await approval(request, ada), ada);
+      const code = new URL(answered.body.redirect).searchParams.get("code")!;
+      const first = (await token({ grant_type: "authorization_code", client_id: client, code, redirect_uri: request.redirect_uri, code_verifier: verifier })).body;
+      assert.equal(first.organization_id, "default");
+      assert.equal(first.organization_name, "My organization");
+      const inFirst = bearer(first.access_token);
+
+      // The assistant lists the first organization's tools and files, over HTTP and over MCP, and reaches nothing of the second.
+      assert.ok((await toolNames(server, inFirst)).includes("drive_file_list"));
+      const seen = await tool(server, inFirst, "drive_file_list");
+      assert.match(seen.text, /Plans of the first/);
+      assert.doesNotMatch(seen.text, /Plans of Acme/);
+      assert.deepEqual((await capability("drive.file.list", {}, inFirst)).body.map((entry: { id: string }) => entry.id), [mine]);
+      assert.equal((await capability("drive.access.explain", { id: acmes }, inFirst)).status, 404);
+      const reached = await tool(server, inFirst, "drive_file_trash", { id: acmes });
+      assert.equal(reached.refused, true);
+      assert.match(reached.text, /no such file/i);
+      // Her session moving to Acme does not move the grant.
+      await work("acme");
+      assert.deepEqual((await capability("drive.file.list", {}, inFirst)).body.map((entry: { id: string }) => entry.id), [mine]);
+
+      // Connecting for the second organization is a grant of its own, shown under its name.
+      const second = await app("Assistant", ada, "read write", "acme", client);
+      assert.equal(second.tokens.organization_name, "Acme");
+      assert.deepEqual((await capability("drive.file.list", {}, second.headers)).body.map((entry: { id: string }) => entry.id), [acmes]);
+      assert.equal((await capability("drive.access.explain", { id: mine }, second.headers)).status, 404);
+      const grants = (await capability("identity.app.list", {}, ada)).body as { grant: string; name: string; workspace: string; workspaceName: string }[];
+      assert.deepEqual(grants.map((entry) => [entry.name, entry.workspace, entry.workspaceName]), [["Assistant", "acme", "Acme"], ["Assistant", "default", "My organization"]]);
+
+      // Taking one back leaves the other.
+      assert.equal((await capability("identity.app.revoke", { grant: grants.find((entry) => entry.workspace === "default")!.grant }, ada)).status, 200);
+      assert.equal((await call("GET", "/workspace-api/files", undefined, inFirst)).status, 401);
+      assert.equal((await mcpStatus(server, inFirst)), 401);
+      assert.deepEqual((await capability("drive.file.list", {}, second.headers)).body.map((entry: { id: string }) => entry.id), [acmes]);
+      assert.ok((await toolNames(server, second.headers)).includes("drive_file_list"));
+      assert.deepEqual(((await capability("identity.app.list", {}, ada)).body as { workspaceName: string }[]).map((entry) => entry.workspaceName), ["Acme"]);
+    });
+
+  test(`${engine}: an administrator creates the service account "Invoices import"; a program signs in with its credential, which is rotated, then revoked (AGT-25)`,
+    { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
+      const server = await workspace(context, engine);
+      const { call, capability, person } = server;
+      const grace = await person("grace", "admin", "default", 3 * 24 * 60 * 60 * 1000);
+      const ada = await person("ada", "member");
+
+      // What the organization holds: a folder to read, a folder to write into, and one nobody gave the account.
+      const reports = (await capability("drive.folder.create", { name: "Reports" }, grace)).body.id as string;
+      const invoices = (await capability("drive.folder.create", { name: "Invoices" }, grace)).body.id as string;
+      const personal = (await capability("drive.folder.create", { name: "Personal" }, grace)).body.id as string;
+      const forEveryone = (await capability("drive.folder.create", { name: "For everyone" }, grace)).body.id as string;
+      assert.equal((await capability("drive.access.grant", { id: forEveryone, subject: { kind: "members" }, role: "editor" }, grace)).status, 200);
+
+      // Only an administrator creates one, and somebody of the organization answers for it.
+      const wanted = { name: "Invoices import", purpose: "Brings the invoices of the accounting system in every night", responsible: "grace" };
+      assert.equal((await capability(ops.create.id, wanted, ada)).status, 403);
+      assert.equal((await capability(ops.create.id, { ...wanted, responsible: "nobody" }, grace)).status, 400);
+      const created = await capability(ops.create.id, wanted, grace);
+      assert.equal(created.status, 200, JSON.stringify(created.body));
+      const issue = created.body as ServiceAccountIssue;
+      const id = issue.account.id;
+      const secret = issue.credential.secret!;
+      assert.match(secret, /^ows_[\w-]{43}$/);
+      assert.equal(issue.tokenEndpoint, `${PAGE}/workspace-api/oauth/token`);
+      assert.deepEqual([issue.account.name, issue.account.scopes, issue.account.state, issue.account.administers, issue.account.responsible], ["Invoices import", ["read", "write"], "active", false, { id: "grace", name: "grace" }]);
+
+      // The secret is in that one answer. The list has the credential without it, and the store has only its hash.
+      const listed = await capability(ops.list.id, {}, grace);
+      assert.equal(JSON.stringify(listed.body).includes(secret), false);
+      assert.deepEqual((listed.body.accounts as ServiceAccount[]).map((entry) => [entry.name, entry.credentials.map((credential) => credential.kind)]), [["Invoices import", ["secret"]]]);
+      const kept = await server.database.apps.serviceCredentials(id);
+      assert.deepEqual(kept.map((entry) => entry.secretHash), [createHash("sha256").update(secret).digest("hex")]);
+      assert.equal(JSON.stringify(kept).includes(secret), false);
+
+      // It is nobody's member seat and not an app people use; it cannot sign in to the page.
+      assert.equal(((await capability("organization.member.list", {}, grace)).body as { userId: string }[]).some((member) => member.userId === id), false);
+      assert.deepEqual((await capability("identity.client.list", {}, grace)).body, []);
+      assert.equal((await call("POST", "/workspace-api/oauth/device", new URLSearchParams({ client_id: id }).toString(), form)).status, 401, "nobody signs in through its client");
+
+      // Grace gives it read on one folder and write on another, by name, as she would a person.
+      assert.equal((await capability("drive.access.grant", { id: reports, subject: { kind: "user", id }, role: "viewer" }, grace)).status, 200);
+      assert.equal((await capability("drive.access.grant", { id: invoices, subject: { kind: "user", id }, role: "editor" }, grace)).status, 200);
+      assert.deepEqual((await capability("authorization.grant.list", { subject: { kind: "user", id } }, grace)).body.grants.map((entry: { id: string; role: string }) => [entry.id, entry.role]).sort(),
+        [[invoices, "editor"], [reports, "viewer"]].sort());
+      assert.equal((await capability("authorization.grant.list", { subject: { kind: "user", id } }, ada)).status, 403);
+
+      // The program signs in with the credential. A wrong secret and an account that does not exist get one answer.
+      const wrong = await credentials(server, id, `ows_${"x".repeat(43)}`);
+      const unknown = await credentials(server, randomUUID(), secret);
+      assert.equal(wrong.status, 401);
+      assert.deepEqual(unknown.body, wrong.body);
+      assert.equal((await credentials(server, id, secret, { scope: "read write administer" })).body.error, "invalid_scope", "it cannot ask for more than it was given");
+      const signedIn = await credentials(server, id, secret);
+      assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+      assert.deepEqual([signedIn.body.token_type, signedIn.body.scope, signedIn.body.expires_in, signedIn.body.refresh_token, signedIn.body.organization_name],
+        ["Bearer", "read write", 3600, undefined, "My organization"]);
+      assert.equal(signedIn.headers["cache-control"], "no-store");
+      const it = bearer(signedIn.body.access_token);
+      // The same with the secret in the form instead of the header.
+      const posted = await call("POST", "/workspace-api/oauth/token", new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret }).toString(), form);
+      assert.equal(posted.status, 200);
+
+      // Over MCP its tools are those of a caller that reads and writes; no administrative one is among them.
+      const tools = await toolNames(server, it);
+      assert.ok(tools.includes("drive_file_list") && tools.includes("drive_folder_create"));
+      assert.deepEqual(tools.filter((name) => /^(identity_serviceaccount|admin_|organization_member_(invite|change)|authorization_grant)/.test(name)), []);
+
+      // Its files are those it was given by name: not the folder nobody gave it, and not what every member has.
+      const seen = await tool(server, it, "drive_file_list");
+      assert.match(seen.text, /Reports/);
+      assert.match(seen.text, /Invoices/);
+      assert.doesNotMatch(seen.text, /Personal|For everyone/);
+      assert.deepEqual(((await capability("drive.file.list", {}, it)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Invoices", "Reports"]);
+
+      // It writes where it was given write, over MCP and over HTTP, and what it makes carries its name.
+      const made = await tool(server, it, "drive_folder_create", { name: "March", folder: invoices });
+      assert.equal(made.refused, false, made.text);
+      const viaHttp = await capability("drive.folder.create", { name: "April", folder: invoices }, it);
+      assert.equal(viaHttp.status, 200, JSON.stringify(viaHttp.body));
+      assert.deepEqual(viaHttp.body.owner, { id, name: "Invoices import", me: true });
+      // A write elsewhere is refused with the reason: where it only reads, and where it was given nothing.
+      const readOnly = await tool(server, it, "drive_folder_create", { name: "Not here", folder: reports });
+      assert.equal(readOnly.refused, true);
+      assert.match(readOnly.text, /needs an editor's access/);
+      const viaHttpRefused = await capability("drive.folder.create", { name: "Not here", folder: reports }, it);
+      assert.equal(viaHttpRefused.status, 403);
+      assert.match(viaHttpRefused.body.message, /needs an editor's access/);
+      for (const folder of [personal, forEveryone]) {
+        const refused = await capability("drive.folder.create", { name: "Not here", folder }, it);
+        assert.equal(refused.status, 404, JSON.stringify(refused.body));
+        assert.match(refused.body.message, /no such file, or it has not been shared with you/i);
+      }
+      // A shared drive: it reads a folder there it was given by name, where the drive lets in people outside it and
+      // guests, whose standing it has. It cannot be made a member of the drive itself yet: Drive takes as a member
+      // only whom the directory of members knows (modules/identity/DESIGN.md, Open), so the drive's top is not its to see.
+      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settingsVersion: number };
+      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
+      const ledgers = (await capability("drive.folder.create", { name: "Ledgers", folder: drive.id }, grace)).body.id as string;
+      assert.equal((await capability("drive.access.grant", { id: ledgers, subject: { kind: "user", id }, role: "viewer" }, grace)).status, 200);
+      assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).body.role, "viewer");
+      assert.equal((await capability("drive.folder.create", { name: "Not here", folder: ledgers }, it)).status, 403);
+      assert.equal((await capability("drive.access.explain", { id: drive.id }, it)).status, 404);
+      const asMember = await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, grace);
+      assert.equal(asMember.status, 400, JSON.stringify(asMember.body));
+      assert.equal((await capability("drive.access.revoke", { id: ledgers, subject: { kind: "user", id } }, grace)).status, 200);
+      assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).status, 404);
+
+      // Nothing of the directory, no app of anyone's, and no hand in service accounts, its own included.
+      assert.equal((await capability("organization.member.list", {}, it)).status, 403);
+      assert.equal((await capability("identity.app.list", {}, it)).status, 403);
+      for (const [capabilityId, input] of [[ops.list.id, {}], [ops.rotate.id, { id }], [ops.update.id, { id, expectedVersion: 1, scopes: ["read", "write", "administer"] }]] as const) {
+        assert.equal((await capability(capabilityId, input, it)).status, 403, capabilityId);
+      }
+
+      // The audit names it: what it did, what it was refused, and its signing in, without the secret.
+      const audit = (await capability("admin.audit.list", { actor: id }, grace)).body as { actor: { name: string; kind: string }; capability: string; outcome: string; channel: string }[];
+      assert.ok(audit.every((entry) => entry.actor.name === "Invoices import" && entry.actor.kind === "service"));
+      const happened = audit.map((entry) => `${entry.capability} ${entry.outcome} ${entry.channel}`);
+      for (const expected of ["drive.folder.create done mcp", "drive.folder.create done http", "drive.folder.create forbidden mcp", "drive.folder.create not_found http",
+        "identity.serviceaccount.token done http", "identity.serviceaccount.token forbidden http", "identity.serviceaccount.rotate forbidden http"]) {
+        assert.ok(happened.includes(expected), `${expected} is in the audit: ${happened.join("; ")}`);
+      }
+      const administration = (await capability("admin.audit.list", { actor: "grace" }, grace)).body as { capability: string; outcome: string }[];
+      assert.ok(administration.some((entry) => entry.capability === ops.create.id && entry.outcome === "done"));
+      assert.ok(administration.some((entry) => entry.capability === "drive.access.grant" && entry.outcome === "done"));
+      assert.equal(JSON.stringify([audit, administration]).includes(secret), false);
+      const events = (await capability("admin.event.list", { type: "identity.serviceaccount.created" }, grace)).body as { data: unknown }[];
+      assert.deepEqual(events.map((entry) => entry.data), [{ account: id, credential: issue.credential.id }]);
+
+      // The credential is rotated. The overlap is stated and bounded: the organization's setting is its longest.
+      const tooLong = await capability(ops.rotate.id, { id, overlapSeconds: 8 * 24 * 60 * 60 }, grace);
+      assert.equal(tooLong.status, 400);
+      context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      const rotatedAt = Date.now();
+      const rotated = (await capability(ops.rotate.id, { id, overlapSeconds: 3600 }, grace)).body as ServiceAccountIssue;
+      const next = rotated.credential.secret!;
+      assert.notEqual(next, secret);
+      assert.equal(rotated.previousValidUntil, rotatedAt + 3600_000);
+      assert.deepEqual(rotated.account.credentials.map((entry) => entry.expiresAt), [undefined, rotatedAt + 3600_000]);
+      // Both work during the overlap, and the token made before the rotation still does.
+      assert.equal((await credentials(server, id, next)).status, 200);
+      assert.equal((await capability("drive.file.list", {}, it)).status, 200);
+      context.mock.timers.setTime(rotatedAt + 3540_000);
+      const late = await credentials(server, id, secret);
+      assert.equal(late.status, 200, "the old credential works until the overlap ends");
+      assert.ok(late.body.expires_in <= 60, "a token made with it does not outlive it");
+      assert.equal((await capability("drive.file.list", {}, bearer(late.body.access_token))).status, 200);
+      // The overlap ends: the old credential and every token made with it stop; the new one goes on.
+      context.mock.timers.setTime(rotatedAt + 3601_000);
+      assert.equal((await credentials(server, id, secret)).status, 401);
+      assert.equal((await capability("drive.file.list", {}, bearer(late.body.access_token))).status, 401);
+      assert.equal((await capability("drive.file.list", {}, it)).status, 401);
+      const current = await credentials(server, id, next);
+      assert.equal(current.status, 200);
+      const now = bearer(current.body.access_token);
+      assert.equal((await tool(server, now, "drive_file_list")).refused, false);
+      assert.deepEqual(((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].credentials.map((entry) => entry.id), [rotated.credential.id]);
+
+      // Revoked: the next call is refused, over HTTP and over MCP, and the credential signs nothing in.
+      const revoked = await capability(ops.revoke.id, { id, credential: rotated.credential.id }, grace);
+      assert.deepEqual(revoked.body, { revoked: 1 });
+      assert.equal((await capability("drive.file.list", {}, now)).status, 401);
+      assert.equal(await mcpStatus(server, now), 401);
+      assert.equal((await credentials(server, id, next)).status, 401);
+      assert.deepEqual(((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].credentials, []);
+      // Its grants wait for it: with a new credential it reaches what it reached, until it is disabled.
+      const again = (await capability(ops.rotate.id, { id, overlapSeconds: 0 }, grace)).body as ServiceAccountIssue;
+      const back = bearer((await credentials(server, id, again.credential.secret!)).body.access_token);
+      assert.deepEqual(((await capability("drive.file.list", {}, back)).body as { name: string }[]).map((entry) => entry.name).sort(), ["April", "Invoices", "March", "Reports"]);
+      const version = ((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].version;
+      assert.equal((await capability(ops.update.id, { id, expectedVersion: version + 1, state: "disabled" }, grace)).status, 409);
+      assert.equal((await capability(ops.update.id, { id, expectedVersion: version, state: "disabled" }, grace)).body.state, "disabled");
+      assert.equal((await capability("drive.file.list", {}, back)).status, 401);
+      assert.equal((await credentials(server, id, again.credential.secret!)).status, 401);
+      const kinds = ((await capability("admin.event.list", {}, grace)).body as { type: string }[]).map((entry) => entry.type).filter((type) => type.startsWith("identity.serviceaccount."));
+      assert.deepEqual([...new Set(kinds)].sort(), ["identity.serviceaccount.changed", "identity.serviceaccount.created", "identity.serviceaccount.revoked", "identity.serviceaccount.rotated"]);
+    });
+
+  test(`${engine}: a service account reaches nothing of another organization, and an administrator's app without the administration scope lists no administrative tool (AGT-26)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, engine);
+      const { call, capability, person, organization, database, app } = server;
+      await organization("acme", "Acme");
+      const grace = await person("grace", "owner");
+      const hedy = await person("hedy", "admin", "acme");
+      // Hedy also administers the deployment.
+      await database.accounts.addAdministrator("hedy@example.com", Date.now());
+      await database.accounts.claimAdministrator("hedy@example.com", "hedy");
+      await database.organization.putMember("default", "hedy", "admin", "active", "test", Date.now());
+
+      const theirs = (await capability("drive.folder.create", { name: "Acme's ledger" }, hedy)).body.id as string;
+      const ours = (await capability("drive.folder.create", { name: "Our ledger" }, grace)).body.id as string;
+      const issue = (await capability(ops.create.id, { name: "Ledger sync", purpose: "Keeps the ledger in step", responsible: "grace" }, grace)).body as ServiceAccountIssue;
+      const id = issue.account.id;
+      assert.equal((await capability("drive.access.grant", { id: ours, subject: { kind: "user", id }, role: "editor" }, grace)).status, 200);
+      const it = bearer((await credentials(server, id, issue.credential.secret!)).body.access_token);
+
+      // The other organization's file is not found, as for anyone outside it: over HTTP and over MCP, read and write alike.
+      const outsider = await person("ada", "member");
+      const asOutsider = await capability("drive.access.explain", { id: theirs }, outsider);
+      const asService = await capability("drive.access.explain", { id: theirs }, it);
+      assert.equal(asService.status, 404);
+      assert.deepEqual([asService.status, asService.body.code, asService.body.message], [asOutsider.status, asOutsider.body.code, asOutsider.body.message]);
+      for (const [name, args] of [["drive_file_read", { id: theirs }], ["drive_file_trash", { id: theirs }], ["drive_folder_create", { name: "In", folder: theirs }]] as const) {
+        const answer = await tool(server, it, name, args);
+        assert.equal(answer.refused, true, name);
+        assert.match(answer.text, /no such file/i, name);
+      }
+      assert.deepEqual(((await capability("drive.file.list", {}, it)).body as { name: string }[]).map((entry) => entry.name), ["Our ledger"]);
+      // The other organization can neither see nor name it: not as an account, and not as someone to share with.
+      assert.deepEqual((await capability(ops.list.id, {}, hedy)).body, { accounts: [] });
+      await call("PUT", "/workspace-api/session/workspace", { workspace: "acme" }, hedy);
+      assert.equal((await capability(ops.rotate.id, { id }, hedy)).status, 404);
+      assert.equal((await capability(ops.revoke.id, { id }, hedy)).status, 404);
+      assert.equal((await capability(ops.update.id, { id, expectedVersion: 1, state: "disabled" }, hedy)).status, 404);
+      assert.equal((await capability("drive.access.grant", { id: theirs, subject: { kind: "user", id }, role: "viewer" }, hedy)).status, 400);
+      assert.equal((await capability("drive.file.list", {}, it)).status, 200, "nothing the other organization tried touched it");
+
+      // Given administration by name, it still administers nothing until its organization opens administration to
+      // programs; then it administers that organization, and still nothing of another.
+      const version = ((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].version;
+      const widened = (await capability(ops.update.id, { id, expectedVersion: version, scopes: ["read", "write", "administer"] }, grace)).body as ServiceAccount;
+      assert.deepEqual([widened.scopes, widened.administers], [["read", "write", "administer"], false]);
+      assert.equal((await capability("drive.file.list", {}, it)).status, 401, "a token made for what it had ends when that changes");
+      const wider = bearer((await credentials(server, id, issue.credential.secret!)).body.access_token);
+      assert.equal((await capability("organization.member.list", {}, wider)).status, 403);
+      assert.equal((await toolNames(server, wider)).some((name) => name.startsWith("admin_")), false);
+      assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, grace)).status, 200);
+      assert.equal(((await capability(ops.list.id, {}, grace)).body.accounts as ServiceAccount[])[0].administers, true);
+      assert.equal((await capability("organization.member.list", {}, wider)).status, 200);
+      assert.ok((await toolNames(server, wider)).includes("admin_audit_list"));
+      assert.equal((await capability("drive.access.explain", { id: theirs }, wider)).status, 404);
+      // Administering never makes it the deployment's administrator, and it still cannot make or change service accounts.
+      assert.equal((await capability("organization.organization.create", { name: "Mine" }, wider)).status, 403);
+      assert.equal((await capability("organization.organization.list", {}, wider)).status, 403);
+      assert.equal((await capability(ops.create.id, { name: "Another", purpose: "More of me", responsible: "grace" }, wider)).status, 403);
+
+      // A deployment administrator's app without the administration scope: no administrative tool is listed, and
+      // none reads across organizations.
+      const plain = await app("Hedy's assistant", hedy, "read write", "acme");
+      const tools = await toolNames(server, plain.headers);
+      assert.ok(tools.includes("drive_file_list"));
+      assert.deepEqual(tools.filter((name) => /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
+      assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
+      assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
+      assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name), ["Acme's ledger"]);
+      assert.equal((await capability("drive.access.explain", { id: ours }, plain.headers)).status, 404);
+      const acrossOverMcp = await tool(server, plain.headers, "drive_file_read", { id: ours });
+      assert.equal(acrossOverMcp.refused, true);
+      assert.match(acrossOverMcp.text, /no such file/i);
+    });
+
+  test(`${engine}: a service account signs in with a key, its attempts are limited, and an administrator's app manages it over MCP where that is opened (AGF-031)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, engine, { WORKSPACE_IDENTITY_CREDENTIAL_ATTEMPTS: "3", WORKSPACE_IDENTITY_CREDENTIAL_LOCKOUT_SECONDS: "60" });
+      const { call, capability, person, app } = server;
+      const grace = await person("grace", "admin");
+      const wanted = { name: "Nightly build", purpose: "Publishes the build's reports", responsible: "grace" };
+
+      // A key: the program keeps the private half, and only the public half is registered. A private key is refused.
+      const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+      const jwk = publicKey.export({ format: "jwk" });
+      const leaked = await capability(ops.create.id, { ...wanted, publicKey: privateKey.export({ format: "jwk" }) }, grace);
+      assert.equal(leaked.status, 400);
+      assert.match(leaked.body.message, /private key/);
+      const issue = (await capability(ops.create.id, { ...wanted, publicKey: jwk }, grace)).body as ServiceAccountIssue;
+      const id = issue.account.id;
+      assert.deepEqual([issue.credential.kind, issue.credential.algorithm, issue.credential.secret], ["key", "EdDSA", undefined]);
+      const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const assertion = (claims: object, key = privateKey, header: object = { alg: "EdDSA", typ: "JWT" }) => {
+        const signed = `${part(header)}.${part(claims)}`;
+        return `${signed}.${sign(null, Buffer.from(signed), key).toString("base64url")}`;
+      };
+      const claims = () => ({ iss: id, sub: id, aud: `${PAGE}/workspace-api/oauth/token`, exp: Math.floor(Date.now() / 1000) + 120, jti: randomUUID() });
+      const present = (value: string) => call("POST", "/workspace-api/oauth/token",
+        new URLSearchParams({ grant_type: "client_credentials", client_assertion_type: CLIENT_ASSERTION_TYPE, client_assertion: value }).toString(), form);
+      const good = assertion(claims());
+      const signedIn = await present(good);
+      assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+      assert.equal((await capability("drive.file.list", {}, bearer(signedIn.body.access_token))).status, 200);
+      // Presented a second time it is refused, and so is one signed by another key, for another audience, without
+      // a signature's algorithm, or good for too long: each with the one answer a wrong secret gets.
+      const other = generateKeyPairSync("ed25519").privateKey;
+      const refusals = [good, assertion(claims(), other), assertion({ ...claims(), aud: "https://elsewhere.example/token" }),
+        assertion(claims(), privateKey, { alg: "none" }), assertion({ ...claims(), exp: Math.floor(Date.now() / 1000) + 3600 })];
+      for (const refused of refusals.slice(0, 3)) {
+        const answer = await present(refused);
+        assert.equal(answer.status, 401);
+        assert.deepEqual(answer.body, { error: "invalid_client", error_description: "The client's credential is not valid." });
+      }
+
+      // Three failures were counted: further attempts are refused for a while, the right credential included, and the
+      // answer is the same for an account that does not exist. The audit says so, once.
+      const blocked = await present(assertion(claims()));
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.body.error, "slow_down");
+      assert.ok(Number(blocked.headers["retry-after"]) > 0 && Number(blocked.headers["retry-after"]) <= 60);
+      const nobody = randomUUID();
+      const unknown = [];
+      for (let attempt = 0; attempt < 4; attempt += 1) unknown.push(await credentials(server, nobody, "ows_wrong"));
+      assert.deepEqual(unknown.map((answer) => answer.status), [401, 401, 401, 429]);
+      const audit = (await capability("admin.audit.list", { actor: id, capability: "identity.serviceaccount.token" }, grace)).body as { outcome: string }[];
+      assert.deepEqual(audit.map((entry) => entry.outcome).sort(), ["done", "forbidden", "forbidden", "rate_limited"]);
+      // The delay passes, and the account signs in again.
+      context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      context.mock.timers.setTime(Date.now() + 61_000);
+      assert.equal((await present(assertion(claims()))).status, 200);
+      for (const refused of refusals.slice(3)) assert.equal((await present(refused)).status, 401);
+      context.mock.timers.reset();
+
+      // An administrator's app manages service accounts over MCP only with the administration scope, and only where
+      // the organization opened administration to programs. The secret is in the tool's one answer.
+      const member = await app("Console helper", grace, "read write");
+      assert.equal((await toolNames(server, member.headers)).includes("identity_serviceaccount_create"), false);
+      const console = await app("Console", grace, "read write administer");
+      assert.equal((await toolNames(server, console.headers)).includes("identity_serviceaccount_create"), false, "administration is not opened to programs yet");
+      assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, grace)).status, 200);
+      assert.ok((await toolNames(server, console.headers)).includes("identity_serviceaccount_create"));
+      const viaMcp = await tool(server, console.headers, "identity_serviceaccount_create", { name: "Made over MCP", purpose: "Shows that programs can", responsible: "grace" });
+      assert.equal(viaMcp.refused, false, viaMcp.text);
+      const made = viaMcp.value as ServiceAccountIssue;
+      assert.match(made.credential.secret!, /^ows_/);
+      assert.equal((await credentials(server, made.account.id, made.credential.secret!)).status, 200);
+      const viaMcpList = await tool(server, console.headers, "identity_serviceaccount_list");
+      assert.equal(viaMcpList.text.includes(made.credential.secret!), false);
+      assert.deepEqual((viaMcpList.value as { accounts: ServiceAccount[] }).accounts.map((entry) => entry.name), ["Made over MCP", "Nightly build"]);
+      assert.equal((await tool(server, console.headers, "identity_serviceaccount_revoke", { id: made.account.id })).refused, false);
+      assert.equal((await credentials(server, made.account.id, made.credential.secret!)).status, 401);
+      assert.equal((await tool(server, member.headers, "identity_serviceaccount_list")).refused, true);
+    });
+}
+
+/** The status MCP answers a caller with, for a token that is no longer good. */
+async function mcpStatus({ mcp }: Workspace, who: Headers) {
+  return (await mcp("tools/list", {}, who)).status;
+}

@@ -19,6 +19,7 @@ interface Authorization {
   access(context, resource): Promise<AccessList>;              // who has access and the settings in effect; list_access
   grant(context, resource, subject, role); revoke(context, resource, subject);
   setSetting(context, resource, key, value, expectedVersion);
+  grantedTo(context, subject): Promise<{ type, id, role }[]>;   // K6: what a subject was given by name, for administrators
   sharedWith(context, type): Promise<string[]>;
   forget(workspace, type, ids): Promise<void>;
 }
@@ -42,6 +43,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The line for an action is its fixed role or the strictest of the setting on the resource, the folders above it, the Team Drive, and the organization's floor. A Drive boundary can reject access altogether or reserve an action such as moving content for certain Drive roles.
 - A creator's default grant inside a Team Drive can be replaced or revoked. Revocation is stored separately from normal grants so the default does not reappear after another policy change.
 - The answer is the intersection with policy, the source's own answer and the delegation. Every refusal names what drew the line.
+- A caller of the kind `service` has one subject, itself. The service asks the port `SERVICE_ACCOUNTS` whether an id a grant names is a service account of the organization, where it asks the directory whether it is a member; without the accounts module there are none. A boundary a module supplies, such as a shared drive's, still decides first.
 
 ## Open
 

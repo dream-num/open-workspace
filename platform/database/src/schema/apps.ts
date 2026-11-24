@@ -61,8 +61,60 @@ const tables = (big: string) => `
   ALTER TABLE tasks ADD COLUMN grant_id TEXT;
 `;
 
+/*
+ * Service accounts (K6, decision 0056): an organization's own callers. A service account's id is also a row among
+ * the users, which names it wherever a person would be named, and a client with a grant of its own, which its
+ * tokens hang on like an app's. It has no membership. A secret is kept as its SHA-256, a key as its public half.
+ * A token remembers the credential it was asked with, so that revoking the credential ends the token. Failed
+ * attempts are counted per account and per address, and a signed assertion's id is remembered until it runs out,
+ * so that one cannot be presented twice.
+ */
+const serviceAccounts = (big: string) => `
+  CREATE TABLE service_accounts (
+    id TEXT PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    name TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    responsible TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    grant_id TEXT NOT NULL REFERENCES oauth_grants (id) ON DELETE CASCADE,
+    state TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL
+  );
+  CREATE INDEX service_accounts_workspace ON service_accounts (workspace_id);
+  CREATE TABLE service_account_credentials (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES service_accounts (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    secret_hash TEXT,
+    public_key TEXT,
+    algorithm TEXT,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    expires_at ${big},
+    revoked_at ${big},
+    used_at ${big}
+  );
+  CREATE INDEX service_account_credentials_account ON service_account_credentials (account_id);
+  CREATE TABLE credential_attempts (
+    key TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL,
+    last_at ${big} NOT NULL,
+    blocked_until ${big} NOT NULL
+  );
+  CREATE TABLE service_account_assertions (
+    id TEXT PRIMARY KEY,
+    expires_at ${big} NOT NULL
+  );
+  ALTER TABLE oauth_tokens ADD COLUMN credential_id TEXT;
+  CREATE INDEX oauth_tokens_credential ON oauth_tokens (credential_id);
+`;
+
 export const appsMigrations: Migration[] = [
   { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // The audit log names the app a call came through (AG-03).
   { id: 12, name: "the app behind an audited call", sqlite: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;", postgres: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;" },
+  { id: 170, name: "service accounts, their credentials and attempts", sqlite: serviceAccounts("INTEGER"), postgres: serviceAccounts("BIGINT") },
 ];

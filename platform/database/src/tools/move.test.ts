@@ -219,6 +219,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "translation_messages", rows: 0 },
+    { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

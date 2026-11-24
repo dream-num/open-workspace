@@ -1,0 +1,897 @@
+import { randomUUID } from "node:crypto";
+import type { Role } from "@open-workspace/core/access";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import type { MentionCreated } from "@open-workspace/core/mention";
+import { localOccurrences, parseRecurrence } from "@open-workspace/intl/recurrence";
+import {
+  addLocal, dateOf, daysBetween, epochMilliseconds, icalendarDstPolicy, instant, isLocalDateTime, isPlainDate, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, timeOf,
+  type ITimeService,
+} from "@open-workspace/intl/time";
+import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import type { BusySource } from "@open-workspace/server-core/busy";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { SharedPlaces } from "@open-workspace/server-core/directory";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Notifications } from "@open-workspace/server-core/notifications";
+import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
+import type { TodoCreator, TodoDue, TodoListRecord, TodoPlanned, TodoRecord, TodoRepeat, TodoRepository, TodoSource } from "./repository.ts";
+
+/*
+ * Lists and to-dos (L2): what the page and programs both call, under the same checks (CAL-001 to CAL-007, CAL-020 to
+ * CAL-032). Who may see what:
+ *
+ * - A list is its owner's and of those it is shared with, by grants on `todos.list` in the authorization service: a
+ *   viewer reads its to-dos, an editor also puts and changes them.
+ * - A to-do is seen by its owner (whose list it is in), by those its list is shared with, by its related members, and
+ *   by the one it is assigned to while it waits in their pending (CAL-032). Related members change it only when its
+ *   owner lets them. A step goes by its parent.
+ * - Its source is a reference under its own access: asked of the authorization service, and so of the source's
+ *   module, each time the to-do is read. Adding someone to a to-do grants them nothing of it (CAL-007, CAL-013).
+ *
+ * A due date without a time is a date in its owner's zone; with a time, and a planned block, it is a wall clock in a
+ * zone that keeps its instant (CAL-024). The two are never moved together (decision 0029).
+ */
+
+const DAY = 86_400_000;
+/** The longest range the calendar reads at once, as calendar.event.list allows. */
+const LONGEST_RANGE = 400 * DAY;
+/** How far a repetition is looked through for its next occurrence: a yearly rule on the 29th of February needs years. */
+const LOOKAHEAD = 2000;
+/** The reminder's lead when the setting is not there, as Google Calendar's default notification: 30 minutes before. */
+export const DEFAULT_REMINDER_MINUTES = 30;
+
+type ListView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
+
+interface ItemInput {
+  title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; planned?: { start: string; end: string; timeZone?: TimeZoneId } | null;
+  repeat?: string | null; busy?: boolean; parent?: string | null; related?: string[]; source?: TodoSource; proposed?: boolean; position?: number;
+  membersCanEdit?: boolean; expectedVersion?: number;
+}
+
+function invalid(message: string, guidance?: ConstructorParameters<typeof WorkspaceError>[2]): never {
+  throw new WorkspaceError("invalid_input", message, guidance);
+}
+const notFound = () => new WorkspaceError("not_found", "There is no such to-do, or you cannot see it. todos.item.list lists the ones you can.", { hintCapabilities: ["todos.item.list"] });
+const listNotFound = () => new WorkspaceError("not_found", "There is no such list, or it is not shared with you. todos.list.list names yours.", { hintCapabilities: ["todos.list.list"] });
+
+/** A person's "My tasks": `primary:<id>`. It is there for every member, and kept once something about it changes. */
+export const primaryList = (person: string) => `primary:${person}`;
+const primaryOwner = (id: string) => id.startsWith("primary:") ? id.slice("primary:".length) : undefined;
+export const PRIMARY_TITLE = "My tasks";
+
+const rank = { read: 0, edit: 1, manage: 2 } as const;
+const higher = (left: TodoAccess | undefined, right: TodoAccess | undefined) => !left ? right : !right ? left : rank[left] >= rank[right] ? left : right;
+const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
+  role === "manager" || role === "editor" ? "write" : role === "viewer" || role === "commenter" ? "read" : undefined;
+
+export interface TodoService {
+  capabilities: Capability[];
+  /** The open planned blocks that make people busy, for the calendar's free and busy. */
+  busy: BusySource;
+  /** The people a person shares a to-do with, for the directory. */
+  places: SharedPlaces;
+  /** Sends a reminder of a to-do due at an instant, if it is still open and still due then. */
+  remind(input: { item: string; at: number }, context: ExecutionContext): Promise<{ told: string[] }>;
+}
+
+export function todoService(options: {
+  repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
+  /** Asks for a reminder at an instant (milliseconds), as a task. Without tasks there are no reminders. */
+  schedule?: (context: ExecutionContext, item: string, dueAt: number) => Promise<void>;
+}): TodoService {
+  const { repository, events, time, authorization, memberships, notifications, schedule } = options;
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  const now = () => epochMilliseconds(time.now());
+  const ref = (workspace: string, type: string, id: string) => ({ workspace, type, id });
+
+  /* ---- Who people are. ---- */
+  async function names(workspace: string, ids: string[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids)];
+    if (!memberships || !wanted.length) return new Map(wanted.map((id) => [id, id]));
+    return new Map((await memberships.people(workspace, wanted)).map((person) => [person.id, person.name]));
+  }
+  async function members(workspace: string, ids: string[]): Promise<string[]> {
+    const unique = [...new Set(ids)];
+    if (!memberships || !unique.length) return unique;
+    const found = await names(workspace, unique);
+    const missing = unique.filter((id) => !found.has(id));
+    if (missing.length) invalid(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in this organization: only its members are added to a to-do. organization.people.search finds them.`, { hintCapabilities: ["organization.people.search"] });
+    return unique;
+  }
+  const personView = (id: string, known: Map<string, string>): PersonView => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) });
+  function creatorOf(context: ExecutionContext): TodoCreator {
+    if (context.delegation) return { kind: "app", id: context.delegation.client, name: context.delegation.name, for: context.actor.id };
+    if (context.actor.agent) return { kind: "agent", id: context.actor.agent.id, name: context.actor.agent.name, for: context.actor.id };
+    if (context.actor.kind === "agent") return { kind: "agent", id: context.actor.id, name: context.actor.name };
+    return { kind: "person", id: context.actor.id, name: context.actor.name };
+  }
+
+  /* ---- Times. ---- */
+  const zoneOf = (given: TimeZoneId | undefined, context: ExecutionContext): TimeZoneId => {
+    const zone = given ?? context.localization?.timeZone;
+    if (!zone) invalid("Name the time zone: the caller has none of their own here.");
+    if (!time.isZone(zone)) invalid(`"${zone}" is not a time zone this server knows. calendar.timezone.list names them.`, { hintCapabilities: ["calendar.timezone.list"] });
+    return zone;
+  };
+  const at = (local: LocalDateTime, zone: TimeZoneId) => epochMilliseconds(time.toInstant(local, zone, icalendarDstPolicy).instant!);
+  function dueOf(value: string, zone: TimeZoneId | undefined, context: ExecutionContext): TodoDue {
+    if (isPlainDate(value)) {
+      if (zone !== undefined) invalid("dueTimeZone is for a due time: a due date without a time is a date wherever its owner is.");
+      return { date: plainDate(parsePlainDate(value)) };
+    }
+    if (!isLocalDateTime(value)) invalid("due is a date such as 2026-11-27, or a local date and time such as 2026-11-27T17:00, with no zone or offset.");
+    const local = localDateTime(parseLocalDateTime(value));
+    return { date: dateOf(local), time: timeOf(local), timeZone: zoneOf(zone, context) };
+  }
+  const dueLocal = (due: TodoDue): LocalDateTime => "time" in due ? `${due.date}T${due.time}` as LocalDateTime : `${due.date}T00:00:00` as LocalDateTime;
+  const dueKey = (due: TodoDue): string => "time" in due ? dueLocal(due) : due.date;
+  const dueAt = (due: TodoDue | undefined) => due && "time" in due ? at(dueLocal(due), due.timeZone) : undefined;
+  function plannedOf(input: { start: string; end: string; timeZone?: TimeZoneId }, context: ExecutionContext) {
+    if (!isLocalDateTime(input.start) || !isLocalDateTime(input.end)) invalid("A planned block's start and end are local dates and times, such as 2026-11-26T14:00, with no zone or offset.");
+    const planned: TodoPlanned = { start: localDateTime(parseLocalDateTime(input.start)), end: localDateTime(parseLocalDateTime(input.end)), timeZone: zoneOf(input.timeZone, context) };
+    const from = at(planned.start, planned.timeZone), to = at(planned.end, planned.timeZone);
+    if (to <= from) invalid("A planned block ends after it starts.");
+    return { planned, plannedFrom: from, plannedTo: to };
+  }
+  function checkedRule(rule: string): string {
+    const text = rule.trim().replace(/^RRULE:/i, "");
+    try { parseRecurrence(text); } catch (problem) { invalid(`The repetition is not an RRULE this server reads: ${(problem as Error).message}`); }
+    return text;
+  }
+  /** The first occurrence of a series after a due, as a due of the same kind; none when the rule has ended. */
+  function nextDue(repeat: TodoRepeat, after: string, like: TodoDue): TodoDue | undefined {
+    const zone = "time" in like ? like.timeZone : "UTC";
+    const local = (key: string) => (isPlainDate(key) ? `${key}T00:00:00` : key) as LocalDateTime;
+    const start = local(repeat.start), past = local(after);
+    let seen = 0;
+    for (const occurrence of localOccurrences({ start, recurrence: repeat.rule }, (value) => at(value, zone))) {
+      if (++seen > LOOKAHEAD) return undefined;
+      if (occurrence <= past) continue;
+      return "time" in like ? { date: dateOf(occurrence), time: timeOf(occurrence), timeZone: like.timeZone } : { date: dateOf(occurrence) };
+    }
+    return undefined;
+  }
+  /** A planned block moved by as many days as its to-do's due date moved: a repeating one's next occurrence (CAL-005). */
+  function shifted(record: TodoRecord, from: TodoDue, to: TodoDue): Pick<TodoRecord, "planned" | "plannedFrom" | "plannedTo"> {
+    if (!record.planned) return {};
+    const days = daysBetween(from.date, to.date);
+    const planned = { ...record.planned, start: addLocal(record.planned.start, days * DAY), end: addLocal(record.planned.end, days * DAY) };
+    return { planned, plannedFrom: at(planned.start, planned.timeZone), plannedTo: at(planned.end, planned.timeZone) };
+  }
+
+  /* ---- Lists and who reaches them. ---- */
+  async function listRecord(workspace: string, id: string): Promise<TodoListRecord | undefined> {
+    const kept = await repository.list(workspace, id);
+    if (kept) return kept;
+    const owner = primaryOwner(id);
+    if (!owner) return undefined;
+    return { id, workspace, owner, title: PRIMARY_TITLE, primary: true, version: 0, createdAt: 0, updatedAt: 0 };
+  }
+  const roleOn = (context: ExecutionContext, type: string, id: string) =>
+    authorization ? authorization.check(context, ref(context.workspace, type, id), "read").then((reach) => reach.role, () => undefined) : Promise.resolve(undefined);
+  async function listLevel(context: ExecutionContext, list: TodoListRecord): Promise<ListAccess | undefined> {
+    if (list.owner === context.actor.id && context.actor.kind !== "system") return "manage";
+    if (context.actor.kind === "system") return undefined;
+    return listLevelOf(await roleOn(context, LIST, list.id));
+  }
+  async function requireList(context: ExecutionContext, id: string, needed: ListAccess) {
+    const list = await listRecord(context.workspace, id);
+    const level = list && await listLevel(context, list);
+    if (!list || !level) throw listNotFound();
+    if (needed !== "read" && level === "read") throw new WorkspaceError("forbidden", "This list is shared with you to read: you cannot add or change its to-dos. Ask its owner.");
+    if (needed === "manage" && level !== "manage") throw new WorkspaceError("forbidden", "Only the list's owner changes it and whom it is shared with.");
+    return { list, level };
+  }
+  /** A list kept once something is put in it or changed about it. */
+  async function keptList(store: TodoRepository, list: TodoListRecord): Promise<TodoListRecord> {
+    if (list.version > 0) return list;
+    const stamp = now();
+    const kept = { ...list, version: 1, createdAt: stamp, updatedAt: stamp };
+    await store.putList(kept);
+    return kept;
+  }
+  async function listView(context: ExecutionContext, list: TodoListRecord, level: ListAccess, known?: Map<string, string>): Promise<TodoListView> {
+    const owners = known ?? await names(context.workspace, [list.owner]);
+    return { id: list.id, title: list.title, owner: personView(list.owner, owners), primary: list.primary, access: level, version: list.version };
+  }
+  async function reachableLists(context: ExecutionContext): Promise<{ list: TodoListRecord; level: ListAccess }[]> {
+    const own = await repository.lists(context.workspace, context.actor.id);
+    const found: { list: TodoListRecord; level: ListAccess }[] = [];
+    if (!own.some((list) => list.primary)) found.push({ list: (await listRecord(context.workspace, primaryList(context.actor.id)))!, level: "manage" });
+    for (const list of own) found.push({ list, level: "manage" });
+    const seen = new Set(found.map((entry) => entry.list.id));
+    const shared: { list: TodoListRecord; level: ListAccess }[] = [];
+    for (const id of authorization ? await authorization.sharedWith(context, LIST) : []) {
+      if (seen.has(id)) continue;
+      const list = await listRecord(context.workspace, id);
+      const level = list && await listLevel(context, list);
+      if (list && level) shared.push({ list, level });
+    }
+    return [...found, ...shared.sort((left, right) => left.list.title.localeCompare(right.list.title))];
+  }
+
+  /* ---- To-dos and who reaches them. ---- */
+  /** What someone may do with a to-do by its own rules, a step by its parent's: owner, list, related member, assignee. */
+  async function levelOf(context: ExecutionContext, record: TodoRecord): Promise<TodoAccess | undefined> {
+    if (context.actor.kind === "system") return undefined;
+    const holder = record.parent ? await repository.todo(record.workspace, record.parent) ?? record : record;
+    const me = context.actor.id;
+    if (holder.owner === me) return "manage";
+    let level: TodoAccess | undefined;
+    if (holder.related.includes(me)) level = holder.membersCanEdit ? "edit" : "read";
+    if (holder.assignedTo === me && holder.state === "pending") level = higher(level, "read");
+    const list = await listRecord(record.workspace, holder.list);
+    const onList = list && await listLevel(context, list);
+    if (onList === "write") level = higher(level, "edit");
+    else if (onList === "read") level = higher(level, "read");
+    return level;
+  }
+  /** The to-do and what the caller may do with it; not found when they may not see it. A person's agent is held to its own rules too. */
+  async function reach(context: ExecutionContext, id: string, needed: TodoAccess = "read") {
+    const record = await repository.todo(context.workspace, id);
+    if (!record || record.state === "dismissed" && record.owner !== context.actor.id) throw notFound();
+    const level = await levelOf(context, record);
+    if (!level) throw notFound();
+    if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, id), needed === "read" ? "read" : "edit");
+    if (rank[level] < rank[needed]) {
+      throw new WorkspaceError("forbidden", needed === "manage" ? "Only the to-do's owner does that." : "You may see this to-do and not change it: its owner has not let related members change it.");
+    }
+    return { record, level };
+  }
+
+  if (authorization) {
+    authorization.register({
+      type: LIST,
+      async resolve(workspace, ids) {
+        const placed = new Map<string, Placement>();
+        for (const id of ids) {
+          const list = await listRecord(workspace, id);
+          if (list) placed.set(id, { owner: list.owner, parents: [] });
+        }
+        return placed;
+      },
+    });
+    authorization.register({
+      type: TODO,
+      async resolve(workspace, ids, context) {
+        const placed = new Map<string, Placement>();
+        for (const id of ids) {
+          const record = await repository.todo(workspace, id);
+          if (!record) continue;
+          const owner = record.parent ? (await repository.todo(workspace, record.parent))?.owner ?? record.owner : record.owner;
+          // Its role comes from the to-do's own rules, its owner's included: a placement with a boundary names no owner.
+          const level = await levelOf(context, record);
+          const role: Role | undefined = level === "manage" ? "manager" : level === "edit" ? "editor" : level === "read" ? "viewer" : undefined;
+          placed.set(id, { owner, parents: [], boundary: { id: `todos:${record.list}`, ...(role ? { role } : {}), actions: { trash: false, move: false, share: false } } });
+        }
+        return placed;
+      },
+    });
+  }
+
+  /* ---- To-dos as they are shown. ---- */
+  async function sourceView(context: ExecutionContext, record: TodoRecord, cache: Map<string, boolean>): Promise<TodoView["source"]> {
+    const source = record.source;
+    if (!source) return undefined;
+    const key = `${source.type}\n${source.id}`;
+    let open = cache.get(key);
+    if (open === undefined) {
+      open = authorization
+        ? await authorization.check(context, ref(context.workspace, source.type, source.id), "read").then(() => true, () => false)
+        : record.createdBy.for === context.actor.id || record.createdBy.id === context.actor.id;
+      cache.set(key, open);
+    }
+    return open ? { type: source.type, id: source.id, ...(source.anchor ? { anchor: source.anchor } : {}), available: true } : { type: source.type, available: false };
+  }
+  function overdue(record: TodoRecord, zone: TimeZoneId): boolean {
+    if (record.state !== "open" || !record.due) return false;
+    const due = dueAt(record.due);
+    return due !== undefined ? due < now() : record.due.date < time.today(zone);
+  }
+  function afterDue(record: TodoRecord): boolean {
+    if (!record.planned || !record.due || record.plannedFrom === undefined) return false;
+    const due = dueAt(record.due);
+    return due !== undefined ? record.plannedFrom > due : dateOf(record.planned.start) > record.due.date;
+  }
+  /** The to-dos as shown. `steps` are every step of them, when the caller read them already; else they are read here. */
+  async function views(context: ExecutionContext, records: { record: TodoRecord; level: TodoAccess }[], zone: TimeZoneId, steps?: TodoRecord[]): Promise<TodoView[]> {
+    const stepsOf = new Map<string, TodoRecord[]>();
+    for (const { record } of records) if (!record.parent) stepsOf.set(record.id, []);
+    if (steps) {
+      for (const step of steps) if (step.parent) stepsOf.get(step.parent)?.push(step);
+    } else {
+      for (const parent of stepsOf.keys()) stepsOf.set(parent, await repository.steps(context.workspace, parent));
+    }
+    const known = await names(context.workspace, records.flatMap(({ record }) => [record.owner, ...record.related, ...record.assignedTo ? [record.assignedTo] : [], ...record.assignedBy ? [record.assignedBy] : []]));
+    const sources = new Map<string, boolean>();
+    const shown: TodoView[] = [];
+    for (const { record, level } of records) {
+      const own = (stepsOf.get(record.id) ?? []).filter((step) => step.state !== "dismissed");
+      const due = record.due && dueAt(record.due);
+      const source = await sourceView(context, record, sources);
+      shown.push({
+        id: record.id, list: record.list, owner: personView(record.owner, known), title: record.title, ...(record.notes ? { notes: record.notes } : {}), state: record.state,
+        ...(record.due ? { due: { ...record.due, ...(due !== undefined ? { at: instant(due) } : {}) } } : {}), overdue: overdue(record, zone),
+        ...(record.planned && record.plannedFrom !== undefined && record.plannedTo !== undefined
+          ? { planned: { ...record.planned, startAt: instant(record.plannedFrom), endAt: instant(record.plannedTo), afterDue: afterDue(record) } } : {}),
+        busy: record.busy, ...(record.repeat ? { repeat: { rule: record.repeat.rule } } : {}), ...(record.series ? { series: record.series } : {}),
+        ...(record.parent ? { parent: record.parent } : {}), position: record.position,
+        steps: { total: own.length, done: own.filter((step) => step.state === "done").length },
+        related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
+        ...(record.assignedTo ? { assignedTo: personView(record.assignedTo, known) } : {}), ...(record.assignedBy ? { assignedBy: personView(record.assignedBy, known) } : {}),
+        ...(source ? { source } : {}), createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
+        ...(record.completedAt !== undefined ? { completedAt: instant(record.completedAt) } : {}), ...(record.completedBy ? { completedBy: record.completedBy } : {}),
+        version: record.version, access: level,
+      });
+    }
+    return shown;
+  }
+  const one = async (context: ExecutionContext, record: TodoRecord, level: TodoAccess, zone?: TimeZoneId) =>
+    (await views(context, [{ record, level }], zone ?? context.localization?.timeZone ?? "UTC"))[0];
+
+  /* ---- Changes. ---- */
+  const publish = (context: ExecutionContext, type: string, record: TodoRecord, data: object = {}) =>
+    events.publish(context, type, { item: record.id, list: record.list, ...data }, { subject: record.id });
+  /** Related members are told when a to-do is done, opened again or its dates change, by whoever did it (CAL-007). */
+  async function tell(store: TodoRepository, context: ExecutionContext, record: TodoRecord, what: "done" | "reopened" | "dates") {
+    const holder = record.parent ? await store.todo(record.workspace, record.parent) ?? record : record;
+    const recipients = [...new Set([holder.owner, ...holder.related])].filter((id) => id !== context.actor.id);
+    if (!notifications || !recipients.length) return;
+    await notifications.notify(context, {
+      recipients, app: "todos", category: "change", key: `todos:${record.id}:${what}:${record.version}`, actor: context.actor.id,
+      link: `/#/calendar/tasks/item/${record.id}`, resource: { type: TODO, id: record.id },
+      title: { id: `todos.notify.${what}`, params: { actor: { person: context.actor.id }, title: record.title } },
+    });
+  }
+  async function mentioned(context: ExecutionContext, record: TodoRecord, added: string[]) {
+    for (const person of added) {
+      const data: MentionCreated = {
+        mention: { kind: "person", id: person, resource: ref(context.workspace, TODO, record.id) },
+        author: { id: context.actor.id, kind: context.actor.kind, ...(context.actor.agent ? { for: context.actor.id } : {}) }, readable: true,
+      };
+      await events.publish(context, todoEvents.mention.type, data, { subject: record.id });
+    }
+  }
+  async function remindLater(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord) {
+    const due = after.state === "open" ? dueAt(after.due) : undefined;
+    if (!schedule || due === undefined || (before && before.state === "open" && dueAt(before.due) === due)) return;
+    await schedule(context, after.id, due).catch(() => undefined);
+  }
+  function checkVersion(record: TodoRecord, expected: number | undefined) {
+    if (expected !== undefined && record.version !== expected) throw new WorkspaceError("conflict", `This to-do is at version ${record.version}. Read it again and make the change from there.`);
+  }
+  async function positionIn(store: TodoRepository, record: Pick<TodoRecord, "workspace" | "list" | "owner" | "parent">): Promise<number> {
+    if (record.parent) {
+      const steps = await store.steps(record.workspace, record.parent);
+      return steps.length ? Math.max(...steps.map((step) => step.position)) + 1 : 0;
+    }
+    // A new to-do goes at the top of its list, as Google Tasks puts it.
+    const top = (await store.inLists(record.workspace, [record.list])).filter((todo) => !todo.parent);
+    return top.length ? Math.min(...top.map((todo) => todo.position)) - 1 : 0;
+  }
+  async function checkedSource(context: ExecutionContext, source: TodoSource): Promise<TodoSource> {
+    if (authorization) {
+      await authorization.check(context, ref(context.workspace, source.type, source.id), "read").catch(() => {
+        throw new WorkspaceError("not_found", "There is no such source, or you cannot read it: a to-do keeps only a source its maker may read.");
+      });
+    }
+    return { type: source.type, id: source.id, ...(source.anchor ? { anchor: source.anchor } : {}) };
+  }
+  async function checkedParent(context: ExecutionContext, parent: string, self?: TodoRecord) {
+    const { record } = await reach(context, parent, "edit");
+    if (record.parent) invalid("Steps go one level deep: that to-do is a step itself.");
+    if (self && record.id === self.id) invalid("A to-do is not a step of itself.");
+    if (self && (await repository.steps(context.workspace, self.id)).length) invalid("This to-do has steps of its own, and steps go one level deep.");
+    if (self?.repeat) invalid("A repeating to-do is not made a step; stop its repetition first.");
+    return record;
+  }
+
+  async function complete(context: ExecutionContext, input: { item: string; steps?: "complete" | "leave"; skip?: boolean }) {
+    const { record, level } = await reach(context, input.item, "edit");
+    if (record.state !== "open") {
+      if (record.state === "done") return { item: await one(context, record, level) };
+      throw new WorkspaceError("conflict", "Only an open to-do is finished: confirm a pending one first.", { hintCapabilities: ["todos.item.confirm"] });
+    }
+    if (input.skip && !record.repeat) invalid("Only an occurrence of a repeating to-do is skipped.");
+    const open = record.parent ? [] : (await repository.steps(context.workspace, record.id)).filter((step) => step.state === "open");
+    if (open.length && !input.skip && !input.steps) {
+      invalid(`This to-do has ${open.length} open ${open.length === 1 ? "step" : "steps"}. Say whether to finish ${open.length === 1 ? "it" : "them"} too: steps complete or leave.`, { detail: { openSteps: open.length, choices: ["complete", "leave"] } });
+    }
+    const stamp = now();
+    const next = record.repeat && record.due ? nextDue(record.repeat, dueKey(record.due), record.due) : undefined;
+    const result = await repository.atomically(async (store) => {
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      if (input.skip) {
+        if (!next) invalid("This is the repetition's last occurrence: there is no next one to skip to.");
+        const moved: TodoRecord = { ...current, due: next, ...shifted(current, current.due!, next), repeat: { ...current.repeat!, after: dueKey(current.due!) }, version: current.version + 1, updatedAt: stamp };
+        await store.putTodo(moved);
+        await publish(context, todoEvents.completed.type, moved, { skipped: true });
+        return { item: moved };
+      }
+      const done: TodoRecord = { ...current, state: "done", completedAt: stamp, completedBy: context.actor.id, version: current.version + 1, updatedAt: stamp };
+      await store.putTodo(done);
+      if (input.steps === "complete") {
+        for (const step of open) await store.putTodo({ ...step, state: "done", completedAt: stamp, completedBy: context.actor.id, version: step.version + 1, updatedAt: stamp });
+      }
+      let made: TodoRecord | undefined;
+      if (next && current.due) {
+        const id = randomUUID();
+        made = {
+          ...current, id, due: next, ...shifted(current, current.due, next), repeat: { ...current.repeat!, after: dueKey(current.due) }, series: current.series ?? current.id,
+          position: current.position, version: 1, createdAt: stamp, updatedAt: stamp,
+        };
+        delete made.completedAt;
+        delete made.completedBy;
+        await store.putTodo(made);
+        // Its steps come along open, as titles to do again.
+        let position = 0;
+        for (const step of (await store.steps(context.workspace, current.id)).sort((left, right) => left.position - right.position)) {
+          await store.putTodo({ id: randomUUID(), workspace: step.workspace, list: made.list, owner: made.owner, title: step.title, state: "open", busy: step.busy, parent: id, position: position++, related: [], membersCanEdit: false, createdBy: step.createdBy, version: 1, createdAt: stamp, updatedAt: stamp });
+        }
+        await publish(context, todoEvents.created.type, made, { state: "open", by: creatorOf(context).kind });
+      }
+      await publish(context, todoEvents.completed.type, done, made ? { next: made.id } : {});
+      await tell(store, context, done, "done");
+      return { item: done, ...(made ? { next: made } : {}) };
+    });
+    if (result.next) await remindLater(context, undefined, result.next);
+    if (input.skip) await remindLater(context, record, result.item);
+    return { item: await one(context, result.item, level), ...(result.next ? { next: await one(context, result.next, level) } : {}) };
+  }
+
+  async function create(context: ExecutionContext, input: ItemInput & { title: string }) {
+    if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A to-do is a person's: an agent or a program makes one for the person it acts for.");
+    const title = input.title.trim();
+    if (!title) invalid("A to-do needs a title.");
+    const parent = input.parent ? await checkedParent(context, input.parent) : undefined;
+    if (parent && input.list && input.list !== parent.list) invalid("A step is in its parent's list.");
+    if (parent && input.repeat) invalid("A step does not repeat; its parent may.");
+    const { list } = await requireList(context, parent?.list ?? input.list ?? primaryList(context.actor.id), "write");
+    const due = input.due ? dueOf(input.due, input.dueTimeZone, context) : undefined;
+    if (!due && input.dueTimeZone) invalid("dueTimeZone is for a due time.");
+    const repeat = input.repeat ? checkedRule(input.repeat) : undefined;
+    if (repeat && !due) invalid("A repeating to-do needs a due date: its repetition is counted from it.");
+    const planned = input.planned ? plannedOf(input.planned, context) : undefined;
+    const related = (await members(context.workspace, input.related ?? [])).filter((id) => id !== list.owner);
+    const source = input.source ? await checkedSource(context, input.source) : undefined;
+    const pending = Boolean(input.proposed) && !parent;
+    const stamp = now();
+    const made = await repository.atomically(async (store) => {
+      await keptList(store, list);
+      const record: TodoRecord = {
+        id: randomUUID(), workspace: context.workspace, list: list.id, owner: list.owner, title, ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
+        state: pending ? "pending" : "open", ...(due ? { due } : {}), ...(planned ?? {}), busy: input.busy ?? true,
+        ...(repeat && due ? { repeat: { rule: repeat, start: dueKey(due) } } : {}), ...(parent ? { parent: parent.id } : {}),
+        position: await positionIn(store, { workspace: context.workspace, list: list.id, owner: list.owner, ...(parent ? { parent: parent.id } : {}) }),
+        related, membersCanEdit: false, ...(source ? { source } : {}), createdBy: creatorOf(context), version: 1, createdAt: stamp, updatedAt: stamp,
+      };
+      await store.putTodo(record);
+      await publish(context, todoEvents.created.type, record, { state: record.state, ...(parent ? { parent: parent.id } : {}), by: record.createdBy.kind });
+      await mentioned(context, record, related);
+      return record;
+    });
+    await remindLater(context, undefined, made);
+    return one(context, made, (await levelOf(context, made)) ?? "read");
+  }
+
+  async function update(context: ExecutionContext, input: ItemInput & { item: string }) {
+    const managing = input.list !== undefined || input.related !== undefined || input.membersCanEdit !== undefined || input.parent !== undefined;
+    const { record, level } = await reach(context, input.item, managing ? "manage" : "edit");
+    checkVersion(record, input.expectedVersion);
+    const changes: Partial<TodoRecord> = {};
+    const removed: (keyof TodoRecord)[] = [];
+    const fields: string[] = [];
+    if (input.title !== undefined) {
+      const title = input.title.trim();
+      if (!title) invalid("A to-do needs a title.");
+      if (title !== record.title) { changes.title = title; fields.push("title"); }
+    }
+    if (input.notes !== undefined) {
+      const notes = input.notes.trim();
+      if (notes) changes.notes = notes; else removed.push("notes");
+      fields.push("notes");
+    }
+    if (input.due !== undefined) {
+      if (input.due === null) {
+        if (record.repeat && input.repeat !== null) invalid("A repeating to-do keeps its due date; stop its repetition with repeat: null to take it away.");
+        removed.push("due");
+      } else changes.due = dueOf(input.due, input.dueTimeZone, context);
+      fields.push("due");
+    } else if (input.dueTimeZone !== undefined) invalid("dueTimeZone goes with due.");
+    if (input.repeat !== undefined) {
+      if (input.repeat === null) removed.push("repeat");
+      else {
+        if (record.parent) invalid("A step does not repeat; its parent may.");
+        const due = changes.due ?? (removed.includes("due") ? undefined : record.due);
+        if (!due) invalid("A repeating to-do needs a due date: its repetition is counted from it.");
+        const rule = checkedRule(input.repeat);
+        const repeat: TodoRepeat = { rule, start: record.repeat?.start ?? dueKey(due), ...(record.repeat?.after ? { after: record.repeat.after } : {}) };
+        changes.repeat = repeat;
+        // Changing the rule moves the occurrence still to come: the first of the new rule after the last one done (CAL-005, LAT-15).
+        if (repeat.after && changes.due === undefined && record.state === "open") {
+          const moved = nextDue(repeat, repeat.after, due);
+          if (moved && dueKey(moved) !== dueKey(due)) { changes.due = moved; Object.assign(changes, shifted(record, due, moved)); fields.push("due"); }
+        }
+      }
+      fields.push("repeat");
+    } else if (changes.due && record.repeat && !record.repeat.after) changes.repeat = { ...record.repeat, start: dueKey(changes.due) };
+    if (input.busy !== undefined) { changes.busy = input.busy; fields.push("busy"); }
+    if (input.position !== undefined) { changes.position = input.position; fields.push("position"); }
+    if (input.membersCanEdit !== undefined) { changes.membersCanEdit = input.membersCanEdit; fields.push("membersCanEdit"); }
+    let added: string[] = [];
+    if (input.related !== undefined) {
+      const related = (await members(context.workspace, input.related)).filter((id) => id !== record.owner);
+      added = related.filter((id) => !record.related.includes(id));
+      changes.related = related;
+      fields.push("related");
+    }
+    let moveSteps: string | undefined;
+    let target: TodoListRecord | undefined;
+    if (input.list !== undefined && input.list !== record.list) {
+      if (record.parent) invalid("A step is in its parent's list: move its parent, or make it a to-do of its own first.");
+      const { list } = await requireList(context, input.list, "write");
+      if (list.owner !== record.owner) invalid("A to-do moves between its owner's lists. To give it to someone, assign it with todos.item.assign.", { hintCapabilities: ["todos.item.assign"] });
+      changes.list = list.id;
+      moveSteps = list.id;
+      target = list;
+      fields.push("list");
+    }
+    if (input.parent !== undefined) {
+      if (input.parent === null) {
+        if (record.parent) { removed.push("parent"); fields.push("parent"); }
+      } else if (input.parent !== record.parent) {
+        const parent = await checkedParent(context, input.parent, record);
+        if (parent.owner !== record.owner) invalid("A to-do becomes a step of another of its owner's to-dos.");
+        changes.parent = parent.id;
+        changes.list = parent.list;
+        fields.push("parent");
+      }
+    }
+    const stamp = now();
+    const saved = await repository.atomically(async (store) => {
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again and make the change from there.");
+      const next = { ...current, ...changes, version: current.version + 1, updatedAt: stamp } as TodoRecord;
+      for (const field of removed) delete next[field];
+      if (fields.includes("parent")) next.position = await positionIn(store, next);
+      if (moveSteps) {
+        if (target) await keptList(store, target);
+        next.position = await positionIn(store, next);
+        for (const step of await store.steps(context.workspace, current.id)) await store.putTodo({ ...step, list: moveSteps, version: step.version + 1, updatedAt: stamp });
+      }
+      await store.putTodo(next);
+      await publish(context, todoEvents.changed.type, next, { fields });
+      await mentioned(context, next, added);
+      if (fields.includes("due")) await tell(store, context, next, "dates");
+      return next;
+    });
+    await remindLater(context, record, saved);
+    return one(context, saved, level);
+  }
+
+  async function plan(context: ExecutionContext, input: { item: string; start?: string; end?: string; timeZone?: TimeZoneId; expectedVersion?: number }, remove: boolean) {
+    const { record, level } = await reach(context, input.item, "edit");
+    checkVersion(record, input.expectedVersion);
+    if (remove && !record.planned) return one(context, record, level);
+    const block = remove ? undefined : plannedOf({ start: input.start!, end: input.end!, ...(input.timeZone ? { timeZone: input.timeZone } : {}) }, context);
+    const stamp = now();
+    const saved = await repository.atomically(async (store) => {
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      const next: TodoRecord = { ...current, ...(block ?? {}), version: current.version + 1, updatedAt: stamp };
+      if (remove) { delete next.planned; delete next.plannedFrom; delete next.plannedTo; }
+      await store.putTodo(next);
+      await publish(context, remove ? todoEvents.unscheduled.type : todoEvents.scheduled.type, next);
+      return next;
+    });
+    return one(context, saved, level);
+  }
+
+  async function confirm(context: ExecutionContext, input: { item: string; title?: string; due?: string | null; dueTimeZone?: TimeZoneId; list?: string }) {
+    const record = await repository.todo(context.workspace, input.item);
+    if (!record || record.state !== "pending") {
+      if (record && (await levelOf(context, record))) throw new WorkspaceError("conflict", "This to-do is not pending: it was confirmed or declined already.");
+      throw notFound();
+    }
+    const mine = record.assignedTo ? record.assignedTo === context.actor.id : record.owner === context.actor.id;
+    if (!mine) {
+      if (await levelOf(context, record)) throw new WorkspaceError("forbidden", record.assignedTo ? "Only the person it is assigned to confirms it." : "Only its owner confirms it.");
+      throw notFound();
+    }
+    if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, record.id), "edit");
+    const owner = context.actor.id;
+    const { list } = await requireList(context, input.list ?? (record.assignedTo ? primaryList(owner) : record.list), "write");
+    if (list.owner !== owner) invalid("A confirmed to-do goes into one of your own lists.");
+    const title = input.title?.trim();
+    if (input.title !== undefined && !title) invalid("A to-do needs a title.");
+    const due = input.due ? dueOf(input.due, input.dueTimeZone, context) : undefined;
+    const stamp = now();
+    const saved = await repository.atomically(async (store) => {
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      await keptList(store, list);
+      const next: TodoRecord = {
+        ...current, state: "open", list: list.id, owner, ...(title ? { title } : {}), ...(due ? { due } : {}),
+        related: [...new Set([...current.related, ...(current.assignedBy && current.assignedBy !== owner ? [current.assignedBy] : [])])].filter((id) => id !== owner),
+        version: current.version + 1, updatedAt: stamp,
+      };
+      if (input.due === null) delete next.due;
+      delete next.assignedTo;
+      if (list.id !== current.list) {
+        next.position = await positionIn(store, next);
+        for (const step of await store.steps(context.workspace, current.id)) await store.putTodo({ ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp });
+      }
+      await store.putTodo(next);
+      await publish(context, todoEvents.confirmed.type, next);
+      return next;
+    });
+    await remindLater(context, undefined, saved);
+    return one(context, saved, "manage");
+  }
+
+  async function dismiss(context: ExecutionContext, input: { item: string }) {
+    const record = await repository.todo(context.workspace, input.item);
+    if (!record) throw notFound();
+    if (record.state === "dismissed" && record.owner === context.actor.id) return one(context, record, "manage");
+    const mine = record.state === "pending" && (record.assignedTo ? record.assignedTo === context.actor.id : record.owner === context.actor.id);
+    if (!mine) {
+      if (await levelOf(context, record)) throw new WorkspaceError("conflict", "Only a pending to-do is declined, by whoever it waits for.");
+      throw notFound();
+    }
+    if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, record.id), "edit");
+    const stamp = now();
+    const saved = await repository.atomically(async (store) => {
+      // Given back to whoever assigned it, open; or kept as dismissed so it is not proposed again (CAL-012).
+      const next: TodoRecord = record.assignedTo ? { ...record, state: "open", version: record.version + 1, updatedAt: stamp } : { ...record, state: "dismissed", version: record.version + 1, updatedAt: stamp };
+      delete next.assignedTo;
+      await store.putTodo(next);
+      await publish(context, todoEvents.dismissed.type, next);
+      return next;
+    });
+    return one(context, saved, (await levelOf(context, saved)) ?? "read");
+  }
+
+  async function assign(context: ExecutionContext, input: { item: string; to: string }) {
+    const { record, level } = await reach(context, input.item, "manage");
+    if (record.parent) invalid("A step goes with its parent; assign the parent, or make the step a to-do of its own first.");
+    if (input.to === record.owner) invalid("That person owns it already.");
+    await members(context.workspace, [input.to]);
+    if (record.state === "done" || record.state === "dismissed") throw new WorkspaceError("conflict", "Only an open or pending to-do is assigned.");
+    const stamp = now();
+    const saved = await repository.atomically(async (store) => {
+      const next: TodoRecord = { ...record, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
+      await store.putTodo(next);
+      await publish(context, todoEvents.assigned.type, next, { to: input.to });
+      if (notifications) {
+        await notifications.notify(context, {
+          recipients: [input.to], app: "todos", category: "assignment", key: `todos:${record.id}:assigned:${next.version}`, actor: context.actor.id,
+          link: `/#/calendar/tasks/item/${record.id}`, resource: { type: TODO, id: record.id },
+          title: { id: "todos.notify.assigned", params: { actor: { person: context.actor.id }, title: record.title } },
+        });
+      }
+      return next;
+    });
+    return one(context, saved, level);
+  }
+
+  async function itemList(context: ExecutionContext, input: { list?: string; view?: ListView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) {
+    const zone = zoneOf(input.timeZone, context);
+    const me = context.actor.id;
+    if ((input.from === undefined) !== (input.to === undefined)) invalid("Give from and to together.");
+    const range = input.from !== undefined ? { from: epochMilliseconds(input.from), to: epochMilliseconds(input.to!) } : undefined;
+    if (range && range.to <= range.from) invalid("A range ends after it starts: to is later than from.");
+    if (range && range.to - range.from > LONGEST_RANGE) invalid("Ask for at most 400 days at a time.");
+    const found = new Map<string, { record: TodoRecord; level: TodoAccess }>();
+    const add = async (records: TodoRecord[], fixed?: TodoAccess) => {
+      for (const record of records) {
+        if (found.has(record.id)) continue;
+        const level = fixed ?? await levelOf(context, record);
+        if (level) found.set(record.id, { record, level });
+      }
+    };
+    if (input.list) {
+      const { list, level } = await requireList(context, input.list, "read");
+      await add(await repository.inLists(context.workspace, [list.id]), level === "manage" ? "manage" : level === "write" ? "edit" : "read");
+    } else {
+      await add(await repository.owned(context.workspace, me), "manage");
+      const shared = (await reachableLists(context)).filter((entry) => entry.level !== "manage").map((entry) => entry.list.id);
+      if (shared.length) await add(await repository.inLists(context.workspace, shared));
+      const involving = await repository.involving(context.workspace, me);
+      await add(involving);
+      for (const record of involving) await add(await repository.steps(context.workspace, record.id));
+    }
+    if (context.actor.agent && authorization) {
+      for (const [id] of found) await authorization.check(context, ref(context.workspace, TODO, id), "read").catch(() => found.delete(id));
+    }
+    const today = time.today(zone);
+    const dateIn = (record: TodoRecord) => record.due && ("time" in record.due ? dateOf(time.toLocal(instant(dueAt(record.due)!), zone)) : record.due.date);
+    const view = input.view ?? "all";
+    const keep = ({ record }: { record: TodoRecord }) => {
+      if (record.state === "dismissed") return false;
+      const waitsForMe = record.state === "pending" && (record.assignedTo ? record.assignedTo === me : record.owner === me);
+      switch (view) {
+        case "all": return true;
+        case "open": return record.state === "open";
+        case "pending": return waitsForMe;
+        case "overdue": return overdue(record, zone);
+        case "today": return record.state === "open" && dateIn(record) === today;
+        case "upcoming": return record.state === "open" && (dateIn(record) ?? "") > today;
+        case "undated": return record.state === "open" && !record.due && !record.parent;
+        case "assigned": return record.assignedTo === me || (record.owner === me && Boolean(record.assignedBy) && record.assignedBy !== me);
+        case "shared": return record.owner !== me && record.related.includes(me);
+        case "done": return record.state === "done";
+      }
+    };
+    const inRange = ({ record }: { record: TodoRecord }) => {
+      if (!range) return true;
+      // Pending to-dos are nowhere in the calendar until they are confirmed (CAL-010).
+      if (record.state !== "open" && record.state !== "done") return false;
+      if (record.plannedFrom !== undefined && record.plannedTo !== undefined && record.plannedFrom < range.to && record.plannedTo > range.from) return true;
+      if (!record.due) return false;
+      const due = dueAt(record.due);
+      if (due !== undefined) return due >= range.from && due < range.to;
+      const { start, end } = time.dayBounds(record.due.date, zone);
+      return epochMilliseconds(start) < range.to && epochMilliseconds(end) > range.from;
+    };
+    const chosen = [...found.values()].filter((entry) => keep(entry) && inRange(entry))
+      .sort((left, right) => left.record.position - right.record.position || left.record.createdAt - right.record.createdAt || left.record.id.localeCompare(right.record.id));
+    // Every step of what was found was read with it: owned, in a list, or a shared to-do's.
+    const steps = [...found.values()].map((entry) => entry.record).filter((record) => record.parent);
+    return { timeZone: zone, items: await views(context, chosen, zone, steps) };
+  }
+
+  const ops = todoOperations;
+  const capabilities: Capability[] = [
+    capability<Record<string, never>>(ops.listLists, async (_input, context) => {
+      const found = await reachableLists(context);
+      const known = await names(context.workspace, found.map((entry) => entry.list.owner));
+      return Promise.all(found.map((entry) => listView(context, entry.list, entry.level, known)));
+    }),
+    capability<{ title: string }>(ops.createList, async (input, context) => {
+      if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A list is a person's: a program makes one for the person it acts for.");
+      const title = input.title.trim();
+      if (!title) invalid("A list needs a name.");
+      const stamp = now();
+      const list: TodoListRecord = { id: `l-${randomUUID()}`, workspace: context.workspace, owner: context.actor.id, title, primary: false, version: 1, createdAt: stamp, updatedAt: stamp };
+      await repository.atomically(async (store) => {
+        await store.putList(list);
+        await events.publish(context, todoEvents.listCreated.type, { list: list.id }, { subject: list.id });
+      });
+      return listView(context, list, "manage");
+    }),
+    capability<{ list: string; title: string; expectedVersion?: number }>(ops.updateList, async (input, context) => {
+      const { list } = await requireList(context, input.list, "manage");
+      if (input.expectedVersion !== undefined && input.expectedVersion !== list.version) throw new WorkspaceError("conflict", `${list.title} is at version ${list.version}. Read it again and make the change from there.`);
+      const title = input.title.trim();
+      if (!title) invalid("A list needs a name.");
+      const saved = await repository.atomically(async (store) => {
+        const current = await store.list(context.workspace, list.id) ?? list;
+        if (current.version !== list.version) throw new WorkspaceError("conflict", "This list changed meanwhile. Read it again.");
+        const stamp = now();
+        const next = { ...current, title, version: current.version + 1, createdAt: current.createdAt || stamp, updatedAt: stamp };
+        await store.putList(next);
+        await events.publish(context, todoEvents.listChanged.type, { list: list.id }, { subject: list.id });
+        return next;
+      });
+      return listView(context, saved, "manage");
+    }),
+    capability<{ list: string }>(ops.deleteList, async (input, context) => {
+      const { list } = await requireList(context, input.list, "manage");
+      if (list.primary) throw new WorkspaceError("forbidden", "\"My tasks\" is not deleted. Delete its to-dos instead.");
+      await repository.atomically(async (store) => {
+        await store.removeList(context.workspace, list.id);
+        await events.publish(context, todoEvents.listDeleted.type, { list: list.id }, { subject: list.id });
+      });
+      await authorization?.forget(context.workspace, LIST, [list.id]);
+      return { list: list.id, deleted: true };
+    }),
+    capability<{ list: string }>(ops.listAccess, async (input, context) => accessList(context, (await requireList(context, input.list, "manage")).list)),
+    capability<{ list: string; subject: { kind: "user" | "group"; id: string }; level: "read" | "write" }>(ops.shareList, async (input, context) => {
+      const { list } = await requireList(context, input.list, "manage");
+      if (!authorization) throw new WorkspaceError("unavailable", "Sharing lists needs the authorization module, which this server does not run.");
+      if (input.subject.kind === "user" && input.subject.id === list.owner) throw new WorkspaceError("conflict", "That is the list's owner, who has every access already.");
+      if (input.subject.kind === "user") await members(context.workspace, [input.subject.id]);
+      const kept = await repository.atomically((store) => keptList(store, list));
+      await authorization.grant(context, ref(context.workspace, LIST, kept.id), input.subject, input.level === "write" ? "editor" : "viewer");
+      await events.publish(context, todoEvents.listShared.type, { list: list.id, subject: input.subject, level: input.level }, { subject: list.id });
+      return accessList(context, kept);
+    }),
+    capability<{ list: string; subject: { kind: "user" | "group"; id: string } }>(ops.unshareList, async (input, context) => {
+      const own = input.subject.kind === "user" && input.subject.id === context.actor.id;
+      const list = own ? await listRecord(context.workspace, input.list) : (await requireList(context, input.list, "manage")).list;
+      if (!list || !authorization) throw listNotFound();
+      await authorization.revoke(context, ref(context.workspace, LIST, list.id), input.subject).catch((problem: unknown) => { if (!own) throw problem; });
+      await events.publish(context, todoEvents.listShared.type, { list: list.id, subject: input.subject }, { subject: list.id });
+      return own ? { list: list.id, entries: [] } : accessList(context, list);
+    }),
+    capability<{ list?: string; view?: ListView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }>(ops.listItems, (input, context) => itemList(context, input)),
+    capability<{ item: string; timeZone?: TimeZoneId }>(ops.getItem, async (input, context) => {
+      const { record, level } = await reach(context, input.item);
+      return one(context, record, level, input.timeZone ? zoneOf(input.timeZone, context) : undefined);
+    }),
+    capability<ItemInput & { title: string }>(ops.createItem, (input, context) => create(context, input)),
+    capability<ItemInput & { item: string }>(ops.updateItem, (input, context) => update(context, input)),
+    capability<{ item: string; start: string; end: string; timeZone?: TimeZoneId; expectedVersion?: number }>(ops.scheduleItem, (input, context) => plan(context, input, false)),
+    capability<{ item: string }>(ops.unscheduleItem, (input, context) => plan(context, input, true)),
+    capability<{ item: string; steps?: "complete" | "leave"; skip?: boolean }>(ops.completeItem, (input, context) => complete(context, input)),
+    capability<{ item: string }>(ops.reopenItem, async (input, context) => {
+      const { record, level } = await reach(context, input.item, "edit");
+      if (record.state !== "done") return one(context, record, level);
+      const saved = await repository.atomically(async (store) => {
+        const next: TodoRecord = { ...record, state: "open", version: record.version + 1, updatedAt: now() };
+        delete next.completedAt;
+        delete next.completedBy;
+        await store.putTodo(next);
+        await publish(context, todoEvents.reopened.type, next);
+        await tell(store, context, next, "reopened");
+        return next;
+      });
+      await remindLater(context, record, saved);
+      return one(context, saved, level);
+    }),
+    capability<{ item: string; title?: string; due?: string | null; dueTimeZone?: TimeZoneId; list?: string }>(ops.confirmItem, (input, context) => confirm(context, input)),
+    capability<{ item: string }>(ops.dismissItem, (input, context) => dismiss(context, input)),
+    capability<{ item: string; to: string }>(ops.assignItem, (input, context) => assign(context, input)),
+    capability<{ item: string }>(ops.deleteItem, async (input, context) => {
+      const { record } = await reach(context, input.item, "manage");
+      await repository.atomically(async (store) => {
+        await store.removeTodo(context.workspace, record.id);
+        // About the list, so those who read it hear of it: the to-do itself is gone.
+        await events.publish(context, todoEvents.deleted.type, { item: record.id, list: record.list }, { subject: record.list });
+      });
+      return { item: record.id, deleted: true };
+    }),
+  ];
+
+  async function accessList(context: ExecutionContext, list: TodoListRecord) {
+    if (!authorization || list.version === 0) return { list: list.id, entries: [] };
+    const listed = await authorization.access(context, ref(context.workspace, LIST, list.id));
+    const entries = listed.grants.filter((grant) => !grant.inherited && (grant.subject.kind === "user" || grant.subject.kind === "group"))
+      .map((grant) => ({ subject: { kind: grant.subject.kind as "user" | "group", id: (grant.subject as { id: string }).id }, level: listLevelOf(grant.role) === "write" ? "write" as const : "read" as const }));
+    const known = await names(context.workspace, entries.filter((entry) => entry.subject.kind === "user").map((entry) => entry.subject.id));
+    return { list: list.id, entries: entries.map((entry) => ({ ...entry, ...(entry.subject.kind === "user" && known.get(entry.subject.id) ? { name: known.get(entry.subject.id) } : {}) })) };
+  }
+
+  return {
+    capabilities,
+    busy: {
+      module: "todos",
+      async busy(context, people, range) {
+        const spans = new Map<string, { start: Instant; end: Instant }[]>();
+        const records = await repository.planned(context.workspace, people, epochMilliseconds(range.from), epochMilliseconds(range.to));
+        for (const record of records) {
+          if (!record.busy || record.plannedFrom === undefined || record.plannedTo === undefined) continue;
+          const list = spans.get(record.owner) ?? [];
+          list.push({ start: instant(record.plannedFrom), end: instant(record.plannedTo) });
+          spans.set(record.owner, list);
+        }
+        return spans;
+      },
+    },
+    places: {
+      module: "todos",
+      async peopleSharedWith(workspace, userId) {
+        const people = new Set<string>();
+        for (const record of await repository.owned(workspace, userId)) for (const id of [...record.related, ...record.assignedTo ? [record.assignedTo] : []]) people.add(id);
+        for (const record of await repository.involving(workspace, userId)) for (const id of [record.owner, ...record.related]) people.add(id);
+        people.delete(userId);
+        return [...people];
+      },
+    },
+    async remind(input, context) {
+      const record = await repository.todo(context.workspace, input.item);
+      if (!record || record.state !== "open" || dueAt(record.due) !== input.at || !notifications) return { told: [] };
+      const due = record.due as { date: PlainDate; time: string; timeZone: TimeZoneId };
+      return notifications.notify(context, {
+        recipients: [record.owner], app: "todos", category: "reminder", key: `todos:${record.id}:reminder:${input.at}`, includeActor: true,
+        link: `/#/calendar/tasks/item/${record.id}`, resource: { type: TODO, id: record.id },
+        title: { id: "todos.notify.reminder", params: { title: record.title, at: { instant: instant(input.at), timeZone: due.timeZone, style: "time" } } },
+      });
+    },
+  };
+}

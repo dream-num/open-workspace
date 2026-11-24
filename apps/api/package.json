@@ -36,6 +36,7 @@
     "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "@open-workspace/sites-server": "workspace:*",
+    "@open-workspace/todos-server": "workspace:*",
     "@open-workspace/transcription-server": "workspace:*",
     "@open-workspace/translation-server": "workspace:*"
   }

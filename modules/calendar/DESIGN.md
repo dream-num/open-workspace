@@ -76,13 +76,15 @@ The provider sketch below stays a sketch: the workspace's own store is the only 
 interface CalendarProvider { supports: { write: boolean; freeBusy: boolean }; events(context, range): Promise<CalendarEvent[]>; freeBusy(context, people, range): Promise<Busy[]> }
 // The first provider is the workspace's own store (decision 0029); CalDAV, Google and Microsoft come later.
 
-// In the core, filled by the `todos` module: planned blocks count as busy without the calendar reading to-dos' tables.
-interface BusySource { busy(context, people, range): Promise<Busy[]> }
+// In the core (`BUSY_TIME`, platform/server-core/src/busy.ts), built with L2: the calendar provides the registry, the
+// `todos` module registers its planned blocks, and free and busy asks each source only for people whose free and busy
+// the caller may see. A source answers spans, never what they are.
+interface BusySource { module: string; busy(context, people, range): Promise<Map<string, BusySpan[]>> }
 ```
 
 Where L2 goes: the port for busy time is read in `calendar.freebusy.query` (service.ts, where each calendar's spans are merged); due marks and planned blocks are drawn beside `layOut` in `client/layout.ts` and `TimeGrid` in `client/Calendar.tsx`; the Calendar and Tasks switch sits in the bar's navigation there.
 
-The to-dos' shape is the `todos` module's, sketched here until L2 makes its place:
+The to-dos are the `todos` module's, built with L2: their shape and capabilities are in [its design](../todos/DESIGN.md). The sketch L2 started from:
 
 ```ts
 interface Todo {
@@ -107,7 +109,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Built with G4 (migration 166): `calendar_business_calendars` (organization, id, name, whose it is, newest version) and `calendar_business_calendar_versions` (one row per version, the rules as JSON text, when and by whom, a note). A version is added and never changed
 - Built with L1 (migration 173): `calendar_calendars` (organization, id, owner, whether it is the person's own, the rest as JSON text, version), `calendar_events` (organization, id, calendar, uid unique in its calendar, the series and details as JSON text, `first_at` and `last_at`, version) and `calendar_event_attendees` (who each event invites), the first provider
 - `calendar_connections`: outside providers, later
-- The `todos` module's `todo_lists` and `todos`, its own
+- The `todos` module's `todo_lists`, `todos` and `todo_people`, its own (migration 181)
 
 ## How it works
 
@@ -118,9 +120,16 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A to-do with a due date is drawn as a Due mark, in the day's all-day row without a time and at its time in the grid with one, taking no height and no busy time; one with a planned time as a block apart from events. Dragging or stretching the block calls `todos.item.schedule`; dragging the Due mark calls `todos.item.update` with the due date; "Remove from calendar" calls `todos.item.unschedule` (CAL-020 to CAL-022).
 - Changes reach every open view through the live channel (K2) as `todos.item.*` events; done is struck through and kept unless hidden (CAL-030).
 
+### Built with L2
+
+- `client/todos.ts` asks the `todos` capabilities; `client/tasks-layout.ts` works out, without a browser, where Due marks and blocks go and what a drag changes: a block moved on the viewer's wall clock is sent back in its own zone, never shorter than a quarter of an hour; a due time is moved in its own zone, a due date by days.
+- The grid lays planned blocks out with events, side by side; a due date is a mark under the all-day events of its day, a due time a 2px line at its minute with its label, taking no height. Each is dragged with the pointer or moved with the arrows (a quarter of an hour, a day; Shift stretches a block), and opens the to-do's panel when pressed. The month view shows them as chips.
+- Create is a menu of Event and Task, as Google Calendar's; "Completed tasks" under My calendars hides done ones.
+- The Tasks view (`client/Tasks.tsx`): the filters of CAL-004, pending at the top with its count, one card per list shown, reordering by dragging or Alt with the arrows, and the panel (`client/TodoPanel.tsx`) with the due date and time, the planned time, the repetition, the list, steps, related members picked with @ in the notes or with the people picker, assigning, and the source.
+
 ## Interface
 
-Follows Google Calendar (docs/ui/calendar.md): the bar of every app with Today, the arrows, the period and a view menu of day, week and month; Create, the small month, "Search for people" for others' free and busy, My calendars and Other calendars on the left, as a drawer on a phone; the grid on a white panel at 48px an hour, the all-day row, today's circle and the red line of now; the month with its cells. An event opens its details (`Dialogs.tsx`); Edit opens the event dialog (`EventDialog.tsx`), which holds everything the full event page has. A change or deletion of a repeating event asks This event, This and following events or All events. When the server refuses a start the clocks skip or repeat, the dialog shows its reason and the choices and saves only once one is chosen. A calendar's ⋮ opens its sharing at the four levels and what the organization sees. Its Tasks view and the task chips in the grid for the to-dos come with L2.
+Follows Google Calendar (docs/ui/calendar.md): the bar of every app with Today, the arrows, the period and a view menu of day, week and month; Create, the small month, "Search for people" for others' free and busy, My calendars and Other calendars on the left, as a drawer on a phone; the grid on a white panel at 48px an hour, the all-day row, today's circle and the red line of now; the month with its cells. An event opens its details (`Dialogs.tsx`); Edit opens the event dialog (`EventDialog.tsx`), which holds everything the full event page has. A change or deletion of a repeating event asks This event, This and following events or All events. When the server refuses a start the clocks skip or repeat, the dialog shows its reason and the choices and saves only once one is chosen. A calendar's ⋮ opens its sharing at the four levels and what the organization sees. Its Tasks view and the to-dos in the grid came with L2, above.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
@@ -138,3 +147,6 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - The screens of Google Calendar's time zone settings named in G4's issue were not captured: the calendar's page comes with L1, and they are measured then, in [docs/ui/calendar.md](../../docs/ui/calendar.md)
 - Repetition rules and time zones supported in the first version
 - How a planned time goes out over CalDAV: the scheduling extension of VTODO or a derived VEVENT, by the clients in use
+- Dragging a to-do from Tasks onto the grid (CAL-021): Tasks and the grid are two views behind the switch, so the planned time is chosen in the to-do's panel; Google's Tasks side panel beside the grid comes with the side panel of other apps
+- Dragging a Due mark or a block in the month view: they open their panel there; the week and the day move them
+- Google Calendar's Tasks view and task chips were measured on 2026-11-23 (docs/ui/calendar.md); L2 was built from those measures without putting the two side by side

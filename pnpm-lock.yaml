@@ -714,6 +714,9 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/todos-server':
+        specifier: workspace:*
+        version: link:../../modules/todos/server
       '@open-workspace/transcription-server':
         specifier: workspace:*
         version: link:../../modules/transcription/server
@@ -1303,6 +1306,18 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  modules/todos/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/transcription/server:
     dependencies:
       '@open-workspace/core':
@@ -1402,6 +1417,9 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/todos-server':
+        specifier: workspace:*
+        version: link:../../modules/todos/server
       '@open-workspace/translation-server':
         specifier: workspace:*
         version: link:../../modules/translation/server

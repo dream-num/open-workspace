@@ -1,0 +1,11 @@
+{
+  "name": "Tasks",
+  "description": "To-dos people and agents keep: lists, due dates and planned times, repeats, steps, related members and where each came from.",
+  "order": 32,
+  "translations": {
+    "zh-CN": {
+      "name": "任务",
+      "description": "人和智能体记下的待办：清单、截止日期与计划时间、重复、子任务、相关成员及来源。"
+    }
+  }
+}

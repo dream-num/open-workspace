@@ -1,5 +1,6 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { agentSteps } from "./agents.ts";
 
 /*
  * Outside connections for flows (X6; AGF-013 to AGF-015). An organization's administrator registers each outside
@@ -264,8 +265,8 @@ export const connectionSteps = {
   },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "id" | "input" | "output">>;
 
-/** The ids of the two functions, for the runner and the page. */
-export const connectionStepIds: readonly string[] = [connectionSteps.call.id, connectionSteps.wait.id];
+/** The ids of the steps that go through a connection, for the runner and the page: its two own and, since F4, sending a message to an agent. */
+export const connectionStepIds: readonly string[] = [connectionSteps.call.id, connectionSteps.wait.id, agentSteps.send.id];
 
 /** The names of the headers a waiting step tells the service its callback address in. */
 export const callbackHeaders = { url: "workspace-callback-url", expires: "workspace-callback-expires" } as const;

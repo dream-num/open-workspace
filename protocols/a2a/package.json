@@ -1,0 +1,26 @@
+{
+  "name": "@open-workspace/protocol-a2a",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Flows offered to agents as the skills of one agent over the Agent2Agent protocol (A2A) 1.0, JSON-RPC binding",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mapping": "./src/mapping.ts"
+  },
+  "dependencies": {
+    "@open-workspace/automation-contracts": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "a2a",
+        "feature": "automation",
+        "display": { "name": "A2A adapter", "translations": { "zh-CN": "A2A 适配器" } },
+        "order": 162
+      }
+    ]
+  }
+}

@@ -27,7 +27,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -69,6 +69,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
+    // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).
+    "automation_table_find", "automation_agent_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -135,7 +137,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
+      "localization running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "contacts", "transcription", "minutes"]));

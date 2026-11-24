@@ -8,6 +8,8 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { Bell, Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { decisionSteps, durationParts } from "@open-workspace/automation-contracts/durable";
+import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { agentSteps } from "@open-workspace/automation-contracts/agents";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -75,6 +77,10 @@ export function stepTitle(fn: string) {
 export function stepName(fn: string, t: (id: string) => string) {
   const id = fn.split(":")[0];
   if (id === decisionSteps.ask.id) return t("flows.step.ask");
+  // The steps of tables and of agents (F4) by their own names.
+  if (id === tableSteps.find.id) return t("flows.step.findRecords");
+  if (id === ADD_RECORD) return t("flows.step.addRecord");
+  if (id === agentSteps.send.id) return t("flows.step.sendToAgent");
   return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -256,5 +256,29 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     const run: DocumentRun = { id: "r5", flow: "o1", workspace: "default", revision: 3, mode: "live", state: "queued", at: 100, correlationId: "c5", actor: { id: "sa1", name: "Invoices", kind: "service" } };
     await store.addDocumentRun(run);
     assert.deepEqual(await store.documentRun("default", "r5"), run);
+  });
+
+  test(`${name}: what a flow that starts on a table has seen of it is kept per flow, found by the spreadsheet, and moved on once per version (F4)`, async () => {
+    const store = await make();
+    const watch = (flow: string, change: Partial<TableWatch> = {}): TableWatch => ({
+      workspace: "default", flow, revision: 3, file: "sheet1", target: { file: "sheet1", sheet: "s1", table: "t1" }, seen: 2, added: 0, armedAt: 100, checkedAt: 100, version: 1, ...change,
+    });
+    await store.putTableWatch(watch("f1"));
+    await store.putTableWatch(watch("f2", { armedAt: 200, target: { file: "sheet1", sheet: "s1", name: "n1" } }));
+    await store.putTableWatch(watch("f3", { file: "sheet2", target: { file: "sheet2", sheet: "s1", table: "t9" } }));
+    await store.putTableWatch(watch("f1", { workspace: "other" }));
+    assert.deepEqual(await store.tableWatch("default", "f2"), watch("f2", { armedAt: 200, target: { file: "sheet1", sheet: "s1", name: "n1" } }));
+    assert.deepEqual((await store.tableWatches("default", "sheet1")).map((entry) => entry.flow), ["f1", "f2"]);
+    assert.deepEqual((await store.tableWatches("other", "sheet1")).map((entry) => entry.flow), ["f1"]);
+    assert.equal(await store.advanceTableWatch("default", "f1", 1, { seen: 4, added: 2, checkedAt: 300 }), true);
+    assert.equal(await store.advanceTableWatch("default", "f1", 1, { seen: 5, added: 3, checkedAt: 310 }), false, "a second read of the same version moves nothing");
+    assert.deepEqual(await store.tableWatch("default", "f1"), watch("f1", { seen: 4, added: 2, checkedAt: 300, version: 2 }));
+    assert.equal((await store.tableWatch("other", "f1"))?.seen, 2);
+    // Turned on again, a flow's watch starts over.
+    await store.putTableWatch(watch("f1", { revision: 4, seen: 7, armedAt: 400, checkedAt: 400 }));
+    assert.deepEqual(await store.tableWatch("default", "f1"), watch("f1", { revision: 4, seen: 7, armedAt: 400, checkedAt: 400 }));
+    await store.removeTableWatch("default", "f1");
+    assert.equal(await store.tableWatch("default", "f1"), undefined);
+    assert.deepEqual((await store.tableWatches("default", "sheet1")).map((entry) => entry.flow), ["f2"]);
   });
 }

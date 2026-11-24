@@ -53,6 +53,18 @@ Needs: F1, G4.
 
 Proves: EVT-04's scenarios of F3 in `apps/api/src/flows-durable.test.ts`, on both databases, over HTTP and MCP.
 
+## F4: Tables and agents
+
+Needs: F3, X1 (and X6 for connections).
+
+1. The contracts in `contracts/tables.ts` and `contracts/agents.ts`, and `answer` in a run's view, by addition. Done
+2. What a flow on a table has seen of it, on both databases (migration 78, `automation_table_watches`), with the repository's contract tests. Done
+3. The table starter, read as the flow's runner through `office.range.read`; Find records. Done: `server/tables.ts`, `server/tables.test.ts`
+4. Flows offered to agents (`automation.agent.list`) and the adapter `protocols/a2a`; the step `automation.agent.send` through a connection. Done: `server/agents.ts`, `server/a2a.ts`, `server/connections.ts`, `server/a2a.test.ts`, `protocols/a2a/src/mapping.test.ts`
+5. The table chosen by name in the starter and in Find records, the choice to offer a flow to agents, the steps' names. Done; the browser test `tests/flows-tables-agents.spec.ts` is written
+
+Proves: F4's scenarios, and AGT-10 and AGT-11 for a step to an outside agent, in `apps/api/src/flows-tables-agents.test.ts`, on both databases, over HTTP and MCP; AGT-10 and AGT-11 passed with X6 in `apps/api/src/connections.test.ts`.
+
 ## G4: Schedules in a named time zone
 
 Needs: F1, G1, G2.

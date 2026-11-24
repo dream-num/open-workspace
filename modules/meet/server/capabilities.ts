@@ -1,4 +1,6 @@
 import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema } from "@open-workspace/core/call";
+import type { Availability } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
 import { meetingAccess, type MeetingRecord } from "./repository.ts";
@@ -56,7 +58,13 @@ type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "tim
 const joining = ({ clientKind, mode, handover, endpoint }: JoinCall): JoinCall =>
   ({ ...(clientKind ? { clientKind } : {}), ...(mode ? { mode } : {}), ...(handover ? { handover } : {}), ...(endpoint ? { endpoint } : {}) });
 
-export function meetCapabilities(service: MeetService): Capability[] {
+/**
+ * What is held on a call, and so needs calls to be on for the organization (RTC-001, RAT-01): starting and joining a
+ * meeting's call, calling people, writing in a call's chat. Making, changing and reading meetings do not.
+ */
+export const onCalls = new Set(["meet.session.create", "meet.session.join", "meet.call.start", "meet.message.post"]);
+
+export function meetCapabilities(service: MeetService, calls?: (context: ExecutionContext) => Promise<Availability>): Capability[] {
   const create: Capability<MeetingInput> = {
     definition: {
       ...write, id: "meet.meeting.create", version: 1, module: "meet", effect: "write", idempotent: false,
@@ -146,5 +154,6 @@ export function meetCapabilities(service: MeetService): Capability[] {
     },
     run: async ({ call: id }, context) => ({ messages: await service.messages(context, id) }),
   };
-  return [create, get, list, update, start, join, sessions, call, post, messages] as unknown as Capability[];
+  const all = [create, get, list, update, start, join, sessions, call, post, messages] as unknown as Capability[];
+  return calls ? all.map((capability) => onCalls.has(capability.definition.id) ? { ...capability, availability: calls } : capability) : all;
 }

@@ -7,6 +7,8 @@ import type { CSSProperties } from "react";
 const dotted = (...parts: string[]) => parts.join(".");
 export const MEET_EVENTS = { meetings: dotted("meet", "meeting", "*"), messagePosted: dotted("meet", "message", "posted") };
 export const CALL_ORIGIN = dotted("meet", "call");
+/** The service Meet's calls are held on, as the session names it among the organization's services turned off. */
+export const CALLS_SERVICE = "rtc";
 
 /* What Meet's pages share: a meeting as the server answers it, and a person's round picture or initial. */
 

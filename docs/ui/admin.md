@@ -274,6 +274,15 @@ Fields are 40px high, radius 4px, 1px `#747775`, 14px/20px, their labels 500 12p
 
 Not measured: Google's Drive log events with its filters and export were not captured for this package. What differs from the search card measured on 2026-11-23 (above): Google adds filters one by one as chips from "+ Add a filter" and searches with SEARCH; here the common filters are always shown and the log follows them as they change. Google's "Export all" goes to Sheets or CSV in the background; here it is a file the page downloads, at most 10,000 records, with `truncated` saying when there were more.
 
+## Operations (EN3)
+
+Reporting › Backup and restore (`client/restore.tsx`, the deployment's administrators only) and Security › Why can or cannot (`client/access.tsx`), recorded 2026-11-25 without a window measured.
+
+- **Backup and restore.** The last restore as a facts table (the console's two-column `rg-facts` table: restored, from the backup taken, restored apart, journal, invalidated, outside subscriptions paused), a status line above it (held: the region pages' caution, `rg-caution`; released: `ad-message`), then "Applied again" and "Passed over" as the console's tables with the entry's number, when it was taken away, what, and for what was passed over why. Held, a primary "Release the hold" asks again in place, with the consequence and Release and Cancel, as the region move asks before it starts. Below, the journal of revocations: where it is written, how many entries, the last, and every problem as a list in the error style. Never restored, it says so with the command that takes a backup.
+- **Why can or cannot.** The audit page's filter row (`ad-filters`, `ad-field`, 40px fields) with Person (a select of the organization's members) and File (an id or a link), and a primary Explain. The answer: the role in one line, then a table of Open, Change, Download and Share with Yes or No as the console's chips (`ad-status`, `refused` for No) and every reason on a line of its own, its kind as a chip, as Drive's Manage access says why a setting is unavailable. Then the file's settings, protection and approved browsers, and access taken away.
+
+Not measured: no Google page was opened for EN3. Google's console has no page for restoring a deployment of one's own, and the nearest to "why can or cannot" are the Investigation tool and Drive's Manage access, neither captured. Every size and color above is one this console already records (Audit, Data regions); what differs from Google is the whole of the restore page, which follows the region pages' layout. The next person with access captures Drive's Manage access explanation at 1440x900 and 390x844 and records it here.
+
 ## Group administrators
 
 W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.

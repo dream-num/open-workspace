@@ -7,6 +7,7 @@
   "exports": {
     "./extension-module": "./src/extension-module.ts",
     "./extension-installation": "./src/extension-installation.ts",
+    "./access-reasons": "./src/access-reasons.ts",
     "./agents": "./src/agents.ts",
     "./skills": "./src/skills.ts",
     "./audit": "./src/audit.ts",
@@ -46,6 +47,10 @@
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
     "./notifications": "./src/notifications.ts",
+    "./operations/backup": "./src/operations/backup.ts",
+    "./operations/journal": "./src/operations/journal.ts",
+    "./operations/restore": "./src/operations/restore.ts",
+    "./operations/testing": "./src/operations/testing.ts",
     "./region": "./src/region.ts",
     "./service-accounts": "./src/service-accounts.ts",
     "./storage": "./src/storage.ts",

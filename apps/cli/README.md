@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ARC-04, MCP-05, ADM-06, AGF-005, AGF-006 ([every app for programs and agents](../../docs/requirements-agent-friendly.md)) |
 | Read first | [Architecture, section 7](../../docs/architecture.md#7-capabilities-and-the-execution-pipeline), [the MCP guide](../../docs/guides/mcp.md#from-a-terminal) |
 | Depends on | `platform/core` for the routes; the server's OAuth and HTTP API at run time |
-| Today | `src/cli.ts` with `src/main.ts`, run as `pnpm cli`: every capability served over HTTP as a command made from the catalog (`drive folder create --name Plans`), with `--help`, `--table`, `--wait` and exit codes by the kind of refusal; `login` with a device code, `logout`, `capabilities`, `call`, `files` with `upload` and `download`, `task`, `events tail`; without a sign-in, a workspace of one's own. Tested against a server of its own (`src/cli.test.ts`) and against the real one (`tests/cli.spec.ts`). The CLI reads the server’s versioned skills and prints structured refusal guidance. It retains the idempotency key when the outcome of a change is unknown. |
+| Today | `src/cli.ts` with `src/main.ts`, run as `pnpm cli`: every capability served over HTTP as a command made from the catalog (`drive folder create --name Plans`), with `--help`, `--table`, `--wait` and exit codes by the kind of refusal; `login` with a device code, `logout`, `capabilities`, `call`, `files` with `upload` and `download`, `task`, `events tail`; without a sign-in, a workspace of one's own. Tested against a server of its own (`src/cli.test.ts`) and against the real one (`tests/cli.spec.ts`). The CLI reads the server’s versioned skills and prints structured refusal guidance. It retains the idempotency key when the outcome of a change is unknown. EN3: `backup`, `backup verify` and `restore` (`src/operations.ts`), run on the server's machine with the deployment's settings and over its data rather than its API, loaded only when asked for; tested in `src/operations.test.ts` ([operations guide](../../docs/guides/operations.md)). |
 
 ## Owns
 
@@ -26,6 +26,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W9 | Signing in, and commands for the capabilities served over HTTP | done |
+| EN3 | `backup`, `backup verify`, `restore` with `--apart`, on the server's machine | done |
 | X2 | A command per capability from the catalog, `open-workspace <module> <noun> <verb>`; JSON in and out, exit codes from the standard errors, `--wait`, `events tail`; files up and down; a workspace of one's own (AGT-07). Paging follows when capabilities page with a cursor; `sites` and `mail` commands with their modules | done |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
@@ -33,4 +34,4 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ## Rules here
 
 - No implementation of its own: the same capabilities, the same checks
-- No dependencies beyond Node's own and `platform/core`
+- No dependencies beyond Node's own and `platform/core`, except the operations commands (`src/operations.ts`), which reach the data directly through `platform/database`, `platform/server-core` and `connectors/storage` and are loaded only when asked for

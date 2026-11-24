@@ -6,6 +6,7 @@
   "description": "The databases and all SQL: the repositories of the modules",
   "exports": {
     "./open": "./src/open.ts",
+    "./operations": "./src/operations.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/automation": "./src/postgres/automation.ts",

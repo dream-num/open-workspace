@@ -52,7 +52,17 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Outside subscriptions (X1, [decision 0038](../../docs/decisions/0038-outside-subscriptions.md)): the bus hands every event to `workspace.subscriptions`, which makes a task on `events.outside` for each active subscription that takes it, keyed by both. The task asks for the owner as they are now (the grant through `Identity.delegation`, or the administrator's role) and their read access to the resource the subscription is narrowed to and to what the event is about; then it POSTs the envelope signed by Standard Webhooks, with the subscription's secret and, for a day after a rotation, the previous one. A failed attempt is tried again on a schedule of about a day and a half, or after `Retry-After`; the last failure, or 410 Gone, pauses the subscription and publishes `workspace.subscription.paused`. A host name is resolved again for every attempt and the connection goes only to an address that may be reached: public, or private where the deployment allows it. A callback is a subscription of the kind `callback` made before the task it waits for; the task publishes its end in the transaction that ends it.
 - Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
 
+## Operations (EN3)
+
+- The journal (`operations/journal.ts`) listens to committed events (`Events.listen`) and to the audit log's records, through a store the server wraps; an event `isRevocation` names becomes an entry, and the audit record of the same request another, whichever comes first. One writer appends, numbering from the target's last entry (read back from a directory or a bucket, or from `journal.syslog.json` beside the data for syslog). A write that fails is reported and tried again with the next entry, so the numbers stay without a gap.
+- A restored server (`operations/restore.ts`) reads the last restore at start. Held, `heldIdentity` lets only principals with the `admin` scope through, the registry's `gate` refuses every command but the release, and the server does not start its worker until the release; other processes look again every 15 seconds.
+
 ## Open
+
+- The journal's listener is best effort, as `Events.listen` is: an entry for an event committed just before the process ends is lost. Reading the outbox for revocations not yet journaled would close it (EN3).
+- Several machines write one journal from one sequence only when one of them writes it: the numbering is the writer's. With several API machines (N3) the journal needs a writer of its own or a sequence in the database (EN3).
+- A restore applies revocations again but not grants given after them: a share taken back and given again after the backup stays taken back until someone gives it again. Journaling grants as well would restore them exactly; decision 0045 asks for revocations only (EN3).
+- While held, a person who is not one of the deployment's administrators sees the sign-in page and signing in lets them nowhere; the page does not yet say that the workspace is being restored (EN3).
 
 - One question per principal and event goes to the authorization service; for a resource like a file, each resolves its placement again. A port that answers for one resource which of many principals may read it belongs to `modules/authorization` (decision 0037)
 

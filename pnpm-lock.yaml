@@ -732,9 +732,18 @@ importers:
 
   apps/cli:
     dependencies:
+      '@open-workspace/connector-storage':
+        specifier: workspace:*
+        version: link:../../connectors/storage
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../platform/core
+      '@open-workspace/database':
+        specifier: workspace:*
+        version: link:../../platform/database
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   apps/sdk: {}
 

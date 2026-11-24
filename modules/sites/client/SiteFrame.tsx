@@ -1,16 +1,38 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { BRIDGE, siteResourceAddress, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
+import { BRIDGE, bridgeActions, siteResourceAddress, type BindingView, type BoundExport, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { frameInfo, openFrame, type Frame } from "./api";
+import { frameData, frameInfo, openFrame, type Frame } from "./api";
 
 /*
  * A Site's page in a frame from the Site's own origin, and the workspace's half of the bridge (docs/design/sites.md,
  * section 4; SITE-10, SAT-12). Sandboxed documents have opaque origins. Match the frame window and its
  * private launch ticket before responding on the requesting document's MessagePort. The server authorizes
  * every call against the visitor's session, site, release and current permissions.
+ *
+ * A page bound to a sheet asks for its data the same way (S2): the request names a binding, this page carries it to the
+ * server with the frame's ticket, and the server answers as the person signed in here. A download is saved by this
+ * page, since the frame may not save files, and the frame is told only that it was. The texts the page's own list and
+ * form show are this workspace's, in the visitor's language, handed over with the bindings.
  */
+
+/** The texts of the list and the form the bridge draws in a page, by the names its script knows them. */
+const boundTexts = ["noAccess", "unavailable", "empty", "previous", "next", "range", "download", "downloadAll", "cannotDownload", "downloaded", "submit", "sending", "submitted", "cannotSubmit"] as const;
+/** What the script fills in itself, left in place when the text is translated. */
+const filledByPage = { from: "{from}", to: "{to}", total: "{total}", records: "{records}" };
+
+/** Saves a file the server answered with, as a download of this page. */
+function save(file: BoundExport) {
+  const address = URL.createObjectURL(new Blob([file.content], { type: `${file.type}; charset=utf-8` }));
+  const link = document.createElement("a");
+  link.href = address;
+  link.download = file.filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(address), 10_000);
+}
 
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site: string; version?: number; page?: string }
@@ -29,6 +51,8 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   const [renewal, setRenewal] = useState(0);
   const opened = useRef(onOpened);
   opened.current = onOpened;
+  const texts = useRef(t);
+  texts.current = t;
 
   useEffect(() => {
     let live = true;
@@ -68,11 +92,23 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
         port.postMessage({ bridge: BRIDGE, id: request.id, ...body });
         port.close();
       };
-      if (request.site !== site || request.action !== "site.info") {
+      if (request.site !== site || !(bridgeActions as readonly string[]).includes(request.action ?? "")) {
         answer({ ok: false, error: { code: "forbidden", message: "This frame has no access to that action." } });
         return;
       }
       try {
+        if (request.action !== "site.info") {
+          const output = await frameData<unknown>(site, ticket, request.action!, request.input);
+          if (!active) return;
+          if (request.action === "binding.list") {
+            answer({ ok: true, output: { bindings: output as BindingView[], texts: Object.fromEntries(boundTexts.map((key) => [key, texts.current(`sites.bound.text.${key}`, filledByPage)])) } });
+          } else if (request.action === "binding.export") {
+            const file = output as BoundExport;
+            save(file);
+            answer({ ok: true, output: { filename: file.filename, records: file.records, scope: file.scope, fields: file.fields } });
+          } else answer({ ok: true, output });
+          return;
+        }
         const info = await frameInfo(site, ticket);
         if (!active) return;
         if (request.input && typeof request.input === "object" && "managedNavigation" in request.input) {

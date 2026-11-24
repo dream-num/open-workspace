@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SITE-01 to SITE-14, GLB-053; scenarios SAT-06 to SAT-18 ([the supplement](../../docs/requirements-copilot-sites.md)) |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
-| Today | Static sites with Drive ownership, versioned drafts, private previews, publication and named viewers. The Sites home opens the editor and lists the available templates. An organization's administrators designate one Site as its company home in Admin › Apps › Sites (`server/home.ts`, `client/AdminSites.tsx`): the Site goes into a shared drive, so the organization owns it; its name, logo, colors and navigation are kept in `site_home` and drawn by the workspace's header around the published release at `#/company` (`client/Company.tsx`), with `/company` leading there; its audience and publishers are grants on the Site, set from Admin; people in the audience start on it after signing in unless `sites.home.landing` is off (S4). |
+| Today | Static sites with Drive ownership, versioned drafts, private previews, publication and named viewers. The Sites home opens the editor and lists the available templates. An organization's administrators designate one Site as its company home in Admin › Apps › Sites (`server/home.ts`, `client/AdminSites.tsx`): the Site goes into a shared drive, so the organization owns it; its name, logo, colors and navigation are kept in `site_home` and drawn by the workspace's header around the published release at `#/company` (`client/Company.tsx`), with `/company` leading there; its audience and publishers are grants on the Site, set from Admin; people in the audience start on it after signing in unless `sites.home.landing` is off (S4). A Site's draft is bound to named ranges and tables of spreadsheets (`server/bindings.ts`, `server/binding.capabilities.ts`, `client/Bindings.tsx`): a list with paging, sorting and filtering, a form that adds one record, and a download as CSV, each answered as whoever is looking, with their own permission on the spreadsheet, through the office module's `office.range.*` capabilities; a page declares them with `data-workspace-list`, `data-workspace-form` and `data-workspace-download`, which the bridge draws (S2). |
 
 ## Owns
 
@@ -20,7 +20,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`, `sites.binding.*`
+- `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`
+- `sites.binding.describe`, `query`, `mutate` and `export` for a visitor's own view of bound data; `sites.binding.list` and `validate` for a Site's editors and publishers; `sites.binding.create`, `update` and `remove` for people, over HTTP and the command line; the events `sites.binding.changed` and `sites.binding.submitted`
+- A context provider, `sites.editor`, which tells a reader such as Copilot which Site, draft version and page are open and where to read the page and the bindings
 - `sites.home.check` for anyone and `sites.home.get` for the audience; `sites.home.settings.get`, `designate`, `update`, `navigation.set`, `audience.set` and `publishers.set`, administrative; the events `sites.home.designated` and `sites.home.updated`
 - Admin › Apps › Sites; the company home's entry, `#/company`; the command line's `sites push` and `publish`
 
@@ -29,7 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | S1 | Projects, drafts, previews, releases, static files, the bridge; drafts from programs, proposals, publishing and restoring (SAT-06, SAT-12, SAT-14, SAT-18) | done |
-| S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17) | planned |
+| S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17, SAT-18 step 3) | done: `apps/api/src/sites-bindings.test.ts` over HTTP, MCP and the page's bridge on both databases, `modules/office/server/tools/ranges.test.ts` for what stays in a sheet, `tests/sites-bindings.spec.ts` in the browser; what is left is under "Open" in the [design](DESIGN.md#open) |
 | S3 | Binding in the browser, joined to collaboration (SAT-07) | planned |
 | S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | done: `apps/api/src/company-home.test.ts` over HTTP and MCP on both databases, `tests/company-home.spec.ts` in the browser; what is left is under "Open" in the [design](DESIGN.md#open) |
 | Later | Grants on a binding (SAT-09), anonymous sites, snapshots, builds | planned |
@@ -44,6 +46,24 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Editing a site and editing its data are different permissions
 - Private bound data is never written into a release
 
+## Bound to sheets
+
+An editor of the draft who may read a spreadsheet binds the Site to it from Insert › Sheets, or with `sites.binding.create`: the spreadsheet, a named range or a table of it, and its columns as fields by their headers. A range picked as `A5:C20` is kept as a named range of the workbook, so that a row inserted above does not move the data out of it; the binding keeps the worksheet's and the range's ids and never an address. A binding that adds records needs the binder to edit the spreadsheet. A binding is part of the draft's version: a release fixes it with the pages, and restoring a release brings its bindings back, never data or access.
+
+A page declares what it shows by the binding's name, and the bridge's script draws it:
+
+```html
+<div data-workspace-list="equipment" data-fields="Device Name,Availability" data-page-size="20"></div>
+<button type="button" data-workspace-download="equipment"></button>
+<form data-workspace-form="requests"></form>
+```
+
+A form without fields of its own gets one for each column a visitor fills; a form that has fields names them by the column's header. A script of the page can ask itself: `window.workspace.bindings.list()`, `.query(binding, { fields, page, pageSize, sort, filters })`, `.append(binding, values, submission)`, `.download(binding)` and `.check(binding)`.
+
+Whoever looks at the page reads, adds and downloads with their own permission on the spreadsheet, asked at every request: to read it for the list, to edit it for the form, and to take a copy of it (Drive's setting for downloading and copying) for the download, which the binding must offer as well. Someone the Site is shared with and the spreadsheet is not sees the page, and in the list's place a sentence that says so. Access taken away ends at the next request, and an open page takes the data off within five seconds. Who submitted and when are columns the server fills; a value a page sends for them is refused. A submission carries an id the page makes once: sent again within 24 hours, the platform's time for an idempotency key, it answers with the record already added.
+
+Before publishing, the preview and `sites.binding.validate` name the bindings that no longer resolve, because the spreadsheet, the worksheet, the named range, the table or a column's header is gone. Publishing such a version asks first (`confirmRepair`), and visitors see that part of the page as unavailable, never with what it held before. Without the office module a Site keeps its pages, and its bindings answer that spreadsheets are unavailable.
+
 ## The company home
 
 An administrator opens Admin › Apps › Sites, finds a Site by name, whoever made it, and designates it. Drive hands the Site to a shared drive: the one the company home already uses, one the administrator names, or a new one they manage. The person who made it keeps nothing on it until the administrator gives it, as a publisher or as a member of the shared drive. The same page sets the name, the logo (a PNG, JPEG, WebP or GIF, of at most 256 KB unless the organization sets another) and the header's colors, the navigation, the audience and the publishers, and under them Sites' settings, where "Start on the company home" is the landing and "Largest company home logo" the logo's limit. None of it needs a release: a release is for the page itself, which a publisher publishes from the Sites editor or with `sites.release.publish`.
@@ -56,7 +76,7 @@ Set `WORKSPACE_SITES_ORIGIN` to a dedicated hostname served by the API and `WORK
 
 An editor creates a Site or opens it from Drive. Draft versions include HTML, CSS, JavaScript and local assets. The preview runs in an opaque sandbox. A page can read its own display metadata with `window.workspace.info()`. The bridge verifies the current visitor against the Site and release on each request. Published viewers see the released version. The Share dialog manages draft editors separately from published viewers and publishers.
 
-From a folder with an `index.html`, run `pnpm cli sites push . --site <id> --base <version>`. Later pushes use the version recorded in the folder and report conflicts if the draft has changed. `pnpm cli sites publish .` requires publishing permission and the organization's `sites.programsPublish` setting. A binding proposal can be recorded and reviewed; applying sheet bindings is scheduled for S2.
+From a folder with an `index.html`, run `pnpm cli sites push . --site <id> --base <version>`. Later pushes use the version recorded in the folder and report conflicts if the draft has changed. `pnpm cli sites publish .` requires publishing permission and the organization's `sites.programsPublish` setting. An agent proposes a binding to a sheet with `sites.proposal.create`; it is made when a person who may read the spreadsheet accepts it.
 
 The editor’s Images button selects a picture from Drive. A program can supply a media file as `{"path":"images/logo.png","driveFile":"<Drive file ID>"}`. Publishing checks the source file’s export and sharing permissions against the Site’s audience. Each release keeps the media revision it published. Publishing again takes the current Drive bytes and restoring an earlier release restores its media.
 

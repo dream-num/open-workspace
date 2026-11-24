@@ -4,7 +4,7 @@ import type { Role, Subject } from "@open-workspace/core/access";
 import { addressProblem, siteFileType, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -197,15 +197,20 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
   const [version, setVersion] = useState(project.version);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  // A version with a binding to a sheet that needs repair is published only once the publisher has been told (SITE-14).
+  const [repair, setRepair] = useState(false);
   useEffect(() => { void listVersions(project.id).then(setVersions, () => undefined); }, [project.id]);
   const problem = addressProblem(address);
-  async function go() {
+  async function go(confirmRepair = false) {
     setBusy(true);
     setFailure("");
     try {
-      const done = await publish({ site: project.id, version, address });
+      const done = await publish({ site: project.id, version, address, ...(confirmRepair ? { confirmRepair } : {}) });
       onPublished(new URL(done.url, location.href).toString());
-    } catch (error) { setFailure(errorText(error)); } finally { setBusy(false); }
+    } catch (error) {
+      setRepair(error instanceof CapabilityRefusal && error.code === "precondition_failed");
+      setFailure(errorText(error));
+    } finally { setBusy(false); }
   }
   return <Modal className="ss-publish-dialog" labelledBy={title} onClose={onClose}>
     <h2 id={title}>{t("sites.publishToWeb")}</h2>
@@ -225,7 +230,8 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
     <label className="ss-check disabled" title={t("sites.searchUnavailable")}><input type="checkbox" checked disabled/>{t("sites.notInSearch")}</label>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{t("sites.publish")}</button>
+      {repair ? <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go(true)}>{t("sites.bound.publishAnyway")}</button>
+        : <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{t("sites.publish")}</button>}
     </div>
   </Modal>;
 }

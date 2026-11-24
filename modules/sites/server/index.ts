@@ -17,6 +17,8 @@ import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/s
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { siteAssets } from "./assets.ts";
 import { siteAccess, siteRef } from "./access.ts";
+import { bindingCapabilities, bindingEvents } from "./binding.capabilities.ts";
+import { bindings as makeBindings } from "./bindings.ts";
 import { fromProgram, siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { homeCapabilities, homeEvents } from "./home.ts";
@@ -62,7 +64,7 @@ export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
     requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG],
-    configuration: settings, events: [...siteEvents, ...homeEvents],
+    configuration: settings, events: [...siteEvents, ...bindingEvents, ...homeEvents],
   },
   async start(context, services) {
     const repository = services.get(SITES_REPOSITORY);
@@ -99,17 +101,21 @@ export const sites: ServerModule = {
       if (authorization.withTransactionReads) await authorization.withTransactionReads(check);
       else await check();
     } });
-    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
+    const limits = async (caller: ExecutionContext) => {
+      const at = placesOf(caller.workspace);
+      return {
+        uploadBytes: (await configuration.value<number>("files.maxUploadMegabytes", at) ?? 1024) * 1024 * 1024,
+        bytes: (await configuration.value<number>("sites.draftMegabytes", at) ?? 10) * 1024 * 1024,
+        files: await configuration.value<number>("sites.draftFiles", at) ?? 500,
+      };
+    };
+    // Bound to sheets (S2): the spreadsheet is reached through the catalog's pipeline, as whoever is looking.
+    const registry = services.find(CAPABILITIES);
+    const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
+    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry });
     const capabilities = siteCapabilities({
-      repository, drafts, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
-      async limits(caller) {
-        const at = placesOf(caller.workspace);
-        return {
-          uploadBytes: (await configuration.value<number>("files.maxUploadMegabytes", at) ?? 1024) * 1024 * 1024,
-          bytes: (await configuration.value<number>("sites.draftMegabytes", at) ?? 10) * 1024 * 1024,
-          files: await configuration.value<number>("sites.draftFiles", at) ?? 500,
-        };
-      },
+      repository, drafts, bindings, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
+      limits,
       publishing,
       // A release of the company home is recorded as one, with who published or restored it (SITE-12): the pipeline's
       // own record names the capability and the person, and not which Site.
@@ -123,7 +129,7 @@ export const sites: ServerModule = {
       },
     });
     const home = homeCapabilities({
-      repository, access, documents, authorization, events, registry: services.find(CAPABILITIES), workspaceUrl: context.config.url,
+      repository, access, documents, authorization, events, registry, workspaceUrl: context.config.url,
       landing: async (caller) => await configuration.value<boolean>("sites.home.landing", placesOf(caller.workspace)) ?? true,
       logoBytes: async (caller) => (await configuration.value<number>("sites.home.logoKilobytes", placesOf(caller.workspace)) ?? HOME_LOGO_KILOBYTES) * 1024,
     });
@@ -134,7 +140,7 @@ export const sites: ServerModule = {
       return reply.redirect(`/${COMPANY_HOME}`, 302);
     });
     return {
-      capabilities: [...capabilities, ...home],
+      capabilities: [...capabilities, ...bindingCapabilities({ bindings, workspaceUrl: context.config.url }), ...home],
       status: () => ({ origin: origin ?? null }),
       notes: () => origin ? [] : ["Sites: set WORKSPACE_SITES_ORIGIN to an origin apart from the workspace's, pointed at this server, to preview and publish Sites."],
     };

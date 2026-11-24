@@ -35,7 +35,7 @@ function call(producers: ProducerView[] = []) {
       mediaEpoch: options.mediaEpoch, callId: options.callId, endpointId: options.endpointId, opened: Promise.resolve(), close() {},
       async request(method, payload) {
         const input = payload as Record<string, unknown>;
-        const what = [method, input.direction, input.source, input.producer ?? input.consumer ?? (method === "transport.connect" ? input.transport : undefined)].filter(Boolean).join(" ");
+        const what = [method, input.direction, input.source, input.paused ? "paused" : undefined, input.producer ?? input.consumer ?? (method === "transport.connect" ? input.transport : undefined)].filter(Boolean).join(" ");
         asked.push(self.mediaEpoch === 1 ? what : `${what} @${self.mediaEpoch}`);
         const refusal = refuse.get(what) ?? refuse.get(method);
         if (refusal) throw new SignalingRefused(refusal);
@@ -68,34 +68,44 @@ function call(producers: ProducerView[] = []) {
 }
 
 /** A device that connects a transport the first time it is used, as a browser's does, and makes no connection at all. */
-function deviceOf(capabilities: MediaRtpCapabilities = chrome) {
+function deviceOf(capabilities: MediaRtpCapabilities = chrome, options: { cannotConsume?: string } = {}) {
   const did: string[] = [];
+  /** By transport: says that its connection failed, as a peer connection does. */
+  const fail = new Map<string, () => void>();
   const device: MediaDevice = {
     async load() { did.push("load"); return capabilities; },
+    canProduce: (kind) => (capabilities.codecs ?? []).some((codec) => codec.mimeType.toLowerCase().startsWith(kind + "/")),
     recvTransport(description, handlers) {
       let connected = false;
+      fail.set(description.id, handlers.failed);
       return {
         async consume(consumer) {
+          if (consumer.producer === options.cannotConsume) throw Object.assign(new Error("cannot consume this Producer"), { name: "UnsupportedError" });
           if (!connected) { connected = true; await handlers.connect({ fingerprints: [] }); }
           did.push("track " + consumer.producer);
-          return track(consumer.producer);
+          return { track: track(consumer.producer), close: () => void did.push("drop " + consumer.producer) };
         },
         close: () => void did.push("close " + description.id),
       };
     },
     sendTransport(description, handlers) {
       let connected = false;
+      fail.set(description.id, handlers.failed);
       return {
-        async produce(_track, source) {
+        async produce(sent, source) {
           if (!connected) { connected = true; await handlers.connect({ fingerprints: [] }); }
           await handlers.produce(source, { codecs: [] });
-          return { pause() {}, resume() {}, close: () => void did.push("stop " + source) };
+          did.push(`send ${source} ${sent.id}`);
+          return {
+            pause: () => void did.push("pause " + source), resume: () => void did.push("resume " + source),
+            replace: async (next) => void did.push(`replace ${source} ${next.id}`), close: () => void did.push("stop " + source),
+          };
         },
         close: () => void did.push("close " + description.id),
       };
     },
   };
-  return { device, did };
+  return { device, did, fail };
 }
 const start = (server: ReturnType<typeof call>, extra: Partial<CallMediaOptions> = {}) => startCallMedia({
   callId: "call", endpointId: "ada-desk", mediaEpoch: 1, grant: "grant-1", signaling: server.signaling, delay: async () => {},
@@ -135,6 +145,7 @@ test("media is negotiated in the order it needs, and a consumer resumes only onc
   assert.deepEqual(server.asked.slice(10), ["consumer.create screen", "consumer.resume c-screen"]);
   server.say({ type: "producer.removed", producer: "cam", reason: "closed" }, { type: "consumer.closed", consumer: "c-mic", producer: "mic", reason: "closed" });
   assert.deepEqual(media.state().remote.map((entry) => [entry.producer.id, !!entry.track]), [["mic", false], ["screen", true]]);
+  assert.deepEqual(did.slice(-2), ["drop cam", "drop mic"], "what is no longer received is given up at the device too");
   await media.unpublish("microphone");
   assert.deepEqual([media.state().local, server.asked.at(-1), did.at(-1)], [{}, "producer.close mine-microphone-3", "stop microphone"]);
   await media.leave();
@@ -231,4 +242,90 @@ test("a new media epoch sets everything up again, a lost connection resumes with
   gone.drop();
   await settled();
   assert.deepEqual([over.state().phase, tries], ["ended", 1]);
+});
+
+test("a muted source is paused at once and resumed only when the server agrees, and a camera turns to another track in its producer (RTC-011, RTC-012, RTC-030)", async () => {
+  const server = call();
+  const { device, did } = deviceOf();
+  const media = start(server, { device });
+  await settled();
+  await media.publish("microphone", track("local-mic"));
+  const mine = media.state().local.microphone!.producer;
+
+  await media.pause("microphone");
+  await media.pause("microphone");
+  assert.deepEqual([server.asked.filter((what) => what.startsWith("producer.pause")), did.at(-1), media.state().local.microphone], [["producer.pause " + mine], "pause microphone", { producer: mine, paused: true }]);
+  // Whether one's own source is paused is the device's to say: an older word of the server's does not unmute it.
+  server.say({ type: "producer.changed", producer: producer(mine, "microphone", "ada-desk") });
+  assert.equal(media.state().local.microphone!.paused, true);
+  // The rules changed meanwhile: the server refuses, and nothing is sent again.
+  server.refuse.set("producer.resume", { code: "forbidden", message: "The call's rules do not let you turn this on." });
+  await assert.rejects(media.resume("microphone"), /rules do not let you/);
+  assert.deepEqual([did.at(-1), media.state().local.microphone!.paused], ["pause microphone", true]);
+  server.refuse.clear();
+  await media.resume("microphone");
+  assert.deepEqual([server.asked.at(-1), did.at(-1), media.state().local.microphone!.paused], ["producer.resume " + mine, "resume microphone", false]);
+
+  // The other camera of a phone: another track, the same producer, and nothing asked of the server.
+  await media.publish("camera", track("front"));
+  const camera = media.state().local.camera!.producer, asked = server.asked.length;
+  await media.replace("camera", track("back"));
+  assert.deepEqual([did.at(-1), media.state().local.camera!.producer, server.asked.length], ["replace camera back", camera, asked]);
+  await assert.rejects(media.replace("screen", track("none")), /not set up/);
+
+  // The media is placed again: a muted microphone is published muted, and the camera with the track it has now.
+  await media.pause("microphone");
+  server.state.epoch = 2;
+  server.state.own.transports = [];
+  server.say({ type: "media.epoch", mediaEpoch: 2, reason: "placed_again" });
+  await settled();
+  assert.deepEqual(server.asked.filter((what) => what.startsWith("producer.create") && what.endsWith("@2")), ["producer.create microphone paused @2", "producer.create camera @2"]);
+  assert.deepEqual(did.slice(-3), ["send microphone local-mic", "pause microphone", "send camera back"]);
+  assert.deepEqual([media.state().local.microphone!.paused, media.state().local.camera!.paused], [true, false]);
+});
+
+test("a device whose own connection to the media failed joins again and sets everything up anew (RTC-034)", async () => {
+  const server = call([producer("mic", "microphone")]);
+  const { device, did, fail } = deviceOf();
+  const media = start(server, { device });
+  await settled();
+  await media.publish("camera", track("local-cam"));
+  const before = server.asked.length;
+
+  // ICE or DTLS failed while signaling went on. Opening without `resume` has the server close what the endpoint had.
+  server.state.own.transports = [];
+  fail.get("recv-1")!();
+  assert.equal(media.state().phase, "reconnecting");
+  await settled();
+  assert.deepEqual(server.opened.at(-1), { grant: "grant-2" });
+  assert.deepEqual(server.asked.slice(before), [
+    "session.open", "transport.create recv", "consumer.create mic", "transport.connect recv-4", "consumer.resume c-mic",
+    "transport.create send", "transport.connect send-5", "producer.create camera",
+  ]);
+  assert.ok(did.includes("close recv-1") && did.includes("close send-2"));
+  assert.deepEqual([media.state().phase, media.state().remote.map((entry) => !!entry.track), Object.keys(media.state().local), did.at(-1)], ["live", [true], ["camera"], "send camera local-cam"]);
+  // A transport that was given up already has nothing left to fail.
+  fail.get("recv-1")!();
+  fail.get("send-2")!();
+  await settled();
+  assert.deepEqual([server.opened.length, media.state().phase], [2, "live"]);
+});
+
+test("what the device's own engine cannot use is said, closed at the server, and never asked for (RTC-031)", async () => {
+  // The engine refuses a track the server let through: the tile says the format is the reason, and no consumer stays behind.
+  const server = call([producer("mic", "microphone"), producer("cam", "camera")]);
+  const media = start(server, { device: deviceOf(chrome, { cannotConsume: "cam" }).device });
+  await settled();
+  assert.deepEqual(media.state().remote.map((entry) => [entry.producer.id, !!entry.track, entry.problem]), [["mic", true, undefined], ["cam", false, "unsupported_codec"]]);
+  assert.deepEqual(server.asked.filter((what) => what.includes("c-cam")), ["consumer.close c-cam"]);
+
+  // A device with no video format of a call does not publish a camera, and asks nothing for it.
+  const audioOnly = call();
+  const listener = start(audioOnly, { device: deviceOf({ codecs: [{ mimeType: "audio/opus" }] }).device });
+  await settled();
+  const asked = audioOnly.asked.length;
+  await assert.rejects(listener.publish("camera", track("local-cam")), /no format/);
+  assert.deepEqual([audioOnly.asked.length, listener.state().local], [asked, {}]);
+  await listener.publish("microphone", track("local-mic"));
+  assert.deepEqual(Object.keys(listener.state().local), ["microphone"]);
 });

@@ -1,11 +1,12 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
+import { declarationProblems } from "@open-workspace/core/ontology";
 import { MODEL_USE_ID, modelKinds, modelNeeds } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
 /**
  * What is wrong in the manifests of the modules a server has, loaded or not: a setting, an event or a use of a model
  * outside the module's own name, an event type of the wrong form or declared twice, data that is not described as an
- * object, a use of a kind or with a need nobody knows, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
+ * object, a use of a kind or with a need nobody knows, a declaration for the knowledge graph the ontology refuses, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
  * which modules are loaded (missing services, circles) is the host's to check (host.ts).
  */
 export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): string[] {
@@ -47,6 +48,8 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (uses.has(use.id)) problems.push(`${manifest.id} declares the use ${use.id} twice.`);
       uses.add(use.id);
     }
+    // What a module declares for the knowledge graph (KNO-011), by the ontology's own rules.
+    if (manifest.knowledge) problems.push(...declarationProblems(manifest.id, manifest.knowledge, manifest.events ?? []).map(problem => problem + "."));
     if (manifest.state === "planned" && manifest.provides?.length) problems.push(`${manifest.id} is planned and provides services, which nothing would start.`);
   }
   return problems;

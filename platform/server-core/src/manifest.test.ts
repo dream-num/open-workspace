@@ -59,3 +59,21 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding use.",
   ]);
 });
+
+test("what a module declares for the knowledge graph is checked against the ontology and its own events (KNO-011)", () => {
+  const posted = event("chat.message.posted", { data: { type: "object", properties: { message: { type: "string" }, conversation: { type: "string" } } } });
+  const message = { type: "Message", resource: "chat.message", id: "message" };
+  const fact = { event: "chat.message.posted", source: { resource: "chat.message", id: "message" } };
+  assert.deepEqual(manifestProblems([module({ id: "chat", events: [posted], knowledge: {
+    types: [{ id: "chat.Space", description: "A conversation with a name that people join.", kindOf: "Conversation" }],
+    facts: [{ ...fact, relations: [{ type: "authorOf", from: { actor: true }, to: message }, { type: "partOf", from: message, to: { type: "chat.Space", resource: "chat.conversation", id: "conversation" } }] }],
+  } })]), []);
+  assert.deepEqual(manifestProblems([module({ id: "chat", events: [posted], knowledge: {
+    types: [{ id: "Space", description: "A conversation with a name." }],
+    facts: [{ ...fact, relations: [{ type: "authorOf", from: { type: "Person", principal: "sender" }, to: message }] }, { ...fact, event: "chat.message.edited", relations: [] }],
+  } })]), [
+    "chat: the type Space is not chat.<Name>, a name of its own in Pascal case.",
+    "chat: fact 1 (chat.message.posted) reads a principal's id from sender, which is not a field of the event's data.",
+    "chat: fact 2 (chat.message.edited) is fed by an event the module does not declare.",
+  ]);
+});

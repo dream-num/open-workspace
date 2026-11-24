@@ -36,33 +36,56 @@ function ScopeSwitch({ workspace, source, place, name, generation = 0, onChanged
   </div>;
 }
 
+/** A place whose indexing has a switch of its own: a folder or shared drive of Drive, a space of Chat. */
+type Place = { id: string; name: string; label: string };
+type PlacePage = { places: Place[]; after?: string };
 type Folder = { id: string; name: string; kind: string; path: { id: string; name: string }[] };
-function DrivePlaces({ choose }: { choose(folder: Folder): void }) {
+type Conversation = { id: string; kind: string; name: string };
+
+/** Folders and shared drives by name, as Drive's administration finds them. */
+async function driveFolders(words: string, after?: string): Promise<PlacePage> {
+  const page = await callCapability<Folder[]>("drive.admin.file.search", { query: words, trashed: false, limit: 50, ...(after ? { after } : {}) });
+  return {
+    places: page.filter(item => item.kind === "folder" || item.kind === "project")
+      .map(item => ({ id: item.id, name: item.name, label: [...item.path.map(parent => parent.name), item.name].join(" / ") })),
+    ...(page.length === 50 ? { after: page.at(-1)?.id } : {}),
+  };
+}
+/** Spaces by name, from the conversations Chat's administration lists: names and members, never messages. */
+async function chatSpaces(words: string, after?: string): Promise<PlacePage> {
+  const page = await callCapability<Conversation[]>("chat.admin.conversation.list", { limit: 200, ...(after ? { after } : {}) });
+  const wanted = words.toLocaleLowerCase();
+  return {
+    places: page.filter(item => item.kind === "space" && item.name.toLocaleLowerCase().includes(wanted)).map(item => ({ id: item.id, name: item.name, label: item.name })),
+    ...(page.length === 200 ? { after: page.at(-1)?.id } : {}),
+  };
+}
+
+function Places({ load, field, find, none, choose }: { load(words: string, after?: string): Promise<PlacePage>; field: string; find: string; none: string; choose(place: Place): void }) {
   const t = useT();
-  const [query, setQuery] = useState(""), [submitted, setSubmitted] = useState<string>();
-  const [rows, setRows] = useState<Folder[]>(), [after, setAfter] = useState<string>();
+  const [query, setQuery] = useState(""), [submitted, setSubmitted] = useState("");
+  const [rows, setRows] = useState<Place[]>(), [after, setAfter] = useState<string>();
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState("");
   async function search(more: boolean) {
     const words = more ? submitted : query.trim();
     setBusy(true); setFailure("");
     try {
-      const page = await callCapability<Folder[]>("drive.admin.file.search", { query: words, trashed: false, limit: 50, ...(more ? { after } : {}) });
-      const places = page.filter(item => item.kind === "folder" || item.kind === "project");
-      setRows(previous => more ? [...(previous ?? []), ...places] : places);
-      setAfter(page.length === 50 ? page.at(-1)?.id : undefined);
+      const page = await load(words, more ? after : undefined);
+      setRows(previous => more ? [...(previous ?? []), ...page.places] : page.places);
+      setAfter(page.after);
       setSubmitted(words);
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(false); }
   }
   return <>
     <form className="ad-filters" onSubmit={event => { event.preventDefault(); void search(false); }}>
-      <label>{t("admin.indexing.folder")} <input className="ad-input" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <button type="submit" disabled={busy} className="ad-button">{t("admin.indexing.find")}</button>
+      <label>{t(field)} <input className="ad-input" value={query} onChange={event => setQuery(event.target.value)}/></label>
+      <button type="submit" disabled={busy} className="ad-button">{t(find)}</button>
     </form>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
-    {rows && rows.length === 0 && !after && <p role="status">{t("admin.indexing.noPlaces")}</p>}
+    {rows && rows.length === 0 && !after && <p role="status">{t(none)}</p>}
     {rows && rows.length > 0 && <ul>{rows.map(row => <li key={row.id}>
-      <button className="ad-button" onClick={() => choose(row)}>{[...row.path.map(p => p.name), row.name].join(" / ")}</button>
+      <button className="ad-button" onClick={() => choose(row)}>{row.label}</button>
     </li>)}</ul>}
     {after && <button className="ad-button" disabled={busy} onClick={() => void search(true)}>{t("admin.indexing.more")}</button>}
   </>;
@@ -77,7 +100,8 @@ export default function Indexing({ workspace }: { workspace: string }) {
   useEffect(() => {
     let current = true;
     callCapability<IndexingModule[]>("admin.indexing.modules", {}).then(items => {
-      if (current) { setModules(items); setSource(items[0]?.module ?? ""); }
+      // Drive is in every installation and opens first; the other sources follow in the list.
+      if (current) { setModules(items); setSource((items.find(item => item.module === "drive") ?? items[0])?.module ?? ""); }
     }, error => { if (current) setFailure(errorText(error)); });
     return () => { current = false; };
   }, []);
@@ -89,7 +113,10 @@ export default function Indexing({ workspace }: { workspace: string }) {
       {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
     </select></label>}
     {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}
-    {source === "drive" && <DrivePlaces choose={row => setFolder({ name: row.name, place: fileRef(workspace, row.id) })}/>}
+    {source === "drive" && <Places key="drive-places" load={driveFolders} field="admin.indexing.folder" find="admin.indexing.find" none="admin.indexing.noPlaces"
+      choose={row => setFolder({ name: row.name, place: fileRef(workspace, row.id) })}/>}
+    {source === "chat" && <Places key="chat-places" load={chatSpaces} field="admin.indexing.space" find="admin.indexing.findSpaces" none="admin.indexing.noSpaces"
+      choose={row => setFolder({ name: row.name, place: { workspace, type: "chat.conversation", id: row.id } })}/>}
     {folder && <ScopeSwitch key={folder.place.id} generation={generation} workspace={workspace} source={source} place={folder.place} name={t("admin.indexing.place", { name: folder.name })}/>}
   </section>;
 }

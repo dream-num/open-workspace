@@ -13,6 +13,7 @@
     "./call-invitations": "./src/call-invitations.ts",
     "./call-signaling": "./src/call-signaling.ts",
     "./capability": "./src/capability.ts",
+    "./cluster": "./src/cluster.ts",
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",
     "./developer": "./src/developer.ts",

@@ -87,6 +87,12 @@ export interface TaskRepository {
   finish(id: string, owner: string, end: { state: "done" | "failed" | "cancelled"; output?: unknown; error?: TaskRecord["error"]; at: number }): Promise<boolean>;
   /** Gives a task its owner holds back to the queue, for later. */
   reschedule(id: string, owner: string, next: { state: "queued" | "waiting" | "retrying"; runAfter: number; error?: TaskRecord["error"]; waitingFor?: string }): Promise<boolean>;
+  /**
+   * Gives back every running task whose lease owner starts with `owner`, a machine's prefix (`<node>/`), as if its
+   * lease had run out at `at`: the next worker takes it, and the machine that held it can neither renew nor finish it.
+   * A machine removed from the cluster loses its tasks this way (N2, CL-04). Answers how many.
+   */
+  releaseHeld(owner: string, at: number): Promise<number>;
   /** Cancels a task that is not running, at once; asks a running one to stop. Answers the task as it is after. */
   cancel(id: string, at: number): Promise<TaskRecord | undefined>;
   /** Puts a failed or cancelled task back in its queue, with its attempts counted afresh. */

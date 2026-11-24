@@ -28,6 +28,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const take = sql("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = ?, lease_until = ?, started_at = COALESCE(started_at, ?), waiting_for = NULL WHERE id = ?");
   const checkpoint = sql("UPDATE tasks SET checkpoint = ? WHERE id = ? AND state = 'running' AND lease_owner = ? AND lease_until >= ? AND cancel_requested = 0");
   const renew = sql("UPDATE tasks SET lease_until = ? WHERE id = ? AND state = 'running' AND lease_owner = ?");
+  const releaseHeld = sql("UPDATE tasks SET lease_owner = 'released:' || lease_owner, lease_until = ? WHERE state = 'running' AND substr(lease_owner, 1, length(?)) = ?");
   const finish = sql(`UPDATE tasks SET state = ?, output = ?, error = ?, ended_at = ?, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
     WHERE id = ? AND state = 'running' AND lease_owner = ?`);
   const reschedule = sql(`UPDATE tasks SET state = ?, run_after = ?, error = ?, waiting_for = ?, lease_owner = NULL, lease_until = NULL
@@ -64,6 +65,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
     running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
     saveCheckpoint: (id, owner, now, value) => checkpoint.run(json(value), id, owner, now).changes > 0,
+    releaseHeld: (owner, at) => Number(releaseHeld.run(at - 1, owner, owner).changes),
     renew: (id, owner, leaseUntil) => {
       const held = renew.run(leaseUntil, id, owner).changes > 0;
       return { held, cancelRequested: Boolean((get.get(id) as TaskRow | undefined)?.cancel_requested) };

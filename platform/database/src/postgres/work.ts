@@ -63,6 +63,10 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       const changed = await on.query("UPDATE tasks SET checkpoint = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 AND lease_until >= $4 AND cancel_requested = 0", [json(value), id, owner, now]);
       return (changed.rowCount ?? 0) > 0;
     },
+    async releaseHeld(on, owner, at) {
+      const changed = await on.query("UPDATE tasks SET lease_owner = 'released:' || lease_owner, lease_until = $1 WHERE state = 'running' AND left(lease_owner, length($2)) = $2", [at - 1, owner]);
+      return changed.rowCount ?? 0;
+    },
     async renew(on, id, owner, leaseUntil) {
       const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;
       const row = (await on.query<{ cancel_requested: number }>("SELECT cancel_requested FROM tasks WHERE id = $1", [id])).rows[0];

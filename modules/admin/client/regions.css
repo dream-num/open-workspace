@@ -1,8 +1,10 @@
 /*
  * Account › Data regions and Reporting › Operations (G9), on the console's own tables, cards and buttons
- * (admin.css): only what those do not give is here. Not measured against Google's Data regions page, which could not
- * be opened while this was built (docs/ui/admin.md, "Regions").
+ * (admin.css): only what those do not give is here. The caution box is the one of Google's Data regions page as it
+ * was measured on 2026-11-23 (docs/ui/admin.md, "Regions (G9)"); nothing else was measured for these pages.
  */
+.rg-caution { max-width: 676px; margin: 12px 0 0; padding: 12px 16px; background: #fef7e0; border: 1px solid #fcc934; border-radius: 4px; color: #424242; font-size: 14px; line-height: 20px; }
+.ph .rg-note a { color: #0b57d0; }
 .rg-facts th { width: 200px; border-bottom: 1px solid #f1f3f4; vertical-align: top; }
 .rg-facts tr:last-child th { border-bottom: 0; }
 .ad-table td strong { font-weight: 500; }

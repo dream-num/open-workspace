@@ -616,4 +616,5 @@ export default {
   "admin.setting.region.sendDestinations.description": "组织的数据可以发送到的外部目的地：以区域 ID 表示的区域，以及 api.example.com 或 *.example.com 这样的主机。未设置时不作限制。",
   "admin.setting.region.oldCopiesDays.label": "迁移后旧副本的保留天数",
   "admin.setting.region.oldCopiesDays.description": "组织迁出后，留在原区域的副本在被移除前保留多久。",
+  "admin.regions.refusals": "策略拒绝的操作都会被记录，包括当时要执行的操作及其目的地：",
 } satisfies Record<string, string>;

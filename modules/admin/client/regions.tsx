@@ -111,7 +111,7 @@ export default function Regions() {
           <tr><th scope="row">{t("admin.regions.sent")}</th><td>{sent(assignment.policy.send)}</td></tr>
         </tbody>
       </table>
-      {assignment.unknown.length > 0 && <p className="ad-error" role="status">{t("admin.regions.unknown", { regions: assignment.unknown.join(", ") })}</p>}
+      {assignment.unknown.length > 0 && <p className="rg-caution" role="status">{t("admin.regions.unknown", { regions: assignment.unknown.join(", ") })}</p>}
       <p className="ad-hint rg-note">{t("admin.regions.notLaw")}</p>
     </section>}
 
@@ -187,11 +187,12 @@ export default function Regions() {
           {stoppable(move.state) && <button type="button" className="ad-button" disabled={busy}
             onClick={() => void act(() => capability("region.migration.cancel", { id: move.id }))}>{t("admin.regions.cancelMove")}</button>}
         </div>
-        {move.state === "planned" && !move.ready && <p className="ad-hint">{t("admin.regions.blocked")}</p>}
+        {move.state === "planned" && !move.ready && <p className="rg-caution">{t("admin.regions.blocked")}</p>}
       </div>}
     </section>}
 
     <h2 className="rg-policy">{t("admin.regions.policy")}</h2>
     <p className="ad-lead">{t("admin.regions.policyLead")}</p>
+    <p className="ad-hint rg-note">{t("admin.regions.refusals")} <a href="#/admin/p/console.audit">{t("admin.audit.title")}</a></p>
   </>;
 }

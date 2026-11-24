@@ -340,4 +340,5 @@ export default {
   "admin.operations.notAllowed": "Not allowed",
   "admin.operations.pending": "Waiting for a restart",
   "admin.operations.nonePending": "No changed setting waits for the server to start again.",
+  "admin.regions.refusals": "What the policy refuses is recorded, with what was about to be done and where:",
 } satisfies Record<string, string>;

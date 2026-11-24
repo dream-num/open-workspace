@@ -30,6 +30,7 @@
     "./localization": "./src/localization.ts",
     "./model": "./src/model.ts",
     "./names": "./src/names.ts",
+    "./own-account": "./src/own-account.ts",
     "./panels": "./src/panels.tsx",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",

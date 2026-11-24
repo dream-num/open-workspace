@@ -1,4 +1,5 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { usedSkillSchema } from "@open-workspace/core/skills";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
 import { INSTRUCTIONS_MAX, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -52,6 +53,7 @@ const run: JsonSchema = {
     context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
+    skills: { type: "array", items: usedSkillSchema, description: "The caller's skills the run was given: named with @ or given, then those whose line fitted." },
   },
 };
 const event: JsonSchema = {
@@ -144,9 +146,9 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       },
     }, (input, call) => profiles.change(input, call)),
 
-    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope }>({
+    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[] }>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
-      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. Answers at once with the run; follow it with copilot.run.read.",
+      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. Answers at once with the run; follow it with copilot.run.read.",
       input: {
         type: "object", required: ["prompt"], additionalProperties: false,
         properties: {
@@ -154,6 +156,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
+          skills: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", maxLength: 100 }, description: "Skills of the caller's to apply, by id, as copilot.skill.list answers them; one off or not theirs is left out. A skill named in the prompt with @ and its name is applied too." },
         },
       },
       output: run,

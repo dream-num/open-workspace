@@ -16,6 +16,7 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
 import { createPolicy, policySettings } from "./policy.ts";
@@ -29,6 +30,8 @@ import { COPILOT_REPOSITORY } from "./repository.ts";
 import { notificationTexts } from "./notification-texts.ts";
 import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
 import { createWork, workSettings } from "./work.ts";
+import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
+import { createSkills, personalSkillsSetting } from "./skills.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -52,6 +55,7 @@ export const copilotEvents: EventDefinition[] = [
       properties: {
         run: { type: "string" }, session: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
         target: { ...ref, description: "What the run works on." },
+        skills: { type: "array", description: "The person's skills the run was given (WA6), by id and name.", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } } },
       },
     },
   },
@@ -92,13 +96,15 @@ const settings: ServerConfigDefinition[] = [
   readAloudSetting,
   // The agent at work on its own (WA2). Each number is a published default an organization changes (AGENTS.md).
   ...workSettings,
+  // The skills people write (WA6): the organization's switch for its people's own.
+  personalSkillsSetting,
 ];
 
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS],
-    configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS, SKILLS],
+    configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -201,9 +207,12 @@ export const copilot: ServerModule = {
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, notifications, memberships });
+    // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
+    const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
+    services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents, policy, audit: services.find(AUDIT_LOG),
-      work, backgroundProvider: piProvider(work.budgeted),
+      work, backgroundProvider: piProvider(work.budgeted), skills,
     async settings(context) {
         const at = placesOf(context.workspace, context.actor.id);
         return {
@@ -271,7 +280,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work)],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work), ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

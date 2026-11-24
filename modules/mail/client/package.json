@@ -3,9 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail in the page",
+  "description": "Mail in the page: Admin \u203a Apps \u203a Mail now, Web Mail after it",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -18,6 +19,14 @@
       {
         "export": "mail",
         "order": 5
+      }
+    ],
+    "admin": [
+      {
+        "export": "mailPages",
+        "from": "./admin",
+        "many": true,
+        "order": 30
       }
     ]
   }

@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { MailRepository, MailSendRecord } from "./repository.ts";
+
+/* What every store of Mail's records does, run against each (memory here, both databases in platform/database). */
+
+const send = (id: string, change: Partial<MailSendRecord> = {}): MailSendRecord => ({
+  workspace: "default", id, user: "ada", mailbox: "alice@openworkspace.test", from: "alice@openworkspace.test", messageId: `${id}@openworkspace.test`,
+  kind: "new", fingerprint: "f1", state: "pending", createdAt: 100, updatedAt: 100, ...change,
+});
+
+export function mailRepositoryContract(name: string, make: () => MailRepository | Promise<MailRepository>) {
+  test(`${name}: people's mailboxes are kept per person and organization, oldest first, and removed`, async () => {
+    const store = await make();
+    await store.putBinding({ workspace: "default", user: "ada", address: "bob@openworkspace.test", provider: "stalwart", state: "active", createdAt: 200 });
+    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "active", createdAt: 100 });
+    await store.putBinding({ workspace: "default", user: "grace", address: "bob@openworkspace.test", provider: "stalwart", state: "active", createdAt: 150 });
+    await store.putBinding({ workspace: "other", user: "ada", address: "ada@example.com", provider: "stalwart", state: "active", createdAt: 50 });
+    assert.deepEqual((await store.bindings("default", "ada")).map((entry) => entry.address), ["alice@openworkspace.test", "bob@openworkspace.test"]);
+    assert.deepEqual((await store.bindings("default")).map((entry) => `${entry.user} ${entry.address}`), ["ada alice@openworkspace.test", "grace bob@openworkspace.test", "ada bob@openworkspace.test"]);
+    // Bound again: its state changes and when it was made stays.
+    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "reconnect", createdAt: 900 });
+    assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "reconnect", createdAt: 100 });
+    assert.equal(await store.removeBinding("default", "ada", "alice@openworkspace.test"), true);
+    assert.equal(await store.removeBinding("default", "ada", "alice@openworkspace.test"), false);
+    assert.deepEqual((await store.bindings("default", "ada")).map((entry) => entry.address), ["bob@openworkspace.test"]);
+    assert.equal((await store.bindings("other", "ada")).length, 1);
+  });
+
+  test(`${name}: a shared mailbox is kept once with its members' rights, and removed with them`, async () => {
+    const store = await make();
+    const support = { workspace: "default", address: "support@openworkspace.test", name: "Support", provider: "stalwart" as const, createdBy: "hedy", createdAt: 100 };
+    assert.equal(await store.addSharedMailbox(support), true);
+    assert.equal(await store.addSharedMailbox({ ...support, name: "Again" }), false);
+    assert.equal(await store.addSharedMailbox({ ...support, workspace: "other" }), true);
+    await store.addSharedMailbox({ ...support, address: "finance@openworkspace.test", name: "Finance" });
+    assert.deepEqual((await store.sharedMailboxes("default")).map((entry) => entry.address), ["finance@openworkspace.test", "support@openworkspace.test"]);
+    assert.deepEqual(await store.sharedMailbox("default", "support@openworkspace.test"), support);
+    assert.equal(await store.sharedMailbox("default", "nobody@openworkspace.test"), undefined);
+
+    const member = (user: string, read: boolean, sendAs: boolean, manage = false, address = support.address) => ({ workspace: "default", address, user, read, sendAs, manage, updatedAt: 100 });
+    await store.putMember(member("ada", true, true));
+    await store.putMember(member("grace", true, false));
+    await store.putMember(member("ada", true, false, false, "finance@openworkspace.test"));
+    assert.deepEqual((await store.members("default", support.address)).map((entry) => [entry.user, entry.read, entry.sendAs, entry.manage]).sort(), [["ada", true, true, false], ["grace", true, false, false]]);
+    await store.putMember({ ...member("grace", true, true, true), updatedAt: 200 });
+    assert.deepEqual((await store.members("default", support.address)).find((entry) => entry.user === "grace"), { ...member("grace", true, true, true), updatedAt: 200 });
+    assert.deepEqual((await store.memberships("default", "ada")).map((entry) => entry.address), ["finance@openworkspace.test", "support@openworkspace.test"]);
+    await store.removeMember("default", support.address, "grace");
+    assert.deepEqual((await store.members("default", support.address)).map((entry) => entry.user), ["ada"]);
+    await store.removeSharedMailbox("default", support.address);
+    assert.equal(await store.sharedMailbox("default", support.address), undefined);
+    assert.deepEqual((await store.memberships("default", "ada")).map((entry) => entry.address), ["finance@openworkspace.test"]);
+    assert.ok(await store.sharedMailbox("other", support.address));
+  });
+
+  test(`${name}: a send is kept once by its id until its outcome is known, and changed or removed`, async () => {
+    const store = await make();
+    assert.equal(await store.addSend(send("s1")), true);
+    assert.equal(await store.addSend(send("s1", { fingerprint: "other" })), false);
+    assert.equal(await store.addSend(send("s1", { workspace: "other" })), true);
+    assert.deepEqual(await store.send("default", "s1"), send("s1"));
+    const outcome = { send: "s1", messageId: "s1@openworkspace.test", submission: "sub", state: "submitted" as const, recipients: [{ address: "bob@openworkspace.test", state: "accepted" as const, reply: "250 2.1.5 Queued" }] };
+    await store.updateSend(send("s1", { state: "submitted", outcome, updatedAt: 200 }));
+    assert.deepEqual(await store.send("default", "s1"), send("s1", { state: "submitted", outcome, updatedAt: 200 }));
+    assert.equal((await store.send("other", "s1"))?.state, "pending");
+    await store.removeSend("default", "s1");
+    assert.equal(await store.send("default", "s1"), undefined);
+    // Within a change that fails, nothing of it is kept.
+    await assert.rejects(store.atomically(async (inside) => { await inside.addSend(send("s2")); throw new Error("stop"); }), /stop/);
+    assert.equal(await store.send("default", "s2"), undefined);
+  });
+}

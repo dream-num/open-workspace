@@ -51,6 +51,8 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
+import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
+import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
@@ -115,7 +117,9 @@ export interface WorkspaceServer {
   close(): Promise<void>;
 }
 
-export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean }): Promise<WorkspaceServer> {
+export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean },
+  /** The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share. */
+  machine: { bus?: Bus } = {}): Promise<WorkspaceServer> {
   // The cluster's features are the modules this copy has, whatever extensions a data directory adds (N2).
   const features = available.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
   const installations = await extensionInstallations(config.data);
@@ -201,10 +205,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
       throw new SettingError(error instanceof Error ? error.message : String(error));
     }
   }
+  // The bus between machines (N3): this machine's id on it is its id in the cluster. A machine of one keeps it in the
+  // process; the bus on the Redis protocol comes with its client.
+  const node = config.node?.node ?? randomUUID();
+  const machines = machine.bus ?? createMemoryBus();
+  const notices = createNotices(machines, { node, log: (error) => app.log.error(error) });
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
+      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets, notices,
       groupsOf(workspace, user, transactional) {
         const lookup = () => database.organization.groupsOf(workspace, user);
         return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
@@ -217,8 +226,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Which services each organization has (EXT-11): what the deployment loaded, less what the organization turned off.
   // The modules everything stands on cannot be turned off, whatever the setting holds.
   const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
-  const modulesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
-    new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id)));
+  // Asked for every call, task and event, so kept for a few seconds, and dropped on every machine when it changes (N3).
+  const servicesOff = createCache({
+    notices, topic: noticeTopics.settings, ttlMs: 5_000,
+    load: async (workspace): Promise<ReadonlySet<string>> =>
+      new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id))),
+    keysOf(key) {
+      const changed = readSettingNotice(key);
+      return changed.key !== "workspace.servicesOff" ? [] : changed.organization ? [changed.organization] : "all";
+    },
+  });
+  const modulesOff = (workspace: string) => servicesOff.get(workspace);
   const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
@@ -245,7 +263,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return there && { ...context, role: there.role };
     },
   });
-  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
+  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => app.log.error(error) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
@@ -319,6 +337,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
+    .bind(BUS, machines)
     .bind(AUDIT_LOG, database.work.audit)
     .bind(JOIN_GRANT_USES, database.work.idempotency)
     .bind(RTC_REPOSITORY, database.rtc)
@@ -659,6 +678,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
       await worker?.stop();
       await journal?.flush();
       await host.close();
+      servicesOff.close();
+      notices.close();
+      // A bus the tests gave is theirs to close.
+      if (!machine.bus) await machines.close();
       await closeData();
     },
   };

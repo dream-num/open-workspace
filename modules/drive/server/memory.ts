@@ -87,7 +87,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       // An id names one file in the whole deployment: another organization's entry is not replaced.
       if (there && there.workspace !== workspace) return;
       const { owner: _owner, ownerName: _name, ...entry } = file as WorkspaceFile & { owner?: string; ownerName?: string };
-      files.set(file.id, { workspace, owner: there?.owner ?? owner, file: structuredClone(unmarked(entry)) });
+      // Where a mounted file is kept is written with the entry and never changed by a later one.
+      const { source: given, ...kept } = unmarked(entry);
+      const source = there ? there.file.source : given;
+      files.set(file.id, { workspace, owner: there?.owner ?? owner, file: structuredClone({ ...kept, ...(source ? { source } : {}) }) });
     },
     async setOwner(workspace, id, owner) {
       writing();

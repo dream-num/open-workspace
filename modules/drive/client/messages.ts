@@ -197,6 +197,8 @@ export default {
   "drive.thisYear": "This year ({year})",
   "drive.today": "Today",
   "drive.trashIsEmpty": "Trash is empty",
+  "drive.uploadGoesOn": "Connection lost. Uploading {name} goes on from {sent} once it is back",
+  "drive.uploading": "Uploading {name}: {sent} of {total}",
   "drive.teamDrives.addMember": "Add member",
   "drive.teamDrives.allowGuests": "Allow organization guests",
   "drive.teamDrives.allowNonMembers": "Allow sharing with non-members",

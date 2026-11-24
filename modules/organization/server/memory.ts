@@ -18,6 +18,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groups: new Map<string, Omit<Group, "memberCount">>(),
     administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
+    /** Invitation links: the hash of a link's token, to its invitation's id. */
+    links: new Map<string, string>(),
   };
   const key = (...parts: string[]) => parts.join("\u0000");
   const person = (id: string) => people.find((entry) => entry.id === id);
@@ -47,6 +49,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
   const activeAdministrator = (assignment: { workspace: string; userId: string }) => {
     const m = state.members.get(key(assignment.workspace, assignment.userId));
     return m?.state === "active" && m.role !== "guest";
+  };
+  const linked = (linkHash: string, at: number) => {
+    const entry = [...state.invitations.values()].find((each) => each.id === state.links.get(linkHash) && each.expiresAt > at);
+    return entry && { ...structuredClone(entry), workspaceName: state.organizations.get(entry.workspace)?.name ?? entry.workspace, invitedByName: person(entry.invitedBy)?.name ?? entry.invitedBy };
   };
   const store: OrganizationRepository = {
     organization: async (id) => organization(id),
@@ -93,9 +99,23 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     invitationsFor: async (email, at) => [...state.invitations.values()].filter((entry) => entry.email === email.toLowerCase() && entry.expiresAt > at)
       .sort((left, right) => left.createdAt - right.createdAt)
       .map((entry) => ({ ...structuredClone(entry), workspaceName: state.organizations.get(entry.workspace)?.name ?? entry.workspace, invitedByName: person(entry.invitedBy)?.name ?? entry.invitedBy })),
-    putInvitation: async (entry) => { state.invitations.set(key(entry.workspace, entry.email.toLowerCase()), { ...structuredClone(entry), email: entry.email.toLowerCase() }); },
+    putInvitation: async (entry) => {
+      // Renewing an invitation takes its link away: the new one gets its own.
+      const there = state.invitations.get(key(entry.workspace, entry.email.toLowerCase()));
+      for (const [hash, id] of state.links) if (id === there?.id) state.links.delete(hash);
+      state.invitations.set(key(entry.workspace, entry.email.toLowerCase()), { ...structuredClone(entry), email: entry.email.toLowerCase() });
+    },
     removeInvitation: async (id) => {
       for (const [at, entry] of state.invitations) if (entry.id === id) state.invitations.delete(at);
+    },
+    setInvitationLink: async (id, linkHash) => { state.links.set(linkHash, id); },
+    invitationByLink: async (linkHash, at) => linked(linkHash, at),
+    // Found and removed without waiting in between, so a link is taken once.
+    async takeInvitationByLink(linkHash, at) {
+      const found = linked(linkHash, at);
+      state.links.delete(linkHash);
+      if (found) for (const [where, entry] of state.invitations) if (entry.id === found.id) state.invitations.delete(where);
+      return found;
     },
     domains: async (workspace) => [...state.domains.values()].filter((entry) => entry.workspace === workspace).map((entry) => structuredClone(entry)),
     domain: async (name) => {

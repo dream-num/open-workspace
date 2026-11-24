@@ -36,6 +36,14 @@ export const knowledge: ServerModule = {
       { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" },
       { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on." },
     ],
+    // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
+    // organization's `knowledge.privateEmbeddings` still keeps its text on private connections once it is on.
+    aiFeatures: [
+      { id: "knowledge.index", name: "Search by meaning", uses: [knowledgeEmbeddingUse], sends: ["index"], runs: "itself",
+        description: "Indexes the passages of files and messages with an embedding model as they change, so that search finds them by meaning." },
+      { id: "knowledge.answers", name: "Answers from your workspace", uses: [knowledgeAnswerUse], sends: ["typed", "documents", "messages"], runs: "asked", proposed: true,
+        description: "Answers a person's question from the passages they may read, sending the question and those passages." },
+    ],
   },
   start(host, services) {
     const { port, types } = passageSources();

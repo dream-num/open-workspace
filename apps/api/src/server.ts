@@ -16,7 +16,11 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
-import { openBlobStores } from "@open-workspace/connector-storage";
+import { openBlobStores, s3BlobStores, s3Client } from "@open-workspace/connector-storage";
+import { operationsEvents } from "@open-workspace/core/operations";
+import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
+import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
@@ -167,6 +171,24 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // models, and the secrets of outside subscriptions alike.
   const keys = sealer(() => secretKey(config.secretKey, join(config.data, "secret.key")));
   const secrets = sealedSecrets(database.config, keys);
+  // A server started on restored data is held until one of the deployment's administrators releases it, and one
+  // restored apart, for a drill, never writes the production journal (EN3, decision 0045).
+  let startWork = () => {};
+  // The release is told as an event of the workspace's, once the bus exists.
+  let bus: Events | undefined;
+  const hold = createHold({ repository: database.operations.restores, events: () => bus, onRelease: () => startWork() });
+  await hold.load();
+  let journal: Journal | undefined;
+  if (config.journal && !hold.apart()) {
+    try {
+      const target = journalTarget(config.journal, config.data, config.storage.kind === "s3"
+        ? (bucket, prefix) => s3BlobStores({ client: s3Client((config.storage as { s3: Parameters<typeof s3Client>[0] }).s3), bucket, ...(prefix ? { prefix } : {}), owned: true }).area("journal") : undefined);
+      journal = createJournal({ target, key: journalKey(secretKey(config.secretKey, join(config.data, "secret.key"))), onError: (error) => console.error(`The journal could not be written: ${error instanceof Error ? error.message : String(error)}`) });
+    } catch (error) {
+      await closeData();
+      throw new SettingError(error instanceof Error ? error.message : String(error));
+    }
+  }
   let configuration;
   try {
     configuration = createConfiguration({
@@ -210,9 +232,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
+  bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
-  events.declare("workspace", taskEvents);
+  events.declare("workspace", [...taskEvents, ...Object.values(operationsEvents)]);
+  if (journal) events.listen((event) => journal!.observe(event));
   announce = announceEndings(events, { capabilityOf: (task) => task.kind === CAPABILITY_RUN ? (task.input as { capability?: string }).capability : undefined });
   // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
   const subscriptions = createSubscriptions({
@@ -229,7 +253,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
-    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency, modulesOff, localize,
+    checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
+    // Each audit record also goes to the journal, which keeps those of calls that took access away.
+    audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
+    gate: (id, definition) => holdGate(hold, id, definition.kind),
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
@@ -297,7 +324,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
-    .bind(CONFIGURATION, configuration);
+    .bind(CONFIGURATION, configuration)
+    .bind(ACCESS_REASONS, accessReasons());
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration(storage.objects).catch(async (error: unknown) => {
@@ -371,7 +399,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await closeData();
     throw error;
   });
-  identity = host.find(IDENTITY)!;
+  identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
 
   async function status() {
@@ -479,7 +507,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -554,8 +582,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
-  const worker: Worker | undefined = config.worker === "off" ? undefined
-    : startWorker({
+  // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
+  let worker: Worker | undefined;
+  const runWorker = () => startWorker({
       tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => app.log.error(error),
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
@@ -563,10 +592,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.subscriptions.purge(now - 30 * DAY);
       },
     });
+  startWork = () => { if (!worker && config.worker !== "off") worker = runWorker(); };
+  if (!hold.held()) startWork();
+  // Another machine may release the hold: each looks again now and then, and starts its work once it is released.
+  const holding = hold.held() ? setInterval(() => void hold.load().then(() => { if (!hold.held()) { clearInterval(holding); startWork(); } }).catch(() => undefined), 15_000) : undefined;
+  holding?.unref();
 
   return {
     app,
-    notes: async () => [...setup?.note ? [setup.note] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
+    notes: async () => [...setup?.note ? [setup.note] : [],
+      ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `open-workspace workspace restore release`."] : [],
+      ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
@@ -574,7 +610,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
       await live.close();
       await app.close();
       // What the worker started ends before the modules it runs for close.
+      clearInterval(holding);
       await worker?.stop();
+      await journal?.flush();
       await host.close();
       await closeData();
     },

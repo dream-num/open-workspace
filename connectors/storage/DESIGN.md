@@ -16,4 +16,4 @@ The API passes the same S3 client, bucket and deployment prefix to the Univer Se
 
 ## Qualification
 
-The storage contract runs on disk and on an S3 test server. The same checks can run on a SeaweedFS gateway. N1 also requires qualification on a cloud store and the Drive and Office acceptance scenarios in [the roadmap](../../docs/roadmap.md#several-machines).
+The storage contract runs on disk and on an S3 test server. The same checks can run on a SeaweedFS gateway. N1 also passes the Drive and Office acceptance scenarios in [the roadmap](../../docs/roadmap.md#several-machines). Its qualification on a cloud store is left to [the second phase](../../docs/roadmap.md#the-second-phase) ([decision 0065](../../docs/decisions/0065-the-second-phase-has-one-list.md)).

@@ -1,9 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+import type { CopilotRepository, StoredAgent, StoredNote, StoredRun, StoredSession } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
-  let state = { sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>() };
+  let state = { sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>() };
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   let queue = Promise.resolve();
@@ -40,6 +40,33 @@ export function memoryCopilot(): CopilotRepository {
       const old = [...state.sessions.values()].filter((session) => session.workspace === workspace && session.updatedAt < before);
       for (const session of old) await store.removeSession(workspace, session.id, session.user);
       return old.length;
+    },
+    async agent(workspace, person) { const found = state.agents.get(key(workspace, person)); return found && copy(found); },
+    async agents(workspace) {
+      return [...state.agents.values()].filter((agent) => agent.workspace === workspace).sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);
+    },
+    async putAgent(agent, expectedVersion) {
+      const previous = state.agents.get(key(agent.workspace, agent.person));
+      if ((previous?.version ?? 0) !== expectedVersion || (previous && previous.id !== agent.id)) return false;
+      state.agents.set(key(agent.workspace, agent.person), copy(agent));
+      return true;
+    },
+    async notes(workspace, person) {
+      return [...state.notes.values()].filter((note) => note.workspace === workspace && note.person === person)
+        .sort((left, right) => right.updatedAt - left.updatedAt || right.id.localeCompare(left.id)).map(copy);
+    },
+    async putNote(note) {
+      const previous = state.notes.get(key(note.workspace, note.id));
+      if (previous && previous.person !== note.person) return false;
+      state.notes.set(key(note.workspace, note.id), copy(previous ? { ...note, createdAt: previous.createdAt } : note));
+      return true;
+    },
+    async removeNotes(workspace, person, id) {
+      let removed = 0;
+      for (const [at, note] of state.notes) {
+        if (note.workspace === workspace && note.person === person && (id === undefined || note.id === id)) { state.notes.delete(at); removed++; }
+      }
+      return removed;
     },
     async atomically(change) {
       const previous = queue;

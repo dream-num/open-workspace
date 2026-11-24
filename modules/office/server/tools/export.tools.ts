@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Events } from "@open-workspace/server-core/events";
 import { officeEvents } from "./events.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -8,6 +8,10 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { DocumentExporter } from "../conversions.ts";
 import type { Collaboration } from "../collaboration.ts";
+import { productDefaults } from "@open-workspace/core/localization";
+import type { Tasks } from "@open-workspace/server-core/tasks";
+import type { OfficeRepository } from "../locale/repository.ts";
+import { UNIVER_RELEASE, type DocumentLocales } from "../locale/settings.ts";
 import { capability, command, id, present } from "./define.ts";
 import { csvOptions, exportable, formatOf, formats, mediaTypes } from "./export.ts";
 
@@ -23,10 +27,31 @@ export interface ExportOptions {
   convert: DocumentExporter | undefined;
   fileOf(context: ExecutionContext, given: string, ...kinds: string[]): Promise<WorkspaceFile>;
   events?: Events;
+  /** Where the context of each export is kept (G6), with the document's own locale it reads. */
+  repository?: OfficeRepository;
+  locales?: DocumentLocales;
+  tasks?: Tasks;
 }
 
 export function exportTools(options: ExportOptions): Capability[] {
   const { documents, collaboration, convert, fileOf } = options;
+
+  /** The language, region and zone of whoever asked, the document's own locale, the converter and when it was asked. */
+  async function exportContext(context: ExecutionContext, file: WorkspaceFile, format: string, revision: number, key: string | undefined) {
+    const settings = await options.locales!.values(callerOf(context), file);
+    const asked = context.taskId ? (await options.tasks?.get(context.taskId))?.createdAt : undefined;
+    const localization = context.localization ?? productDefaults;
+    return {
+      workspace: context.workspace, id: key ?? randomUUID(), task: context.taskId ?? null, source: file.id, kind: file.kind, format, revision, file: null,
+      uiLocale: localization.uiLocale, formatLocale: localization.formatLocale, timeZone: localization.timeZone,
+      contentLanguage: settings.contentLanguage, calculationLocale: settings.calculationLocale, calculationTimeZone: settings.calculationTimeZone,
+      dateSystem: settings.dateSystem, template: null,
+      converter: { name: "@univerjs-pro/exchange-node", version: UNIVER_RELEASE },
+      // Office files name their fonts and carry none; the server has no font provider of its own yet (Open in DESIGN.md).
+      fonts: { provider: "none", sets: [] },
+      exportedBy: { id: context.actor.id, name: context.actor.name }, askedAt: new Date(asked ?? Date.now()).toISOString(),
+    };
+  }
   const exportCapability = capability<{ id: string; format?: string; name?: string; folder?: string | null; part?: string }>({
     ...command, execution: "task", id: "office.document.export", idempotent: false,
     description: `Exports a document of the editors to an Office file and keeps it in Drive: a spreadsheet or a smart table as xlsx, csv or tsv, a document or smart doc as docx, a presentation or a whiteboard as pptx. The file goes beside the document, or into folder, named after the document unless name says otherwise. A CSV holds one sheet or table: part names it, the first one unless given. Needs the right to take a copy out of the document. Returns a task. Its output is the new Drive file.`,
@@ -47,7 +72,17 @@ export function exportTools(options: ExportOptions): Capability[] {
     const format = formatOf(file.kind, file.name, asked);
     if (!await documents.allowed(caller, file.id, "export")) throw new WorkspaceError("forbidden", `Exporting ${file.name} is not allowed to you by its settings.`);
     if (!collaboration || !convert) throw new WorkspaceError("not_configured", "The workspace needs the exchange module and its task queue to export a document.");
-    const { type } = await collaboration.open(caller, file.id);
+    const { type, revision } = await collaboration.open(caller, file.id);
+    // The capability task can be leased again after a crash. A flow also names the step when its task runs several exports.
+    const eventId = context.taskId && createHash("sha256").update(JSON.stringify([
+      "office.document.exported", caller.workspace, caller.user, context.taskId, context.idempotencyKey,
+    ])).digest("hex");
+    const kept = eventId ? await options.events?.get(eventId) : undefined;
+    // What the export is made with is fixed the first time its task runs and read back when it runs again (GLB-041).
+    const record = options.repository && options.locales ? await options.repository.fixExport(await exportContext(context, file, format, revision, eventId)) : undefined;
+    if (record && record.revision !== revision && !kept) {
+      throw new WorkspaceError("conflict", `${file.name} changed since this export first ran at revision ${record.revision}. Ask for a new export to get the newest content.`, { retryable: false });
+    }
     const namedPart = present(part);
     const exportOptions = format === "csv" || format === "tsv"
       ? csvOptions(file.kind, (await collaboration.read(caller, file.id)).snapshot as Record<string, unknown>, namedPart) : undefined;
@@ -56,11 +91,7 @@ export function exportTools(options: ExportOptions): Capability[] {
     const parentId = folder !== undefined ? folder : file.parentId && await documents.allowed(caller, file.parentId, "create_child") ? file.parentId : null;
     const title = present(name)?.trim() ?? file.name;
     const fileName = title.toLowerCase().endsWith(`.${format}`) ? title : `${title}.${format}`;
-    // The capability task can be leased again after a crash. A flow also names the step when its task runs several exports.
-    const eventId = context.taskId && createHash("sha256").update(JSON.stringify([
-      "office.document.exported", caller.workspace, caller.user, context.taskId, context.idempotencyKey,
-    ])).digest("hex");
-    return documents.upload(caller, file.id, { name: fileName, parentId, mediaType: mediaTypes[format] }, bytes, {
+    const made = await documents.upload(caller, file.id, { name: fileName, parentId, mediaType: mediaTypes[format] }, bytes, {
       async previous() {
         const kept = eventId ? await options.events?.get(eventId) : undefined;
         return (kept?.data as { file?: string } | undefined)?.file;
@@ -70,6 +101,8 @@ export function exportTools(options: ExportOptions): Capability[] {
           { subject: file.id, id: eventId });
       },
     });
+    if (record) await options.repository!.exported(caller.workspace, record.id, made.id);
+    return made;
   });
   // Converting needs the exchange module, which sets the converter's license up when it starts.
   return [{ ...exportCapability, availability: (context) => collaboration && convert ? exportCapability.availability!(context)

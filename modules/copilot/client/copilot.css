@@ -188,3 +188,31 @@
     & .cp-panel .cp-prompt { padding: 12px 16px; border-radius: 16px 4px 16px 16px; line-height: 24px; }
   }
 }
+
+/* The person's agent (WA1): its face, its settings, its rules and its memory. Not measured against Google's pages: see docs/ui/copilot.md, "The agent". */
+.cp-mark .cp-face { display: block; }
+.cp-face[data-state="thinking"]:not([data-still]) { animation: cp-face-think 1.2s ease-in-out infinite; }
+@keyframes cp-face-think { 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .cp-face { animation: none !important; } }
+.cp-agent-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 16px; }
+.cp-agent-intro .secondary { align-self: flex-start; }
+.cp-agent-label { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-agent { display: flex; flex-direction: column; gap: 24px; padding: 16px; }
+.cp-agent-identity { display: flex; flex-direction: column; gap: 16px; }
+.cp-agent-head { display: flex; gap: 16px; align-items: center; }
+.cp-face-controls { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; padding: 12px; }
+.cp-swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cp-swatch { width: 28px; height: 28px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-circle); cursor: pointer; padding: 0; }
+.cp-swatch[aria-checked="true"] { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.cp-other-color { display: inline-flex; gap: 6px; align-items: center; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-face-actions { display: flex; gap: 8px; }
+.cp-rules, .cp-memory { display: flex; flex-direction: column; gap: 12px; }
+.cp-rules h3, .cp-memory h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.cp-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; align-items: center; }
+.cp-rule .cp-in-effect { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.cp-overridden { color: var(--ow-color-error); }
+.cp-memory ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.cp-memory li { display: flex; justify-content: space-between; gap: 8px; }
+.cp-admin-agents { border-collapse: collapse; width: 100%; }
+.cp-admin-agents th, .cp-admin-agents td { padding: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; vertical-align: middle; }
+.cp-admin-agents td .cp-face { vertical-align: middle; }

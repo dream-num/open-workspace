@@ -67,6 +67,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const use = async (id: string, model: object, fallbacks: object[] = []) => {
       const current = (await http<{ uses: { id: string; version: number }[] }>("models.use.list", {}, hedy)).uses.find((entry) => entry.id === id)!;
       await http("models.use.update", { use: id, expectedVersion: current.version, model, fallbacks }, hedy);
+      // Its feature is turned on with the model it now holds (A6, decision 0054): a model chosen turns nothing on.
+      const { features } = await http<{ features: { id: string; version: number; uses: { id: string }[] }[] }>("models.feature.list", {}, hedy);
+      const feature = features.find((entry) => entry.uses.some((each) => each.id === id))!;
+      await http("models.feature.enable", { feature: feature.id, expectedVersion: feature.version }, hedy);
     };
     const audit = (capability: string) => http<{ capability: string; outcome: string; actor: { id: string }; operation?: { service?: string; use?: string; ending?: string; residency?: { action: string; region?: string } } }[]>("admin.audit.list", { capability }, hedy);
     /** A capability as an MCP tool of an app the person signed in: its answer, or its refusal. */

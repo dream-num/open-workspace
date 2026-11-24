@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Copilot in the page: the side panel beside every app, its page, and the person's agent.md",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -18,6 +19,14 @@
       {
         "export": "copilot",
         "order": 60
+      }
+    ],
+    "admin": [
+      {
+        "export": "copilotPages",
+        "from": "./admin",
+        "many": true,
+        "order": 45
       }
     ]
   }

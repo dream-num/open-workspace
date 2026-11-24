@@ -1,6 +1,8 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { RunState, RunStep, RunTarget, RunView } from "@open-workspace/copilot-contracts";
-import type { StoredRun, StoredSession } from "@open-workspace/copilot-server/repository";
+import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
+import type { StoredAgent, StoredNote, StoredRun, StoredSession } from "@open-workspace/copilot-server/repository";
+import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -45,12 +47,55 @@ const tables = (big: string) => `
   CREATE INDEX copilot_runs_state ON copilot_runs (state);
 `;
 
+/*
+ * People's Workspace Agents (WA1, decision 0032): the account the accounts module keeps (agent_accounts), and what
+ * Copilot keeps of each agent, its name, persona and face, and the notes of its memory, which are its person's data.
+ */
+const agents = (big: string) => `${agentAccountsTable(big)}
+  CREATE TABLE copilot_agents (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    persona TEXT NOT NULL,
+    face TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, person_id),
+    UNIQUE (workspace_id, id)
+  );
+  CREATE TABLE copilot_agent_notes (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_agent_notes_person ON copilot_agent_notes (workspace_id, person_id, updated_at);
+`;
+
 export const copilotMigrations: Migration[] = [
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // How a run's prompt was given (V2, VOI-020): `voice` for one the person said, nothing for a typed one, which is
   // what every run kept before this step is.
   { id: 41, name: "whether a Copilot prompt was spoken", sqlite: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;" },
+  { id: 179, name: "people's Workspace Agents: their accounts, names, personas, faces and memory", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
 ];
+
+export interface AgentRow { workspace_id: string; person_id: string; id: string; name: string; persona: string; face: string; version: number | string; created_at: number | string; updated_at: number | string }
+export const agentColumns = "workspace_id, person_id, id, name, persona, face, version, created_at, updated_at";
+export const agentValues = (entry: StoredAgent) => [entry.workspace, entry.person, entry.id, entry.name, entry.persona, JSON.stringify(entry.face), entry.version, entry.createdAt, entry.updatedAt];
+export const agentRow = (row: AgentRow): StoredAgent => ({
+  workspace: row.workspace_id, person: row.person_id, id: row.id, name: row.name, persona: row.persona as AgentPersona, face: JSON.parse(row.face) as AgentFace,
+  version: Number(row.version), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+export interface NoteRow { workspace_id: string; id: string; person_id: string; text: string; created_at: number | string; updated_at: number | string }
+export const noteRow = (row: NoteRow): StoredNote => ({
+  workspace: row.workspace_id, person: row.person_id, id: row.id, text: row.text, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 

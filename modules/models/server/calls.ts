@@ -22,8 +22,9 @@ import { translateBatches, translateWith } from "./providers/translation.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
- * One call (docs/design/models.md, section 4). A use is resolved for the caller's organization to its model and
- * fallbacks, or its kind's default. Each attempt waits its turn on its connection's queue (W14): the connection's
+ * One call (docs/design/models.md, section 4). A use is served only while its feature is on for the caller's
+ * organization (decision 0054), and is resolved to the model the organization confirmed for it and its fallbacks: a
+ * kind's default is only what Admin proposes, never what a call takes. Each attempt waits its turn on its connection's queue (W14): the connection's
  * concurrency and rate, someone waiting before background work, a queue that rests while its service keeps failing.
  * When the provider rate-limits a model, the model is left alone for as long as it asked (`Retry-After`); a use waits
  * for it if that is within what it may wait, and otherwise goes on to its next model, as it does when a model fails or
@@ -69,6 +70,11 @@ export interface CallsOptions {
   reading?(context: ExecutionContext): Promise<{ voice: string; maxCharacters: number }>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
+  /**
+   * Why the use's feature does not serve the organization now: off, or not offered by the deployment (decision 0054).
+   * Asked before anything else; without it, every use is served as far as its own switch and model allow.
+   */
+  feature?(use: DeclaredUse, workspace: string): Promise<string | undefined>;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
   streamWaitMs?: number;
   /**
@@ -107,7 +113,7 @@ interface Call {
   signal?: AbortSignal;
 }
 
-const ON_A_PAGE = "Admin › Apps › AI models";
+const ON_A_PAGE = "Admin › Apps › AI models › Features";
 /** The audit log's name for a call of a model refused before it was queued (A2). */
 export const CALL_AUDIT = "models.call";
 const nameOf = (use: DeclaredUse) => `${use.declaration.label} (${use.declaration.id})`;
@@ -235,7 +241,8 @@ export function createCalls(options: CallsOptions): Calls {
     if (!use) throw new WorkspaceError("not_found", `No module declares the use ${id}.`);
     const { kind } = use.declaration;
     const setting = await repository.use(context.workspace, id);
-    const primary = setting?.model ?? (await repository.defaults()).find((entry) => entry.kind === kind)?.model;
+    // The model confirmed for the use, never its kind's default (decision 0054, point 2).
+    const primary = setting?.model;
     const wanted = [...use.declaration.needs ?? [], ...needs];
     // A person's own choice goes first; the organization's model is then its first fallback.
     const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
@@ -255,7 +262,7 @@ export function createCalls(options: CallsOptions): Calls {
     if (!found) {
       return {
         state: "not_configured",
-        reason: `No model is chosen for ${declaration.label}, and no ${declaration.kind} model is the default. An administrator chooses one in ${ON_A_PAGE}.`,
+        reason: `No model that can serve ${declaration.label} is chosen for it. An administrator chooses one in ${ON_A_PAGE}.`,
       };
     }
     if (!options.runsQueues) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
@@ -270,6 +277,9 @@ export function createCalls(options: CallsOptions): Calls {
    */
   async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean } = {}) {
     const { use, setting, list, notice } = await resolve(id, context, needs);
+    // The feature's switch first (A6, decision 0054), then the use's own, then the policy for every model it could try (A2).
+    const off = await options.feature?.(use, context.workspace);
+    if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
     const refused = unavailable(use, setting, list.length);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
     const notices = notice ? [notice] : [];

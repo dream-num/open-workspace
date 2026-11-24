@@ -7,6 +7,7 @@
   "exports": {
     "./extension-module": "./src/extension-module.ts",
     "./extension-installation": "./src/extension-installation.ts",
+    "./agents": "./src/agents.ts",
     "./audit": "./src/audit.ts",
     "./authorization": "./src/authorization.ts",
     "./call-permissions": "./src/call-permissions.ts",
@@ -37,6 +38,7 @@
     "./knowledge": "./src/knowledge.ts",
     "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",
+    "./directory": "./src/directory.ts",
     "./memberships": "./src/memberships.ts",
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",

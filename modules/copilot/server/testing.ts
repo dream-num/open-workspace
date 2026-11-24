@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+import type { CopilotRepository, StoredAgent, StoredNote, StoredRun, StoredSession } from "./repository.ts";
 
 /* What every store of Copilot's conversations does, run against each (memory here, both databases in platform/database). */
 
@@ -15,7 +15,42 @@ const run = (id: string, change: Partial<StoredRun> = {}): StoredRun => ({
   artifacts: [{ workspace: "default", type: "drive.file", id: "f9" }], ...change,
 });
 
+const agent = (person: string, change: Partial<StoredAgent> = {}): StoredAgent => ({
+  workspace: "default", person, id: `agent-${person}`, name: "Mochi", persona: "cheerful", face: { shape: "mug", color: "#1a73e8", eyes: "#202124" },
+  version: 1, createdAt: 100, updatedAt: 100, ...change,
+});
+const note = (id: string, change: Partial<StoredNote> = {}): StoredNote => ({ workspace: "default", person: "ada", id, text: "Reports go to Grace on Fridays.", createdAt: 100, updatedAt: 100, ...change });
+
 export function copilotRepositoryContract(name: string, make: () => CopilotRepository | Promise<CopilotRepository>) {
+  test(`${name}: one agent per person and organization, changed only at the version it was read (WA1)`, async () => {
+    const store = await make();
+    assert.equal(await store.agent("default", "ada"), undefined);
+    assert.equal(await store.putAgent(agent("ada"), 0), true);
+    assert.equal(await store.putAgent(agent("ada", { id: "agent-other" }), 0), false, "a second agent for the same person is refused");
+    assert.equal(await store.putAgent(agent("ada", { name: "Pixel", version: 2 }), 0), false, "a change read at an older version is refused");
+    assert.equal(await store.putAgent(agent("ada", { name: "Pixel", face: { shape: "ghost", color: "#d93025", eyes: "#ffffff" }, version: 2, updatedAt: 200 }), 1), true);
+    assert.equal(await store.putAgent(agent("ada", { id: "agent-other", version: 3 }), 2), false, "an agent keeps its id");
+    assert.equal(await store.putAgent(agent("bob", { createdAt: 150 }), 0), true);
+    assert.equal(await store.putAgent(agent("ada", { workspace: "other" }), 0), true);
+    assert.deepEqual(await store.agent("default", "ada"), agent("ada", { name: "Pixel", face: { shape: "ghost", color: "#d93025", eyes: "#ffffff" }, version: 2, updatedAt: 200 }));
+    assert.deepEqual((await store.agents("default")).map((entry) => entry.person), ["ada", "bob"]);
+  });
+
+  test(`${name}: an agent's notes are its person's alone, corrected and cleared by them (WSA-004)`, async () => {
+    const store = await make();
+    assert.equal(await store.putNote(note("n1")), true);
+    assert.equal(await store.putNote(note("n2", { text: "Works 9 to 17.", updatedAt: 300 })), true);
+    assert.equal(await store.putNote(note("n3", { person: "bob" })), true);
+    assert.equal(await store.putNote(note("n1", { person: "bob", text: "Taken over" })), false, "another person's note is not touched");
+    assert.equal(await store.putNote(note("n1", { text: "Reports go to Grace on Thursdays.", createdAt: 999, updatedAt: 400 })), true);
+    assert.deepEqual(await store.notes("default", "ada"), [note("n1", { text: "Reports go to Grace on Thursdays.", updatedAt: 400 }), note("n2", { text: "Works 9 to 17.", updatedAt: 300 })]);
+    assert.equal(await store.removeNotes("default", "bob", "n1"), 0);
+    assert.equal(await store.removeNotes("default", "ada", "n1"), 1);
+    assert.equal(await store.removeNotes("default", "ada"), 1);
+    assert.deepEqual(await store.notes("default", "ada"), []);
+    assert.equal((await store.notes("default", "bob")).length, 1);
+  });
+
   test(`${name}: a conversation retains its owner across changes, turns and removal`, async () => {
     const store = await make();
     await store.putSession(session("s1"));

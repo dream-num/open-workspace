@@ -747,6 +747,8 @@ export default {
   "admin.setting.workspace.brand.imageWidth.description": "组织可使用的徽标或标记的宽度上限，以像素为单位。默认为 320，即 Google Workspace 显示自定义徽标的宽度。",
   "admin.setting.workspace.brand.imageHeight.label": "品牌图片的高度上限",
   "admin.setting.workspace.brand.imageHeight.description": "组织可使用的徽标或标记的高度上限，以像素为单位。默认为 132，即 Google Workspace 显示自定义徽标的高度。",
+  "admin.setting.models.features.withheld.label": "不提供的 AI 功能",
+  "admin.setting.models.features.withheld.description": "本部署的任何组织都不能开启的 AI 功能，按 ID 列出（例如 copilot.assistant）。已开启的此类功能会停止服务。其他功能均由各组织在 管理 › 应用 › AI 模型 › 功能 中自行开启。",
   "admin.setting.models.policy.allowedModels.label": "AI 模型：允许的模型",
   "admin.setting.models.policy.allowedModels.description": "组织的各用途、备用模型和用户可使用的模型，每项写作 <连接>/<模型>。未设置时，允许部署提供的所有模型。这是一项上限：部署的列表是组织最多可允许的范围。",
   "admin.setting.models.policy.personalChoice.label": "AI 模型：用户可自选模型",

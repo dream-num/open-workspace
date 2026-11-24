@@ -1,0 +1,166 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { turnOnWithDefaults } from "./support/features";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * The person's Workspace Agent in the page (WA1): offered in Copilot with a name, a persona and a face of its own,
+ * renamed and given another face within the set, never an uploaded picture (WAT-01); its rules with who set them, the
+ * ones a level above locked, and the person's own choice shown overridden (WAT-05, WAT-23); Admin › Apps › Workspace
+ * Agent with every agent and its state. The server side of the same scenarios is apps/api/src/workspace-agent.test.ts.
+ * The face is the placeholder of modules/copilot/client/face.tsx until Open Bot Avatar is added: the tests read the
+ * state it is drawn in, not how it looks.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+let connection: string;
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+async function capability(request: APIRequestContext, id: string, input: object = {}) {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  return { status: response.status(), body: await response.json() };
+}
+/** Gives a setting of the organization back to the levels above, lock and all. */
+async function clearForOrganization(request: APIRequestContext, key: string) {
+  const settings = (await capability(request, "admin.setting.list", { scope: "organization" })).body as { key: string; own?: { version: number; value?: unknown; lock?: string } }[];
+  const own = settings.find((setting) => setting.key === key)?.own;
+  if (own && (own.value !== undefined || own.lock)) await capability(request, "admin.setting.change", { key, lock: null, expectedVersion: own.version });
+}
+async function setForOrganization(request: APIRequestContext, key: string, value: unknown, lock?: string) {
+  const settings = (await capability(request, "admin.setting.list", { scope: "organization" })).body as { key: string; own?: { version: number } }[];
+  const changed = await capability(request, "admin.setting.change", { key, value, ...(lock ? { lock } : {}), expectedVersion: settings.find((setting) => setting.key === key)?.own?.version ?? 0 });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+}
+/** The person's own value of a rule, given back to the levels above. */
+/** Clears the person's own choice of a rule and answers the version to save the next one against. */
+async function clearOwnRule(request: APIRequestContext, key: string): Promise<number> {
+  const rule = ((await capability(request, "copilot.policy.get")).body as { key: string; own?: unknown; version: number }[]).find((entry) => entry.key === key);
+  if (rule?.own === undefined) return rule?.version ?? 0;
+  return ((await capability(request, "copilot.policy.update", { key, value: null, expectedVersion: rule.version })).body as { version: number }).version;
+}
+
+test.beforeAll(async ({ request }) => {
+  stub = await startModelStub();
+  const made = await capability(request, "models.connection.create", { preset: "openai-compatible", name: "Agent stand-in", address: stub.url, key: STUB_KEY });
+  expect(made.status).toBe(200);
+  connection = made.body.id;
+  await capability(request, "models.connection.test", { id: connection });
+  expect((await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+  // A default is only proposed (decision 0054): Copilot is turned on with it.
+  await turnOnWithDefaults(async (id, input) => {
+    const answer = await capability(request, id, input);
+    expect(answer.status, `${id}: ${JSON.stringify(answer.body)}`).toBe(200);
+    return answer.body;
+  }, ["copilot.assistant"]);
+});
+test.afterAll(async ({ request }) => {
+  await clearForOrganization(request, "copilot.agentAutonomy");
+  await clearOwnRule(request, "copilot.agentAutonomy");
+  await capability(request, "models.connection.remove", { id: connection });
+  await stub.close();
+});
+test.beforeEach(async ({ request }) => {
+  await startEmpty({ request });
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+});
+
+const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Copilot" });
+async function openPanel(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  await expect(panel(page)).toBeVisible();
+  return panel(page);
+}
+
+test("Copilot offers the person's own agent; they rename it Mochi, change its face within the set, draw at random and reset, and it answers as Mochi (WAT-01)", async ({ page, request }) => {
+  const agent = (await capability(request, "copilot.agent.get")).body as { id: string; name: string; version: number; label: string; firstFace: { shape: string } };
+  // Start from the name it was offered, so that the test can be run again.
+  const listed = await openPanel(page);
+  const face = listed.getByRole("img", { name: agent.label }).last();
+  await expect(face).toBeVisible();
+  await expect(listed.locator(".cp-agent-label").filter({ hasText: agent.label })).toBeVisible();
+
+  await listed.getByRole("button", { name: "Name and face" }).click();
+  const identity = listed.getByRole("form", { name: "Your agent" });
+  await identity.getByRole("textbox", { name: "Name" }).fill("Mochi");
+  await identity.getByRole("combobox", { name: "Persona" }).selectOption("calm");
+  await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
+  await identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: "#d93025" }).click();
+  await identity.getByRole("radio", { name: "Light eyes" }).click();
+  const preview = identity.getByRole("img").first();
+  await expect(preview).toHaveAttribute("data-shape", "ghost");
+  // A draw at random gives a face of the set, and a reset gives the first face back.
+  await identity.getByRole("button", { name: "Draw at random" }).click();
+  await identity.getByRole("button", { name: "Reset" }).click();
+  await expect(preview).toHaveAttribute("data-shape", agent.firstFace.shape);
+  await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
+  // Nothing can be uploaded: faces come from the set.
+  await expect(listed.locator('input[type="file"]')).toHaveCount(0);
+  await expect(identity.getByText("Faces come from the workspace's set of shapes. Pictures cannot be uploaded.")).toBeVisible();
+  await identity.getByRole("button", { name: "Save" }).click();
+  await expect(identity.getByRole("status")).toHaveText("Saved.");
+  await expect(identity.getByRole("heading", { name: /^Mochi · .+'s agent$/ })).toBeVisible();
+
+  // Back in the conversation, it answers as Mochi; its face thinks while the model is asked, and is done after.
+  await listed.getByRole("button", { name: "Back" }).click();
+  await expect(listed.locator(".cp-agent-label").filter({ hasText: /^Mochi · .+'s agent$/ })).toBeVisible();
+  await script([{ text: "I am Mochi, and I work for you.", delayMs: 400 }]);
+  await listed.getByRole("textbox", { name: "Ask Copilot" }).fill("Who are you?");
+  await listed.getByRole("button", { name: "Send" }).click();
+  const mark = listed.locator(".cp-mark .cp-face");
+  await expect(mark).toHaveAttribute("data-state", /thinking|working/);
+  await expect(listed.getByText("I am Mochi, and I work for you.")).toBeVisible();
+  await expect(mark).toHaveAttribute("data-state", "done");
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; messages: { content: unknown }[] }[];
+  expect(String(requests.filter((entry) => entry.path === "/v1/chat/completions").at(-1)!.messages[0].content)).toMatch(/^You are Mochi, /);
+
+  // With less motion asked, the face is still.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#/copilot");
+  await page.getByRole("tab", { name: "Your agent", exact: true }).click();
+  await expect(page.getByRole("form", { name: "Your agent" }).getByRole("img").first()).toHaveAttribute("data-still", "true");
+  await capability(request, "copilot.agent.update", { name: agent.name, expectedVersion: (await capability(request, "copilot.agent.get")).body.version });
+});
+
+test("the agent's rules show who set each, a rule the organization fixed overrides the person's choice with the reason, and what a level above forbids is not offered (WAT-05, WAT-23)", async ({ page, request }) => {
+  const version = await clearOwnRule(request, "copilot.agentAutonomy");
+  const own = await capability(request, "copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMe", expectedVersion: version });
+  expect(own.status, JSON.stringify(own.body)).toBe(200);
+  await setForOrganization(request, "copilot.agentAutonomy", "suggest", "Agents propose everything during the pilot.");
+  try {
+    await page.goto("/#/copilot");
+    await page.getByRole("tab", { name: "Your agent", exact: true }).click();
+    const rules = page.getByRole("region", { name: "What your agent may do" });
+    const autonomy = rules.getByRole("group", { name: "Autonomy" });
+    await expect(autonomy.getByText("In effect: Suggest, set by the organization")).toBeVisible();
+    await expect(autonomy.getByText("Locked: Agents propose everything during the pilot.")).toBeVisible();
+    await expect(autonomy.getByText("Your choice, For me, is overridden")).toBeVisible();
+    await expect(autonomy.getByRole("combobox")).toBeDisabled();
+    // Destructive acts are asked by the workspace's default: allowing them is not offered, with the reason.
+    const deleting = rules.getByRole("group", { name: "What cannot be undone, such as deleting" });
+    await expect(deleting.getByRole("option", { name: /^Allowed: / })).toBeDisabled();
+    // The person asks before anything that leaves the workspace: it applies at once.
+    const leaving = rules.getByRole("group", { name: "Anything that leaves the workspace" });
+    await leaving.getByRole("combobox").selectOption("forbidden");
+    await expect(leaving.getByText("In effect: Forbidden, set by you")).toBeVisible();
+    await leaving.getByRole("combobox").selectOption("");
+    // The memory is the person's to read and clear.
+    const memory = page.getByRole("region", { name: "Memory" });
+    await memory.getByRole("textbox", { name: "Add a note" }).fill("My weekly report goes to Grace on Fridays");
+    await memory.getByRole("button", { name: "Add a note" }).click();
+    await expect(memory.getByText("My weekly report goes to Grace on Fridays")).toBeVisible();
+    await memory.getByRole("button", { name: "Clear all" }).click();
+    await expect(memory.getByText("Nothing kept yet.")).toBeVisible();
+  } finally {
+    await clearForOrganization(request, "copilot.agentAutonomy");
+    await clearOwnRule(request, "copilot.agentAutonomy");
+  }
+});
+
+test("Admin › Apps › Workspace Agent lists every agent with its state (WSA-041)", async ({ page, request }) => {
+  const agent = (await capability(request, "copilot.agent.get")).body as { label: string };
+  await page.goto("/#/admin/p/copilot.agents");
+  await expect(page.getByRole("heading", { name: "Workspace Agent", level: 1 })).toBeVisible();
+  const table = page.getByRole("table", { name: "Workspace Agent" });
+  await expect(table.getByRole("row", { name: new RegExp(`${agent.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*Active`) })).toBeVisible();
+});

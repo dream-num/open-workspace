@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -14,6 +14,29 @@ const retainedFiles = `
     FOREIGN KEY (workspace_id, holder_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
   );
   CREATE INDEX retained_file_blobs_by_key ON retained_file_blobs (blob_key);
+`;
+
+// K4: a file sent in parts. A session is its caller's in one organization; it names the file it makes or replaces
+// without a reference, since a new file is made only once the bytes are verified. `pending_json` is what the store
+// of bytes recorded of the object being written.
+const uploadsTable = (integer: string) => `
+  CREATE TABLE file_uploads (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    entry_json TEXT,
+    size ${integer} NOT NULL,
+    sha256 TEXT NOT NULL,
+    received ${integer} NOT NULL,
+    pending_json TEXT NOT NULL,
+    created_at ${integer} NOT NULL,
+    expires_at ${integer} NOT NULL,
+    writer TEXT,
+    writing_until ${integer},
+    finished_at ${integer}
+  );
+  CREATE INDEX file_uploads_expiry ON file_uploads (expires_at);
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -156,7 +179,7 @@ export const filesMigrations: Migration[] = [{
   // file is mounted; no later change of the entry touches it.
   id: 171, name: "the outside source of a mounted file",
   sqlite: "ALTER TABLE files ADD COLUMN source_json TEXT;", postgres: "ALTER TABLE files ADD COLUMN source_json TEXT;",
-}];
+}, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -168,6 +191,22 @@ export const contentValues = (stored: StoredContent) =>
   [stored.kind, stored.body ?? null, stored.mediaType ?? null, stored.blob ?? null, stored.size ?? null, stored.sha256 ?? null];
 /** Keys without a dot are files' ids: the bytes of content stored before N1, which names no key. */
 export const legacyKeys = (keys: string[]) => keys.filter((key) => !key.includes("."));
+
+/** A row of `file_uploads`, as both databases hand it back. */
+export interface UploadRow {
+  id: string; workspace_id: string; owner: string; file_id: string; entry_json: string | null; size: number; sha256: string; received: number;
+  pending_json: string; created_at: number; expires_at: number; writer: string | null; writing_until: number | null; finished_at: number | null;
+}
+export const uploadColumns = ["id", "workspace_id", "owner", "file_id", "entry_json", "size", "sha256", "received", "pending_json", "created_at", "expires_at"];
+export const uploadValues = (upload: StoredUpload) => [upload.id, upload.workspace, upload.owner, upload.fileId, upload.entry ? JSON.stringify(upload.entry) : null,
+  upload.size, upload.sha256, upload.received, JSON.stringify(upload.pending), upload.createdAt, upload.expiresAt];
+export const storedUpload = (row: UploadRow): StoredUpload => ({
+  id: row.id, workspace: row.workspace_id, owner: row.owner, fileId: row.file_id, ...(row.entry_json ? { entry: JSON.parse(row.entry_json) } : {}),
+  size: Number(row.size), sha256: row.sha256, received: Number(row.received), pending: JSON.parse(row.pending_json),
+  createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+  ...(row.writer ? { writer: row.writer } : {}), ...(row.writing_until !== null ? { writingUntil: Number(row.writing_until) } : {}),
+  ...(row.finished_at !== null ? { finishedAt: Number(row.finished_at) } : {}),
+});
 
 /** A row of `files`, as both databases hand it back. */
 export interface FileRow {

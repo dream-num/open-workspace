@@ -2,6 +2,8 @@ import { groupAdminCapabilities, type GroupAdministrator } from "@open-workspace
 import { useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowLeft, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
 import type { Group, GroupMember, Member } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
@@ -74,17 +76,11 @@ function GroupPage({ id }: { id: string }) {
   const people = useAnswer<Member[]>(reader.administers ? "organization.member.list" : undefined);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [adding, setAdding] = useState("");
   const [failure, setFailure] = useState("");
   const group = groups.answer?.find((each) => each.id === id);
   const reload = () => { groups.reload(); members.reload(); };
-  const inside = new Set((members.answer ?? []).map((member) => `${member.kind}:${member.id}`));
-  const candidates = [
-    ...(people.answer ?? []).filter((person) => !inside.has(`user:${person.userId}`))
-      .map((person) => ({ value: `user:${person.userId}`, label: person.email ? `${person.name} (${person.email})` : person.name })),
-    ...(groups.answer ?? []).filter((other) => other.id !== id && !inside.has(`group:${other.id}`))
-      .map((other) => ({ value: `group:${other.id}`, label: t("organization.groups.groupNamed", { name: other.name }) })),
-  ];
+  // The shared picker offers people and groups from the directory; those already in, and the group itself, are left out.
+  const inside = [id, ...(members.answer ?? []).map((member) => member.id)];
   const act = (work: Promise<unknown>) => { setFailure(""); work.then(reload).catch((error: unknown) => setFailure(refusal(error))); };
 
   if (groups.answer && !group) return <>
@@ -100,23 +96,16 @@ function GroupPage({ id }: { id: string }) {
       </>}
     </Heading>
     <Failure text={groups.failure || members.failure || failure}/>
-    {reader.administers && <form className="og-inline" onSubmit={(event) => {
-      event.preventDefault();
-      const [kind, member] = [adding.slice(0, adding.indexOf(":")), adding.slice(adding.indexOf(":") + 1)];
-      if (member) act(capability("organization.group.add", { id, kind, member }).then(() => setAdding("")));
-    }}>
-      <select className="ad-input" aria-label={t("organization.groups.addWho")} value={adding} onChange={(event) => setAdding(event.target.value)}>
-        <option value="">{t("organization.groups.choose")}</option>
-        {candidates.map((candidate) => <option key={candidate.value} value={candidate.value}>{candidate.label}</option>)}
-      </select>
-      <button className="ad-button primary" disabled={!adding}>{t("organization.groups.add")}</button>
-    </form>}
+    {reader.administers && <div className="og-inline">
+      <PeoplePicker label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
+        onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
+    </div>}
     {members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
       : <table className="ad-table og-table" aria-label={t("organization.groups.members")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
           {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
-          <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : member.name}</td>
+          <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
           <td>{member.email ?? "—"}</td>
           <td>{t(`organization.groups.kind.${member.kind}`)}</td>
           {reader.administers && <td className="og-row-actions">

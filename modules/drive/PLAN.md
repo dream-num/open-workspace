@@ -66,6 +66,17 @@ Needs: G1; `platform/intl`'s text step.
 
 Proves: GAT-25 and GAT-26, in `server/search.test.ts` and, through HTTP and MCP on both databases, in `apps/api/src/drive-search.test.ts`; on the page in `tests/text.spec.ts`.
 
+## K4: Resumable uploads
+
+Needs: N1, W11.
+
+1. The protocol in `contracts/uploads.ts`: tus 1.0's `HEAD` and `PATCH` with `Upload-Offset`, a start that takes the whole file's size and SHA-256, Google Drive's rules where tus leaves them open. Done
+2. Sessions in the files repository on both databases (migration 180), held by one writer at a time and finished once. Done
+3. `server/uploads.ts`: the routes, `drive.upload.start`, `.get` and `.cancel`, the checks at the start and before the end, the sweep of expired sessions. Done
+4. The page sends files above 5 MB in parts and goes on after a dropped connection (`client/resumable.ts`). Done
+
+Proves: an upload broken off at half goes on from there, in `server/uploads.test.ts` and, through HTTP and MCP on both databases and both stores, in `apps/api/src/uploads.test.ts`; on the page in `tests/uploads.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -1,0 +1,14 @@
+import { lazy } from "react";
+import type { AdminPage } from "@open-workspace/client-core/admin";
+import { registerMessages } from "@open-workspace/client-core/i18n";
+
+registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+/*
+ * Admin › Apps › Workspace Agent (WSA-041): the organization's agents with their state. The agents' rules for the
+ * organization and each group are Copilot's settings, which the console draws beside it with their locks, and which a
+ * group's administrators see for their group.
+ */
+export const copilotPages: AdminPage[] = [
+  { id: "copilot.agents", section: "apps", name: "Workspace Agent", messages: "copilot", order: 45, Page: lazy(() => import("./AdminAgents")) },
+];

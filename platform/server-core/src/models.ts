@@ -13,7 +13,8 @@ import { token } from "./module.ts";
 /**
  * What a use asks of a model. `chat` is a capable model that holds a conversation; `fast` a cheaper, quicker one for
  * short completions; `vision` one that reads images; `embedding` turns text into vectors; `speech` reads text aloud;
- * `transcription` turns speech into text. Each kind has a default model, so one connection is enough to begin.
+ * `transcription` turns speech into text. Each kind has a default model, which Admin proposes when a feature is
+ * turned on (decision 0054); a default makes no use work by itself.
  */
 export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription", "translation"] as const;
 export type ModelKind = (typeof modelKinds)[number];
@@ -52,6 +53,37 @@ export interface ModelUseDeclaration {
 
 /** The form of a use's id. */
 export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9]*$/;
+
+/*
+ * AI features (decision 0054; docs/design/models.md, section 2). A feature is what an administrator decides about:
+ * one or more uses of a module that make one thing people know, such as Copilot or translation in Chat. It is off
+ * for an organization until an administrator turns it on and confirms the model of each of its uses; a kind's
+ * default is only proposed. A module groups every use it declares into exactly one of its features.
+ */
+
+/** When a feature calls its models: when a person or a program `asked`, or by `itself`, on events or a schedule. */
+export const modelRuns = ["asked", "itself"] as const;
+export type ModelRun = (typeof modelRuns)[number];
+
+/** One AI feature of a module, declared in its manifest beside its uses. */
+export interface ModelFeatureDeclaration {
+  /** `<module>.<name>`, such as `translation.chat`: the module's id comes first. */
+  id: string;
+  /** A few words and a sentence on what it does, for Admin. English; translations are the page's. */
+  name: string;
+  description: string;
+  /**
+   * The ids of its uses, each a use the same module declares; a use belongs to exactly one feature. What the feature
+   * sends is what its uses send (`sends` on each use, data-policy.ts), so each of them says it.
+   */
+  uses: string[];
+  runs: ModelRun;
+  /**
+   * Whether the quick set-up proposes it ticked (decision 0054, point 4). A feature that runs by itself is never
+   * proposed ticked. Nothing is on because of it: the administrator confirms.
+   */
+  proposed?: boolean;
+}
 
 /*
  * The port every module calls a model through (design/models.md, section 4). What a module sees names no provider,

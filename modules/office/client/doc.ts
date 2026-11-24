@@ -7,6 +7,7 @@ import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -33,6 +34,9 @@ export const phone = true;
 
 export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, options) => {
   const { locale, formFactor } = options;
+  const placed = editorLocale(locale);
+  // The content's language is the document's own, set on it, not the reader's (GLB-035).
+  if (options.collaboration) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
@@ -43,6 +47,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
+    ...await placed,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
     plugins: [...phone ? pluginsForPhone(phone, docPlugins) : docPlugins, ...joined?.plugins ?? []],

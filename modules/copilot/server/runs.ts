@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -8,15 +8,18 @@ import {
   endedStates, type CopilotRuns, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
+import { levelWords, type Policy } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { instructions, situation } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+import type { Agents } from "./workspace-agent.ts";
 
 /*
  * Runs (COP-05, COP-09, COP-10, COP-12; docs/design/copilot.md, sections 5 and 9). A run is one turn of a conversation:
@@ -26,7 +29,11 @@ import type { CopilotRepository, StoredRun, StoredSession } from "./repository.t
  *
  * Every tool is a capability the person's assistant may call: offered to agents, ready now, in the person's catalog.
  * Before each call the gate asks again whether the person still belongs to the organization, whether the target
- * changed since it was read, and, for a call that leaves the workspace or cannot be undone, the person themselves.
+ * changed since it was read, and what the agent's rules say of the call now (decision 0042): allowed, asked of the
+ * person, or refused with the rule and the level that set it. A rule changed during a run applies to its next call.
+ *
+ * A run is the person's Workspace Agent at work (WA1, decision 0032): its calls carry the agent on the person's actor,
+ * so the authorization service decides them as the person's, cut to the agent's rules, and the audit names both.
  */
 
 /** The use of a model a conversation asks for (the manifest declares it). */
@@ -55,6 +62,8 @@ interface Live {
   stopping: boolean;
   ended: boolean;
   removed?: boolean;
+  /** The person's agent, named on the actor of every call the run makes. */
+  self?: AgentActor;
 }
 
 export interface RunsOptions {
@@ -67,8 +76,12 @@ export interface RunsOptions {
   memberships?: Memberships;
   delegation?: Identity["delegation"];
   isOn?(workspace: string): Promise<boolean>;
+  /** The person's Workspace Agent, which the run is, and its rules. Without them a call that leaves or cannot be undone is asked. */
+  agents?: Pick<Agents, "acting" | "remembered" | "ensure" | "prepare">;
+  policy?: Pick<Policy, "explain">;
+  /** Where a call the agent's rules refused is recorded, since the pipeline never saw it. */
+  audit?: AuditRepository;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
-  externalActions?(context: ExecutionContext): Promise<"forbidden" | "ask" | "allowed" | undefined>;
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
   now?: () => number;
 }
@@ -95,6 +108,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
   /** Ends what was left running by a process that stopped: nothing runs it any more. */
   recover(): Promise<number>;
+  lapse(workspace: string, person: string): number;
   close(): void;
 } {
   const { repository, registry, provider, contexts, profiles, events, memberships } = options;
@@ -138,13 +152,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   /**
    * The context a call of the run is made in: the person's, through the agents' way in, so that what is kept from
-   * agents is kept from Copilot, and tied to the run so the audit log tells its calls apart (COP-10). WA1 names the
-   * person's agent as the actor here, with the person it acts for.
+   * agents is kept from Copilot, and tied to the run so the audit log tells its calls apart (COP-10). The actor is the
+   * person, with their agent named on it (WA1).
    */
   function acting(live: Live): ExecutionContext {
     const { base } = live;
     return {
-      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
+      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: live.self ? { ...base.actor, agent: live.self } : base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
       correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
       ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),
     };
@@ -165,7 +179,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       name: toolName(entry.id), capability: entry.id, description: entry.description, input: entry.input, effect: entry.effect,
       async execute(_call, input) {
         try {
-          const output = await registry.execute(entry.id, input, acting(live));
+          const context = acting(live);
+          // What the agent may do during this call is read before it, outside any module's transaction (WA1).
+          if (live.self) await options.agents?.prepare(context);
+          const output = await registry.execute(entry.id, input, context);
           const made = entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined;
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
@@ -176,10 +193,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     }));
   }
 
-  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal): Promise<boolean> {
+  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal, because?: string): Promise<boolean> {
+    const why = because ?? (tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace.");
     const question: RunAsk = {
       id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
-      question: `May Copilot call ${tool.capability}? ${tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace."} ${firstSentence(tool.description)}`,
+      question: `May ${live.self?.name ?? "Copilot"} call ${tool.capability}? ${why} ${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
@@ -235,23 +253,54 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return undefined;
   }
 
+  interface Ruling { decision: "allowed" | "ask" | "forbidden"; because: string; question?: string; rule?: { key: string; level: string } }
+  /** What the agent's rules say of a call now (decision 0042, WSA-065): read at every call, never kept. */
+  async function ruling(live: Live, tool: AgentTool): Promise<Ruling> {
+    if (!options.policy) {
+      return tool.effect === "external" || tool.effect === "destructive" ? { decision: "ask", because: "" } : { decision: "allowed", because: "" };
+    }
+    const explained = await options.policy.explain(acting(live), tool.capability);
+    const rule = { key: explained.rule.key, level: explained.rule.level };
+    const where = `${explained.rule.key} is ${String(explained.rule.value)}, set by ${levelWords(explained.rule.level, explained.rule.groups)}`;
+    if (explained.decision === "forbidden") return { decision: "forbidden", rule, because: `The agent's rules forbid this call: ${where}. Do not try it again.` };
+    if (explained.decision === "ask") {
+      const reason = tool.effect === "destructive" ? "It cannot be undone." : tool.effect === "external" ? "It reaches outside the workspace." : "";
+      return { decision: "ask", rule, because: where, question: `${reason ? `${reason} ` : ""}The agent asks first: ${where}.` };
+    }
+    return { decision: "allowed", rule, because: where };
+  }
+  /** A call the rules refused never reaches the pipeline, so it is recorded here, with the rule and the level (WSA-065). */
+  async function refused(live: Live, tool: AgentTool, ruled: Ruling) {
+    if (!options.audit || !ruled.rule) return;
+    const context = acting(live);
+    await options.audit.add({
+      id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: tool.capability, outcome: "forbidden",
+      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
+      operation: { rule: { ...ruled.rule, decision: "forbidden" } },
+    }).catch(() => undefined);
+  }
+
   function hooks(live: Live): AgentHooks {
     const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
     return {
       async before({ id, tool, input }, signal) {
         const refusal = await checkAction(live, tool, input);
         if (refusal) return decide(id, refusal);
-        const external = tool.effect === "external";
-        const externalRule = external ? await options.externalActions?.(acting(live)) ?? "ask" : undefined;
-        const forbidden = () => decide(id, { allow: false, outcome: "refused", reason: "Organization policy forbids this external action." });
-        if (externalRule === "forbidden") return forbidden();
-        if (externalRule === "ask" || tool.effect === "destructive") {
-          const allowed = await ask(live, id, tool, signal);
+        const forbidden = async (ruled: Ruling) => {
+          await refused(live, tool, ruled);
+          return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
+        };
+        const ruled = await ruling(live, tool);
+        if (ruled.decision === "forbidden") return forbidden(ruled);
+        if (ruled.decision === "ask") {
+          const allowed = await ask(live, id, tool, signal, ruled.question);
           if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
           const current = await checkAction(live, tool, input);
           if (current) return decide(id, current);
+          // A rule may have changed while the person thought about it: the call is decided again as it is now.
+          const again = await ruling(live, tool);
+          if (again.decision === "forbidden") return forbidden(again);
         }
-        if (external && await options.externalActions?.(acting(live)) === "forbidden") return forbidden();
         return decide(id, { allow: true });
       },
       async after({ id, tool, input }, result) {
@@ -365,12 +414,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
       };
+      // The run is the person's agent at work: made at their first use, named on every call it makes.
+      const self = await options.agents?.acting(context).catch(() => undefined);
+      if (self) live.self = self;
       lives.set(record.id, live);
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}) });
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
-        const system = `${instructions(profile, context)}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: await options.agents.remembered(context) } : undefined;
+        const system = `${instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes })}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
         if (live.stopping || !(await repository.run(record.workspace, record.id))) {
           await finish(live, { answer: "", state: "cancelled" });
           return view(record, live);
@@ -479,6 +532,21 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
       }
       return true;
+    },
+
+    /**
+     * Ends at once every run of a person who is no longer an active member, with the questions it waits on, which
+     * lapse unanswered (WAT-09): their agent is suspended, and the gate refuses whatever it would still try.
+     */
+    lapse(workspace: string, person: string) {
+      let ended = 0;
+      for (const live of lives.values()) {
+        if (live.record.workspace !== workspace || live.record.user !== person || live.ended) continue;
+        live.record.error = "The agent was suspended: its person is no longer an active member of the organization.";
+        stop(live);
+        ended++;
+      }
+      return ended;
     },
 
     async recover() {

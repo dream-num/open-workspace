@@ -12,10 +12,13 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange } from "@open-workspace/core/group-administration";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { directoryCapabilities } from "./people.ts";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
 
 /*
@@ -52,7 +55,8 @@ const organizationSchema: JsonSchema = {
 const memberSchema: JsonSchema = {
   type: "object", required: ["userId", "name", "role", "state", "source", "joinedAt"],
   properties: {
-    userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" }, role,
+    userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
+    reading: { type: "string", description: "How the name is read: pinyin, kana or a romanization." }, role,
     state: { enum: ["active", "suspended"] }, source: { type: "string" }, joinedAt: { type: "number" },
   },
 };
@@ -536,8 +540,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
+    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -547,8 +551,14 @@ export const organization: ServerModule = {
       },
       {
         type: "organization.member.changed", version: 1, resource: "organization.member",
-        description: "A member's role or state changed, or they were removed (`removed`).",
-        data: { type: "object", required: ["userId"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" } } },
+        description: "A member's role or state changed, they were removed (`removed`), or how their name is read changed (`reading`, empty when removed).",
+        data: {
+          type: "object", required: ["userId"],
+          properties: {
+            userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" },
+            reading: { type: "string", description: "The member's reading after the change, empty when it was removed." },
+          },
+        },
       },
     ],
   },
@@ -569,6 +579,20 @@ export const organization: ServerModule = {
           parent: { workspace, type: "organization.group", id: change.groupId }, resource: { workspace, type: "organization.member", id: change.userId },
         } });
     };
-    return { capabilities: organizationCapabilities(repository, { news, groupRoleNews, page, mail: services.find(OUTBOUND_MAIL) }) };
+    // The places guests share and the members' agents are other modules'; they register here while they start.
+    const places = new Map<string, SharedPlaces>();
+    const agents = new Map<string, AgentSource>();
+    services.provide(DIRECTORY, {
+      registerPlaces(source) { places.set(source.module, source); },
+      registerAgents(source) { agents.set(source.module, source); },
+    });
+    const localization = services.find(LOCALIZATION);
+    const directory = directoryCapabilities(repository, {
+      places: () => [...places.values()], agents: () => [...agents.values()],
+      ...(localization ? { timeZone: async (workspace: string, user: string) => (await localization.resolve({ workspace, user })).timeZone } : {}),
+      news: (context, data) => news(context, "organization.member.changed", data),
+      log: (error) => context.app.log.error(error),
+    });
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, page, mail: services.find(OUTBOUND_MAIL) }), ...directory] };
   },
 };

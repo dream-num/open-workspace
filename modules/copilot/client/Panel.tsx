@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
-import { ArrowLeft, Assistant, History as HistoryIcon, Plus, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, History as HistoryIcon, Plus, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
+import { AgentSettings } from "./Agent";
+import { AgentMark } from "./AgentIntro";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
@@ -14,12 +16,12 @@ import "./copilot.css";
  */
 export default function Panel({ close }: SidePanelProps) {
   const t = useT();
-  const [view, setView] = useState<"conversation" | "history" | "profile">("conversation");
-  const titles = { conversation: "copilot.panelTitle", history: "copilot.conversations", profile: "copilot.profile.title" } as const;
+  const [view, setView] = useState<"conversation" | "history" | "profile" | "agent">("conversation");
+  const titles = { conversation: "copilot.panelTitle", history: "copilot.conversations", profile: "copilot.profile.title", agent: "copilot.agent.title" } as const;
   return <div className="cp-panel">
     <header className="cp-header">
       {view === "conversation"
-        ? <Assistant size={24} className="cp-mark"/>
+        ? <span className="cp-mark"><AgentMark/></span>
         : <button type="button" className="cp-icon" aria-label={t("copilot.back")} title={t("copilot.back")} onClick={() => setView("conversation")}><ArrowLeft size={20}/></button>}
       <h2 className="cp-title">{t(titles[view])}</h2>
       {view === "conversation" && <>
@@ -29,8 +31,9 @@ export default function Panel({ close }: SidePanelProps) {
       </>}
       <button type="button" className="cp-icon" aria-label={t("copilot.close")} title={t("copilot.close")} onClick={close}><X size={20}/></button>
     </header>
-    {view === "conversation" && <Conversation/>}
+    {view === "conversation" && <Conversation onAgent={() => setView("agent")}/>}
     {view === "history" && <div className="cp-pane"><History onOpen={() => setView("conversation")}/></div>}
     {view === "profile" && <div className="cp-pane"><Profile/></div>}
+    {view === "agent" && <div className="cp-pane"><AgentSettings/></div>}
   </div>;
 }

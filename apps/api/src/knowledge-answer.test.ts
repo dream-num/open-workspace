@@ -70,15 +70,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   const end = Date.now() + 30_000;
   while ((await call("knowledge.search", { query: "Bluewhale" }) as KnowledgeSearchPage).passages.length < 2) { assert.ok(Date.now() < end, "The documents were not indexed."); await wait(75); }
 
-  // Until the organization chooses a model for the use, the answer is not offered, and says why.
+  // Until the organization turns answers on with a model for the use, the answer is not offered, and says why.
   const agent = (await app("Bob's agent", bob, "read")).headers;
   const before = await capability("knowledge.answer", { question: "Bluewhale pricing?" }, bob);
-  assert.deepEqual([before.status === 200, before.body.code], [false, "not_configured"]);
+  assert.deepEqual([before.status === 200, before.body.code], [false, "not_enabled"]);
   assert.equal((await tools(agent)).includes("knowledge_answer"), false);
   const stub = await provider(t);
   const { id: connection } = await call("models.connection.create", { preset: "openai-compatible", address: stub.address, name: "Stand-in", private: false, key: "stub-key-for-tests" });
   assert.equal((await call("models.connection.test", { id: connection })).ok, true);
   await call("models.use.update", { use: "knowledge.answer", expectedVersion: 0, model: { connection, model }, fallbacks: [] });
+  await call("models.feature.enable", { feature: "knowledge.answers", expectedVersion: 0 });
   assert.equal((await tools(agent)).includes("knowledge_answer"), true);
 
   // Bob's answer rests on the one passage he may read; a number the model was not given is not a source.

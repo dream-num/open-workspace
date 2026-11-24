@@ -2,6 +2,7 @@ import type { ContentKind } from "@open-workspace/core/api";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
+import type { PendingState } from "@open-workspace/server-core/storage";
 
 /*
  * What the files module asks of a database. The module's rules and routes use only this; the SQL that answers
@@ -25,6 +26,34 @@ export interface FileMark { starred?: boolean; openedAt?: number }
 
 /** The Drive's policy and the queried user's membership, including an explicit removal. */
 export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
+
+/** The entry a resumable upload makes once its bytes are verified (K4). */
+export interface UploadEntry { kind: string; name: string; parentId: string | null; mediaType?: string; importName?: string; preview?: string }
+
+/**
+ * A resumable upload (K4): one caller's, in one organization, until it expires. `pending` is what the store of bytes
+ * recorded of the object being written; `received` is the offset last acknowledged. A writer holds the upload while it
+ * writes (`writer`, until `writingUntil`), so that two requests never append to it at once.
+ */
+export interface StoredUpload {
+  id: string;
+  workspace: string;
+  owner: string;
+  /** The file it makes, under this id, or whose bytes it replaces. */
+  fileId: string;
+  /** For a new file: the entry to make. Absent when the upload replaces the bytes of `fileId`. */
+  entry?: UploadEntry;
+  size: number;
+  sha256: string;
+  received: number;
+  pending: PendingState;
+  createdAt: number;
+  expiresAt: number;
+  writer?: string;
+  writingUntil?: number;
+  /** When its bytes became the file's, once. */
+  finishedAt?: number;
+}
 
 export interface FilesRepository {
   /** Registers a newly created project and appoints its first manager in the same transaction. */
@@ -63,6 +92,22 @@ export interface FilesRepository {
    * others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by having no key.
    */
   referencedBlobs(keys: string[]): Promise<string[]>;
+  /** Records a new resumable upload (K4). */
+  putUpload(upload: StoredUpload): Promise<void>;
+  /** An upload of the organization, finished or not, expired or not. */
+  upload(workspace: string, id: string): Promise<StoredUpload | undefined>;
+  /**
+   * Holds an unfinished upload for `writer` until `until`: when nobody holds it, its holder's time ran out before `now`,
+   * or `writer` already holds it, which renews it. Answers whether `writer` holds it.
+   */
+  claimUpload(workspace: string, id: string, writer: string, now: number, until: number): Promise<boolean>;
+  /** Records what `writer` kept and lets the upload go. Answers whether `writer` still held it. */
+  recordUpload(workspace: string, id: string, writer: string, kept: { received: number; pending: PendingState }): Promise<boolean>;
+  /** Marks the upload `writer` holds as finished at `at`, once. Answers whether it was. */
+  finishUpload(workspace: string, id: string, writer: string, at: number): Promise<boolean>;
+  removeUpload(workspace: string, id: string): Promise<void>;
+  /** Uploads of every organization that expire before `now`, at most `limit` of them, the oldest first. */
+  expiredUploads(now: number, limit: number): Promise<StoredUpload[]>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

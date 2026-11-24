@@ -118,6 +118,23 @@ The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu 
 
 The workspace's dialog has the same padding, corners, 56px fields and title. It differs in two places, each on purpose. It is 405px wide, the workspace's width for a dialog unless a dialog sets its own, measured on Google Drive's New folder dialog, where Docs' own is 448px. It is taller, 434px, because it has a third field, the organization's glossary, which Google Docs does not offer. Google Docs has no page for a phone browser, so the phone dialog follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
 
+## Document settings
+
+File › Settings opens the document's own locale (G6): **Settings for this spreadsheet** in Sheets, **Settings for this document**, **presentation** or **smart table** in the others. It follows Google Sheets' File › Settings, whose General tab holds the spreadsheet's Locale and Time zone, and Google Docs' File › Language, which sets the language of a document's content. Here File › Language stays where it was, the interface language, because the editors' language menu already switches the interface; the content language is the first field of Settings instead.
+
+| Field | Is | State |
+| --- | --- | --- |
+| Language of the content | The document's content language, a BCP 47 tag; set on the editor's element as `lang` | Available to editors |
+| Locale (spreadsheets and smart tables) | The calculation locale | Available to editors; the note says Univer 1.6.0 takes function names from the interface language |
+| Time zone (spreadsheets and smart tables) | The calculation time zone, fixed from the owner's settings | Disabled, with the reason: Univer 1.6.0 works out `NOW()` and `TODAY()` in the zone of whoever calculates |
+| Date system (spreadsheets) | 1900 or 1904, the workbook's own | Shown, not offered: changing it would move every date |
+| Right-to-left content | | Disabled, with the reason: Univer 1.6.0 lays content out left to right |
+| A note, for a spreadsheet made by a CSV import | The encoding, delimiter, decimal separator and date order it was read with | Shown |
+
+Saving is **Save settings**, as Google names it; a conflict with someone else's change says so. The dialog is the workspace's dialog: its width, padding, corners and title are those measured for Translate above, its fields the interface pack's, and its notes 12px on a 16px line in `--ow-color-on-surface-variant`.
+
+Not compared yet: Google's dialog was not captured for this step, so neither its sizes nor its tabs (General and Calculation) are recorded here. The next step that touches this dialog captures Google Sheets › File › Settings and Google Docs › File › Language at 1440×900 and 390×844, as the issue of G6 (#22) describes, and writes the differences here. The browser test `tests/office-locale.spec.ts` attaches a screenshot of the dialog.
+
 ## Embedded
 
 A host's page opens a file's editor in a frame at `/embed/editor` with a session it was issued (AT-02; [Drive, Embedded picker](drive.md#embedded-picker) for the picker).

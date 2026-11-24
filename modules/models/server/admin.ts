@@ -31,7 +31,7 @@ export const modelEvents = [{
   },
 }, {
   type: "models.use.changed", version: 1, resource: "models.use",
-  description: "Which model serves a use changed: an organization's choice for one use (`use`), or the deployment's default for a kind of use (`kind`). `fields` says what changed.",
+  description: "Which model serves a use changed: an organization's choice for one use (`use`), or the deployment's default for a kind of use (`kind`), which is what is proposed when an AI feature is turned on. `fields` says what changed.",
   data: {
     type: "object" as const, required: ["fields"],
     properties: { use: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } },
@@ -75,10 +75,11 @@ const availabilitySchema: JsonSchema = { type: "object", required: ["state"], pr
 const useSchema: JsonSchema = {
   type: "object", required: ["id", "module", "kind", "needs", "label", "description", "enabled", "fallbacks", "version", "availability", "serving"],
   properties: {
-    id: { type: "string" }, module: { type: "string" }, kind: { enum: [...modelKinds] }, needs: { type: "array", items: { type: "string" } },
+    id: { type: "string" }, module: { type: "string" }, feature: { type: "string", description: "The AI feature it belongs to, which is turned on with models.feature.enable." },
+    kind: { enum: [...modelKinds] }, needs: { type: "array", items: { type: "string" } },
     label: { type: "string" }, description: { type: "string" }, priority: { enum: ["interactive", "batch"] }, enabled: { type: "boolean" },
     model: refSchema, fallbacks: { type: "array", items: refSchema }, version: { type: "integer" }, availability: availabilitySchema,
-    serving: { type: "array", items: refSchema, description: "The models a call would try now, in order: its model or its kind's default, then its fallbacks." },
+    serving: { type: "array", items: refSchema, description: "The models a call would try now, in order: its model, then its fallbacks. A kind's default is never taken by a call." },
   },
 };
 const usageSchema: JsonSchema = {
@@ -137,6 +138,8 @@ export interface AdminOptions {
   uses: ReadonlyMap<string, DeclaredUse>;
   providerFor?(endpoint: Endpoint): Provider;
   now?(): number;
+  /** The AI feature a use belongs to. */
+  featureOf?(use: string): { declaration: { id: string } } | undefined;
 }
 
 export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
@@ -179,7 +182,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     const { declaration } = declared;
     const setting = await repository.use(context.workspace, declaration.id);
     return {
-      id: declaration.id, module: declared.module, kind: declaration.kind, needs: declaration.needs ?? [], label: declaration.label, description: declaration.description,
+      id: declaration.id, module: declared.module, ...(options.featureOf?.(declaration.id) ? { feature: options.featureOf(declaration.id)!.declaration.id } : {}), kind: declaration.kind, needs: declaration.needs ?? [], label: declaration.label, description: declaration.description,
       ...(declaration.priority ? { priority: declaration.priority } : {}), enabled: setting?.enabled ?? true, ...(setting?.model ? { model: setting.model } : {}),
       fallbacks: setting?.fallbacks ?? [], version: setting?.version ?? 0,
       availability: await calls.service.available(declaration.id, context), serving: await calls.candidates(declaration.id, context.workspace),
@@ -429,7 +432,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability({
       ...look, id: "models.use.list",
-      description: "Lists the deployment's default model for each kind of use, then every use the loaded modules declare, with the model the caller's organization chose for it, its fallbacks, whether it is on, whether a call would be made now and why not, and the models a call would try.",
+      description: "Lists the deployment's default model for each kind of use, which is only proposed when an AI feature is turned on, then every use the loaded modules declare, with its feature, the model the caller's organization confirmed for it, its fallbacks, whether it is on, whether a call would be made now and why not, and the models a call would try. Features themselves are models.feature.list.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {
         type: "object", required: ["defaults", "uses"],
@@ -450,7 +453,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ kind: ModelKind; model: ModelRef | null }>({
       ...change, id: "models.default.set",
-      description: "Sets the deployment's default model for a kind of use, which every use of that kind takes when its organization chose none, or unsets it (null). The model must be able to serve the kind. For the deployment's administrators.",
+      description: "Sets the deployment's default model for a kind of use, or unsets it (null): the model proposed when an AI feature with a use of that kind is turned on. It turns nothing on and changes no feature that is on (decision 0054). The model must be able to serve the kind. For the deployment's administrators.",
       input: { type: "object", required: ["kind", "model"], additionalProperties: false, properties: { kind: { enum: [...modelKinds] }, model: { oneOf: [refSchema, { type: "null" }] } } },
       output: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, model: refSchema } },
     }, async ({ kind, model }, context) => {
@@ -466,7 +469,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ use: string; expectedVersion: number; enabled?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[] }>({
       ...change, id: "models.use.update",
-      description: "Changes, for the caller's organization, a use a module declared: turns it on or off (off, the features built on it are not offered, with the reason), assigns it a model (null: its kind's default) and its fallbacks in order. Against the version it was read at, 0 before its first change. For the organization's administrators.",
+      description: "Changes, for the caller's organization, one use of an AI feature: turns it on or off within its feature (off, what is built on it is not offered, with the reason), changes its model (null: none, until its feature is turned on again with one) and its fallbacks in order. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["use", "expectedVersion"], additionalProperties: false,
         properties: {

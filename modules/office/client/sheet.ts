@@ -3,6 +3,7 @@ import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
@@ -22,6 +23,9 @@ export const phone = true;
 
 export const mount: MountEditor<SheetSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
+  const placed = editorLocale(locale);
+  // The content's language is the document's own, set on it, not the reader's (GLB-035).
+  if (options.collaboration) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const joined = together && await together.collaborationPlugins("sheet", container, true);
@@ -31,6 +35,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
+    ...await placed,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),
     plugins: [...phone ? pluginsForPhone(phone, sheetPlugins) : sheetPlugins, ...joined?.plugins ?? []],

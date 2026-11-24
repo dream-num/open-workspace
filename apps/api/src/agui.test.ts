@@ -45,6 +45,13 @@ async function localServer(context: TestContext, database: Record<string, string
   const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY });
   await capability("models.connection.test", { id: made.body.id });
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } });
+  // Copilot and the fixture's summaries turned on with this connection's model: a second server on the same PostgreSQL
+  // database finds them on already, with the model of a connection whose key it cannot open.
+  const { features } = (await capability("models.feature.list")).body as { features: { id: string; version: number; uses: { id: string }[] }[] };
+  for (const feature of features.filter((entry) => ["copilot.assistant", "modelsfixture.summaries"].includes(entry.id))) {
+    const uses = feature.uses.map((use) => ({ use: use.id, model: { connection: made.body.id, model: "gpt-4.1" } }));
+    assert.equal((await capability("models.feature.enable", { feature: feature.id, expectedVersion: feature.version, uses })).status, 200);
+  }
   /** An AG-UI client's request, and the events it got back. */
   const agui = async (input: object) => {
     const response = await inject("POST", "/workspace-api/ag-ui", input);

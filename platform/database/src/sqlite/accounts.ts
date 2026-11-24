@@ -1,5 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SessionHolder, SignInAttempt, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
+import { agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -46,6 +47,13 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const isAdministrator = database.prepare("SELECT 1 FROM administrators WHERE user_id = ?");
   const hasUser = database.prepare("SELECT 1 FROM users WHERE id = ?");
   const staleAttempts = database.prepare("DELETE FROM sign_in_attempts WHERE created_at < ?");
+  const agentAccount = database.prepare(`${agentAccountSelect} WHERE a.workspace_id = ? AND a.id = ?`);
+  const agentAccountOf = database.prepare(`${agentAccountSelect} WHERE a.workspace_id = ? AND a.person_id = ?`);
+  const agentAccounts = database.prepare(`${agentAccountSelect} WHERE a.workspace_id = ? ORDER BY a.created_at, a.id`);
+  const addAgentAccount = database.prepare("INSERT INTO agent_accounts (workspace_id, id, person_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const renameAgentAccount = database.prepare("UPDATE agent_accounts SET name = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND person_id = ?");
+  const memberNamed = database.prepare(`SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+    WHERE m.workspace_id = ? AND m.state = 'active' AND (lower(u.name) = lower(?) OR lower(u.name) LIKE lower(?) || ' %') LIMIT 1`);
 
   // Accounts of the workspace's own (K7).
   const ownAccount = database.prepare("SELECT user_id, email FROM account_logins WHERE email = ?");
@@ -166,6 +174,12 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     addAdministrator: (email, now) => void addAdministrator.run(email.toLowerCase(), now),
     claimAdministrator: (email, userId) => void claimAdministrator.run(userId, email.toLowerCase()),
     isAdministrator: (userId) => Boolean(isAdministrator.get(userId)),
+    agentAccount: (workspace, id) => { const row = agentAccount.get(workspace, id) as AgentAccountRow | undefined; return row && agentAccountRow(row); },
+    agentAccountOf: (workspace, person) => { const row = agentAccountOf.get(workspace, person) as AgentAccountRow | undefined; return row && agentAccountRow(row); },
+    agentAccounts: (workspace) => (agentAccounts.all(workspace) as AgentAccountRow[]).map(agentAccountRow),
+    putAgentAccount: (entry) => addAgentAccount.run(entry.workspace, entry.id, entry.person, entry.name, entry.createdAt, entry.updatedAt).changes > 0
+      || renameAgentAccount.run(entry.name, entry.updatedAt, entry.workspace, entry.id, entry.person).changes > 0,
+    memberNamed: (workspace, name) => Boolean(memberNamed.get(workspace, name, name)),
     sweep(now, attemptsBefore) {
       endedSessions.run(now);
       staleAttempts.run(attemptsBefore);

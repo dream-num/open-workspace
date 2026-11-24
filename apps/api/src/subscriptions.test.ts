@@ -263,14 +263,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
     for (let i = 0; i < 6; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
   }
   const hook = await receiver(context);
-  const subscription = await capability("workspace.subscription.create", { address: hook.url("/mail"), types: ["mail.instance.changed"] }, admin);
+  const subscription = await capability("workspace.subscription.create", { address: hook.url("/mail"), types: ["mail.connection.tested"] }, admin);
   assert.equal(subscription.status, 200, JSON.stringify(subscription.body));
-  const announce = () => events.publish(step, "mail.instance.changed", { change: "disconnected", mode: "off" });
+  const announce = () => events.publish(step, "mail.connection.tested", { mode: "test", ok: true });
   const before = await announce();
   await drain();
   assert.deepEqual(hook.received.map(row => row.event.id), [before.id]);
   assert.ok((await mailTools()).includes(tool));
-  assert.deepEqual(await registry.execute(command, {}, step), []);
+  assert.deepEqual(await registry.execute(command, {}, step), { mailboxes: [] });
   const functions = await capability("automation.function.list", {}, admin);
   const mailbox = (functions.body as FlowFunction[]).find(fn => fn.id === command);
   assert.ok(mailbox);
@@ -288,11 +288,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
   const stale = (await mcp("tools/call", { name: tool, arguments: {} }, client.headers)).body.result;
   assert.equal(stale.isError, true);
   assert.match(stale.content[0].text, /turned mail off/i);
-  const refused = await capability("mail.message.update", { mailbox: "fixture", messages: ["example"], unread: true }, admin);
+  // Mail's other calls are refused the same way (E1 serves the administrators' overview; reading messages comes with E2).
+  const refused = await capability("mail.admin.overview.get", {}, admin);
   assert.deepEqual([refused.status, refused.body.code], [403, "not_enabled"]);
   assert.match(refused.body.message, /turned mail off/i);
-  const route = await call("GET", "/workspace-api/mail/mailboxes/fixture/messages/example/original", undefined, admin);
-  assert.deepEqual([route.status, route.body.code], [403, "not_enabled"]);
   await assert.rejects(registry.execute(command, {}, step), { code: "not_enabled", message: /turned mail off/i });
   await drain();
   const run = await capability("automation.run.get", { id: queued.body.run }, admin);

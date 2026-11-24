@@ -43,7 +43,68 @@ export interface Mailbox {
   kind: "personal" | "shared" | "delegated";
   /** What the person may do here: reading, sending as the address, managing members (MAIL-024). */
   rights: { read: boolean; sendAs: boolean; manage: boolean };
+  /**
+   * The conditions mail is found by here (MAIL-027), each with why not where the provider cannot answer it on its
+   * server. Stalwart answers all of them; IMAP, for one, has no condition on attachments (E3).
+   */
+  conditions?: MailConditionState[];
 }
+
+/** What a person finds mail by (MAIL-027): any of these together. `text` is anywhere in the message. */
+export const mailConditions = ["from", "to", "subject", "body", "text", "after", "before", "hasAttachment"] as const;
+export type MailCondition = (typeof mailConditions)[number];
+export interface MailConditionState { condition: MailCondition; available: boolean; reason?: string }
+
+/** Where Web Mail looks: a folder by the role the provider gives it (RFC 8621, section 2), or the whole mailbox. */
+export const mailFolders = ["inbox", "sent", "drafts", "all"] as const;
+export type MailFolder = (typeof mailFolders)[number];
+
+/**
+ * How the workspace reaches a mailbox at its provider (E2). A personal mailbox is reached as itself; a shared one,
+ * which on Stalwart is a group that cannot sign in, through the mailbox of the member who asks (`via`), in which the
+ * provider shows it as a shared account. Whether the person may use it is the module's to check before it asks.
+ */
+export interface MailboxAccess { address: string; via?: string }
+
+/** Finding mail in one mailbox (MAIL-027). Dates are milliseconds since 1970; `before` is not included. */
+export interface MailSearch {
+  folder?: MailFolder;
+  from?: string;
+  to?: string;
+  subject?: string;
+  body?: string;
+  text?: string;
+  after?: number;
+  before?: number;
+  hasAttachment?: boolean;
+  limit: number;
+  position?: number;
+}
+
+/** One page of a folder or of what was found. */
+export interface MailPage { messages: MailSummary[]; total: number; position: number }
+
+/** A file in a message, named by the provider's blob. Its bytes are read with the message's authorization (MAIL-061). */
+export interface MailAttachment { blobId: string; name: string; type: string; size: number }
+
+/** A message as Web Mail reads it: its text, never its HTML as such, which E4 cleans (MAIL-060). */
+export interface MailMessage extends MailSummary {
+  threadId: string;
+  cc: string[];
+  bcc: string[];
+  replyTo: string[];
+  /** The message's text. A message with HTML only has its text taken out of it, with no markup. */
+  text: string;
+  attachments: MailAttachment[];
+  /** The Message-IDs it answers and the conversation's before it, for a reply. */
+  inReplyTo: string[];
+  references: string[];
+  draft: boolean;
+  folders: MailFolder[];
+}
+
+/** A conversation: its messages, oldest first. */
+export interface MailThread { id: string; subject: string; messages: MailMessage[] }
 
 /**
  * The workspace's record that a person may use a mailbox, with the credential the server keeps for it (MAIL-007). The
@@ -66,8 +127,14 @@ export interface OutgoingMessage {
   from: string;
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   text: string;
+  /** The Message-ID this answers and the conversation's before it (RFC 5322, section 3.6.4). */
+  inReplyTo?: string;
+  references?: string[];
+  /** Files to attach: ones the provider holds already, by blob, or new ones with their bytes. */
+  attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
 }
 
 /** What became of one recipient when a send was submitted. Delivery after that is a delivery record's (E4). */
@@ -81,6 +148,12 @@ export interface SendOutcome {
   /** `submitted` when every recipient was accepted, `partial` when some were, `refused` when none was. */
   state: "submitted" | "partial" | "refused";
   recipients: RecipientOutcome[];
+  /**
+   * Set when a send tried again after a timeout found the message the first attempt had submitted, so it was not
+   * submitted a second time (MAIL-021). Each recipient is then as the first submission left them, which the provider
+   * no longer says: they are given as accepted.
+   */
+  found?: boolean;
 }
 
 /** One recipient's delivery, as MAIL-030 names its states. Kept without content (MAIL-031). Built in E4. */
@@ -103,6 +176,9 @@ export interface MailSummary {
   receivedAt: number;
   preview: string;
   unread: boolean;
+  /** The conversation it is in, and whether it has files attached (E2). */
+  threadId?: string;
+  hasAttachment?: boolean;
 }
 
 /** Whether a provider answers now, and if not, why, for a person who can do something about it. */
@@ -118,8 +194,41 @@ export interface MailProvider {
   state(workspace: string): Promise<MailProviderState>;
   /** The newest messages of a mailbox's inbox. */
   list(workspace: string, mailbox: string, query: { limit: number }): Promise<MailSummary[]>;
-  send(workspace: string, mailbox: string, message: OutgoingMessage): Promise<SendOutcome>;
+  /**
+   * Sends as the mailbox. With `retry`, a send that timed out before is looked for by its Message-ID first: one
+   * submitted already is answered as found and not submitted again; one left unsubmitted is discarded (MAIL-021).
+   */
+  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean }): Promise<SendOutcome>;
+  /** Conditions the provider cannot answer on its server, each with why (MAIL-027). The rest it answers. */
+  readonly unsupportedConditions?: Partial<Record<MailCondition, string>>;
+  /** Finds mail in a folder or the whole mailbox, on the provider's server (MAIL-027), newest first. */
+  search(workspace: string, mailbox: MailboxAccess, query: MailSearch): Promise<MailPage>;
+  /** The conversation a message is in, or nothing when the mailbox has no such message. */
+  thread(workspace: string, mailbox: MailboxAccess, message: string): Promise<MailThread | undefined>;
+  /** Marks messages read or unread. */
+  mark(workspace: string, mailbox: MailboxAccess, messages: string[], seen: boolean): Promise<void>;
+  /** The bytes of a file of a message. */
+  download(workspace: string, mailbox: MailboxAccess, attachment: MailAttachment): Promise<Uint8Array>;
+  /** Shared mailboxes at the provider (MAIL-024): made, a member added or taken away, and given up. */
+  createShared(workspace: string, address: string, name: string): Promise<void>;
+  setSharedMember(workspace: string, shared: string, member: string, belongs: boolean): Promise<void>;
+  removeShared(workspace: string, address: string): Promise<void>;
+  /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
+  hasMailbox(workspace: string, address: string): Promise<boolean>;
 }
+
+/** A shared mailbox as the workspace keeps it, with its members and their rights (MAIL-024). */
+export interface SharedMailbox {
+  address: string;
+  name: string;
+  provider: MailProviderKind;
+  members: SharedMember[];
+  createdAt: number;
+}
+export interface SharedMember { user: string; name: string; read: boolean; sendAs: boolean; manage: boolean }
+
+/** The most a message's files may weigh together, as Gmail allows: 25 MB (support.google.com/mail/answer/6584). */
+export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
 
 /** What `mail.status.get` answers, for anyone in the organization. */
 export interface MailStatus {
@@ -143,6 +252,8 @@ export interface MailOverview extends MailStatus {
   testMailboxes: { address: string; name: string }[];
   /** The command that sets up the local test on the machine the workspace runs on. */
   testCommand: string;
+  /** Who has which mailbox on the instance, as administrators bound them (E2). */
+  bindings?: { user: string; name: string; address: string }[];
 }
 
 /** One step of a connection test and how it went. */
@@ -166,4 +277,59 @@ export const mailEvents: EventDefinition[] = [{
       address: string("The instance's address as the workspace reaches it."),
     },
   },
+}, {
+  type: "mail.message.sent", version: 1, resource: "mail.mailbox",
+  description: "Someone sent a message from a mailbox they may send as: a new one, a reply or a forward. Carries the send's id and its Message-ID, never its subject or text; read the message with the sender's or a member's own rights.",
+  data: {
+    type: "object", required: ["mailbox", "send", "messageId", "kind", "state", "recipients"],
+    properties: {
+      mailbox: string("The mailbox it was sent from: its address."),
+      send: string("The send's id, which a retry names to be sure it is not sent twice."),
+      messageId: string("The message's Message-ID."),
+      kind: { type: "string", enum: ["new", "reply", "forward"], description: "Whether it is a new message, a reply or a forward." },
+      state: { type: "string", enum: ["submitted", "partial", "refused"], description: "Whether the mail server took it for every recipient, some or none." },
+      recipients: { type: "integer", description: "How many recipients it was addressed to." },
+      shared: { type: "boolean", description: "Whether it was sent as a shared mailbox, by one of its members." },
+    },
+  },
+}, {
+  type: "mail.message.marked", version: 1, resource: "mail.mailbox",
+  description: "Someone marked messages of a mailbox read or unread.",
+  data: {
+    type: "object", required: ["mailbox", "messages", "seen"],
+    properties: {
+      mailbox: string("The mailbox's address."),
+      messages: { type: "array", items: { type: "string" }, description: "The messages' ids in the mailbox." },
+      seen: { type: "boolean", description: "True for read, false for unread." },
+    },
+  },
+}, {
+  type: "mail.binding.changed", version: 1, resource: "mail.mailbox",
+  description: "An administrator gave a person a mailbox on the organization's mail server, or took it away.",
+  data: {
+    type: "object", required: ["user", "address", "bound"],
+    properties: {
+      user: string("The person's id."), address: string("The mailbox's address."),
+      bound: { type: "boolean", description: "True when the person has it now, false when it was taken away." },
+    },
+  },
+}, {
+  type: "mail.shared.created", version: 1, resource: "mail.mailbox",
+  description: "An administrator made a shared mailbox, such as support@, which members open with their own accounts.",
+  data: { type: "object", required: ["address", "name"], properties: { address: string("The shared mailbox's address."), name: string("Its name as the menu of mailboxes shows it.") } },
+}, {
+  type: "mail.shared.member.changed", version: 1, resource: "mail.mailbox",
+  description: "Someone who manages a shared mailbox changed what a member may do there: read its mail, send as its address, manage its members. All three false means the member was taken away.",
+  data: {
+    type: "object", required: ["address", "user", "read", "sendAs", "manage"],
+    properties: {
+      address: string("The shared mailbox's address."), user: string("The member's id."),
+      read: { type: "boolean", description: "Whether they may read its mail." }, sendAs: { type: "boolean", description: "Whether they may send as its address." },
+      manage: { type: "boolean", description: "Whether they may manage its members." },
+    },
+  },
+}, {
+  type: "mail.shared.removed", version: 1, resource: "mail.mailbox",
+  description: "An administrator removed a shared mailbox from the workspace: nobody opens it here any longer. Its mail stays on the mail server.",
+  data: { type: "object", required: ["address"], properties: { address: string("The shared mailbox's address.") } },
 }];

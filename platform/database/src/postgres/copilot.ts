@@ -21,11 +21,11 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       return Boolean(result.rowCount);
     },
     async putRun(on, entry) {
-      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
         FROM copilot_sessions WHERE workspace_id = $1 AND id = $3 AND user_id = $4
         ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, prompt = excluded.prompt, answer = excluded.answer, target = excluded.target,
           context = excluded.context, profile_version = excluded.profile_version, provider = excluded.provider, use_id = excluded.use_id, started_at = excluded.started_at,
-          ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts
+          ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts, input = excluded.input
         WHERE copilot_runs.user_id = excluded.user_id AND copilot_runs.session_id = excluded.session_id`, runValues(entry));
       if (!result.rowCount) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
     },

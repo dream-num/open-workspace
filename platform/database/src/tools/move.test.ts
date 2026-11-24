@@ -134,7 +134,7 @@ async function seeded(context: TestContext) {
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
-    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
+    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", input: "voice", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
     profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
     steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
   });

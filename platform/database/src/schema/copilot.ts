@@ -45,7 +45,12 @@ const tables = (big: string) => `
   CREATE INDEX copilot_runs_state ON copilot_runs (state);
 `;
 
-export const copilotMigrations: Migration[] = [{ id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+export const copilotMigrations: Migration[] = [
+  { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  // How a run's prompt was given (V2, VOI-020): `voice` for one the person said, nothing for a typed one, which is
+  // what every run kept before this step is.
+  { id: 41, name: "whether a Copilot prompt was spoken", sqlite: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;" },
+];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 
@@ -58,15 +63,16 @@ export const sessionRow = (row: SessionRow): StoredSession => ({
 export interface RunRow {
   workspace_id: string; id: string; session_id: string; user_id: string; state: string; prompt: string; answer: string; target: string | null;
   context: string | null; profile_version: string; provider: string; use_id: string; started_at: number | string; ended_at: number | string | null;
-  error: string | null; steps: string; artifacts: string;
+  error: string | null; steps: string; artifacts: string; input: string | null;
 }
-export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts";
+export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input";
 export const runValues = (entry: StoredRun) => [
   entry.workspace, entry.id, entry.session, entry.user, entry.state, entry.prompt, entry.answer, json(entry.target), json(entry.context), entry.profileVersion,
-  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts),
+  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null,
 ];
 export const runRow = (row: RunRow): StoredRun => ({
-  id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt, answer: row.answer,
+  id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt,
+  ...(row.input === "voice" ? { input: row.input } : {}), answer: row.answer,
   ...(row.target !== null ? { target: JSON.parse(row.target) as RunTarget } : {}), ...(row.context !== null ? { context: JSON.parse(row.context) as NonNullable<RunView["context"]> } : {}),
   profileVersion: row.profile_version, provider: row.provider, use: row.use_id, startedAt: Number(row.started_at),
   ...(row.ended_at !== null ? { endedAt: Number(row.ended_at) } : {}), ...(row.error !== null ? { error: row.error } : {}),

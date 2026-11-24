@@ -124,7 +124,7 @@ The app is compared on the light theme at 1440px, and that is all Workspace Stud
 | --- | --- | --- |
 | The page | The product bar of every app (64 px), a column of 256 px with New flow, Discover, My flows and Activity, the page on a white sheet with 16 px corners on the tonal surface | Drive's measured shell ([drive.md](drive.md)) |
 | New flow | A 56 px button with 16 px corners and the control elevation, as Drive's New | Drive's measured New button |
-| Discover | A button that starts a blank flow | The shared product shell and controls |
+| Discover | The box to describe a flow, a button that starts a blank flow, and the templates by category ([Words and AI](#words-and-ai)) | Studio's Discover; the shared product shell and controls |
 | My flows and Activity | Tables of 14 px text with a divider under each row; state badges of 20 px; switches of 36 × 20 px | Studio's My agents and Activity lists |
 | The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. The editor keeps its 24 px insertion points, parallel paths and framed loops | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
 | The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
@@ -147,6 +147,28 @@ At 1440×747 in light mode, the Workspace popover measured 320 px wide on `#f8fa
 - Studio's starters and actions are the ones Google's apps offer; Flows' are every capability the registry offers to flows, so its picker groups them by module rather than by Google app.
 - Studio's "On a schedule" is a form of quick choices, a date and time, Repeat, Ends and a time zone. Flows keeps a schedule as a cron expression with its zone, its policy for the hours daylight saving time skips or repeats and its business calendar (G4), which is more than the form says and less than it offers: "Ends" has no place in cron. The form is not built: My flows and the starter card show "On a schedule" with the rule and the zone in the starter card's own measures, and the panel says that the times are set through the API, MCP or the command line for now. Nothing new was measured for it, and it was not compared with Studio on 2026-11-24: the agent that built it had no access to the product.
 - Test runs, versions and the checks before turning on are Flows' own: Studio disables Test run and Turn on with a tooltip and marks the incomplete card, and Flows does the same on its cards, then adds the checks' findings.
+
+## Words and AI
+
+Built with F2 on 2026-11-24: the box to describe a flow and the templates on Discover, the AI steps in the picker and on their cards, and a Decide step's answer in a run. **Not compared with Workspace Studio on that day, and nothing here is a new measure**: the agent that built it had no browser and no access to the product, and the page's own browser test (`tests/flows-ai.spec.ts`) was written and not run by it. What is built takes the measures of 2026-11-23 recorded above; the comparison at 1440 px and 390 px is left to whoever reviews it with access.
+
+| Part | Built as | From |
+| --- | --- | --- |
+| Describe a flow | On Discover, a tonal panel up to 800 px wide with 24 px padding and 16 px corners: a 24/32 px label, a text area of 16/24 px on white with 12 px corners, a line that says nothing runs until the flow is turned on, and "✦ Create" 48 px high with 24 px corners on the primary color. While the model drafts, "Creating flow…" | Studio's Discover: the prompt box with a 16px/24px text area and the "✦ Create" button 116×48, radius 24px; "Creating flow…" from "Made by description" |
+| Describe, unavailable | The same box with the text area and the button disabled and the reason in the line under it, as the server says it (no model chosen, turned off) | The rule that what cannot be done is shown disabled with the reason |
+| Templates | A section per category with a 500 14/20 px heading over cards 254 px wide and at least 200 px high, 24 px padding, 12 px corners, on the tonal surface: the name in 500 16/24 px, a 14/20 px line, the steps as a numbered list in 12/16 px and "Use template". One that cannot be built here is disabled and says what is missing | Studio's category sections: a 500 14px/20px heading over cards 254×200 with 24px padding; a card's three steps as three short lines |
+| The picker | A section "AI" after Logic, each step by its own name (Ask, Extract, Summarize, Classify, Write, Decide, Write a document, Research) with a sparkle and a line of what it does; a step whose feature was turned off is left out, one without a model is disabled with the reason | Studio's "Add step": AI and AI actions before Tools |
+| An AI step's card and panel | The card of every step with a sparkle in its icon tile and "AI" as its app; the panel's form made from the step's inputs, as for any step: the fields of an Extract as rows of a name, a type and a description | The step cards and the step panel above |
+| A Decide step in a run | In the run's panel, a tonal box above the step's input and output: "Decided: yes" or "Decided: no" in 500, and the reason under it | Studio's Activity: "Gemini responded to the prompt: FALSE" with Gemini's reason |
+
+What differs from Studio and why:
+
+- Studio's Discover opens on a lilac gradient with a 45px title and a carousel of featured starters. Flows keeps its page heading and has neither the gradient nor the carousel: the interface pack has no token for either, and the templates are four.
+- Studio turns a template on in one step from its card, with no editor in between. Flows opens the template as a flow that is off, so that its checks are read before it is turned on, as for a described flow (FLW-010, FLW-020).
+- Studio's Ask takes its skills and web search; neither is built ([modules/automation](../../modules/automation/DESIGN.md#open)). Its "Create with Gemini" makes a document or a presentation; Flows' step makes a document.
+- Studio's Check if after a Decide holds substeps for the yes case only; Flows draws both paths, as for every Check if.
+- In Gemini, @ offers the flows by name. Copilot's composer has no such list yet: a person types the name, and Copilot finds the flow by its tools.
+- On a phone the template cards wrap to one column and the describe box takes the page's width; neither was looked at on a device.
 
 ## Connections
 

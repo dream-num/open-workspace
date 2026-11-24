@@ -56,6 +56,14 @@ Needs: G9 of `modules/region`.
 
 Proves: GAT-31 and GAT-32 as a person sees them, in `tests/regions.spec.ts`.
 
+## R8: Calls
+
+Needs: R8 of `modules/rtc`.
+
+1. Apps › Calls on `rtc.deployment.check`, which answers the provider with the checks, taking the place of the generic settings page of the RTC module, which has no client side. Done: `client/calls.tsx`, registered in `client/pages.ts`
+
+Proves: what a person sees of RAT-02 and RTC-050, in `tests/calls-platform.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

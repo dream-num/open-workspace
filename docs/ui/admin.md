@@ -85,6 +85,20 @@ Account › Data regions and Reporting › Operations were built with G9 on 2026
 | Operations | Not there: Google runs its own servers | Reporting › Operations, for the deployment's administrators: a table of checks, each "Working", "Degraded" or "Not working" and whether it affects "Only what is shown" or "Whether work goes on"; the runtime's versions; the languages with what the page's catalogs lack; where providers keep and compute data and whether the organization's policy allows each |
 
 At 390 px the facts table's first column narrows to 120px, the forms use one column, and each table scrolls inside itself; `tests/regions.spec.ts` checks that the document is no wider than the screen, in Chinese. That test was written and not run when this was recorded.
+## Calls (R8)
+
+Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opened** for it: the agent that built it had no browser, so Apps › Google Workspace › Google Meet was not captured at 1440×900 or 390×844 and no new measure was taken. It follows what was read of Google Meet's settings on 2026-11-23 ([Apps](#apps)) and the console's own tables, rows and buttons, already measured; whoever reviews the pull request puts the two side by side and records what differs.
+
+| Part | Google Admin console › Apps › Google Workspace › Google Meet | Here |
+| --- | --- | --- |
+| Where | One page per service under Google Workspace, with the status card first | Apps › Calls, the RTC module's settings page (`rtc.settings`, `modules/admin/client/calls.tsx`), since calls are shared by Meet and Chat; Meet's own settings stay on Apps › Meet |
+| Status | Status, ON or OFF for everyone, a group or a unit | The switch in Apps › Overview, as for every service. With Calls off, Meet's home page says so and disables what would hold a meeting |
+| The media | Not there: Google runs its own | "Media provider": the provider and its protocols, what the media service answered, and "Outside clients that can join", None, never Matrix clients, SIP or the telephone network (RTC-005) |
+| Checks | Not there | "Checks", the table of Reporting › Operations: Provider, Media service, Join grant key, Region of the media, STUN and TURN, each "Working", "Degraded" or "Not working" with whether it affects only what is shown, and "Check again" |
+| Settings | Cards: Meet video settings, safety settings, Gemini settings | The module's settings drawn by the console under the page: the organization's "Screen sharing in new calls" with its Change, and the deployment's media service address, secret, region, provider, time limit, signaling limits, STUN and TURN and grant key as they are. Recording's, transcription's and the safety settings (who may join, waiting rooms, access) stay on their own modules' pages |
+
+What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
+
 ## Brand (U4)
 
 Admin › Account › Brand, built on 2026-11-24. **No Google screen was opened or measured for it.** What it follows is Google's published help, [Add your logo to Google Workspace](https://knowledge.workspace.google.com/admin/getting-started/add-your-logo-to-google-workspace), read that day, and the console's own rows as measured [below](#a-services-settings). The screens issue #18 names (Account › Account settings › Personalization, and a custom logo in Drive's header) remain to be captured and compared.

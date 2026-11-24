@@ -8,7 +8,6 @@
   font: 500 14px/20px var(--ph-heading); border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .ph a.md-tab:hover { background: #f1f3f4; }
 .ph a.md-tab[aria-selected="true"] { color: #0b57d0; border-bottom-color: #0b57d0; }
-.md-tab.planned { color: #80868b; cursor: default; }
 .md-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1040px; }
 .md-heading .ad-message { margin: 0; max-width: 720px; }
 .md-icon-button { display: inline-flex; align-items: center; gap: 8px; }
@@ -44,3 +43,6 @@
 .md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0 0 12px; padding: 0; border: 0; }
 .md-choices legend { margin-bottom: 8px; color: #444746; font-size: 12px; }
 :root[data-form-factor="mobile"] .md-table { display: block; overflow-x: auto; }
+/* The Policies tab: a budget's fields side by side, and where it stands beside the amount spent. */
+.md-budget { max-width: 720px; }
+.md-state { margin-left: 8px; }

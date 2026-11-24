@@ -5,7 +5,7 @@ import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -148,11 +148,21 @@ export function startRunner(options: RunnerOptions) {
     requestId: randomUUID(), correlationId: run.correlationId, ...(causation ?? run.event ? { causationId: causation ?? run.event } : {}),
   });
 
+  /**
+   * The context a run's tasks are queued in. An organization's run is the workspace's own work, done for the
+   * service account: the queue asks nothing of the account, and the runner asks whether it may still run (`standing`)
+   * each time the run starts or goes on, so that a run of an account turned off stops with the reason.
+   */
+  const taskContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext =>
+    run.actor.kind === "service" ? { ...runContext(run, causation), actor: SYSTEM_ACTOR } : runContext(run, causation);
+
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
   /** Queues a run that is kept: its task runs it as its actor. */
   async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run)) {
-    const task = await tasks.enqueue(EXECUTE, { run: run.id }, requester, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
+    // An organization's run is the service account's work, whoever of its administrators started or resumed it.
+    const as = run.actor.kind === "service" ? taskContext(run) : requester;
+    const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
     const queued = { ...run, task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
     await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
@@ -257,7 +267,7 @@ export function startRunner(options: RunnerOptions) {
     const made: RunWait = { id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, state: "pending", createdAt: now(), ...wait };
     const added = await repository.atomically(async (store) => {
       if (!await store.addWait(made)) return false;
-      await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+      await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
       return true;
     });
     return added ? made : (await repository.waitOf(run.id, key))!;
@@ -599,7 +609,9 @@ export function startRunner(options: RunnerOptions) {
         await record({ ...base, state: "running", attempt, startedAt: started, input, ...(preview ? { preview: true as const } : {}) });
         try {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
-          const asked: ExecutionContext = { ...context, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          // An organization's steps are asked as its service account, with a guest's standing (decision 0056).
+          const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
+          const asked: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
           const engine = options.steps?.[parsed.id];
           let output: unknown;
           if (engine) {
@@ -719,7 +731,7 @@ export function startRunner(options: RunnerOptions) {
     return "started" as const;
   }
 
-  return { start, resume, wake, end, starting, scheduled, runContext, hold };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

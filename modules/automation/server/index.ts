@@ -228,7 +228,7 @@ export const automation: ServerModule = {
         callbackSeconds: (workspace) => value<number>("automation.callbackSeconds", workspace),
         privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
       },
-      runner: { wake: (workspace, run) => runner.wake(workspace, run), runContext: (run, causation) => runner.runContext(run, causation) },
+      runner: { wake: (workspace, run) => runner.wake(workspace, run), runContext: (run, causation) => runner.runContext(run, causation), taskContext: (run, causation) => runner.taskContext(run, causation) },
       // Where the server may make a request for someone else is one rule, the deployment's, for deliveries and for flows.
       rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,

@@ -31,7 +31,7 @@ export interface DurableOptions {
   repository: AutomationRepository;
   tasks: Tasks;
   events: Events;
-  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext">;
+  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
   serviceAccounts?: ServiceAccounts;
   /** The longest a run waits, in days (`automation.waitDays`). */
   waitDays(workspace: string): Promise<number>;
@@ -122,7 +122,7 @@ export function startDurable(options: DurableOptions) {
       };
       await repository.atomically(async (store) => {
         if (!await store.addWait(made)) return;
-        await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.runContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+        await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
         await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), until: made.until }, { subject: made.id });
       });
       wait = (await repository.waitOf(run.id, key))!;

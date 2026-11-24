@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { flowDslVersion, flowEvents, type FlowDocument, type FlowTasks } from "@open-workspace/automation-contracts";
 import { durableEvents, durationParts, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventDefinition } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createTimeService, epochMilliseconds, fixedClock } from "@open-workspace/intl/time";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
@@ -10,11 +11,13 @@ import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { namesOf, readFlow, removeTask, variablesAt, walk } from "@open-workspace/automation-contracts/tree";
 import { addDuration } from "./durations.ts";
 import { startDurable } from "./durable.ts";
 import { memoryAutomation } from "./memory.ts";
 import type { AutomationRepository, RunActor } from "./repository.ts";
 import { startRunner, type EngineStep } from "./runner.ts";
+import { verifyFlow } from "./verify.ts";
 
 /*
  * Durable runs (F3; EVT-04): a run keeps its steps' state and what it waits for, so that it waits for a time, an
@@ -264,4 +267,39 @@ test("an organization's flow runs as its service account, and stops with the rea
   await on.work();
   assert.equal((await at.run(id)).state, "done");
   assert.deepEqual(at.calls, ["one", "two"]);
+});
+
+test("the flowchart reads waits, listens and failure paths, and the steps of a catch read the error", () => {
+  const definition: FlowDocument = { document: { dsl: flowDslVersion, namespace: "default", name: "f", version: "1.0.0" }, do: [
+    { pause: { wait: "PT1H" } },
+    { reply: { listen: { to: { one: { with: { type: "notes.note.created" } } } }, export: { as: "${ $context + { reply: . } }" } } },
+    { guard: { try: [{ first: note("a") }], catch: { as: "problem", do: [{ second: { call: "notes.note.add:1@default", with: { text: "${ $problem.title }" } } }] } } },
+  ] };
+  const nodes = readFlow(definition);
+  assert.deepEqual(nodes.map((node) => node.kind), ["wait", "listen", "try"]);
+  assert.deepEqual([...walk(nodes)].map((node) => node.pointer), ["/do/0/pause", "/do/1/reply", "/do/2/guard", "/do/2/guard/try/0/first", "/do/2/guard/catch/do/0/second"]);
+  const inCatch = variablesAt(definition, { sequence: "/do/2/guard/catch/do", index: 0 }, () => undefined);
+  assert.ok(inCatch.some((variable) => variable.reference.variable === "problem" && variable.reference.path[0] === "title"));
+  assert.ok(inCatch.some((variable) => variable.reference.variable === "context" && variable.reference.path[0] === "reply"));
+  assert.ok(!variablesAt(definition, { sequence: "/do/2/guard/try", index: 0 }, () => undefined).some((variable) => variable.reference.variable === "problem"));
+  assert.deepEqual(readFlow(removeTask(definition, "/do/2/guard/try/0/first")).map((node) => node.kind === "try" ? node.body.length : -1), [-1, -1, 0]);
+  assert.equal(namesOf(definition).has("second"), true);
+});
+
+test("the checks before turning on take waits, listens and failure paths, and say what is wrong with them", async () => {
+  const registry = createRegistry();
+  registry.register([{ definition: { id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: { type: "object" },
+    channels: ["http", "automation"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false, openWorld: false }, run: async () => ({}) }]);
+  const events = (): EventDefinition[] => [{ type: "notes.note.created", version: 1, description: "A note was made.", data: { type: "object" } }];
+  const check = async (steps: FlowTasks, schedule?: FlowDocument["schedule"]) => (await verifyFlow({ document: { dsl: flowDslVersion, namespace: "default", name: "f", version: "1.0.0", metadata: { schedule: { timeZone: "UTC" } } }, ...(schedule ? { schedule } : {}), do: steps },
+    person(ada), { registry, events, limits: { steps: 50, loop: 20, aiSteps: 0 }, waitDays: 30, time: createTimeService() })).findings.filter((finding) => finding.severity === "error").map((finding) => `${finding.code} ${finding.pointer ?? ""}`);
+  assert.deepEqual(await check([{ pause: { wait: "PT1H" } }, { reply: { listen: { to: { one: { with: { type: "notes.note.created" } } } }, timeout: { after: "P2D" } } },
+    { guard: { try: [{ first: note("a") }], catch: { do: [{ second: { call: "notes.note.add:1@default", with: { text: "${ $error.title }" } } }] } } }]), []);
+  assert.deepEqual(await check([{ pause: { wait: "P31D" } }]), ["wait_too_long /do/0/pause/wait"]);
+  assert.deepEqual(await check([{ pause: { wait: "P1M" } }]), ["duration_invalid /do/0/pause/wait"]);
+  assert.deepEqual(await check([{ reply: { listen: { to: { one: { with: { type: "notes.note.gone" } } } } } }]), ["listen_unknown /do/0/reply/listen/to/one/with/type"]);
+  assert.deepEqual(await check([{ guard: { try: [{ first: note("a") }], catch: { retry: { limit: { attempt: { count: 3 } } }, do: [] } } as never }]), ["catch_retry /do/0/guard/catch/retry"]);
+  assert.deepEqual(await check([{ first: note("a") }], { every: "PT15M" }), []);
+  assert.deepEqual(await check([{ first: note("a") }], { every: "PT30S" }), ["schedule_duration /schedule/every"]);
+  assert.deepEqual(await check([{ first: note("a") }], { after: "P1D" }), []);
 });

@@ -194,7 +194,7 @@ export function startSchedules(options: ScheduleOptions) {
       await store.putDocumentFlow(flow);
       return flow;
     }
-    const context = runner.runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
+    const context = runner.taskContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
     const task = await tasks.enqueue(FIRE, { flow: flow.id, revision: schedule.revision, armedAt: schedule.armedAt, occurrence: schedule.next.occurrence, at: schedule.next.at }, context,
       { idempotencyKey: keyOf(flow, schedule), runAfter: epochMilliseconds(schedule.next.at), priority: "batch" });
     const kept = { ...flow, schedule: { ...schedule, task: task.id } };
@@ -265,11 +265,12 @@ export function startSchedules(options: ScheduleOptions) {
         // Its time passed and the one after it is due as well: it expired while nothing could run it.
         expired = Boolean(following && following.at <= now);
       } else if (schedule.every !== undefined && interval) {
-        // The occurrences missed while nothing ran are passed over to the next one still to come; the one due now expired if any was.
-        let at = addDuration(time, epochMilliseconds(input.at), interval, schedule.timeZone, schedule.dst);
-        let passed = 0;
-        while (at <= epochMilliseconds(now) && passed < SEARCH) { at = addDuration(time, at, interval, schedule.timeZone, schedule.dst); passed++; }
-        expired = passed > 0;
+        // As with cron: when the one after is due as well, this one expired. Those missed in between are passed over,
+        // so that a server that was down runs the newest missed one late and does not work through every one of them.
+        const add = (from: number) => addDuration(time, from, interval, schedule.timeZone, schedule.dst);
+        let at = add(epochMilliseconds(input.at));
+        for (let passed = 0; add(at) <= epochMilliseconds(now) && passed < SEARCH; passed++) at = add(at);
+        expired = at <= epochMilliseconds(now);
         following = occurrenceAt(at, schedule.timeZone);
       } else {
         // `after`: the next run is planned when this one ends.

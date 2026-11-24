@@ -5,12 +5,15 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
-import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, StopCircle, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
+import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
-import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, type PromptInput, type ResolvedContext, type RunStep } from "@open-workspace/copilot-contracts";
+import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
+import { COPILOT_VOICE_USE, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
+import { proposalFor, type TidyProposal } from "./tidy";
 
 /*
  * The conversation, as Gemini's side panel shows it (docs/ui/copilot.md): what Copilot sees of the open app, a greeting
@@ -21,6 +24,10 @@ import { answer, captureContext, dismissError, running, say, stop, useConversati
  * The composer holds the workspace's shared voice input (V2; docs/design/voice-input.md, section 7). It hands back the
  * composer's whole text with what was said put in at the cursor: sent, it goes the way a typed prompt goes at that
  * moment, a new turn or a word to the turn that is going; kept for review, it is the draft, and nothing is sent.
+ *
+ * With V5 the composer tidies what was said, where the organization turned that on: the words said go to the tidying
+ * capability and the answer waits in the composer as a proposal the person sends or undoes (tidy.ts). And an answer
+ * can be read aloud, by the button under it or, for a person who chose that, as it arrives (speech.ts).
  */
 
 /** The shared voice input, a chunk of its own that is fetched when a composer is shown (VOI-053). */
@@ -92,6 +99,30 @@ function Step({ step }: { step: RunStep }) {
   </li>;
 }
 
+/**
+ * The button under an answer that reads it aloud, and stops the reading (VOI-022). Where nothing may read, it is
+ * shown disabled with the reason. While it reads, it says what is reading: a speech model, or this device's voice.
+ */
+function ReadAloud({ run }: { run: RunView }) {
+  const t = useT();
+  const reading = useReading();
+  const mine = reading.run === run.id;
+  const active = mine && Boolean(reading.phase);
+  const unavailable = reading.available?.state === "unavailable" ? reading.available.reason ?? t("copilot.read.unavailable") : undefined;
+  const label = active ? t("copilot.read.stop") : t("copilot.read.start");
+  const how = reading.engine === "device" ? t("copilot.read.speakingDevice") : reading.engine === "vendor" ? t("copilot.read.speakingVendor") : t("copilot.read.speaking");
+  const status = !mine ? "" : reading.phase === "loading" ? t("copilot.read.loading")
+    : reading.phase === "speaking" ? (reading.partial ? t("copilot.read.partial", { how }) : how)
+      : reading.problem ? reading.reason ?? t(`copilot.read.${reading.problem}`) : "";
+  return <p className="cp-read" data-reading={active ? reading.phase : undefined} data-engine={active ? reading.engine : undefined}>
+    <button type="button" className="cp-icon cp-read-button" aria-label={label} aria-pressed={active} aria-disabled={!active && Boolean(unavailable)} title={!active && unavailable ? unavailable : label}
+      onClick={() => { if (active) stopReading(); else if (!unavailable) void read(run); }}>
+      {active ? <Stop size={20} aria-hidden="true"/> : <Volume2 size={20} aria-hidden="true"/>}
+    </button>
+    <span className="cp-read-status" role="status">{status}</span>
+  </p>;
+}
+
 function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
   const t = useT();
   const { run } = turn;
@@ -108,6 +139,7 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
         : <div key={part.message + index} className="cp-text"><Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown></div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
+    {!working && run.answer.trim() && <ReadAloud run={run}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
@@ -139,6 +171,14 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
+  // A tidied transcript waiting to be sent or undone, and whether the model is still at it (VOI-013).
+  const [proposal, setProposal] = useState<TidyProposal>();
+  const [tidying, setTidying] = useState(false);
+  // Raised by whatever settles the composer's text, so that a tidying answer that comes after it is dropped.
+  const settled = useRef(0);
+  const reading = useReading();
+  // While this view shows the conversation, a new answer may be read aloud; when it goes, the reading ends.
+  useEffect(() => attend(), []);
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);
@@ -150,6 +190,10 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
   const [sends, setSends] = useState(0);
   const deliver = (text: string, input: PromptInput) => {
     if (!text.trim() || blocked) return false;
+    // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
+    settled.current += 1;
+    setProposal(undefined);
+    setTidying(false);
     setDraft("");
     setDictated(false);
     void say(text, input);
@@ -163,13 +207,50 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
   };
   const write = (text: string) => {
     setDraft(text);
-    if (!text.trim()) setDictated(false);
+    // The person's own edit stands: an answer of the tidying model that is still on its way is not put over it.
+    if (tidying) { settled.current += 1; setTidying(false); }
+    if (!text.trim()) { setDictated(false); setProposal(undefined); }
   };
-  /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
-  const heard = (text: string, ending: VoiceEnding) => {
-    if (ending === "send") return void deliver(text, "voice");
+  /** Goes back to the words as they were said. Nothing is sent: the person sends them, or edits them first. */
+  const undoTidy = () => {
+    if (!proposal) return;
+    setDraft(proposal.spoken);
+    setProposal(undefined);
+    field.current?.focus();
+  };
+  /**
+   * What the voice input hands back: the composer's whole text, to send now or to keep for review. Where the
+   * organization tidies this voice input, the words said, and only they, go to the tidying model first. Its answer
+   * is a proposal: it waits in the composer, with the words as said beside it, until the person sends or undoes it,
+   * whatever the ending. When it changes nothing, or cannot be had, the words go as they would without tidying.
+   */
+  const heard = (text: string, ending: VoiceEnding, _cursor?: number, said?: VoiceHeard) => {
+    const land = () => {
+      if (ending === "send") return void deliver(text, "voice");
+      setDraft(text);
+      setDictated(true);
+    };
+    settled.current += 1;
+    setProposal(undefined);
+    if (!said?.tidy || !said.said || blocked) { setTidying(false); return land(); }
+    const mine = settled.current;
+    // The words as said are in the composer while the model works. Ended with Send, the voice input's own last
+    // word, "Sent", would not be true of them, so it starts afresh; ended with Stop, at its limit or by a failure,
+    // its word is why the words are there to review, and stays.
     setDraft(text);
     setDictated(true);
+    setTidying(true);
+    if (ending === "send") setSends((count) => count + 1);
+    void callCapability<VoiceTidied>(VOICE_TIDY, { use: COPILOT_VOICE_USE, text: said.said, ...(said.language ? { language: said.language } : {}) })
+      .then((tidied) => proposalFor(text, said, tidied), () => undefined)
+      .then((made) => {
+        if (mine !== settled.current) return;
+        setTidying(false);
+        if (!made) return land();
+        setDraft(made.tidied);
+        setProposal(made);
+        field.current?.focus();
+      });
   };
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
@@ -196,10 +277,21 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
     {blocked && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}
-    <form className="cp-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
+    {tidying && <p className="cp-tidy" role="status">{t("copilot.tidy.working")}</p>}
+    {proposal && <div className="cp-tidy" role="group" aria-label={t("copilot.tidy.title")}>
+      <p className="cp-tidy-said" role="status">{t("copilot.tidy.proposal")} <q>{proposal.said}</q></p>
+      <button type="button" className="cp-tidy-undo" onClick={undoTidy}>{t("copilot.tidy.undo")}</button>
+    </div>}
+    {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
+    <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
       <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")}
         placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => write(event.target.value)} onKeyDown={keys}/>
-      {!blocked && <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}/></Suspense>}
+      {!blocked && <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
+        {/* The person's choice of having each new answer read aloud, in the voice input's menu with their other voice choices. */}
+        {reading.choice && <label className="cp-read-choice"><input type="checkbox" checked={reading.choice.readAloud} disabled={!reading.choice.may.readAloud}
+          onChange={(event) => void chooseReading(event.target.checked)}/>{t("copilot.read.always")}
+          {!reading.choice.may.readAloud && <small>{t("copilot.read.locked")}</small>}</label>}
+      </VoiceInput></Suspense>}
       {going && !draft.trim()
         ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={24}/></button>
         : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked}><Send size={22}/></button>}

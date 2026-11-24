@@ -4,6 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { MODEL_USE_ID } from "@open-workspace/server-core/models";
 import type { ModelPolicy } from "./policy.ts";
 import type { ModelsRepository } from "./repository.ts";
 
@@ -22,8 +23,15 @@ export const voiceKeys = {
   engines: "models.voice.engines", engine: "models.voice.engine", ending: "models.voice.ending", silence: "models.voice.silence",
   maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
   companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
-  onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService",
+  onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService", tidy: "models.voice.tidy",
+  speechVoice: "models.speech.voice", speechMaxCharacters: "models.speech.maxCharacters",
 } as const;
+
+/**
+ * Reading aloud by a speech model, where nothing is set (V5, VOI-022): `alloy` is the first voice of OpenAI's speech
+ * models, and 4096 characters the most one request of its speech API takes.
+ */
+export const SPEECH_DEFAULTS = { voice: "alloy", maxCharacters: 4096 } as const;
 
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
@@ -85,7 +93,39 @@ export const voiceSettings: ServerConfigDefinition[] = [{
   key: voiceKeys.monthlySeconds, version: 1, type: "integer", minimum: 0, label: "Voice input: monthly budget in seconds",
   description: "The seconds of audio the organization may have turned into text by speech models in a calendar month (UTC); 0 sets no limit. Used up, voice input is refused with the reason until the month ends; recognition on the device does not count.",
   default: 0, scopes: ["organization"], effect: "live",
+}, {
+  // Tidying (V5, VOI-013). Off until an administrator names a use: configuring a fast model turns nothing on by
+  // itself (decision 0054), and the use `models.voiceTidy` has its own switch besides, in Admin › Apps › AI models.
+  key: voiceKeys.tidy, version: 1, type: "list", label: "Voice input: tidy what was said",
+  description: "The voice uses whose transcripts a fast text model tidies before they are sent, by their ids, such as copilot.voice: filler words and false starts removed, punctuation fixed, no word added and the meaning kept. The model is sent the words said and nothing else. The person sees the result as a proposal and can go back to what they said. Empty unless set, so tidying is off.",
+  default: [], scopes: ["organization"], effect: "live",
+  normalize(value: ConfigValue) {
+    const wrong = (value as string[]).find((entry) => !MODEL_USE_ID.test(entry));
+    if (wrong) throw new WorkspaceError("invalid_input", `${voiceKeys.tidy} lists uses by their ids, such as copilot.voice, not "${wrong}".`);
+    return value;
+  },
+}, {
+  // Reading aloud (V5, VOI-022). Which engines may read is not set here: it is the choice made above for listening,
+  // the deployment's list and the organization's two switches, so that one decision covers the device both ways.
+  key: voiceKeys.speechVoice, version: 1, type: "string", label: "Reading aloud: the speech model's voice",
+  description: "The voice a speech model reads with, by its name at the provider. alloy is the first voice of OpenAI's speech models; a service with other voices names one of its own. A voice of the person's device is chosen by the device.",
+  default: SPEECH_DEFAULTS.voice, scopes: ["organization"], effect: "live",
+  normalize(value: ConfigValue) {
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} ._:-]{0,63}$/u.test(value as string)) throw new WorkspaceError("invalid_input", `${voiceKeys.speechVoice} is the name of a voice, at most 64 letters, digits, spaces, dots, dashes, colons or underscores.`);
+    return value;
+  },
+}, {
+  key: voiceKeys.speechMaxCharacters, version: 1, type: "integer", minimum: 200, maximum: SPEECH_DEFAULTS.maxCharacters, label: "Reading aloud: longest text",
+  description: "The most characters of a text read aloud at once, by a speech model or by the device's voice. A longer text is read up to the end of a sentence near that length. 4096 is the most one request of OpenAI's speech API takes.",
+  default: SPEECH_DEFAULTS.maxCharacters, scopes: ["organization"], narrows: true, effect: "live",
 }];
+
+/** What an organization set for reading aloud: the speech model's voice and the most characters read at once. */
+export async function readingChoices(configuration: ConfigurationService, context: Pick<ExecutionContext, "workspace">): Promise<{ voice: string; maxCharacters: number }> {
+  const at = placesOf(context.workspace);
+  const [voice, maxCharacters] = await Promise.all([configuration.value<string>(voiceKeys.speechVoice, at), configuration.value<number>(voiceKeys.speechMaxCharacters, at)]);
+  return { voice: voice ?? SPEECH_DEFAULTS.voice, maxCharacters: maxCharacters ?? SPEECH_DEFAULTS.maxCharacters };
+}
 
 /** What applies to one person's voice input now, from the settings of their organization and their own. */
 export interface VoiceChoices {
@@ -96,6 +136,8 @@ export interface VoiceChoices {
   maxSeconds: number;
   language?: string;
   companyOnly: boolean;
+  /** The voice uses whose transcripts are tidied before they are sent. */
+  tidy: string[];
   may: { ending: boolean; silence: boolean };
 }
 
@@ -103,10 +145,10 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   const at = placesOf(context.workspace, context.actor.id);
   const reader = await configuration.snapshot(at);
   const read = async <T extends ConfigValue>(key: string) => (await reader.resolve(key, at)) as { value?: T; locked?: object };
-  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService] = await Promise.all([
+  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService, tidy] = await Promise.all([
     read<string[]>(voiceKeys.engines), read<VoiceEngine>(voiceKeys.engine), read<VoiceEnding>(voiceKeys.ending), read<number>(voiceKeys.silence),
     read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<boolean>(voiceKeys.companyOnly),
-    read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService),
+    read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService), read<string[]>(voiceKeys.tidy),
   ]);
   // What the deployment offers and the organization kept, then the organization's two switches: the device unless
   // turned off, the vendor's service only when turned on.
@@ -116,7 +158,7 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   return {
     engines: [...engines.filter((engine) => engine === first), ...engines.filter((engine) => engine !== first)],
     ending: ending.value ?? "send", silenceSeconds: silence.value ?? 0, maxSeconds: max.value ?? 120,
-    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false,
+    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false, tidy: tidy.value ?? [],
     may: { ending: !ending.locked, silence: !silence.locked },
   };
 }
@@ -126,14 +168,16 @@ export const monthOf = (at: number) => { const date = new Date(at); return Date.
 
 /**
  * The policy voice input brings (policy.ts): for speech alone, the organization's choice to keep it in the company,
- * and its month's budget in seconds. Other kinds of use are not held to either; A2 brings theirs.
+ * and its month's budget in seconds. Keeping speech in the company holds both ways: what is said does not go to a
+ * cloud model to be written down, and what is read aloud does not go to one to be spoken (V5). The budget counts
+ * seconds heard, so reading aloud is not held to it. Other kinds of use are held to neither; A2 brings theirs.
  */
 export function voicePolicy(configuration: ConfigurationService, repository: ModelsRepository, now: () => number = Date.now): ModelPolicy {
   return {
     async refuses({ connection }, use, context) {
-      if (use.kind !== "transcription" || connection.private) return undefined;
+      if ((use.kind !== "transcription" && use.kind !== "speech") || connection.private) return undefined;
       if (!await configuration.value<boolean>(voiceKeys.companyOnly, placesOf(context.workspace))) return undefined;
-      return `your organization keeps speech in the company, and ${connection.name} is not one of its own servers. An administrator connects a private speech model in Admin › Apps › AI models, or allows recognition on the device.`;
+      return `your organization keeps speech in the company, and ${connection.name} is not one of its own servers. An administrator connects a private speech model in Admin › Apps › AI models, or allows ${use.kind === "speech" ? "the device's own voice" : "recognition on the device"}.`;
     },
     async spent(use, context) {
       if (use.kind !== "transcription") return undefined;

@@ -60,3 +60,20 @@ Needs: V1.
 2. A device's report of its session bounded: the body, and the seconds by how long the session was open. Done
 
 V1 already started, counted and audited a session given to the device. The checks in `apps/api/src/voice.test.ts` run on SQLite and PostgreSQL: VAT-11 (an encrypted conversation refused with the reason while the device is not allowed, then started on the device, with no ticket, no socket, no usage, and an audit record without audio or text), and VOI-007 (the vendor's service only where the deployment lists it and the organization turned its switch on, changed over HTTP and MCP, and never for an encrypted conversation). `tests/voice-device.spec.ts` is the browser's side.
+
+## V5 tidying and reading aloud
+
+Needs: V1, A1. The contracts come first, each in a commit of its own: the voice protocol in `platform/core/src/voice.ts` (a voice state's `tidy`, what tidying answers, what reads aloud, the excerpt a voice reads), `speak` on the models port in `platform/server-core/src/models.ts`, and the words said handed to a composer by the shared voice input.
+
+1. Tidying: the use `models.voiceTidy` in the module's own manifest, the organization's list `models.voice.tidy`, `tidy` in a voice state, and the capability `models.voice.tidy` with the check that an answer adds nothing. Done: `server/tidy.ts`, `server/voice-settings.ts`, `server/voice.ts`
+2. Reading aloud: the speech engine, `speak` in the calls with the organization's voice and limit, keeping speech in the company for reading too, and `models.speech.get`. Done: `server/engines/speak.ts`, `server/calls.ts`, `server/speech.ts`, `server/voice-settings.ts`
+
+The package has scenarios of its own, from VOI-013 and VOI-022 of [requirements-voice-input.md](../../docs/requirements-voice-input.md). Copilot's are in [its plan](../copilot/PLAN.md#v5-tidied-transcripts-and-answers-read-aloud); the models module's are:
+
+| Id | Scenario | Requirements | Held by |
+| --- | --- | --- | --- |
+| V5-01 | Tidying is off until an administrator names the voice use: a fast model alone tidies nothing, and the capability is not offered, over HTTP or MCP. Named, the voice state says so and the capability is offered. The use's own switch turns it off again, and an end-to-end encrypted conversation is never tidied | VOI-013, VOI-040, VOI-032 | `apps/api/src/voice-tidy.test.ts` on SQLite and PostgreSQL |
+| V5-02 | The model is sent the words said and the instructions, nothing else, over HTTP and MCP; the proposal comes with the words as said; neither usage nor the audit log keeps a word | VOI-013, VOI-011, VOI-006 | `apps/api/src/voice-tidy.test.ts` on both databases; `server/tidy.test.ts` |
+| V5-03 | An answer that adds, replaces or reorders words, that answers the transcript instead of tidying it, or that keeps too little of it, is not taken, and the words stay as said with the reason; a model out of reach is a refusal, not a guess | VOI-013 | `server/tidy.test.ts`; `apps/api/src/voice-tidy.test.ts` on both databases |
+| V5-05 | What reads aloud for a person: a speech model where one is configured, else the device's own voice where the organization allows engines on the device, in the person's order of preference; a voice of the device maker's service only where the deployment lists it and the organization turned its switch on; no cloud model and no maker's service where speech stays in the company; otherwise nothing, with the reason. Over HTTP and MCP | VOI-022, VOI-007, VOI-040 | `apps/api/src/copilot-speech.test.ts` on both databases |
+| V5-06 | A text is read through a use of the kind speech: what a voice reads at once goes to the model with the organization's voice, the audio comes back, a model that fails is followed by the use's next, and usage keeps the attempt and no word and counts nothing against the budget of seconds heard | VOI-022, VOI-006, VOI-008 | `server/calls.test.ts`; `apps/api/src/copilot-speech.test.ts` on both databases |

@@ -19,7 +19,8 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
-import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
+import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
+import { arrangeEditor } from "./arrangement";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import "../ui/ui.css";
@@ -433,11 +434,18 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   }, [attempt, kind]);
 
   // Built per session and again each time the editor has grown: availability depends on what it has loaded by then.
-  const view = useMemo(() => loaded && {
-    menus: loaded.product.menus(loaded.session).map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) })),
-    tools: loaded.product.toolbar(loaded.session).map((entry) => restrictTool(entry, file)),
-    actions: loaded.product.actions?.(loaded.session).map((entry) => restrictTool(entry, file)) ?? [],
-  }, [loaded, stage, file]);
+  // The interface pack may arrange the commands otherwise; the menus' search still finds every one of them (arrange.ts).
+  const view = useMemo(() => {
+    if (!loaded) return undefined;
+    const placed = arrangeEditor(kind, loaded.product.menus(loaded.session), loaded.product.toolbar(loaded.session), loaded.product.actions?.(loaded.session) ?? []);
+    const restricted = (groups: MenuGroup<EditorContext>[]) => groups.map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) }));
+    const menus = restricted(placed.menus);
+    return {
+      menus, searchable: placed.searchable === placed.menus ? menus : restricted(placed.searchable),
+      tools: placed.toolbar.map((entry) => restrictTool(entry, file)),
+      actions: placed.actions.map((entry) => restrictTool(entry, file)),
+    };
+  }, [loaded, stage, file, kind]);
 
   function handleError(error: unknown) {
     // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
@@ -549,7 +557,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   };
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
-  const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
+  const comments = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "view.comments") : undefined;
   const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
     : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
   const home = `#/${kind}`;
@@ -558,13 +566,13 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const homeLabel = translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
   // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).
   useEffect(() => {
-    if (context && view) declareMessages([...menuTexts(messages, view.menus, context), ...toolTexts(messages, [...view.tools, ...view.actions])]);
+    if (context && view) declareMessages([...menuTexts(messages, view.searchable, context), ...(view.searchable === view.menus ? [] : menuTexts(messages, view.menus, context)), ...toolTexts(messages, [...view.tools, ...view.actions])]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
   // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
   const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
-  const phoneActions = phoneFrame && view ? view.menus.flatMap(group => group.entries.filter(
+  const phoneActions = phoneFrame && view ? view.searchable.flatMap(group => group.entries.filter(
     (entry): entry is MenuAction<EditorContext> => entry !== "separator" && Boolean(entry.phone))) : [];
   return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}
     data-print-restricted={!canPrint || lost || undefined}>
@@ -646,7 +654,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       </div>
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
-    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
+    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>

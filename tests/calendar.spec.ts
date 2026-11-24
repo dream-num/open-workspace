@@ -105,7 +105,10 @@ test("a repeating event is changed and deleted one occurrence at a time, as Goog
   await made.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
   await move(page, "Next week");
-  await page.getByRole("button", { name: /^Weekly sync, / }).click();
+  // The occurrence of the next week is opened once it is drawn, not while the week left is still on the page.
+  const next = page.getByRole("button", { name: /^Weekly sync, / });
+  await expect(next).toBeVisible();
+  await next.dispatchEvent("click");
   await dialog(page, "Weekly sync").getByRole("button", { name: "Delete event" }).click();
   const scope = dialog(page, "Delete recurring event");
   await scope.getByRole("radio", { name: "This event" }).check();

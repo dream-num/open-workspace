@@ -34,6 +34,12 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES],
     configuration: chatSettings, events: chatEvents,
+    // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
+    // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
+    knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
+      { type: "authorOf", from: { type: "Person", principal: "sender" }, to: { type: "Message", resource: "chat.message", id: "message" } },
+      { type: "partOf", from: { type: "Message", resource: "chat.message", id: "message" }, to: { type: "Conversation", resource: "chat.conversation", id: "conversation" } },
+    ] }] },
   },
   async start({ config, app }, services) {
     const repository = services.get(CHAT_REPOSITORY);

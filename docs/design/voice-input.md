@@ -165,7 +165,7 @@ The device engine in the page is an adapter of `VoiceInput` with the same events
 
 ## 6. The interface
 
-Measured against the references of [requirements section 2](../requirements-voice-input.md#2-what-googles-products-do-as-the-reference) by the rules of [ui/references.md](../ui/references.md) when built: the Gemini web app's prompt box, Google Chat's composer on the web and on Android.
+Measured against the references of [requirements section 2](../requirements-voice-input.md#2-what-googles-products-do-as-the-reference) by the rules of [ui/references.md](../ui/references.md) when built: the Gemini web app's prompt box, Google Chat's composer on the web and on Android. What was read, and what could not be, is in [ui/voice-input.md](../ui/voice-input.md).
 
 - **Idle.** A microphone icon button in the composer's row, its tooltip naming the shortcut. On a phone, in Chat, the send button shows the microphone while the composer is empty (VOI-031). Disabled with the reason as its tooltip when voice input cannot run (VOI-010).
 - **Listening.** The text field gives way to a waveform with the elapsed time, the live text above or in place of it, and three controls: Cancel (×), Stop (a square), and Send, the filled primary button, as in the Gemini app. The text typed before is kept, and the speech lands at the cursor (VOI-002).

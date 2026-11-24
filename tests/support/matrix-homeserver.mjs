@@ -195,8 +195,13 @@ export function createHomeserver(options = {}) {
     return { room_id: roomId };
   }
 
+  /** Whether a value holds a number that is not an integer: canonical JSON has none, and a homeserver refuses the event. */
+  const fraction = (value) => typeof value === "number" ? !Number.isInteger(value)
+    : value !== null && typeof value === "object" ? Object.values(value).some(fraction) : false;
+
   function sendEvent(caller, roomId, type, txn, content) {
     const target = room(roomId);
+    if (fraction(content)) throw bad("Failed to convert PDU to canonical JSON: float cannot be serialized as canonical JSON");
     const remembered = `${caller.user}\u0000${caller.device}\u0000${roomId}\u0000${txn}`;
     if (state.transactions[remembered]) return { event_id: state.transactions[remembered] };
     requireJoined(target, caller.user);

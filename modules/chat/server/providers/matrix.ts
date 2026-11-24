@@ -204,8 +204,10 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       return {
         msgtype: "m.audio", body: "", url: voice.media, info: { duration, mimetype: voice.mediaType, size: voice.size },
         [VOICE_AUDIO]: { duration, waveform: voice.waveform }, [VOICE_FLAG]: {}, ...mentions,
-        // Whether a transcript is being made travels with the message, so that both ways of learning of it agree.
-        [RECORD]: { ...record, voice: { seconds: voice.seconds, ...(voice.language ? { language: voice.language } : {}), ...(voice.transcript === "pending" ? { transcript: "pending" } : {}) } }, ...thread,
+        // Whether a transcript is being made travels with the message, so that both ways of learning of it agree. How
+        // long it lasts is the duration above, in whole milliseconds: a homeserver refuses an event that holds a
+        // fraction, since canonical JSON has none.
+        [RECORD]: { ...record, voice: { ...(voice.language ? { language: voice.language } : {}), ...(voice.transcript === "pending" ? { transcript: "pending" } : {}) } }, ...thread,
       };
     }
     return { msgtype: "m.text", body: message.text, ...mentions, [RECORD]: record, ...thread };

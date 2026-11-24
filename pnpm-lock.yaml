@@ -1417,6 +1417,9 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/todos-server':
+        specifier: workspace:*
+        version: link:../../modules/todos/server
 
   platform/intl:
     dependencies:

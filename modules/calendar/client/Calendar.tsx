@@ -86,12 +86,18 @@ export default function Calendar({ app, route }: AppPageProps) {
 
   const go = (next: Partial<Place>) => { location.hash = routeOf({ ...place, ...next }); };
   const loadCalendars = useCallback(() => void calendarApi.calendars().then(setCalendars, (failure: Error) => setProblem(failure.message)), []);
+  // Only the latest answer is shown: one for days no longer shown, or overtaken by a newer read, is dropped.
+  const eventsAsked = useRef(0);
+  const todosAsked = useRef(0);
   const load = useCallback(() => {
-    void calendarApi.events({ from, to, timeZone: zone }).then((found) => { setOccurrences(found); setProblem(undefined); }, (failure: Error) => setProblem(failure.message));
+    const asked = ++eventsAsked.current;
+    void calendarApi.events({ from, to, timeZone: zone }).then((found) => { if (asked !== eventsAsked.current) return; setOccurrences(found); setProblem(undefined); },
+      (failure: Error) => { if (asked === eventsAsked.current) setProblem(failure.message); });
   }, [from, to, zone]);
   const loadTodos = useCallback(() => {
     if (tasks) return;
-    void todosApi.items({ from, to, timeZone: zone }).then((found) => { setTodos(found); setTodosOff(undefined); },
+    const asked = ++todosAsked.current;
+    void todosApi.items({ from, to, timeZone: zone }).then((found) => { if (asked !== todosAsked.current) return; setTodos(found); setTodosOff(undefined); },
       (failure: { code?: string; message: string }) => setTodosOff(failure.code === "not_found" || failure.code === "not_enabled" ? t("calendar.tasks.off") : failure.message));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, zone, tasks !== undefined]);
@@ -115,16 +121,21 @@ export default function Calendar({ app, route }: AppPageProps) {
     if (!sharedKey) { setShared([]); return; }
     void calendarApi.freeBusy({ calendars: sharedKey.split(","), from, to, timeZone: zone }).then(setShared, () => setShared([]));
   }, [sharedKey, from, to, zone]);
+  // A change heard live reads the days shown when the read starts, not those shown when the change was heard.
+  const loadNow = useRef(load);
+  loadNow.current = load;
+  const loadTodosNow = useRef(loadTodos);
+  loadTodosNow.current = loadTodos;
   const soon = useRef<number>(undefined);
   useLiveEvents(["calendar.*"], () => {
     if (soon.current !== undefined) return;
-    soon.current = window.setTimeout(() => { soon.current = undefined; load(); loadCalendars(); }, 150);
+    soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); }, 150);
   });
   // A to-do finished, moved or planned anywhere, on any device, shows here within the live channel's delay (CAL-030).
   const todosSoon = useRef<number>(undefined);
   useLiveEvents(["todos.*"], () => {
     if (todosSoon.current !== undefined) return;
-    todosSoon.current = window.setTimeout(() => { todosSoon.current = undefined; loadTodos(); }, 150);
+    todosSoon.current = window.setTimeout(() => { todosSoon.current = undefined; loadTodosNow.current(); }, 150);
   }, loadTodos);
   useEffect(() => () => window.clearTimeout(todosSoon.current), []);
   useEffect(() => () => window.clearTimeout(soon.current), []);

@@ -84,7 +84,9 @@ const CARD_WIDTH = 320;
 function placeUnder(trigger: HTMLElement): CSSProperties {
   const name = trigger.getBoundingClientRect();
   const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
-  let left = Math.min(Math.max(8, name.left), window.innerWidth - width - 8);
+  // The card starts where the name starts: its left edge, or its right one in a right-to-left page.
+  const start = getComputedStyle(trigger).direction === "rtl" ? name.right - width : name.left;
+  let left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
   let top = name.bottom + 4;
   for (let node = trigger.parentElement; node && node !== document.body; node = node.parentElement) {
     const style = getComputedStyle(node);

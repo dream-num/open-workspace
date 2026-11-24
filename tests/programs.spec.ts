@@ -88,10 +88,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
     .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "authorization running",
-      "localization running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
+      "localization running", "calendar running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "calendar", "contacts", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["mail", "contacts", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

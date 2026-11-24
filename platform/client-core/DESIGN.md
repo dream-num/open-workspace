@@ -35,6 +35,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The page calls capabilities through one client, which carries the session and reports refusals with their reason.
 - On a workspace server the page keeps one WebSocket for its account and organization (K2, `live.ts`). Listeners name the event types they want. When they need a fresh read, the page first checks that the session still belongs to the same scope. A temporary session lookup failure keeps the last known identity. The catalog follows `files.file.*`, coalesces changes during a read, and discards superseded responses.
 - What a person may do with a file arrives with the file as capabilities; menus and buttons follow them and say why something is unavailable.
+- Where a person starts. An address that names a page is kept through signing in. One that names none, the workspace's address alone, shows the home app, unless an app of the organization says otherwise: the frame asks each app with `landing`, in the launcher's order, once as the page loads, waits at most three seconds for each, and goes to the first address named. An app answers from its own module, as the company home does from the organization's setting; the frame knows no app.
 
 ## Interface
 

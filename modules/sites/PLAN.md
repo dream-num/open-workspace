@@ -37,12 +37,12 @@ Proves: SAT-07, and SAT-15 step 2 with the page open.
 
 Needs: S1, W13, W15.
 
-1. Admin › Sites: designate a Site, its name, logo, theme, navigation, audience and publishers (`sites.home.designate`, `update`)
-2. The Site moved into a team Drive of the organization (W15), managed there and in Admin › Files
-3. The entry: the shell's header and navigation around the release's frame, the theme passed through the bridge, items hidden from those who cannot open them
-4. Landing after sign-in, on by default, and its switch
+1. Admin › Sites: designate a Site, its name, logo, theme, navigation, audience and publishers (`sites.home.designate`, `update`, `navigation.set`, `audience.set`, `publishers.set`). Done
+2. The Site moved into a team Drive of the organization (W15), managed there and in Admin › Files. Done, through Drive's capabilities
+3. The entry: the shell's header and navigation around the release's frame, the theme passed through the bridge, items hidden from those who cannot open them. Done: `#/company`, `/company`, the launcher
+4. Landing after sign-in, on by default, and its switch. Done: `sites.home.landing`
 
-Proves: SAT-13.
+Proves: SAT-13, in `apps/api/src/company-home.test.ts` and `tests/company-home.spec.ts`.
 
 ## Every step
 

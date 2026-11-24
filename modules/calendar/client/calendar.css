@@ -159,7 +159,12 @@
 
 /* On a phone the column becomes a drawer over the grid, and the bar keeps the arrows and the period. */
 @media (max-width: 899px) {
-  .cal-side { position: fixed; top: 64px; bottom: 0; left: 0; z-index: 20; background: var(--ow-color-page, #f8fafd); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
+  /* The bar's navigation takes a row of its own under the logo and the account, as a branded bar's does. */
+  .cal-page > .ph-bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; height: 108px; gap: 4px; padding: 0 8px 8px; }
+  .cal-page > .ph-bar .ph-bar-start { min-width: 0; }
+  .cal-page > .ph-bar .ph-bar-navigation { grid-column: 1 / -1; grid-row: 2; }
+  .cal-page > .ph-bar .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
+  .cal-side { position: fixed; top: 108px; bottom: 0; left: 0; z-index: 20; background: var(--ow-color-page, #f8fafd); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
   .cal-panel { margin: 0 8px 8px; }
   .cal-today { min-width: 0; padding: 0 12px; margin: 0 4px; }
   .cal-period { margin-left: 4px; font-size: 18px; }

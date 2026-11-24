@@ -121,3 +121,18 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 | Above the conversation | While the agent works on its own: a line on the secondary container, radius 8 px, 16 px from the panel's sides, "Mochi is working on: …" 13px/20px/500 as a link to the Agent page, and a 40×40 Stop | WSA-003, WAT-02 |
 
 Held by `tests/agent.spec.ts`, written and not run in the batch that built it.
+
+### Skills (WA6)
+
+The reference is Workspace Studio's Skills page, as [flows.md](flows.md#what-studio-can-do-read-on-2026-11-23) records it from the owner's organization on 2026-11-23: template cards 247×218 with radius 12px, a title 22px/28px and a line 14px/20px `#444746`; a skill's editor with a "Skill builder" conversation that drafts it, the skill as a name, a one-line description and the instructions, with Share, Delete and "Turn on"; and the card "Turn on, then in Workspace apps enter @ and its name". **Not measured.** The batch that built WA6 had no browser and no access to Google's products: what follows takes the values flows.md recorded and the interface pack's tokens, and nothing else of Studio's was compared. Studio's skill builder is a conversation beside the skill; here describing a skill is one field and a draft to read, which is the part WSA-006 asks for.
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| The Skills tab | A fourth tab of Copilot's page, after Conversations, agent.md and Your agent: an introduction, three buttons (Write a skill, From a template, Describe it to your agent), then the person's skills, the organization's and those shared with them, each a row with its name and its line in on-surface-variant, radius 12 px, and a switch where the person can turn it on | WSA-006 |
+| Templates | Cards in a grid of columns at least 247 px wide, radius 12 px, a 1 px outline, the name 22px/28px/400 in the display family, the line in on-surface-variant, and Customize | flows.md, Studio's template cards |
+| A skill | Its name 22px/28px; whose it is; a switch On or Off; the reason when it is not used; "In Copilot, type @name or ask for this kind of work" while on; the name, "When it applies" and the instructions as fields; Make a copy for one the person may not edit, Share with a people picker, Publish to the organization for administrators, Save | Studio's editor, WSA-006 |
+| @ in the composer | A list above the composer, radius 12 px and the pack's level-2 shadow, of the skills used now, each with its name and its line; arrows move, Enter or Tab takes one, Escape closes | WSA-006; Gemini's @ menu is not compared |
+| Under an answer | "Skill used: …" or "Skills used: …" in 13 px on-surface-variant | WSA-006 |
+| Admin › Apps › Skills | A table of the organization's published skills with their line, who published them and Unpublish, and a link to Copilot's settings, where `copilot.personalSkills` is | WSA-006 |
+
+Held by `tests/skills.spec.ts`, written and not run in the batch that built it.

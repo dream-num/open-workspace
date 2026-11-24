@@ -165,7 +165,7 @@ What differs from Studio and why:
 
 - Studio's Discover opens on a lilac gradient with a 45px title and a carousel of featured starters. Flows keeps its page heading and has neither the gradient nor the carousel: the interface pack has no token for either, and the templates are four.
 - Studio turns a template on in one step from its card, with no editor in between. Flows opens the template as a flow that is off, so that its checks are read before it is turned on, as for a described flow (FLW-010, FLW-020).
-- Studio's Ask takes its skills and web search; neither is built ([modules/automation](../../modules/automation/DESIGN.md#open)). Its "Create with Gemini" makes a document or a presentation; Flows' step makes a document.
+- Studio's Ask takes its skills and web search. Skills are built (WA6): the step's panel lists the owner's skills that are on, as checkboxes under "Skills", not compared with Studio's chooser; web search is not built ([modules/automation](../../modules/automation/DESIGN.md#open)). Its "Create with Gemini" makes a document or a presentation; Flows' step makes a document.
 - Studio's Check if after a Decide holds substeps for the yes case only; Flows draws both paths, as for every Check if.
 - In Gemini, @ offers the flows by name. Copilot's composer has no such list yet: a person types the name, and Copilot finds the flow by its tools.
 - On a phone the template cards wrap to one column and the describe box takes the page's width; neither was looked at on a device.

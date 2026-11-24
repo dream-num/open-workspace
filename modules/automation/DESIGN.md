@@ -133,7 +133,7 @@ Built with F2 ([FLW-010, FLW-013, FLW-016](../../docs/requirements-flows.md); FA
 
 | Step | Takes | Gives |
 | --- | --- | --- |
-| `automation.ai.ask` | `prompt`; `material`; `knowledge`, to search the workspace's knowledge as the owner; `answer`: `text`, `list` or `records` with `fields` | `text`, `items` (the list, for a loop), `sources` |
+| `automation.ai.ask` | `prompt`; `material`; `knowledge`, to search the workspace's knowledge as the owner; `answer`: `text`, `list` or `records` with `fields`; `skills`, the owner's skills to apply, by id (WA6) | `text`, `items` (the list, for a loop), `sources`; `skills` it applied |
 | `automation.ai.extract` | `text`; `fields`, each a name with a type (`string`, `number`, `boolean`, `date`) and what it holds; `instructions` | `values`: each field, or null where the text does not say |
 | `automation.ai.summarize` | `text`; `length`; `instructions` | `summary` |
 | `automation.ai.classify` | `text`; `categories`; `instructions` | `category`, one of them, and `reason` |
@@ -199,7 +199,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - A presentation as a made document (FLW-016): the office module makes a presentation empty and has no capability that fills slides from text, so the step makes a paged document or a smart doc
 - Research waits as a long step (FLW-016): it still runs inside the run's task, within the queue's two minutes. F3's waits would let it wait as a step that asks and then waits for its answer, which needs the models module to answer later rather than in the call
 - An organization's own templates, published by its administrators (FLW-010, FLW-040): not built; it needs a place to keep them and an Admin page. Only the templates the module ships are offered, and other modules cannot yet contribute theirs: that needs a registry in the server core
-- Skills in the Ask step (FLW-016, FAT-14) come with WA6
+- Skills in the Ask step (FLW-016, FAT-14; WA6) are Copilot's, reached through server-core's `SKILLS` port, since this module may not reach Copilot: chosen by id, a literal of the step, never worked out by an expression; read as whom the run runs as at the checks and when the step runs, so a skill turned off between the two fails the step before any model call. They go into the instruction, not the material, as the owner's own words, with their marks taken out of them; the step still has no tools. An organization's flow runs as its service account, which has no personal skills, so only the organization's published skills apply there
 - How much material an AI step sends (100,000 characters) and how many fields it declares (50) are constants. No published default was found for either; they should become settings when one is
 - A drafted plan is given the whole catalog of its person's steps. In a large deployment that is many tokens; choosing the relevant modules first would need a call of its own
 - The plan's `input` is a free object, which providers that only take closed schemas for structured output may refuse; the models module would have to say so per connection

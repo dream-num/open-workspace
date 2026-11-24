@@ -10,11 +10,13 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
+import { CredentialsError, serviceAccounts } from "./service-accounts.ts";
 
 /*
  * The workspace as an OAuth 2.1 authorization server for apps and programs (K1; docs/design/clients.md). An app
@@ -34,6 +36,9 @@ import type { AccountsRepository, SessionHolder } from "./repository.ts";
  * another of their organizations instead (K6, AGF-030, decision 0056). An approval carries both back, so that it is
  * for the account and the organization the person was shown; nothing in an app's request chooses either or stands
  * in for the answer. A grant reaches its own organization alone: a person in two approves twice.
+ *
+ * A service account, an organization's own caller, signs in at the same token endpoint with the client credentials
+ * grant (service-accounts.ts). It is not an app: no person can sign in through its client.
  */
 
 /** What a grant can name. `administer` lets an app use what its person may administer; nothing does without it. */
@@ -114,6 +119,9 @@ export interface AppsOptions {
   accounts: AccountsRepository;
   memberships: Memberships;
   configuration?: ConfigurationService;
+  events?: Events;
+  /** Where a service account's sign-ins and refusals are recorded. */
+  audit?: AuditRepository;
   /** The person a request's session is, for the page's own steps. */
   holderOf(request: IncomingMessage): Promise<SessionHolder | undefined>;
 }
@@ -121,6 +129,13 @@ export interface AppsOptions {
 export function appsServer(options: AppsOptions) {
   const { page, repository, accounts, memberships, configuration } = options;
   const issuer = page.origin;
+  const services = serviceAccounts({
+    repository, memberships, configuration, events: options.events, audit: options.audit,
+    audiences: [issuer, `${issuer}${routes.oauthToken}`], tokenEndpoint: `${issuer}${routes.oauthToken}`,
+  });
+  /** An app by its id. A service account's client is not one: nobody signs in through it. */
+  const appClient = async (id: string | undefined) => id && !await repository.serviceAccount(id) ? repository.client(id) : undefined;
+
   /** Whether the organization lets people use the app now. */
   async function admitted(workspace: string, clientId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     const policy = await repository.policy(workspace, clientId);
@@ -142,7 +157,8 @@ export function appsServer(options: AppsOptions) {
     const now = Date.now();
     const held = await repository.token(hash(match[1]));
     if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
-    const principal = await standing(held.grant, held.client, held.user);
+    // A service account's token is its own: it stands for the account, never for a person.
+    const principal = held.service ? await services.standing(held.grant, held.client, held.user, held.service) : await standing(held.grant, held.client, held.user);
     if (principal) await repository.touchGrant(held.grant.id, now);
     return principal;
   }
@@ -168,7 +184,11 @@ export function appsServer(options: AppsOptions) {
     const grant = await repository.grant(grantId);
     if (!grant || grant.userId !== user.id) return null;
     const client = await repository.client(grant.clientId);
-    return client ? standing(grant, client, user) : null;
+    if (!client) return null;
+    // Work a service account asked for runs while the account stands, as an app's does while its grant stands.
+    const account = await repository.serviceAccount(grant.clientId);
+    if (account) return account.grantId === grant.id ? services.standing(grant, client, user, { state: account.state, workspaceName: account.workspaceName }) : null;
+    return standing(grant, client, user);
   }
 
   /** Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). */
@@ -204,7 +224,7 @@ export function appsServer(options: AppsOptions) {
    * be for the organization the person chose on the page, `wanted`, or else the one their session works in.
    */
   async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[] }, wanted?: string) {
-    const client = await repository.client(asked.clientId);
+    const client = await appClient(asked.clientId);
     if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
     const workspaces = await memberships.of(holder.user.id);
     if (!workspaces.length) throw new OAuthError("access_denied", "You are not a member of an organization in this workspace yet.");
@@ -220,7 +240,7 @@ export function appsServer(options: AppsOptions) {
   /** Checks an authorization request the way the authorization endpoint does, for the page's steps. */
   async function checkedRequest(input: AuthorizationRequest) {
     if (input.response_type !== "code") throw new OAuthError("unsupported_response_type", "Only response_type=code is supported.");
-    const client = input.client_id ? await repository.client(input.client_id) : undefined;
+    const client = await appClient(input.client_id);
     if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
     if (!input.redirect_uri || !registered(client, input.redirect_uri)) throw new OAuthError("invalid_request", "The app asked to come back to an address it did not register.");
     if (!input.code_challenge || input.code_challenge_method !== "S256" || !/^[\w-]{43,128}$/.test(input.code_challenge)) {
@@ -295,9 +315,11 @@ export function appsServer(options: AppsOptions) {
       revocation_endpoint: `${issuer}${routes.oauthRevoke}`,
       device_authorization_endpoint: `${issuer}${routes.oauthDevice}`,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT],
+      grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT, "client_credentials"],
       code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"],
+      // Apps are public clients; a service account proves itself with its secret or a signed assertion (K6).
+      token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post", "private_key_jwt"],
+      token_endpoint_auth_signing_alg_values_supported: ["EdDSA", "ES256"],
       revocation_endpoint_auth_methods_supported: ["none"],
       scopes_supported: [...appScopes],
       authorization_response_iss_parameter_supported: true,
@@ -352,7 +374,7 @@ export function appsServer(options: AppsOptions) {
         const query = request.query;
         reply.header("Cache-Control", "no-store");
         // An app or an address that cannot be trusted is sent nothing (RFC 6749, section 4.1.2.1).
-        const client = query.client_id ? await repository.client(query.client_id) : undefined;
+        const client = await appClient(query.client_id);
         const refuse = (message: string) => reply.code(400).type("text/plain; charset=utf-8").send(`This app's request cannot be used: ${message}`);
         if (!client) return refuse("there is no app with this id. Ask its maker to register it again.");
         if (!query.redirect_uri || !registered(client, query.redirect_uri)) return refuse("the app asked to come back to an address it did not register.");
@@ -369,15 +391,29 @@ export function appsServer(options: AppsOptions) {
         return reply.redirect(address.href);
       });
 
-      scope.post(routes.oauthToken, { schema: { summary: "Get tokens", description: "The token endpoint: an authorization code with its verifier, a refresh token, or a device code.", tags: ["oauth"] } }, async (request, reply) => {
+      scope.post(routes.oauthToken, {
+        schema: { summary: "Get tokens", description: "The token endpoint: an authorization code with its verifier, a refresh token, a device code, or a service account's client credentials.", tags: ["oauth"] },
+      }, async (request, reply) => {
         const body = bodyOf(request.body);
         const now = Date.now();
+        if (body.grant_type === "client_credentials") {
+          try {
+            const answer = await services.exchange(body, { authorization: request.headers.authorization, address: request.ip, id: request.id });
+            return await reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(answer);
+          } catch (error) {
+            if (!(error instanceof CredentialsError)) throw error;
+            reply.code(error.status).header("Cache-Control", "no-store");
+            if (error.status === 401) reply.header("WWW-Authenticate", "Basic realm=\"service accounts\"");
+            if (error.retryAfter !== undefined) reply.header("Retry-After", String(error.retryAfter));
+            return reply.send({ error: error.error, error_description: error.message });
+          }
+        }
         try {
           if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
           const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now)
             : body.grant_type === "refresh_token" ? await refresh(body, now)
               : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now)
-                : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token or the device code grant."); })();
+                : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token, the device code grant or client_credentials."); })();
           return reply.header("Cache-Control", "no-store").send(answer);
         } catch (error) { return send(reply, error); }
       });
@@ -397,7 +433,7 @@ export function appsServer(options: AppsOptions) {
       scope.post(routes.oauthDevice, { schema: { summary: "Start a device sign-in", description: "RFC 8628: a code for the person to approve on the page.", tags: ["oauth"] } }, async (request, reply) => {
         const body = bodyOf(request.body);
         try {
-          const client = body.client_id ? await repository.client(body.client_id) : undefined;
+          const client = await appClient(body.client_id);
           if (!client) throw new OAuthError("invalid_client", "There is no app with this id.", 401);
           const scopes = scopesOf(body.scope);
           if (!scopes) throw new OAuthError("invalid_scope", `The scopes are: ${appScopes.join(", ")}.`);
@@ -491,7 +527,7 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
-  return { identify, delegation, serve, admitted, issuer };
+  return { identify, delegation, serve, admitted, issuer, services };
 }
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */
@@ -563,7 +599,8 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
       if (context.workspace !== input.expectedWorkspace) throw new WorkspaceError("conflict", "The active organization changed. Reload before revoking access.");
       return repository.atomically(async store => {
         const grant = await store.grant(input.grant);
-        if (!grant || grant.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
+        // A service account's standing is not a person's grant: its administrators disable it or revoke its credentials.
+        if (!grant || grant.workspace !== context.workspace || await store.serviceAccount(grant.clientId)) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
         if (grant.revokedAt !== undefined) return { revoked: false };
         if (input.expectedGrantedAt !== undefined && input.expectedGrantedAt !== grant.createdAt) {
           throw new WorkspaceError("conflict", "This grant was renewed. Read it before revoking access.");
@@ -593,7 +630,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
       output: clientSchema,
     }, async ({ id, policy }, context) => {
       administering(context);
-      const client = await repository.client(id);
+      const client = await repository.serviceAccount(id) ? undefined : await repository.client(id);
       if (!client) throw new WorkspaceError("not_found", "There is no such app.");
       await repository.setPolicy(context.workspace, id, policy ?? undefined, context.actor.id, Date.now());
       const entry = (await repository.clientsIn(context.workspace)).find((each) => each.client.id === id);

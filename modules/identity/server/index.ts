@@ -1,4 +1,7 @@
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
+import { serviceAccountEvents } from "@open-workspace/core/service-account";
+import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
+import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -16,6 +19,7 @@ import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
 import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
+import { serviceAccountSettings } from "./service-accounts.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -54,14 +58,16 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS], provides: [IDENTITY],
-      configuration: appSettings, events: [organizationGrantRevoked],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG],
+      provides: [IDENTITY, SERVICE_ACCOUNTS],
+      configuration: [...appSettings, ...serviceAccountSettings], events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
-        apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS), installation,
+        apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
       });
       services.provide(IDENTITY, signIn.identity);
+      services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
       return signIn.serve(context);
     },
   };
@@ -92,7 +98,8 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; installation?: InstallationSessions } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions } = {}):
+  { identity: Identity; serviceAccounts: ServiceAccounts; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && config.auth !== "oidc") {
     throw new SettingError(planned.includes(config.auth)
@@ -179,7 +186,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
 
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
-  const apps = extra.apps && appsServer({ page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, holderOf });
+  const apps = extra.apps && appsServer({
+    page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
+  });
+  // Which callers are service accounts, for the modules that ask (K6). Without the store of apps there are none.
+  const serviceAccounts: ServiceAccounts = apps?.services.port ?? { of: async () => undefined, people: async () => [] };
 
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
   const identity: Identity = {
@@ -299,10 +310,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
 
       apps?.serve(app);
       return {
-        capabilities: extra.apps ? appCapabilities(extra.apps, extra.events) : [],
+        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? []] : [],
         notes: () => installation ? [] : [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
       };
     },
   };
-  return { identity, serve: signIn.serve };
+  return { identity, serviceAccounts, serve: signIn.serve };
 }

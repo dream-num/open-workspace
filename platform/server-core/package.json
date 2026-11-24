@@ -7,6 +7,7 @@
   "exports": {
     "./extension-module": "./src/extension-module.ts",
     "./extension-installation": "./src/extension-installation.ts",
+    "./agents": "./src/agents.ts",
     "./audit": "./src/audit.ts",
     "./authorization": "./src/authorization.ts",
     "./call-permissions": "./src/call-permissions.ts",

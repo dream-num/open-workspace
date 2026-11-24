@@ -8,6 +8,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, type AccessPolicy } from "./service.ts";
 
@@ -70,7 +71,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [{
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -86,6 +87,8 @@ export const authorization: ServerModule = {
     const events = services.find(EVENTS);
     // Present where the deployment has accounts: the accounts module keeps the organization's service accounts.
     const serviceAccounts = services.find(SERVICE_ACCOUNTS);
+    // And the accounts of people's agents, which a call names on the person it acts for (decision 0032).
+    const agentAccounts = services.find(AGENT_ACCOUNTS);
     const policy = async (workspace: string): Promise<AccessPolicy> => {
       const floors: AccessPolicy["floors"] = {};
       for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), placesOf(workspace)) ?? "viewer";
@@ -98,6 +101,7 @@ export const authorization: ServerModule = {
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
       isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,
       policy,
+      ...(agentAccounts ? { agentAccount: (workspace: string, id: string) => agentAccounts.of(workspace, id) } : {}),
       changed: async (context, resource, change) => { await events?.publish(context, "authorization.access.changed", { type: resource.type, resource: resource.id, ...change }, { subject: resource.id }); },
     });
     services.provide(AUTHORIZATION, service);

@@ -114,6 +114,12 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await page({ from: 3, after: 3, before: 5 }), ["m4"]);
     assert.deepEqual(await page({ from: 3, after: 4, before: 5 }), []);
     assert.deepEqual(await page({ thread: "m2", order: "asc" }), ["r1", "r2"]);
+    const order = (after: number, limit: number, conversation?: string) => store.messagesAfter("default", after, limit, conversation).then((found) => found.map((entry) => entry.id));
+    assert.deepEqual(await order(0, 3), ["m1", "m2", "m3"]);
+    assert.deepEqual(await order(5, 10), ["r1", "r2", "n1"]);
+    assert.deepEqual(await order(5, 10, "c1"), ["r1", "r2", "n1"]);
+    assert.deepEqual(await order(0, 10, "elsewhere"), []);
+    assert.deepEqual(await store.messagesAfter("other", 0, 10), []);
     assert.deepEqual(await store.threads("default", "c1", ["m2", "m3"], 0), [{ root: "m2", replies: 1, lastAt: 60, lastPosition: 6, repliers: ["grace"] }]);
     assert.deepEqual((await store.withFiles("default", "c1", { from: 0, limit: 5 })).map((entry) => entry.files), [["f1", "f2"]]);
     assert.deepEqual(await store.editState("default", "m1"), { retaining: false, pending: [] });

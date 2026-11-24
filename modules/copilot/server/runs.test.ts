@@ -9,6 +9,7 @@ import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
+import { createTimeService, fixedClock } from "@open-workspace/intl/time";
 
 /*
  * Runs with a provider of the test's own: what is kept, what a stopped process leaves, a run that cannot start, and
@@ -243,5 +244,67 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.equal(offered[0].length, 128);
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
+  runs.close();
+});
+
+test("a run reads its prompt's times in a frame fixed at its start; an ambiguous one holds every change until the person says which (G8, GAT-28)", async () => {
+  // Sunday 29 November 2026, noon in New York; Ada's weeks start on Sunday.
+  const clock = fixedClock("2026-11-29T17:00:00Z");
+  const time = createTimeService({ clock });
+  const ny: ExecutionContext = {
+    ...ada, localization: {
+      schemaVersion: 1, uiLocale: "en-US", formatLocale: "en-US", timeZone: "America/New_York", calendar: "gregory", numberingSystem: "latn", hourCycle: "h12",
+      firstDayOfWeek: 7, minimalDaysInFirstWeek: 1, direction: "ltr", configRevision: "3", catalogRevision: "bundled",
+    },
+  };
+  const invite = { name: "invite", capability: "fixture.invite", description: "Sends an invitation.", effect: "write" as const, input: { type: "object" as const }, execute: async () => ({ text: "", isError: false }) };
+  const look = { ...invite, name: "look", capability: "fixture.look", effect: "none" as const };
+  const outcomes: string[] = [];
+  const systems: string[] = [];
+  let release = () => {};
+  const steered = new Promise<void>((resolve) => { release = resolve; });
+  const repository = memoryCopilot();
+  const runs = createRuns({
+    repository, registry: registry(), contexts, profiles, settings, time,
+    provider: {
+      id: "test", supports: { streaming: true, tools: true, state: false, cancel: true, resume: false },
+      start(task, _tools, hooks): AgentRun {
+        systems.push(task.system);
+        const done = (async () => {
+          const before = await hooks.before({ id: "c1", tool: invite, input: { day: "2026-11-30" } });
+          outcomes.push(before.allow ? "allowed" : `${before.outcome}: ${before.reason}`);
+          outcomes.push((await hooks.before({ id: "c2", tool: look, input: {} })).allow ? "read allowed" : "read refused");
+          await steered;
+          const after = await hooks.before({ id: "c3", tool: invite, input: { day: "2026-12-07" } });
+          outcomes.push(after.allow ? "allowed" : `${after.outcome}`);
+          return { answer: "Invited.", state: "done" as const };
+        })();
+        return { steer() {}, abort() {}, done };
+      },
+    },
+  });
+  const run = await runs.start({ prompt: "Invite the team next Monday at 10:00." }, ny);
+  assert.deepEqual([run.time?.frame.timeZone, run.time?.frame.week.firstDay, run.time?.frame.today, run.time?.mentions.map((entry) => [entry.text, entry.state])],
+    ["America/New_York", 7, "2026-11-29", [["next Monday at 10:00", "ambiguous"]]]);
+  assert.match(systems[0], /"next Monday at 10:00" is ambiguous/);
+  assert.match(systems[0], /Weeks start on Sunday/);
+  // A day later the person answers; the run still reads its prompt as it was said on Sunday.
+  clock.advance(24 * 60 * 60_000);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await runs.steer(run.id, "The one on December 7.", ny);
+  release();
+  for await (const _event of runs.follow(run.id, 0, ny, new AbortController().signal)) { /* until it ends */ }
+  assert.match(outcomes[0], /^refused: Nothing that changes anything runs until the person says what they meant by "next Monday at 10:00"/);
+  assert.deepEqual(outcomes.slice(1), ["read allowed", "allowed"]);
+  const kept = await repository.run("default", run.id);
+  assert.deepEqual([kept?.time?.frame.today, kept?.time?.mentions[0].state, kept?.time?.mentions[0].value],
+    ["2026-11-29", "clarified", { kind: "dateTime", local: "2026-12-07T10:00:00", timeZone: "America/New_York", instant: "2026-12-07T15:00:00.000Z" }]);
+
+  // A task names its own zone and language for itself; the person's settings stay as they are. It is Monday evening in
+  // New York and already Tuesday in Tokyo, so tomorrow there is Wednesday.
+  const named = await runs.start({ prompt: "What is on tomorrow?", session: run.session, timeZone: "Asia/Tokyo", language: "de-DE" }, ny);
+  assert.deepEqual([named.time?.frame.timeZone, named.time?.frame.sources, named.time?.mentions[0].value],
+    ["Asia/Tokyo", { timeZone: "task", week: "settings", language: "task" }, { kind: "date", date: "2026-12-02" }]);
+  assert.match(systems.at(-1)!, /Answer in the language de-DE: this task asked for it\./);
   runs.close();
 });

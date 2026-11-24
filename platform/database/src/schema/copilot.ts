@@ -1,5 +1,5 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { RunState, RunStep, RunTarget, RunView } from "@open-workspace/copilot-contracts";
+import type { RunState, RunStep, RunTarget, RunTime, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
 import type { UsedSkill } from "@open-workspace/core/skills";
 import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
@@ -175,6 +175,9 @@ export const copilotMigrations: Migration[] = [
   { id: 179, name: "people's Workspace Agents: their accounts, names, personas, faces and memory", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
   { id: 184, name: "the Workspace Agents at work on their own: work, what changed, proposals, activity and failures", sqlite: work("INTEGER"), postgres: work("BIGINT") },
   { id: 192, name: "the skills people write for their Workspace Agents, who turned them on, and the skills a run used", sqlite: skills("INTEGER"), postgres: skills("BIGINT") },
+  // The time a run reads its prompt in and the expressions it worked out (G8, GLB-051): JSON text, read with the run.
+  // Runs kept before this step have none, which is what a run that names no time is.
+  { id: 206, name: "the time a Copilot run reads its prompt in", sqlite: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;" },
 ];
 
 /** A row whose whole is its JSON body. */
@@ -212,12 +215,12 @@ export const sessionRow = (row: SessionRow): StoredSession => ({
 export interface RunRow {
   workspace_id: string; id: string; session_id: string; user_id: string; state: string; prompt: string; answer: string; target: string | null;
   context: string | null; profile_version: string; provider: string; use_id: string; started_at: number | string; ended_at: number | string | null;
-  error: string | null; steps: string; artifacts: string; input: string | null; skills: string | null;
+  error: string | null; steps: string; artifacts: string; input: string | null; skills: string | null; run_time?: string | null;
 }
-export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input, skills";
+export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input, skills, run_time";
 export const runValues = (entry: StoredRun) => [
   entry.workspace, entry.id, entry.session, entry.user, entry.state, entry.prompt, entry.answer, json(entry.target), json(entry.context), entry.profileVersion,
-  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null, json(entry.skills),
+  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null, json(entry.skills), json(entry.time),
 ];
 export const runRow = (row: RunRow): StoredRun => ({
   id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt,
@@ -227,4 +230,5 @@ export const runRow = (row: RunRow): StoredRun => ({
   ...(row.ended_at !== null ? { endedAt: Number(row.ended_at) } : {}), ...(row.error !== null ? { error: row.error } : {}),
   steps: JSON.parse(row.steps) as RunStep[], artifacts: JSON.parse(row.artifacts) as ResourceRef[],
   ...(row.skills !== null && row.skills !== undefined ? { skills: JSON.parse(row.skills) as UsedSkill[] } : {}),
+  ...(row.run_time !== null && row.run_time !== undefined ? { time: JSON.parse(row.run_time) as RunTime } : {}),
 });

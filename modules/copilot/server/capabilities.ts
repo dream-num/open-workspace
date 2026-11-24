@@ -3,6 +3,7 @@ import { usedSkillSchema } from "@open-workspace/core/skills";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
 import { INSTRUCTIONS_MAX, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { WeekDay } from "@open-workspace/core/localization";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Contexts } from "./context.ts";
 import type { Profiles, ProfileChange } from "./profile.ts";
@@ -44,6 +45,49 @@ const ask: JsonSchema = {
   type: "object", required: ["id", "call", "capability", "effect", "question"], description: "A call the run waits to be allowed: answer it with copilot.run.answer.",
   properties: { id: { type: "string" }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" } },
 };
+/* What a task reads time in and what it found (G8). */
+const plainDate: JsonSchema = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "A calendar date, such as 2026-11-30." };
+const timeValue: JsonSchema = {
+  type: "object", required: ["kind"], description: "A typed value: date (a day, the same everywhere), dateTime (a time on a day in a zone, and its instant in UTC), range (days from start up to end, which is not part of it) or time (a clock time with no day).",
+  properties: {
+    kind: { type: "string", enum: ["date", "dateTime", "range", "time"] }, date: plainDate, local: { type: "string", description: "A date and a clock time in timeZone, such as 2026-11-30T09:00:00." },
+    timeZone: { type: "string" }, instant: { type: "string", description: "The instant in UTC, such as 2026-11-30T14:00:00.000Z." }, start: plainDate, end: plainDate, time: { type: "string" },
+  },
+};
+const frameSource: JsonSchema = { type: "string", enum: ["settings", "task"], description: "settings: the caller's resolved settings; task: what this task named." };
+const timeFrame: JsonSchema = {
+  type: "object", required: ["now", "timeZone", "today", "week", "language", "formatLocale", "sources", "version"],
+  description: "What expressions of time are read in: the clock, the zone, the week rule and the business calendar, each explicit.",
+  properties: {
+    now: { type: "string", description: "The clock's instant, in UTC." }, timeZone: { type: "string", description: "The IANA zone expressions are read in." }, today: plainDate,
+    week: { type: "object", required: ["firstDay", "minimalDays"], properties: { firstDay: { type: "integer", minimum: 1, maximum: 7, description: "The first day of a week: Monday 1 to Sunday 7." }, minimalDays: { type: "integer" } } },
+    businessCalendar: { type: "object", required: ["id", "version"], description: "The business calendar working days are counted by, at the version read.", properties: { id: { type: "string" }, version: { type: "integer" }, name: { type: "string" } } },
+    language: { type: "string", description: "The language the task answers in." }, formatLocale: { type: "string" },
+    sources: { type: "object", required: ["timeZone", "week", "language"], properties: { timeZone: frameSource, week: frameSource, language: frameSource } },
+    document: { type: "object", description: "The task's document's own settings: its formulas and dates follow them, whoever reads it.", properties: { id: { type: "string" }, contentLanguage: { type: "string" }, calculationLocale: { type: "string" }, calculationTimeZone: { type: "string" }, dateSystem: { type: ["string", "null"] }, version: { type: "integer" } } },
+    version: { type: "string", description: "The configuration, the language packs and the time zone data the frame was worked out with." },
+  },
+};
+const timeMention: JsonSchema = {
+  type: "object", required: ["text", "start", "end", "state", "meaning"],
+  properties: {
+    text: { type: "string", description: "The words as written." }, start: { type: "integer" }, end: { type: "integer" },
+    state: { type: "string", enum: ["resolved", "ambiguous", "unresolved", "clarified"], description: "resolved: one value. ambiguous: several readings, asked about. unresolved: needs what the task did not name, such as a business calendar. clarified: the person said which." },
+    value: timeValue, meaning: { type: "string", description: "How it was read, in words." },
+    candidates: { type: "array", items: { type: "object", required: ["value", "reading"], properties: { value: timeValue, reading: { type: "string" } } } },
+    question: { type: "string", description: "What to ask the person." },
+  },
+};
+const runTime: JsonSchema = { type: "object", required: ["frame", "mentions"], properties: { frame: timeFrame, mentions: { type: "array", items: timeMention } } };
+const timeAsk = {
+  timeZone: { type: "string", minLength: 1, maxLength: 64, description: "An IANA time zone to read times in for this task only, such as Asia/Tokyo. Left out: the caller's own." },
+  firstDayOfWeek: { type: "integer", minimum: 1, maximum: 7, description: "The first day of a week for this task only: Monday 1 to Sunday 7. Left out: the caller's format region's." },
+  businessCalendar: {
+    type: "object", required: ["id"], additionalProperties: false, description: "A business calendar the caller may read, by id, to count working days by; its newest version unless one is named. Left out: working days are not counted.",
+    properties: { id: { type: "string", minLength: 1, maxLength: 100 }, version: { type: "integer", minimum: 1 } },
+  },
+} satisfies Record<string, JsonSchema>;
+
 const run: JsonSchema = {
   type: "object", required: ["id", "session", "state", "prompt", "answer", "profileVersion", "provider", "use", "startedAt", "steps"],
   properties: {
@@ -54,6 +98,7 @@ const run: JsonSchema = {
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
     skills: { type: "array", items: usedSkillSchema, description: "The caller's skills the run was given: named with @ or given, then those whose line fitted." },
+    time: { ...runTime, description: "The time the run reads its prompt in, fixed when it started, and the expressions of time in its prompt, worked out. While one is ambiguous or unresolved, the run's calls that change something are refused." },
   },
 };
 const event: JsonSchema = {
@@ -89,6 +134,7 @@ const resolved: JsonSchema = {
     selection: { description: "The selection, as the app's provider described it." }, viewState: { description: "What the surface shows, as the provider described it." },
     contentRefs: { type: "array", items: { type: "object", properties: { resource: ref, capability: { type: "string" }, input: { type: "object" }, description: { type: "string" } } } },
     note: { type: "string" },
+    time: { type: "object", description: "The time a run started now would read its prompt in: the clock, the caller's time zone, week rule and language, and the version of the context they were resolved from." },
   },
 };
 
@@ -113,7 +159,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       description: "Checks a description of what a person has open, in the workspace's context protocol, as Copilot takes it: keeps the resources the caller may read, with their names and current revisions, says why the others were left out, and says what Copilot sees there: the selection an app described (content), only which file is open (file), or only which app and page (page). It never learns a person's page by itself: the envelope is given.",
       input: { type: "object", required: ["context"], additionalProperties: false, properties: { context: contextEnvelopeSchema } },
       output: resolved,
-    }, ({ context }, call) => contexts.resolve(context, call)),
+    }, async ({ context }, call) => ({ ...await contexts.resolve(context, call), time: (await runs.readTime("", {}, call)).frame })),
 
     define({
       ...query, id: "copilot.profile.read",
@@ -146,9 +192,22 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       },
     }, (input, call) => profiles.change(input, call)),
 
-    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[] }>({
+    define<{ text: string; timeZone?: string; firstDayOfWeek?: WeekDay; minimalDaysInFirstWeek?: number; businessCalendar?: { id: string; version?: number } }>({
+      ...query, id: "copilot.time.resolve",
+      description: "Works out what a text says of time, as Copilot reads a prompt: each expression such as tomorrow, next Monday, the end of the month, in 3 working days, or 2026-12-07 at 9:00, in English or Chinese, as a typed value (a date, a time on a day with its instant, or a range of days) under an explicit frame: the server's clock now, the time zone, the week rule and a business calendar, which the answer names with where each came from. Left out, they are the caller's own settings; given, they hold for this answer only and change nothing else. An expression people read two ways, such as next Friday said on a Wednesday, comes with both readings and the question to ask; one that needs a business calendar none was named for says so. Nothing is guessed.",
+      input: {
+        type: "object", required: ["text"], additionalProperties: false,
+        properties: {
+          text: { type: "string", minLength: 1, maxLength: 4000, description: "The words to read, such as a prompt." }, ...timeAsk,
+          minimalDaysInFirstWeek: { type: "integer", minimum: 1, maximum: 7, description: "How many days the first week of a year needs, for this answer only." },
+        },
+      },
+      output: runTime,
+    }, ({ text, ...ask }, call) => runs.readTime(text, ask, call)),
+
+    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[]; timeZone?: string; firstDayOfWeek?: WeekDay; businessCalendar?: { id: string; version?: number }; language?: string }>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
-      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. Answers at once with the run; follow it with copilot.run.read.",
+      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. The times the prompt names are worked out when the run starts, in the caller's time zone, week rule and a business calendar unless the task names its own (timeZone, firstDayOfWeek, businessCalendar), and kept with the run as time; while one of them is ambiguous, Copilot asks and calls that change something are refused until the person says which, by copilot.run.steer or in the next turn. Answers at once with the run; follow it with copilot.run.read.",
       input: {
         type: "object", required: ["prompt"], additionalProperties: false,
         properties: {
@@ -157,6 +216,8 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
           skills: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", maxLength: 100 }, description: "Skills of the caller's to apply, by id, as copilot.skill.list answers them; one off or not theirs is left out. A skill named in the prompt with @ and its name is applied too." },
+          ...timeAsk,
+          language: { type: "string", minLength: 2, maxLength: 64, description: "The language Copilot answers this task in, a BCP 47 tag such as de-DE. Left out: the profile's, else the person's message's." },
         },
       },
       output: run,

@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { UsedSkill } from "@open-workspace/core/skills";
 import type { ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
+import type { RunTime, TimeAsk, TimeFrame } from "./time.ts";
 
 /*
  * Sessions, runs and what a run says while it works (COP-05, COP-08, COP-11, COP-12; docs/design/copilot.md, section 5).
@@ -48,6 +49,8 @@ export interface ResolvedContext {
   contentRefs: ContentRef[];
   /** What Copilot sees here, in a sentence. */
   note: string;
+  /** The clock, the time zone, the week rule, the language and the context's version a run started now reads in (G8, GLB-051). */
+  time?: TimeFrame;
 }
 
 export const runStates = ["running", "waiting", "done", "failed", "cancelled"] as const;
@@ -116,6 +119,11 @@ export interface RunView {
   ask?: RunAsk;
   /** The person's skills the run was given (WA6): named with @ or given, then those whose line fitted. */
   skills?: UsedSkill[];
+  /**
+   * The time the run reads its prompt in, fixed when it started, and the expressions of time it found, worked out (G8).
+   * A run that resumes later keeps reading under it; what it may do is asked again at every call.
+   */
+  time?: RunTime;
 }
 
 export interface SessionSummary { id: string; title: string; createdAt: number; updatedAt: number; runs: number }
@@ -151,6 +159,15 @@ export interface StartRun {
   context?: ContextEnvelope;
   /** Skills of the caller's to apply, by id, as the composer's @ chose them (WA6); `@name` in the prompt names them too. */
   skills?: string[];
+  /**
+   * What the task names about time and language for itself (G8, GLB-052): the zone and week rule its expressions are
+   * read in, the business calendar working days are counted by, and the language it answers in. Each holds for this
+   * task only; none changes the person's settings, what they may do or where data may go.
+   */
+  timeZone?: TimeAsk["timeZone"];
+  firstDayOfWeek?: TimeAsk["firstDayOfWeek"];
+  businessCalendar?: TimeAsk["businessCalendar"];
+  language?: string;
 }
 
 /**

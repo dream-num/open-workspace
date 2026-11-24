@@ -77,6 +77,20 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.equal("skills" in (await store.run("default", "r2"))!, false);
   });
 
+  test(`${name}: a run keeps the time it reads its prompt in and the expressions it worked out (G8)`, async () => {
+    const store = await make();
+    await store.putSession(session("s1"));
+    const frame = {
+      now: "2026-11-29T17:00:00.000Z", timeZone: "America/New_York", today: "2026-11-29", week: { firstDay: 7 as const, minimalDays: 1 }, language: "en-US", formatLocale: "en-US",
+      sources: { timeZone: "settings" as const, week: "settings" as const, language: "settings" as const }, version: "config 1, packs bundled, tzdb 2025b",
+    };
+    const timed = run("r1", { time: { frame, mentions: [{ text: "next Monday", start: 5, end: 16, state: "clarified", value: { kind: "date", date: "2026-12-07" }, meaning: "Monday of next week" }] } });
+    await store.putRun(timed);
+    assert.deepEqual(await store.run("default", "r1"), timed);
+    await store.putRun(run("r2", { startedAt: 200 }));
+    assert.equal("time" in (await store.run("default", "r2"))!, false);
+  });
+
   test(`${name}: an agent's work is changed at the version read, and agents with no wake planned are found (WA2)`, async () => {
     const store = await make();
     await store.putAgent(agent("ada"), 0);

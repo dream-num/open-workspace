@@ -15,6 +15,9 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { TIME } from "@open-workspace/server-core/time";
+import type { BusinessCalendarRules } from "@open-workspace/intl/business";
+import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
@@ -106,7 +109,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS, TIME], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -215,7 +218,18 @@ export const copilot: ServerModule = {
     services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents, policy, audit: services.find(AUDIT_LOG),
-      work, backgroundProvider: piProvider(work.budgeted), skills,
+      work, backgroundProvider: piProvider(work.budgeted), skills, time: services.find(TIME) ?? createTimeService(),
+      // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
+      async calendar(id, version, context) {
+        const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as
+          { id: string; name?: string; version: number; rules: BusinessCalendarRules } | undefined;
+        return found && { id: found.id, version: found.version, ...(found.name ? { name: found.name } : {}), rules: found.rules };
+      },
+      async documentSettings(id, context) {
+        const found = await registry.execute("office.document.locale.get", { id }, context).catch(() => undefined) as
+          { id: string; contentLanguage: string; calculationLocale: string; calculationTimeZone: string; dateSystem: "1900" | "1904" | null; version: number } | undefined;
+        return found && { id: found.id, contentLanguage: found.contentLanguage, calculationLocale: found.calculationLocale, calculationTimeZone: found.calculationTimeZone, dateSystem: found.dateSystem, version: found.version };
+      },
     async settings(context) {
         const at = placesOf(context.workspace, context.actor.id);
         return {

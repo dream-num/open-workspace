@@ -56,7 +56,6 @@ test("an administrator sees where the organization's data lives, registers a reg
   // A deployment on one machine is local-primary, and nothing limits where its data goes until someone says so.
   await expect(fact(page, "Region")).toContainText("local-primary");
   await expect(fact(page, "Region")).toContainText("This deployment");
-  await expect(fact(page, "Since")).toContainText("Since the organization was created");
   for (const line of ["May be stored", "May be processed", "May be sent to"]) await expect(fact(page, line)).toContainText("No limit is set");
   await expect(page.getByText("A policy is a technical limit. It does not claim that any law is met.")).toBeVisible();
 

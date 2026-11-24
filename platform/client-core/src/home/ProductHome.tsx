@@ -51,13 +51,13 @@ function FilePicker({ kind, files, onClose }: { kind: Kind; files: WorkspaceFile
   return <Dialog title={t("workspace.openAFile")} className="ph-picker" onClose={onClose}>
     <nav className="ph-picker-path" aria-label={t("workspace.folder")}>
       <button type="button" onClick={() => setFolderId(null)}>{t("workspace.myFiles")}</button>
-      {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16}/>
+      {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16} className="ow-mirror"/>
         <button type="button" onClick={() => setFolderId(parent.id)}><UserText>{parent.name}</UserText></button></Fragment>)}
     </nav>
     <div className="ph-picker-list">
       {entries.length === 0 && <p>{t("workspace.noKindInFolder", nounParams(describe(kind, locale).plural))}</p>}
       {entries.map((entry) => isContainer(entry.kind)
-        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span><UserText>{entry.name}</UserText></span><ChevronRight size={18}/></button>
+        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span><UserText>{entry.name}</UserText></span><ChevronRight size={18} className="ow-mirror"/></button>
         : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span><UserText>{entry.name}</UserText></span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
     </div>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button></div>

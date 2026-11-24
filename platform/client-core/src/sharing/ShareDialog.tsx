@@ -171,7 +171,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
 
   const heading = <div className="sh-head">
     {view !== "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.back")} title={t("workspace.share.back")}
-      onClick={() => { setView("people"); setPicked([]); setFailure(""); }}><ArrowLeft size={24}/></button>}
+      onClick={() => { setView("people"); setPicked([]); setFailure(""); }}><ArrowLeft size={24} className="ow-mirror"/></button>}
     <h2 id={title}>{view === "settings" ? t("workspace.share.settingsFor", { name: embedded(file.name) }) : t("workspace.share.shareName", { name: embedded(file.name) })}</h2>
     {/* The workspace has no help pages of its own yet: the help button of Google's dialog is there, greyed out. */}
     {view !== "settings" && <button type="button" className="sh-icon" disabled aria-label={t("workspace.share.help")} title={t("workspace.share.helpUnavailable")}><CircleHelp size={24}/></button>}

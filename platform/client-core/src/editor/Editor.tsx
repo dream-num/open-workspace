@@ -596,7 +596,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             void leave(() => `#${returnTo.route}`).catch(handleError);
-          }}><ArrowLeft size={18}/>{t(returnLabel(returnTo))}</a>}
+          }}><ArrowLeft size={18} className="ow-mirror"/>{t(returnLabel(returnTo))}</a>}
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>

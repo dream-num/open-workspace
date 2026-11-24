@@ -200,14 +200,14 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
         : action.type === "move" ? <div className="move-browser">
           <div className="move-place">
             {place !== undefined && <button type="button" aria-label={t("workspace.back")} title={t("workspace.back")}
-              onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20}/></button>}
+              onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20} className="ow-mirror"/></button>}
             <strong>{place === undefined ? t("workspace.allLocations") : current ? <UserText>{current.name}</UserText> : t("workspace.myFiles")}</strong>
           </div>
           <div className="move-list" role="listbox" aria-label={t("workspace.destination")}>
             {place === undefined && <button type="button" role="option" aria-selected={false} onClick={() => setPlace(null)}>
-              <HardDrive size={20}/><span>{t("workspace.myFiles")}</span><ChevronRight size={20}/></button>}
+              <HardDrive size={20}/><span>{t("workspace.myFiles")}</span><ChevronRight size={20} className="ow-mirror"/></button>}
             {choices.map((folder) => <button type="button" role="option" aria-selected={false} key={folder.id} onClick={() => setPlace(folder.id)}>
-              {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span><UserText>{folder.name}</UserText></span><ChevronRight size={20}/></button>)}
+              {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span><UserText>{folder.name}</UserText></span><ChevronRight size={20} className="ow-mirror"/></button>)}
             {place !== undefined && choices.length === 0 && <p>{t(inProject || current ? "workspace.noFoldersInHere" : "workspace.noFoldersInMyFiles")}</p>}
           </div>
         </div>

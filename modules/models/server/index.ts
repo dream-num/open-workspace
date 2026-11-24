@@ -1,10 +1,12 @@
-import { withPrivateConnections } from "./policy.ts";
+import { combinedPolicy, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
+import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
-import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
@@ -23,8 +25,8 @@ import { serveVoice } from "./voice.ts";
 export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS], provides: [MODELS], events: modelEvents,
-    configuration: voiceSettings,
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY], provides: [MODELS], events: [...modelEvents, ...policyEvents],
+    configuration: [...voiceSettings, ...policySettings],
   },
   start(context, services) {
     const { config, modules = [] } = context;
@@ -34,13 +36,32 @@ export const models: ServerModule = {
     // Every use the loaded modules declare, read once: the manifests do not change while the server runs.
     const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
     const configuration = services.get(CONFIGURATION);
-    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: withPrivateConnections(voicePolicy(configuration, repository), configuration) });
-    const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG) });
+    const region = services.find(REGION_POLICY);
+    const audit = services.get(AUDIT_LOG);
+    // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
+    const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region })), configuration);
+    const calls = createCalls({
+      repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit,
+      async personal(context) {
+        const ref = refOfKey(await configuration.value<string>(policyKeys.personalModel, placesOf(context.workspace, context.actor.id)) ?? "");
+        if (!ref) return undefined;
+        const may = await configuration.value<boolean>(policyKeys.personalChoice, placesOf(context.workspace));
+        return { ref, ...(may === false ? { refused: "is set aside: your organization no longer lets people choose their own model." } : {}) };
+      },
+    });
+    // Where the deployment's connections compute an organization's data, for the region module's view of providers.
+    region?.declareProviders("models", async () => (await repository.connections()).map((connection) => ({
+      id: `models.${connection.id}`, name: connection.name, kind: "model", ...(connection.region ? { region: connection.region } : {}),
+      stores: false, processes: true, private: connection.private,
+    })));
+    const events = services.find(EVENTS);
+    if (events) tellPolicyChanges(configuration, events);
+    const voice = serveVoice(context, { calls, uses, repository, configuration, audit });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities],
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses }), ...voice.capabilities, ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy })],
       close: () => voice.close(),
     }));
   },

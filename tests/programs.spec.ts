@@ -90,6 +90,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     "recording_permission_check", "models_voice_get", "models_voice_set",
+    // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",

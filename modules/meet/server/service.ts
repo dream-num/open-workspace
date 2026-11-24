@@ -4,10 +4,13 @@ import type { JoinCall } from "@open-workspace/core/call-invitations";
 import type { AdmissionDecision, CallOrigin, CallView, JoinAnswer } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
+import { expandSeries } from "@open-workspace/intl/recurrence";
+import { addLocal, createTimeService, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { CallOriginRules, Calls } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { MeetingAccess, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
+import type { MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
 
 /*
  * Meetings (R2; RTC-009, RTC-012, RTC-022, RTC-026). A meeting is a business object with a code people join by; each
@@ -21,6 +24,12 @@ import type { MeetingAccess, MeetingRecord, MeetRepository, MessageRecord } from
  *   access to its files or to any conversation: those are decided by the file and the conversation.
  *
  * Direct and group calls from Meet's Calls are calls of origin `meet.call`: only the people rung may join them.
+ *
+ * Time (G7; GLB-028, GLB-050). A meeting keeps its own time zone, the organizer's when it is made, and its schedule as
+ * instants. Whoever reads it gets the instants, the wall clock of its own zone, and the time it is held next or now, so
+ * that each participant shows it in their own zone and names the meeting's where it differs; joining belongs to that
+ * occurrence. Changing a person's time zone moves no meeting. The languages of captions and of the transcript are the
+ * meeting's own (`MeetingLanguages`); the interface language is each reader's, from their context.
  */
 
 export const MEETING_ORIGIN = "meet.meeting";
@@ -39,6 +48,15 @@ export interface MeetingView {
   end?: number;
   timeZone: string;
   recurrence?: string;
+  /** The scheduled start and end as instants in UTC; `timeZone` is the zone they were planned in (GLB-028). */
+  startAt?: Instant;
+  endAt?: Instant;
+  /** The scheduled start and end on the wall clock of the meeting's own zone, as its organizer planned them. */
+  local?: { start: LocalDateTime; end?: LocalDateTime };
+  /** The time it is held now or next: a recurring meeting's occurrence, which a join belongs to (GLB-050). Absent once a series is over. */
+  occurrence?: { start: Instant; end?: Instant; local: LocalDateTime };
+  /** The languages of its captions and its transcript, each its own; neither is anyone's interface language. */
+  languages: MeetingLanguages;
   access: MeetingAccess;
   guests: boolean;
   createdAt: number;
@@ -51,12 +69,15 @@ export interface MeetingView {
 
 export interface MessageView { id: string; call: string; author: { id: string; name: string }; text: string; at: number }
 
+/** What a meeting is made or changed with. */
+export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages">>;
+
 export interface MeetService {
   rules: CallOriginRules[];
-  create(context: ExecutionContext, input: Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts">>): Promise<MeetingView>;
+  create(context: ExecutionContext, input: MeetingInput): Promise<MeetingView>;
   get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
-  update(context: ExecutionContext, id: string, change: Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts">>, expectedRevision?: number): Promise<MeetingView>;
+  update(context: ExecutionContext, id: string, change: MeetingInput, expectedRevision?: number): Promise<MeetingView>;
   /** Starts the meeting's call now, or answers the one that runs. */
   startSession(context: ExecutionContext, which: { meeting?: string; title?: string }): Promise<{ meeting: MeetingView; call: CallView }>;
   join(context: ExecutionContext, which: { meeting?: string; code?: string }, options: JoinCall): Promise<{ meeting: MeetingView; join: JoinAnswer }>;
@@ -75,6 +96,24 @@ export function newCode() {
 
 const noSuchMeeting = () => new WorkspaceError("not_found", "There is no meeting with that code here. Check the code, or ask the organizer for the link.");
 
+/** A language tag as BCP 47 writes it, in its canonical form; anything else is refused with the reason. */
+function languageOf(tag: LocaleTag | undefined, what: string): LocaleTag | undefined {
+  if (tag === undefined || tag === "") return undefined;
+  try {
+    const [canonical] = Intl.getCanonicalLocales(tag);
+    if (canonical) return canonical;
+  } catch { /* refused below */ }
+  throw new WorkspaceError("invalid_input", `The ${what} language "${tag}" is not a language tag. Write one as BCP 47 does, such as en-US or zh-CN.`);
+}
+/** The languages as given, each checked and kept apart; nothing chosen is nothing kept. */
+function languagesOf(given: MeetingLanguages | undefined): MeetingLanguages | undefined {
+  if (!given) return undefined;
+  const caption = languageOf(given.caption, "caption"), transcription = languageOf(given.transcription, "transcription");
+  return caption || transcription ? { ...(caption ? { caption } : {}), ...(transcription ? { transcription } : {}) } : undefined;
+}
+/** The longest a recurring meeting is looked ahead for its next occurrence: a year and a little, as the calendar reads. */
+const AHEAD = 400 * 86_400_000;
+
 export function createMeetService(options: {
   repository: MeetRepository;
   calls: Calls;
@@ -82,9 +121,43 @@ export function createMeetService(options: {
   memberships?: Memberships;
   defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean }>;
   now?: () => number;
+  /** The zone rules; the system's own when none is given. */
+  time?: ITimeService;
 }): MeetService {
   const { repository, calls } = options;
   const now = options.now ?? Date.now;
+  const time = options.time ?? createTimeService();
+  /** A zone the server knows, or the reason it is refused; a meeting's zone is never guessed from another. */
+  const zoneOf = (zone: TimeZoneId) => {
+    if (!time.isZone(zone)) throw new WorkspaceError("invalid_input", `"${zone}" is not a time zone this server knows. Name one as IANA does, such as Europe/Paris.`, { hintCapabilities: ["calendar.timezone.list"] });
+    return zone;
+  };
+  /**
+   * The time a meeting is held now or next. A meeting without a rule is held at its schedule; a recurring one at the
+   * first occurrence of its rule, read on its own zone's wall clock, that has not ended (GLB-030: a start the clocks
+   * skip is moved forward, a repeated one is the earlier, as iCalendar reads them).
+   */
+  function occurrenceOf(meeting: MeetingRecord): MeetingView["occurrence"] {
+    if (meeting.start === undefined) return undefined;
+    const local = (at: number) => time.toLocal(instant(at), meeting.timeZone);
+    if (!meeting.recurrence) {
+      return { start: instant(meeting.start), ...(meeting.end !== undefined ? { end: instant(meeting.end) } : {}), local: local(meeting.start) };
+    }
+    const length = meeting.end !== undefined ? meeting.end - meeting.start : 0;
+    const start = local(meeting.start);
+    const at = now();
+    try {
+      const [next] = expandSeries(time, {
+        uid: meeting.id, recurrence: meeting.recurrence,
+        time: { kind: "zoned", start, end: addLocal(start, length), timeZone: meeting.timeZone, dst: { skipped: "shiftForward", repeated: "earlier" } },
+      }, { from: instant(at - length), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 });
+      if (!next || next.time.kind !== "zoned") return undefined;
+      return { start: next.start, ...(meeting.end !== undefined ? { end: next.end } : {}), local: local(epochMilliseconds(next.start)) };
+    } catch {
+      // A rule that cannot be read names no occurrence; the meeting is still joined as it is.
+      return undefined;
+    }
+  }
   const origin = (meeting: MeetingRecord): CallOrigin => ({ type: MEETING_ORIGIN, id: meeting.id });
   const standing = (meeting: MeetingRecord, user: string): MeetingView["you"] =>
     meeting.host === user ? "host" : meeting.cohosts.includes(user) ? "cohost" : meeting.invitees.includes(user) ? "invited" : "none";
@@ -94,11 +167,16 @@ export function createMeetService(options: {
     const you = standing(meeting, context.actor.id);
     const manages = you === "host" || you === "cohost";
     const host = (await options.memberships?.people(meeting.workspace, [meeting.host]).catch(() => []))?.[0];
+    const occurrence = occurrenceOf(meeting);
     return {
       id: meeting.id, code: meeting.code, link: `#/meet/${meeting.code}`, ...(meeting.title ? { title: meeting.title } : {}),
       host: { id: meeting.host, name: host?.name ?? meeting.host }, cohosts: manages ? meeting.cohosts : [], invitees: manages ? meeting.invitees : [],
       ...(meeting.start !== undefined ? { start: meeting.start } : {}), ...(meeting.end !== undefined ? { end: meeting.end } : {}), timeZone: meeting.timeZone,
-      ...(meeting.recurrence ? { recurrence: meeting.recurrence } : {}), access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
+      ...(meeting.recurrence ? { recurrence: meeting.recurrence } : {}),
+      ...(meeting.start !== undefined ? { startAt: instant(meeting.start) } : {}), ...(meeting.end !== undefined ? { endAt: instant(meeting.end) } : {}),
+      ...(meeting.start !== undefined ? { local: { start: time.toLocal(instant(meeting.start), meeting.timeZone), ...(meeting.end !== undefined ? { end: time.toLocal(instant(meeting.end), meeting.timeZone) } : {}) } } : {}),
+      ...(occurrence ? { occurrence } : {}), languages: meeting.languages ?? {},
+      access: meeting.access, guests: meeting.guests, createdAt: meeting.createdAt, revision: meeting.revision,
       you,
       ...(running ? { call: { id: running.id, state: running.state, ...(running.startedAt ? { startedAt: running.startedAt } : {}) } } : {}),
     };
@@ -174,6 +252,9 @@ export function createMeetService(options: {
     const defaults = await options.defaults(context.workspace);
     const [invitees, cohosts] = await Promise.all([members(context, input.invitees), members(context, input.cohosts)]);
     if (input.start !== undefined && input.end !== undefined && input.end <= input.start) throw new WorkspaceError("invalid_input", "A meeting ends after it starts.");
+    // Its own zone, the organizer's when it is made (GLB-050); never the server's.
+    const timeZone = zoneOf(input.timeZone ?? context.localization?.timeZone ?? "UTC");
+    const languages = languagesOf(input.languages);
     const meeting = await repository.atomically(async (store) => {
       let code = newCode();
       while (await store.meetingByCode(code)) code = newCode();
@@ -181,7 +262,7 @@ export function createMeetService(options: {
         id: randomUUID(), workspace: context.workspace, code, ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
         cohosts: cohosts.filter((id) => id !== context.actor.id), invitees: invitees.filter((id) => id !== context.actor.id),
         ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}),
-        timeZone: input.timeZone ?? context.localization?.timeZone ?? "UTC", ...(input.recurrence ? { recurrence: input.recurrence } : {}),
+        timeZone, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(languages ? { languages } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
       await store.putMeeting(made);
@@ -201,6 +282,8 @@ export function createMeetService(options: {
     async update(context, id, change, expectedRevision) {
       const [invitees, cohosts] = await Promise.all([change.invitees && members(context, change.invitees), change.cohosts && members(context, change.cohosts)]);
       const defaults = await options.defaults(context.workspace);
+      if (change.timeZone) zoneOf(change.timeZone);
+      const languages = change.languages ? languagesOf(change.languages) : undefined;
       const meeting = await repository.atomically(async (store) => {
         const current = await store.meeting(context.workspace, id);
         if (!current || standing(current, context.actor.id) === "none") throw noSuchMeeting();
@@ -212,10 +295,12 @@ export function createMeetService(options: {
           ...(change.guests !== undefined ? { guests: change.guests && defaults.guests } : {}), ...(invitees ? { invitees: invitees.filter((user) => user !== current.host) } : {}),
           ...(cohosts ? { cohosts: cohosts.filter((user) => user !== current.host) } : {}), ...(change.start !== undefined ? { start: change.start } : {}),
           ...(change.end !== undefined ? { end: change.end } : {}), ...(change.timeZone ? { timeZone: change.timeZone } : {}),
-          ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), revision: current.revision + 1,
+          ...(change.recurrence !== undefined ? { recurrence: change.recurrence } : {}), ...(languages ? { languages } : {}), revision: current.revision + 1,
         };
         if (next.start !== undefined && next.end !== undefined && next.end <= next.start) throw new WorkspaceError("invalid_input", "A meeting ends after it starts.");
         if (!next.title) delete next.title;
+        // Languages given and none chosen in them clear both.
+        if (change.languages && !languages) delete next.languages;
         await store.putMeeting(next);
         await options.events?.publish(context, "meet.meeting.changed", { meeting: next.id, revision: next.revision, fields: Object.keys(change) }, { subject: next.id });
         return next;

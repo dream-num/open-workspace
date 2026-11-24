@@ -4,9 +4,11 @@ import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePa
 import {
   addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
+import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { api, useLoaded } from "./api";
 import { chipLabel, stepTitle, STARTER } from "./Chart";
 
 /*
@@ -143,6 +145,60 @@ function Field({ name, schema, value, onChange, variables, required, problem }: 
     {control}
     {picker}
     {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
+  </div>;
+}
+
+/**
+ * The connection and the operation of a step that calls an outside service (X6): chosen from the connections the
+ * person may use, by name, since a step names a connection and never an address. One it no longer lists, removed or
+ * turned off or not theirs to use, stays shown by its id, with what the checks say of it.
+ */
+function ConnectionChoice({ input, onChange, problem }: { input: Record<string, unknown>; onChange(next: Record<string, unknown>): void; problem?: FlowFinding }) {
+  const t = useT();
+  const id = useId();
+  const usable = useLoaded(() => api.usableConnections(), []);
+  const chosen = typeof input.connection === "string" ? input.connection : "";
+  const operation = typeof input.operation === "string" ? input.operation : "";
+  const connection = usable.value?.find((entry) => entry.id === chosen);
+  return <>
+    <div className={`fl-field ${problem ? "invalid" : ""}`}>
+      <label htmlFor={`${id}-connection`}>{t("flows.panel.connection")} *</label>
+      <p className="fl-field-hint">{t("flows.panel.connectionHint")}</p>
+      <select id={`${id}-connection`} value={chosen} onChange={(event) => { const { operation: _operation, ...rest } = input; onChange({ ...rest, connection: event.target.value }); }}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {chosen && !connection && <option value={chosen}>{chosen}</option>}
+        {(usable.value ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+      {usable.value && !usable.value.length && <p className="fl-field-hint">{t("flows.panel.noConnections")}</p>}
+      {connection?.needsApproval && <p className="fl-field-hint">{t("flows.panel.connectionApproval")}</p>}
+      {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
+    </div>
+    <div className="fl-field">
+      <label htmlFor={`${id}-operation`}>{t("flows.panel.operation")} *</label>
+      <select id={`${id}-operation`} value={operation} disabled={!chosen} onChange={(event) => onChange({ ...input, operation: event.target.value })}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {operation && !connection?.operations.some((entry) => entry.name === operation) && <option value={operation}>{operation}</option>}
+        {(connection?.operations ?? []).map((entry) => <option key={entry.name} value={entry.name}>{entry.description ? `${entry.name}: ${entry.description}` : entry.name}</option>)}
+      </select>
+    </div>
+  </>;
+}
+
+/** A value written as JSON, such as the schema a callback's body must match: kept as typed until it reads as JSON. */
+function JsonField({ name, hint, value, onChange }: { name: string; hint?: string; value: unknown; onChange(value: unknown): void }) {
+  const t = useT();
+  const id = useId();
+  const [text, setText] = useState(value === undefined ? "" : JSON.stringify(value, null, 2));
+  const [invalid, setInvalid] = useState(false);
+  return <div className={`fl-field ${invalid ? "invalid" : ""}`}>
+    <label htmlFor={id}>{name}</label>
+    {hint && <p className="fl-field-hint">{hint}</p>}
+    <textarea id={id} rows={4} value={text} onChange={(event) => {
+      setText(event.target.value);
+      if (!event.target.value.trim()) { setInvalid(false); onChange(undefined); return; }
+      try { onChange(JSON.parse(event.target.value)); setInvalid(false); } catch { setInvalid(true); }
+    }}/>
+    {invalid && <p className="fl-field-problem" role="note">{t("flows.panel.notJson")}</p>}
   </div>;
 }
 
@@ -298,15 +354,20 @@ export function StepPanel(props: PanelProps) {
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
     const properties = ((fn?.input.properties ?? {}) as Record<string, Schema>);
     const required = (fn?.input.required ?? []) as string[];
+    const outside = connectionStepIds.includes(node.function.split(":")[0]);
+    const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{stepTitle(node.function)}</h2>{actions}</div>
       <p className="fl-panel-lead">{fn?.description ?? t("flows.panel.missingFunction", { name: node.function })}</p>
       {fn && fn.effect !== "none" && <p className="fl-panel-note">{t(`flows.effect.${fn.effect}`)}{fn.preview ? ` ${t("flows.effect.previews")}` : ""}</p>}
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.inputs")}</legend>
-        {Object.entries(properties).map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
+        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
+        {outside && properties.schema && <JsonField name="schema" hint={typeof properties.schema.description === "string" ? properties.schema.description : undefined} value={input.schema}
+          onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.schema; else next.schema = value; change(next); }}/>}
       </fieldset>
     </div>;
   }

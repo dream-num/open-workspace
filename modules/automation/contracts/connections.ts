@@ -239,7 +239,7 @@ export const connectionOperations = {
 const stepFields = {
   connection: { type: "string", minLength: 1, description: "The connection's id, from automation.connection.list." },
   operation: { type: "string", minLength: 1, description: "One of the connection's operations, by its name." },
-  body: { description: "What is sent as the request's JSON body; for GET and DELETE, an object of query parameters." },
+  body: { type: "object", description: "What is sent, by name: the fields of the request's JSON body; for GET and DELETE, the query parameters." },
 };
 
 /** The two steps a flow calls out with: the functions `automation.connection.call:1@default` and `automation.connection.wait:1@default`. */

@@ -25,7 +25,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W1 | Becomes an entry point that only puts packages together | done |
-| W10 | The embedded picker and editor as entries of their own | Implemented in [#179](https://github.com/dream-num/open-workspace/pull/179), with Google reference measurements outstanding |
+| W10 | The embedded picker and editor as entries of their own | done. Implemented in [#179](https://github.com/dream-num/open-workspace/pull/179); compared with Google Picker and Google Docs' embedded modes on 2026-11-24 ([drive.md](../../docs/ui/drive.md#embedded-picker), [editor.md](../../docs/ui/editor.md#embedded)) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

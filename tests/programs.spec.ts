@@ -124,6 +124,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline", "copilot_activity_list", "copilot_activity_undo",
+    // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
+    // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
+    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

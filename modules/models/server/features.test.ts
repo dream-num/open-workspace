@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { memoryAudit } from "@open-workspace/server-core/audit";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { ModelFeatureDeclaration, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { createCalls, type DeclaredUse } from "./calls.ts";
+import { createFeatures, declaredFeatures } from "./features.ts";
+import { memoryModels } from "./memory.ts";
+import type { ModelsRepository } from "./repository.ts";
+
+/*
+ * Features (features.ts; decision 0054): the step that keeps on what an upgraded organization used (AI-10), the news of
+ * a feature that came later, and the refusal a call of a use gets while its feature is off or withheld (AI-03). The
+ * scenarios through HTTP and MCP on both databases are apps/api/src/ai-features.test.ts.
+ */
+
+const context: ExecutionContext = { workspace: "default", role: "owner", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "r1" };
+const use = (id: string, kind: ModelUseDeclaration["kind"]): ModelUseDeclaration => ({ id, kind, label: id, description: `The use ${id}.` });
+const feature = (id: string, uses: string[], extra: Partial<ModelFeatureDeclaration> = {}): ModelFeatureDeclaration =>
+  ({ id, name: `Feature ${id}`, description: "Does a thing.", uses, sends: ["typed"], runs: "asked", ...extra });
+const minutes = { id: "minutes", models: [use("minutes.summary", "chat"), use("minutes.title", "fast")], aiFeatures: [feature("minutes.notes", ["minutes.summary", "minutes.title"])] };
+const chat = { id: "chat", models: [use("chat.voice", "transcription"), use("chat.voiceMessage", "transcription")],
+  aiFeatures: [feature("chat.dictation", ["chat.voice"]), feature("chat.voiceTranscripts", ["chat.voiceMessage"], { runs: "itself" })] };
+const later = { id: "sites", models: [use("sites.generate", "chat")], aiFeatures: [feature("sites.pages", ["sites.generate"])] };
+
+async function setUp(repository: ModelsRepository, manifests: { id: string; models: ModelUseDeclaration[]; aiFeatures: ModelFeatureDeclaration[] }[], withheld: string[] = []) {
+  const uses = new Map<string, DeclaredUse>(manifests.flatMap((manifest) => manifest.models.map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
+  const configuration = { value: async () => withheld } as unknown as ConfigurationService;
+  let gate: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
+  const calls = createCalls({ repository, secrets: sealedSecrets(memoryConfig(), randomBytes(32)), tasks: createTasks({ repository: memoryTasks() }), uses, runsQueues: true, feature: (entry, workspace) => gate(entry, workspace) });
+  const features = createFeatures({ repository, uses, features: declaredFeatures(manifests), configuration, calls, audit: memoryAudit(), now: () => 1000 });
+  gate = features.refusal;
+  return { features, calls, uses };
+}
+
+async function deployment(pending: string[]) {
+  const repository = memoryModels({ pending });
+  await repository.putConnection({ id: "c1", name: "Stand-in", preset: "openai-compatible", address: "http://127.0.0.1:9/v1", private: false, limits: { concurrency: 1, timeoutMs: 1000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada" });
+  await repository.putModel({ connection: "c1", model: "big", name: "Big", capabilities: ["chat", "tools"], corrected: false, enabled: true });
+  await repository.putModel({ connection: "c1", model: "ears", name: "Ears", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putModel({ connection: "c1", model: "gone", name: "Gone", capabilities: ["transcription"], corrected: false, enabled: false });
+  return repository;
+}
+
+test("AI-10: the upgrade keeps on, for each organization written down, the features whose uses were on and resolved, with the model written on the use", async () => {
+  const repository = await deployment(["default", "other"]);
+  await repository.putDefault({ kind: "chat", model: { connection: "c1", model: "big" }, changedAt: 1, changedBy: "ada" });
+  // Chat's voice input names a model that is off: it did not resolve, so nothing of it starts. Transcripts were turned off.
+  await repository.putUse({ workspace: "default", use: "chat.voice", enabled: true, model: { connection: "c1", model: "gone" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  await repository.putUse({ workspace: "default", use: "chat.voiceMessage", enabled: false, model: { connection: "c1", model: "ears" }, fallbacks: [], version: 4, changedAt: 1, changedBy: "ada" });
+  // The other organization turned its notes off.
+  await repository.putUse({ workspace: "other", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 1, changedBy: "bob" });
+  const { features, calls } = await setUp(repository, [minutes, chat]);
+  await features.introduce();
+
+  const state = async (workspace: string) => (await repository.features(workspace)).map((entry) => `${entry.feature} ${entry.enabled} ${entry.changedBy}`);
+  assert.deepEqual(await state("default"), ["minutes.notes true upgrade"]);
+  // The summary resolved through the chat default, which is written down; the title had no fast default and holds none.
+  assert.deepEqual((await repository.use("default", "minutes.summary"))?.model, { connection: "c1", model: "big" });
+  assert.equal(await repository.use("default", "minutes.title"), undefined);
+  assert.equal((await repository.use("default", "chat.voiceMessage"))?.version, 4, "a use turned off is left as it was");
+  // The other organization's title had no model either, and its summary was off: nothing starts there.
+  assert.deepEqual(await state("other"), []);
+  assert.deepEqual(await repository.pendingMoves(), []);
+  // What was on still answers with the model it used, and the kind's default changing afterwards changes nothing.
+  assert.equal((await calls.service.available("minutes.summary", context)).state, "ready");
+  await repository.putDefault({ kind: "chat", model: { connection: "c1", model: "ears" }, changedAt: 2, changedBy: "ada" });
+  assert.deepEqual(await calls.candidates("minutes.summary", "default"), [{ connection: "c1", model: "big" }]);
+  // Introduced once: a second start finds nobody pending and turns nothing on again.
+  await repository.putFeature({ workspace: "default", feature: "minutes.notes", enabled: false, noticed: true, version: 2, changedAt: 3, changedBy: "ada" });
+  await features.introduce();
+  assert.deepEqual(await state("default"), ["minutes.notes false ada"]);
+});
+
+test("a new deployment starts with every feature off, and a feature that comes later is news until noticed", async () => {
+  const repository = await deployment([]);
+  await repository.putDefault({ kind: "chat", model: { connection: "c1", model: "big" }, changedAt: 1, changedBy: "ada" });
+  const first = await setUp(repository, [minutes, chat]);
+  await first.features.introduce();
+  assert.deepEqual(await repository.features("default"), []);
+  assert.deepEqual((await repository.arrivals()).map((entry) => `${entry.feature} ${entry.announced}`), ["chat.dictation false", "chat.voiceTranscripts false", "minutes.notes false"]);
+  // The default alone serves nothing: the feature is off.
+  assert.deepEqual(await first.calls.service.available("minutes.summary", context), {
+    state: "not_enabled", reason: "Feature minutes.notes is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.",
+  });
+
+  const next = await setUp(repository, [minutes, chat, later]);
+  await next.features.introduce();
+  assert.deepEqual((await repository.arrivals()).filter((entry) => entry.announced).map((entry) => entry.feature), ["sites.pages"]);
+  assert.deepEqual(await repository.features("default"), [], "a feature that came later is off");
+});
+
+test("AI-03: a feature the deployment withholds refuses its uses with the reason, even where an organization had turned it on", async () => {
+  const repository = await deployment([]);
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: { connection: "c1", model: "big" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  await repository.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: 1, changedBy: "ada" });
+  const { calls } = await setUp(repository, [minutes], ["minutes.notes"]);
+  const refused = await calls.service.available("minutes.summary", context);
+  assert.equal(refused.state, "not_enabled");
+  assert.match(refused.reason!, /not offered by this deployment.*models\.features\.withheld/);
+  const open = await setUp(repository, [minutes]);
+  assert.equal((await open.calls.service.available("minutes.summary", context)).state, "ready");
+});

@@ -9,6 +9,7 @@
     "./agents": "./agents.ts",
     "./ai": "./ai.ts",
     "./connections": "./connections.ts",
+    "./connectors": "./connectors.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
     "./judgment": "./judgment.ts",

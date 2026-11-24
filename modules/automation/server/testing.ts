@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -309,5 +309,47 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     await store.removeAgentWatch("default", "f1");
     assert.equal(await store.agentWatch("default", "f1"), undefined);
     assert.deepEqual((await store.agentWatches("default")).map((entry) => entry.flow), ["f2"]);
+  });
+
+  test(`${name}: connectors and their connections are kept per organization, changed once per version, one of a person's per connector (X8)`, async () => {
+    const store = await make();
+    const connector = (id: string, change: Partial<Connector> = {}): Connector => ({
+      id, workspace: "default", name: `Service ${id}`, address: "https://mcp.example.com/mcp", signIn: { kind: "oauth", clientId: "workspace" }, clientSecretRef: "secret-1",
+      audience: { everyone: false, people: [], groups: ["sales"] }, data: { kinds: ["*"], private: false, region: "eu-west" }, enabled: true,
+      operations: [{ name: "list_opportunities", description: "Lists opportunities.", input: { type: "object" }, reads: true, state: "allowed", seenAt: 100 }],
+      version: 1, createdAt: 100, changedAt: 100, changedBy: "hedy", ...change,
+    });
+    const link = (id: string, change: Partial<ConnectorLink> = {}): ConnectorLink => ({
+      id, workspace: "default", connector: "c1", kind: "personal", person: { id: "ada", name: "Ada" }, state: "connected", secretRef: "token-1", account: "ada@sales.example",
+      uses: { flows: [] }, version: 1, changedAt: 100, ...change,
+    });
+    assert.equal(await store.putConnector(connector("c2", { name: "Zeta" })), true);
+    assert.equal(await store.putConnector(connector("c1", { name: "Alpha" })), true);
+    assert.equal(await store.putConnector(connector("c1", { workspace: "other" })), true);
+    assert.equal(await store.putConnector(connector("c1", { name: "Again" })), false, "a connector is added once");
+    assert.deepEqual((await store.connectors("default")).map((entry) => entry.id), ["c1", "c2"], "by name");
+    const held = connector("c1", { name: "Alpha", version: 2, operations: [{ ...connector("c1").operations[0], state: "changed", allowedAs: { description: "Lists.", input: { type: "object" }, reads: true } }] });
+    assert.equal(await store.putConnector(held, 1), true);
+    assert.equal(await store.putConnector(connector("c1", { version: 2 }), 1), false, "a change read at another version is refused");
+    assert.deepEqual(await store.connector("default", "c1"), held);
+
+    assert.equal(await store.putConnectorLink(link("l1")), true);
+    assert.equal(await store.putConnectorLink(link("l2")), false, "one connection of a person's per connector");
+    assert.equal(await store.putConnectorLink(link("l3", { kind: "organization", person: undefined, name: "Sales team", users: { everyone: false, people: [], groups: ["sales"], flows: ["f1"] }, changedAt: 200 })), true);
+    assert.equal(await store.putConnectorLink(link("l4", { kind: "organization", person: undefined, name: "Support", changedAt: 300 })), true, "several of the organization's");
+    assert.equal(await store.putConnectorLink(link("l5", { connector: "c2", person: { id: "bob", name: "Bob" }, state: "pending", pending: { stateHash: "h1", verifierRef: "v1", redirectUrl: "https://w/signed-in", until: 900, by: "bob" } })), true);
+    assert.deepEqual((await store.connectorLinks("default", { connector: "c1" })).map((entry) => entry.id), ["l1", "l3", "l4"]);
+    assert.deepEqual((await store.connectorLinks("default", { person: "bob" })).map((entry) => entry.id), ["l5"]);
+    assert.equal((await store.connectorLinkBySignIn("h1"))?.id, "l5");
+    const lapsed = link("l1", { state: "lapsed", reason: "The service ended the sign-in.", version: 2, changedAt: 400 });
+    assert.equal(await store.putConnectorLink(lapsed, 1), true);
+    assert.equal(await store.putConnectorLink(link("l1", { version: 2 }), 1), false);
+    assert.deepEqual(await store.connectorLink("default", "l1"), lapsed);
+    await store.removeConnectorLink("default", "l4");
+    assert.equal(await store.connectorLink("default", "l4"), undefined);
+    await store.removeConnector("default", "c1");
+    assert.equal(await store.connector("default", "c1"), undefined);
+    assert.deepEqual((await store.connectorLinks("default")).map((entry) => entry.id), ["l5"], "a connector's connections go with it");
+    assert.equal((await store.connector("other", "c1"))?.id, "c1");
   });
 }

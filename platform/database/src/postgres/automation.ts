@@ -3,6 +3,7 @@ import type { AutomationRepository } from "@open-workspace/automation-server/rep
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
+  connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
 
@@ -15,6 +16,49 @@ const updates = (columns: string, keys: string[]) => columns.split(", ").filter(
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   return repositoryOf<AutomationRepository>(database, {
+    connectors: async (on, workspace) =>
+      (await on.query<ConnectorRow>("SELECT * FROM automation_connectors WHERE workspace_id = $1 ORDER BY name COLLATE \"C\", id COLLATE \"C\"", [workspace])).rows.map(connectorRow),
+    connector: async (on, workspace, id) => {
+      const row = (await on.query<ConnectorRow>("SELECT * FROM automation_connectors WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && connectorRow(row);
+    },
+    async putConnector(on, entry, expectedVersion) {
+      const [workspace, id, name, version, body] = connectorValues(entry);
+      if (expectedVersion === undefined) {
+        return ((await on.query(`INSERT INTO automation_connectors (${connectorColumns}) VALUES (${places(connectorColumns)}) ON CONFLICT DO NOTHING`, [workspace, id, name, version, body])).rowCount ?? 0) > 0;
+      }
+      return ((await on.query("UPDATE automation_connectors SET name = $1, version = $2, body = $3 WHERE workspace_id = $4 AND id = $5 AND version = $6",
+        [name, version, body, workspace, id, expectedVersion])).rowCount ?? 0) > 0;
+    },
+    async removeConnector(on, workspace, id) {
+      await on.query("DELETE FROM automation_connector_links WHERE workspace_id = $1 AND connector_id = $2", [workspace, id]);
+      await on.query("DELETE FROM automation_connectors WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    async connectorLinks(on, workspace, filter = {}) {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      if (filter.connector) { values.push(filter.connector); where.push(`connector_id = $${values.length}`); }
+      if (filter.person) { values.push(filter.person); where.push(`person_id = $${values.length}`); }
+      return (await on.query<ConnectorLinkRow>(`SELECT * FROM automation_connector_links WHERE ${where.join(" AND ")} ORDER BY changed_at, id COLLATE "C"`, values)).rows.map(connectorLinkRow);
+    },
+    connectorLink: async (on, workspace, id) => {
+      const row = (await on.query<ConnectorLinkRow>("SELECT * FROM automation_connector_links WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && connectorLinkRow(row);
+    },
+    connectorLinkBySignIn: async (on, stateHash) => {
+      const row = (await on.query<ConnectorLinkRow>("SELECT * FROM automation_connector_links WHERE state_hash = $1", [stateHash])).rows[0];
+      return row && connectorLinkRow(row);
+    },
+    async putConnectorLink(on, link, expectedVersion) {
+      const [workspace, id, connectorId, person, stateHash, changedAt, version, body] = connectorLinkValues(link);
+      if (expectedVersion === undefined) {
+        return ((await on.query(`INSERT INTO automation_connector_links (${connectorLinkColumns}) VALUES (${places(connectorLinkColumns)}) ON CONFLICT DO NOTHING`,
+          [workspace, id, connectorId, person, stateHash, changedAt, version, body])).rowCount ?? 0) > 0;
+      }
+      return ((await on.query("UPDATE automation_connector_links SET person_id = $1, state_hash = $2, changed_at = $3, version = $4, body = $5 WHERE workspace_id = $6 AND id = $7 AND version = $8",
+        [person, stateHash, changedAt, version, body, workspace, id, expectedVersion])).rowCount ?? 0) > 0;
+    },
+    async removeConnectorLink(on, workspace, id) { await on.query("DELETE FROM automation_connector_links WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     tableWatch: async (on, workspace, flowId) => {
       const row = (await on.query<WatchRow>("SELECT * FROM automation_table_watches WHERE workspace_id = $1 AND flow_id = $2", [workspace, flowId])).rows[0];
       return row && watchRow(row);

@@ -64,6 +64,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
+    // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
+    "automation_connection_operations", "automation_connection_read", "automation_connection_write",
+    "automation_connector_add", "automation_connector_change", "automation_connector_connect", "automation_connector_delete",
+    "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",

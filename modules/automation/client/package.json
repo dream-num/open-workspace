@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Flows in the page: Discover, My flows, Activity, the flowchart editor, the panel in every app and Admin › Apps › Flows",
+  "description": "Flows in the page: Discover, My flows, Activity, the flowchart editor, the panel in every app and Admin \u203a Apps \u203a Flows",
   "exports": {
     ".": "./manifest.tsx",
-    "./admin": "./admin.tsx"
+    "./admin": "./admin.tsx",
+    "./settings": "./settings.tsx"
   },
   "dependencies": {
     "@open-workspace/automation-contracts": "workspace:*",
@@ -19,6 +20,11 @@
       {
         "export": "flows",
         "order": 50
+      },
+      {
+        "export": "connectionsSettings",
+        "from": "./settings",
+        "order": 117
       }
     ],
     "admin": [

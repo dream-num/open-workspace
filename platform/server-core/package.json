@@ -22,6 +22,7 @@
     "./config/testing": "./src/config/testing.ts",
     "./config/values": "./src/config/values.ts",
     "./cookies": "./src/cookies.ts",
+    "./data-policy": "./src/data-policy.ts",
     "./embedding": "./src/embedding.ts",
     "./documents": "./src/documents.ts",
     "./events": "./src/events/bus.ts",

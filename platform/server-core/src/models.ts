@@ -1,6 +1,7 @@
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { DataKind } from "./data-policy.ts";
 import { token } from "./module.ts";
 
 /*
@@ -37,6 +38,16 @@ export interface ModelUseDeclaration {
   priority?: "interactive" | "batch";
   /** The embedding module’s organization boolean setting which restricts this use to connections marked private. */
   privateConnectionSetting?: string;
+  /**
+   * The kinds of data a call of this use sends to its model (data-policy.ts): what an organization's policy keeps on
+   * connections marked private (A2). A use that says nothing is held to every kind a policy names.
+   */
+  sends?: DataKind[];
+  /**
+   * A person may choose their own model for this use, among those their organization allows, where it lets people
+   * choose (COP-07, A2): Copilot's conversations and writing help. Without it the organization's choice holds.
+   */
+  personal?: boolean;
 }
 
 /** The form of a use's id. */
@@ -103,6 +114,11 @@ export interface GenerateResult {
   toolCalls: ToolCall[];
   finish: "stop" | "length" | "tool-calls" | "content-filter" | "other";
   usage: ModelUsage;
+  /**
+   * What the caller should tell the person beside the answer, in their words (A2): the organization's budget nearly
+   * or fully used, or their own choice of model no longer allowed and the organization's answering instead.
+   */
+  notices?: string[];
 }
 
 export interface EmbedInput {
@@ -120,6 +136,8 @@ export interface Embeddings {
   usage: ModelUsage;
   /** The space actually used, including when an allowed fallback served the request. */
   source?: { connection: string; model: string };
+  /** As a generated answer's: what to tell the person beside it. */
+  notices?: string[];
 }
 
 /** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */

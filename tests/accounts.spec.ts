@@ -24,7 +24,11 @@ async function signInAs(page: Page, person: string) {
 
 test("serves nobody who has not signed in, and no page from another site", async ({ request }) => {
   const session = await request.get(`${SERVER}/workspace-api/session`).then((response) => response.json());
-  expect(session).toEqual({ principal: null, methods: [{ id: "oidc", kind: "oidc", name: "Test directory", start: "/workspace-api/sign-in/oidc" }] });
+  // The workspace keeps accounts of its own beside the directory (K7): those have no address to go to.
+  expect(session).toEqual({ principal: null, methods: [
+    { id: "account", kind: "password", name: "Open Workspace account" },
+    { id: "oidc", kind: "oidc", name: "Test directory", start: "/workspace-api/sign-in/oidc" },
+  ] });
 
   // The routes of the page, the capabilities over HTTP and MCP, and the Univer SDK's own routes all ask who is there.
   expect((await request.get(`${SERVER}/workspace-api/files`)).status()).toBe(401);

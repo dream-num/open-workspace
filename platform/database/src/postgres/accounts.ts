@@ -89,7 +89,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       [kind, now, who.userId ?? null, who.email?.toLowerCase() ?? null])).rows.map(linkOf),
 
     hasUser: async (on, id) => (await on.query("SELECT 1 FROM users WHERE id = $1", [id])).rowCount! > 0,
-    countSignedIn: async (on) => (await on.query<{ users: number }>("SELECT COUNT(DISTINCT user_id)::integer AS users FROM user_identities")).rows[0].users,
+    countSignedIn: async (on) => (await on.query<{ users: number }>("SELECT COUNT(*)::integer AS users FROM (SELECT user_id FROM user_identities UNION SELECT user_id FROM account_logins) AS people")).rows[0].users,
     userOf: async (on, issuer, subject) => person((await on.query<UserRow>(`
       SELECT users.id, users.name, users.email, users.picture FROM user_identities
       JOIN users ON users.id = user_identities.user_id WHERE issuer = $1 AND subject = $2

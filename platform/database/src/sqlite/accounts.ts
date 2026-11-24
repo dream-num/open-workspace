@@ -18,7 +18,8 @@ export const linkOf = (row: LinkRow): StoredLink => ({
 });
 
 export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
-  const count = database.prepare("SELECT COUNT(DISTINCT user_id) AS users FROM user_identities");
+  // Someone signed in through a provider, or has an account of the workspace's own (K7).
+  const count = database.prepare("SELECT COUNT(*) AS users FROM (SELECT user_id FROM user_identities UNION SELECT user_id FROM account_logins)");
   const userOf = database.prepare(`
     SELECT users.id, users.name, users.email, users.picture FROM user_identities
     JOIN users ON users.id = user_identities.user_id WHERE issuer = ? AND subject = ?

@@ -14,6 +14,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { AppsRepository } from "./apps-repository.ts";
@@ -208,6 +209,13 @@ export function ownAccounts(options: OwnAccountsOptions) {
     const invitation = await memberships.invitationLink?.(hash, now);
     return invitation ? { hash, invitation } : undefined;
   }
+
+  /**
+   * The id a new account gets. The first administrator's, made from the server's machine before anyone signed in,
+   * takes over the local person's, and with it what the workspace held before it had accounts, as the first person
+   * through a provider does.
+   */
+  const newAccountId = async (own: StoredLink | undefined) => own?.kind === "setup" && !(await repository.countSignedIn()) ? LOCAL_USER : randomUUID();
 
   /** The passkey and password answers of the second step. */
   async function secondStepPasses(userId: string, code: string, now: number) {
@@ -436,7 +444,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           const link = await linkOf(request.body.token, now);
           const email = link?.invitation?.email ?? (link?.own?.kind === "setup" ? link.own.email : undefined);
           if (!link || !email) throw USED();
-          user = { id: randomUUID(), email, name: name || email };
+          user = { id: await newAccountId(link.own), email, name: name || email };
           memo = { purpose: "create", user: user.id, link: link.hash };
         } else {
           const holder = await signedInHolder(request);
@@ -481,7 +489,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           throw new Refusal(403, { message: "Accounts here come from an invitation. Ask an administrator of your organization to invite you.", reason: "used" });
         }
         if (await repository.ownAccount(email)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
-        let id: string = randomUUID();
+        let id = await newAccountId(link.own);
         let password: string | undefined;
         let passkey: Awaited<ReturnType<typeof registered>>["passkey"] | undefined;
         if (typeof request.body?.password === "string") {

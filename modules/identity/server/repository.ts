@@ -72,8 +72,8 @@ export interface StoredLink {
 
 export interface AccountsRepository {
   /**
-   * How many people have signed in: users an identity is bound to. The local person of a workspace without accounts
-   * is a user no identity is bound to, until the first account takes it over.
+   * How many people have signed in: users an identity is bound to, and accounts of the workspace's own. The local
+   * person of a workspace without accounts is neither, until the first account takes it over.
    */
   countSignedIn(): Promise<number>;
   /** Whether a user is stored, including the local person before accounts are enabled. */

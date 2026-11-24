@@ -139,6 +139,37 @@ test("postgres: a change of groups asked for after a move began waits for the mo
   await change;
 });
 
+test("postgres: a cursor over the outbox never steps past an event whose transaction has not ended", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  const files = postgresFiles(database);
+  const outbox = postgresOutbox(database);
+  const following = async () => (await outbox.following({ workspace: "default", since: 0, limit: 10 })).map((entry) => entry.id);
+  for (const keep of [true, false]) {
+    const held = gate();
+    const published = gate();
+    const first = `early-${keep}`;
+    const later = `later-${keep}`;
+    // The first is numbered first and commits last.
+    const slow = files.atomically(async (store) => {
+      await outbox.add(event(first), 1);
+      await store.put("default", "me", folder(first));
+      published.open();
+      await held.opened;
+      if (!keep) throw new Error("changed my mind");
+    });
+    await published.opened;
+    await files.put("default", "me", folder(later));
+    await outbox.add(event(later), 2);
+    assert.ok(!(await following()).includes(later), "the later event waits behind the one still being published");
+    held.open();
+    await slow.catch(() => undefined);
+    const seen = await following();
+    assert.ok(seen.includes(later));
+    assert.equal(seen.includes(first), keep);
+    if (keep) assert.ok(seen.indexOf(first) < seen.indexOf(later), "in the order they were numbered");
+  }
+});
+
 test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: 15_000 }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);

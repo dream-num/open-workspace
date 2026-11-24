@@ -10,6 +10,8 @@ import type { ComposerDraft } from "./mentions";
  */
 
 export type SavedDraft = ComposerDraft;
+/** What the composer's microphone sends: what was said as text, or the recording as a voice message (VOI-034). */
+export type MicrophoneSends = "text" | "message";
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
 export type ChatStorage = ReturnType<typeof chatStorage>;
 
@@ -29,6 +31,7 @@ export function chatStorage(workspace: string, user: string) {
   const draftKey = (conversation: string, thread?: string) =>
     `open-workspace.chat.draft.${scope}.${JSON.stringify([conversation, thread ?? ""])}`;
   const prefix = `open-workspace.chat.pending.${scope}.`;
+  const microphoneKey = `open-workspace.chat.microphone.${scope}`;
   function all(): Pending[] {
     const entries: Pending[] = [];
     try {
@@ -52,6 +55,11 @@ export function chatStorage(workspace: string, user: string) {
         else remove(key);
       },
       clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),
+    },
+    /** The person's choice of what the microphone sends, remembered on this device; text until they choose (VOI-034). */
+    microphone: {
+      get: (): MicrophoneSends => read<MicrophoneSends>(microphoneKey) === "message" ? "message" : "text",
+      set: (sends: MicrophoneSends) => write(microphoneKey, sends),
     },
     outbox: {
       all,

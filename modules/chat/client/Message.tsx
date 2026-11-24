@@ -3,10 +3,12 @@ import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { File, Globe, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { CirclePause, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
+import { clock } from "./recording";
 import { MessageText } from "./Text";
 
 /*
@@ -82,6 +84,82 @@ export function MeetingCardView({ meeting, ready }: { meeting: NonNullable<ChatM
   </div>;
 }
 
+/** A recording's loudness over time, as bars: drawn for the eye; the time beside them says how long it is. */
+export function Bars({ values, played = 0 }: { values: number[]; played?: number }) {
+  const bars = values.length ? values : [0];
+  return <span className="ch-voice-bars" aria-hidden="true">
+    {bars.map((value, index) => <i key={index} className={(index + 1) / bars.length <= played ? "played" : undefined} style={{ height: `${Math.max(12, Math.round(value / 1024 * 100))}%` }}/>)}
+  </span>;
+}
+
+/**
+ * A voice message (VOI-033), as Google Chat draws one: play and pause, the waveform, how long it is, and its transcript
+ * under "View transcript". The recording is fetched when it is first played, through the capability a program reads it
+ * by, so that who may hear it is decided where who may read the message is.
+ */
+export function VoiceMessage({ message }: { message: ChatMessage }) {
+  const t = useT();
+  const voice = message.voice!;
+  const [playing, setPlaying] = useState(false);
+  const [played, setPlayed] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [open, setOpen] = useState(false);
+  const audio = useRef<HTMLAudioElement | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      const element = audio.current;
+      if (element) { element.pause(); URL.revokeObjectURL(element.src); }
+    };
+  }, []);
+
+  async function toggle() {
+    setProblem("");
+    try {
+      if (!audio.current) {
+        if (loading) return;
+        setLoading(true);
+        const recording = await chatApi.voice(message.conversation, message.id);
+        const bytes = Uint8Array.from(atob(recording.audio), (character) => character.charCodeAt(0));
+        const element = new Audio(URL.createObjectURL(new Blob([bytes], { type: recording.mediaType })));
+        if (!alive.current) { URL.revokeObjectURL(element.src); return; }
+        element.addEventListener("play", () => setPlaying(true));
+        element.addEventListener("pause", () => setPlaying(false));
+        element.addEventListener("ended", () => { setPlaying(false); setPlayed(0); });
+        element.addEventListener("timeupdate", () => setPlayed(Math.min(1, element.currentTime / Math.max(voice.seconds, .1))));
+        audio.current = element;
+      }
+      if (audio.current.paused) await audio.current.play();
+      else audio.current.pause();
+    } catch (failure) {
+      // A browser that cannot play the container says so, as a refusal of the server does.
+      if (alive.current) setProblem(failure instanceof DOMException ? t("chat.voice.cannotPlay") : errorText(failure));
+    } finally {
+      if (alive.current) setLoading(false);
+    }
+  }
+
+  const label = playing ? t("chat.voice.pause") : t("chat.voice.play");
+  return <div className="ch-voice" role="group" aria-label={t("chat.voice.message")} data-transcript={voice.transcript}>
+    <div className="ch-voice-row">
+      <button type="button" className="ch-voice-play" aria-label={label} title={label} aria-pressed={playing} disabled={loading} onClick={() => void toggle()}>
+        {playing ? <CirclePause aria-hidden="true" size={24}/> : <Play aria-hidden="true" size={24}/>}
+      </button>
+      <Bars values={voice.waveform} played={played}/>
+      <span className="ch-voice-time">{clock(voice.seconds)}</span>
+    </div>
+    {voice.transcript === "ready" && message.text && <button type="button" className="ch-voice-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? t("chat.voice.hideTranscript") : t("chat.voice.viewTranscript")}</button>}
+    {voice.transcript === "pending" && <p className="ch-voice-note" role="status">{t("chat.voice.transcribing")}</p>}
+    {voice.transcript === "failed" && <p className="ch-voice-note">{t("chat.voice.noTranscript")}</p>}
+    {open && voice.transcript === "ready" && <p className="ch-voice-transcript" lang={voice.language} dir="auto">{message.text}</p>}
+    {problem && <p className="ch-voice-note" role="alert">{problem}</p>}
+  </div>;
+}
+
 export function noticeText(notice: Notice, names: (ids: string[]) => string, t: ReturnType<typeof useT>) {
   switch (notice.kind) {
     case "created": return t("chat.notice.created", { name: names([notice.by]) });
@@ -114,14 +192,16 @@ export function MessageView(props: MessageProps) {
   const locale = useLocale();
   const { message, me } = props;
   // Matrix can deliver different edit events in the same millisecond.
-  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.text, message.unavailable, message.removed, locale]);
+  // A voice message keeps its player while its transcript arrives: what is playing goes on playing.
+  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, locale]);
   return <MessageRow key={version} {...props} locale={locale}/>;
 }
 
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   const [translation, setTranslation] = useState<{ text: string } | { error: string } | "loading">();
-  const canTranslate = Boolean(actions.translate && message.text && !message.unavailable && !message.removed);
+  // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
+  const canTranslate = Boolean(actions.translate && message.text && !message.voice && !message.unavailable && !message.removed);
   const hasTranslation = !!translation && translation !== "loading" && "text" in translation;
   const translationLabel = t(hasTranslation ? "chat.hideTranslation" : translation === "loading" ? "chat.translating" : "chat.translateMessage");
   async function translate() {
@@ -150,7 +230,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
-        {message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+        {message.voice ? <VoiceMessage message={message}/>
+          : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
         {canTranslate && translation && <div className="ch-translation">
           {translation === "loading" ? <p role="status">{translationLabel}</p>
@@ -172,7 +253,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {canTranslate && <button type="button" disabled={translation === "loading"} aria-label={translationLabel} title={translationLabel}
         aria-expanded={hasTranslation} onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
-      {mine && actions.edit && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
+      {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}

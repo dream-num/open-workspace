@@ -226,7 +226,11 @@ export interface FlowRunStep {
 /** What a step that calls through an outside connection waits for. */
 export interface FlowStepWait { for: "approval" | "callback"; connection: string; reason: string; until?: number; approval?: string }
 
-export interface FlowRunView extends FlowRunSummary { steps: FlowRunStep[] }
+export interface FlowRunView extends FlowRunSummary {
+  steps: FlowRunStep[];
+  /** What a run that is done answered: the output of its last step that was done, shown to whom it ran as alone (F4). */
+  answer?: unknown;
+}
 
 const shape = (properties: Record<string, JsonSchema>, required: string[]) =>
   ({ type: "object", properties, required, additionalProperties: false } as const);
@@ -433,7 +437,7 @@ export const flowOperations = {
     },
     output: { anyOf: [list(legacyRun), list(runSummary)] },
   },
-  getRun: { id: "automation.run.get", input: byId, output: shape({ ...summaryFields, steps: list(runStep) }, [...summaryRequired, "steps"]) },
+  getRun: { id: "automation.run.get", input: byId, output: shape({ ...summaryFields, steps: list(runStep), answer: { description: "What a run that is done answered: the output of its last step that was done, shown to whom it ran as alone." } }, [...summaryRequired, "steps"]) },
   resumeRun: { id: "automation.run.resume", input: byId, output: runHandle },
   cancelRun: { id: "automation.run.cancel", input: byId, output: runHandle },
   listFunctions: { id: "automation.function.list", input: shape({}, []), output: list(flowFunction) },

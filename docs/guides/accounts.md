@@ -2,11 +2,12 @@
 
 How identity works in the code today, and how to set it up. The target, with organizations, memberships and authorization per resource, is section 8 of [architecture.md](../architecture.md).
 
-## Two ways to run
+## Three ways to run
 
 | `WORKSPACE_AUTH` | Meaning |
 | --- | --- |
 | `local` (the default) | A workspace of one's own. There are no accounts; every request is the same local person, the owner of the deployment's first organization, and may do everything |
+| `accounts` | Accounts the workspace keeps itself: passkeys and passwords, made from invitation links ([below](#accounts-of-the-workspaces-own)). With the `WORKSPACE_OIDC_*` settings a company's provider is offered beside them |
 | `oidc` | Accounts. People sign in with an OpenID Connect provider; each has their own files and shares them with others of their organization |
 
 Every way into the server asks `identify` in [platform/server-core/src/identity.ts](../../platform/server-core/src/identity.ts): the HTTP routes, the Univer SDK's endpoints including WebSocket upgrades, and the MCP endpoint. It turns a request into a `Principal` ([platform/core/src/api.ts](../../platform/core/src/api.ts)): a user, whether it is a person or an agent, scopes (`read`, `write`, and `admin` for the deployment's administrators), the organization it works in with its role there, and the app it acts through, if any. Modules see only the principal and never how someone signed in.
@@ -75,9 +76,22 @@ A way of signing in implements `SignInProvider` in [provider.ts](../../modules/i
 | OpenID Connect | Built | Covers Google, Microsoft Entra, Okta, Keycloak, Auth0 and most company directories |
 | OAuth 2.0 without OpenID Connect, such as GitHub | Not built | Each provider needs its own call for the profile |
 | SAML 2.0 | Not built, and not planned inside the application | Put an identity broker (Keycloak, Authentik, Zitadel) in front and speak OpenID Connect to it |
-| Passwords, email codes | Not built | Means keeping credentials ourselves |
+| Passkeys and passwords | Built (K7) | Accounts of the workspace's own, [below](#accounts-of-the-workspaces-own) |
+| Email codes | Not built | Depends on mail arriving and adds a third way to guard ([requirements-accounts.md](../requirements-accounts.md), Open) |
 
 Signing in and giving programs access are different things. People sign in with the ways above; programs get tokens from the workspace acting as an OAuth authorization server, as the next section says.
+
+## Accounts of the workspace's own
+
+With `WORKSPACE_AUTH=accounts` the workspace signs people in itself (K7, [decision 0059](../decisions/0059-accounts-of-the-workspaces-own.md), [requirements-accounts.md](../requirements-accounts.md); [modules/identity/server/own-accounts.ts](../../modules/identity/server/own-accounts.ts)). How each thing is kept is in the identity module's [design](../../modules/identity/DESIGN.md#accounts-of-the-workspaces-own-k7).
+
+- **The first administrator.** `pnpm admin:first ada@example.com` on the server's machine names them and prints a link that makes their account once, within 24 hours. Before anyone signed in, that account takes over the local person's files and the first organization.
+- **Accounts come from invitations.** In Admin › Directory › Users an administrator invites an address and, where the workspace sends no mail, takes a link to share (`organization.invitation.create` with `link: true`); the link makes the account once and ends with the invitation. Someone signed in with that address joins with it instead. There is no sign-up without a link.
+- **Signing in.** The page asks for the address, then offers the passkey first and the password as the other way, then the second step when it is on. A passkey is verified on the server with `node:crypto` and asks for the device's own check of the person, so it needs no second step. A password is 12 to 128 characters, refused when common or the person's own name or address, and kept as a scrypt hash. The second step is a code from an authenticator app, with ten backup codes shown once. An unknown address and a wrong password get the same answer.
+- **Attempts** are limited with the service accounts' mechanism and settings: after `identity.credentialAttempts` (10) wrong passwords for an address, or ten times as many from one connection, attempts wait `identity.credentialLockoutSeconds` (60), doubling up to 15 minutes, and the answer is 429 with `Retry-After`.
+- **Getting back in.** Where something provides the mail port (`OUTBOUND_MAIL`; nothing does yet), "Forgot password?" mails a link that works once for `identity.recoveryLinkMinutes` (60). Otherwise an administrator issues a link in Users (`identity.account.recoverylink`), shown once, working once for `identity.administratorLinkHours` (24), in the audit log both when issued and when used. The last owner runs `node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/recover-account.ts ada@example.com` on the server's machine; it prints a link for an owner or a deployment administrator, and does nothing while a link it printed is unused. A recovery link ends the account's other sessions and lets the person choose a new password without the old one.
+- **Each person's ways in** are in the account menu, Signing in and security: passkeys by name, the password, the second step.
+- **Moving to a company's provider.** Set the `WORKSPACE_OIDC_*` settings beside `WORKSPACE_AUTH=accounts`. An organization's administrators confirm the rule "Bind accounts to the company's sign-in service" (`identity.providerBinding`, `address`): at a member's first sign-in through the provider, the identity whose verified address is that member's becomes their account, with everything they had. Without the rule nothing is bound. Then "Members may sign in with a workspace password or passkey" (`identity.ownSignIn`) off refuses a bound member's password or passkey with the reason.
 
 ## Apps and programs
 
@@ -114,4 +128,4 @@ A service that is off is off everywhere for that organization: its apps leave th
 
 ## What is not there
 
-Synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own; apps that keep a secret of their own and act for people (confidential clients): only a service account has a secret. A service account as a member of a shared drive, and its name in the editors' version history, which both ask the directory of members ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open).
+For accounts of the workspace's own: an organization requiring the second step, the list of where a person is signed in and the notice of a new device, open registration and joining by a domain, which need an address proved by mail ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open). Synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own; apps that keep a secret of their own and act for people (confidential clients): only a service account has a secret. A service account as a member of a shared drive, and its name in the editors' version history, which both ask the directory of members ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open).

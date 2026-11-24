@@ -245,11 +245,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ask(ada, laptop, key, [{ type: "drive.file", id: financeDrive.id }]);
     await capability("authorization.approval.approve", { key: laptop.key, user: "ada" }, mia);
     assert.equal((await content(budget.id, ada, laptop)).status, 200);
-    // The laptop has the sheet open in its editor: the collaboration service answers what it may do there.
-    const opened = await proved("POST", routes.fileUnit(budget.id), ada, laptop, {});
+    // The laptop has a sheet of the Drive open in its editor: the collaboration service answers what it may do there.
+    const plan = (await call("POST", routes.files, { kind: "sheet", name: "Plan", parentId: financeDrive.id }, ada)).body as FileView;
+    const opened = await proved("POST", routes.fileUnit(plan.id), ada, laptop, {});
     assert.equal(opened.status, 200, JSON.stringify(opened.body));
     assert.equal(opened.headers["cache-control"], "private, no-store");
-    const may = async () => ((await proved("POST", "/universer-api/authz/-/object/-/batch_allowed", ada, laptop, { requests: [{ unitID: budget.id, objectID: budget.id, actions: [0] }] }))
+    const may = async () => ((await proved("POST", "/universer-api/authz/-/object/-/batch_allowed", ada, laptop, { requests: [{ unitID: plan.id, objectID: plan.id, actions: [0] }] }))
       .body.objectActions as { actions: { allowed: boolean }[] }[])[0].actions[0].allowed;
     assert.equal(await may(), true);
 

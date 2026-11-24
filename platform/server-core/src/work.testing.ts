@@ -26,6 +26,25 @@ export function auditContract(name: string, make: () => AuditRepository | Promis
     assert.deepEqual((await store.list({ workspace: "default", before: "a3", limit: 1 })).map((entry) => entry.id), ["a2"]);
   });
 
+  test(`${name}: the audit is filtered by a period, a kind of action and a file (ENT-015)`, async () => {
+    const store = await make();
+    const about = (id: string) => ({ resource: { workspace: "default", type: "drive.file", id } });
+    await store.add(record("b1", { at: 1000, capability: "drive.file.download", operation: about("file-1") }));
+    await store.add(record("b2", { at: 2000, capability: "drive.admin.file.transfer", operation: about("file-1") }));
+    await store.add(record("b3", { at: 3000, capability: "drive.file.download", operation: about("file-2") }));
+    await store.add(record("b4", { at: 4000, capability: "identity.session.end" }));
+    const ids = async (filter: Omit<Parameters<AuditRepository["list"]>[0], "workspace" | "limit">) =>
+      (await store.list({ workspace: "default", limit: 10, ...filter })).map((entry) => entry.id);
+    assert.deepEqual(await ids({ from: 2000, to: 4000 }), ["b3", "b2"]);
+    assert.deepEqual(await ids({ kind: "drive." }), ["b3", "b2", "b1"]);
+    assert.deepEqual(await ids({ kind: "drive.admin." }), ["b2"]);
+    assert.deepEqual(await ids({ resource: "file-1" }), ["b2", "b1"]);
+    assert.deepEqual(await ids({ resource: "file-1", kind: "drive.file.", from: 0, to: 1001 }), ["b1"]);
+    // A kind is a prefix of the capability's name, never a pattern: a `%` or `_` in it matches itself alone.
+    assert.deepEqual(await ids({ kind: "drive_file" }), []);
+    assert.deepEqual(await ids({ kind: "%" }), []);
+  });
+
   test(`${name}: audit preserves the exact service, origin and resource revision alongside a person's records`, async () => {
     const store = await make();
     const request = record("request");

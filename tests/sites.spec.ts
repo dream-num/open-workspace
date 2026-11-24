@@ -11,6 +11,35 @@ import { cli, signInCli } from "./support/cli";
 
 const command = promisify(execFile);
 
+test("the Sites editor's side panel and settings keep the measures read from Google Sites", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const created = await request.post("/workspace-api/capabilities/sites.project.create", { data: { name: "Measures" } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id } = await created.json();
+  await page.goto(`/#/file/${id}`);
+  const panel = page.getByRole("complementary", { name: "Insert, pages and themes" });
+  await expect(panel).toHaveCSS("width", "256px");
+  await expect(panel.getByRole("tab", { name: "Pages" })).toHaveCSS("height", "48px");
+  const tile = panel.getByRole("tabpanel").getByRole("button").first();
+  await expect(tile).toHaveCSS("width", "88px");
+  await expect(tile).toHaveCSS("height", "66px");
+  await panel.getByRole("tab", { name: "Pages" }).click();
+  const add = panel.getByRole("button", { name: "New page" });
+  await expect(add).toHaveCSS("width", "56px");
+  await expect(add).toHaveCSS("height", "56px");
+  await panel.getByRole("tab", { name: "Themes" }).click();
+  const theme = panel.locator(".ss-swatch").first();
+  await expect(theme).toHaveCSS("width", "215px");
+  await expect(theme).toHaveCSS("height", "122px");
+  await expect(theme).toHaveCSS("border-radius", "10px");
+  await page.locator('.ss-icon[aria-label="Settings"]').click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toHaveCSS("width", "707px");
+  const section = settings.getByRole("button", { name: "Navigation" });
+  await expect(section).toHaveCSS("height", "48px");
+  await expect(section).toHaveCSS("width", "256px");
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`static Sites editor, private preview and published address at ${viewport.width}×${viewport.height} (SAT-06, SAT-12, SAT-14)`, async ({ page, request, baseURL }) => {
     await page.setViewportSize(viewport);
@@ -34,6 +63,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
       await page.getByRole("button", { name: "Publish", exact: true }).click();
       const publish = page.getByRole("dialog", { name: "Publish to the web" });
+      // Google Sites' publish dialog is 500px wide; on a phone the dialog keeps 16px from the edges.
+      await expect(publish).toHaveCSS("width", viewport.width === 1440 ? "500px" : "358px");
       const address = `field-${id.slice(0, 12)}`;
       await publish.getByLabel("Web address").fill(address);
       await publish.getByRole("button", { name: "Publish", exact: true }).click();

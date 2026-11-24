@@ -1,0 +1,206 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * Flows from words, and AI steps (F2; docs/requirements-flows.md): describing a flow on Discover, the templates, the
+ * AI steps in the picker and a Decide step's answer in a run, and running a flow from Copilot by its name. The model
+ * is the stand-in of support/model-stub.mjs, told what to answer: no real provider is called. The mail, the sheet and
+ * the chat are the stand-ins of the automation module's test fixture.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+let connection: string;
+/** What the stand-in answers next, in order: a JSON value as a model would write it, or `{ toolCalls }`, or `{ say }`. */
+const script = (responses: object[]) => fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ model: "gpt-4.1", responses: responses.map((response) => "toolCalls" in response ? response : "say" in response ? { text: (response as { say: string }).say } : { text: JSON.stringify(response) }) }),
+});
+async function capability<T = unknown>(request: APIRequestContext, id: string, input: object = {}): Promise<T> {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
+  return response.json() as Promise<T>;
+}
+interface Flow { id: string; draftRevision: number; enabled: boolean; name: string }
+const exported = (name: string) => ({ as: `\${ $context + { ${name}: . } }` });
+const head = (name: string, title: string) => ({ dsl: "1.0.0", namespace: "default", name, version: "1.0.0", title });
+async function deleteFlows(request: APIRequestContext) {
+  for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) {
+    await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
+  }
+}
+/** Turns one of the module's uses of a model on or off, as an administrator does in Admin › Apps › AI models. */
+async function use(request: APIRequestContext, id: string, enabled: boolean) {
+  const { uses } = await capability<{ uses: { id: string; version: number }[] }>(request, "models.use.list");
+  await capability(request, "models.use.update", { use: id, expectedVersion: uses.find((entry) => entry.id === id)!.version, enabled });
+}
+const chart = (page: Page) => page.getByRole("list", { name: "Steps" });
+const card = (page: Page, pointer: string) => chart(page).locator(".fl-card", { has: page.locator(`[data-pointer="${pointer}"]`) });
+
+test.beforeAll(async ({ request }) => {
+  stub = await startModelStub();
+  const made = await capability<{ id: string }>(request, "models.connection.create", { preset: "openai-compatible", name: "Flows stand-in", address: stub.url, key: STUB_KEY });
+  connection = made.id;
+  await capability(request, "models.connection.test", { id: connection });
+  await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } });
+});
+test.afterAll(async ({ request }) => {
+  await capability(request, "models.connection.remove", { id: connection });
+  await stub.close();
+});
+test.beforeEach(async ({ request }) => {
+  await startEmpty({ request });
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+});
+test.afterEach(async ({ request }) => deleteFlows(request));
+
+test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, Extract, Add row, a Check if with two paths and a Chat message on one; nothing has run", async ({ page, request }) => {
+  await capability(request, "flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount", "Due"] });
+  await script([{
+    name: "Invoices over 1,000",
+    starter: { kind: "event", event: "flowsfixture.mail.received" },
+    steps: [
+      { kind: "step", name: "extract", function: "automation.ai.extract", input: { text: "${ $workflow.input[0].data.text }", fields: { amount: { type: "number" }, due: { type: "date" } } } },
+      { kind: "step", name: "addRow", function: "flowsfixture.table.row.add", input: { row: { Amount: "${ $context.extract.values.amount }", Due: "${ $context.extract.values.due }" } } },
+      { kind: "checkIf", when: "${ $context.extract.values.amount > 1000 }", yes: { label: "Over 1,000", steps: [{ kind: "step", name: "tell", function: "flowsfixture.chat.message.send", input: { space: "finance", text: "An invoice over 1,000 arrived." } }] }, otherwise: { label: "Otherwise", steps: [] } },
+    ],
+  }]);
+  await page.goto("/#/flows");
+  const describe = page.getByRole("form", { name: "Describe a flow" });
+  await expect(describe.getByRole("button", { name: "Create" })).toBeDisabled();
+  await describe.getByRole("textbox", { name: "Describe a flow" }).fill("when a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000");
+  await describe.getByRole("button", { name: "Create" }).click();
+
+  // The editor opens on the proposal as a flowchart, named, and off.
+  await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/, { timeout: 30_000 });
+  await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Invoices over 1,000");
+  await expect(chart(page).locator(".fl-starter")).toContainText("flowsfixture.mail.received");
+  await expect(card(page, "/do/0/extract")).toContainText("Extract");
+  await expect(card(page, "/do/0/extract")).toContainText("AI");
+  await expect(card(page, "/do/1/addRow")).toContainText("Add table row");
+  const over = chart(page).getByRole("region", { name: "Over 1,000" });
+  await expect(over.locator(".fl-card")).toHaveCount(1);
+  await expect(over.locator(".fl-card")).toContainText("Send chat message");
+  await expect(chart(page).getByRole("region", { name: "Otherwise" })).toBeVisible();
+  // What the model could not know is flagged on its card, as on a flow made by hand, and the flow cannot be turned on yet.
+  await expect(card(page, "/do/1/addRow")).toContainText("Add table row needs table. Fill in table.");
+  const power = page.getByRole("switch", { name: "Off" });
+  await expect(power).toHaveAttribute("aria-checked", "false");
+  await expect(power).toBeDisabled();
+  // Nothing has run, and nothing was sent.
+  expect(await capability(request, "automation.run.list", { format: "document" })).toEqual([]);
+  expect(await capability(request, "flowsfixture.chat.message.list", { space: "finance" })).toEqual([]);
+  const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
+  expect([flow.name, flow.enabled]).toEqual(["Invoices over 1,000", false]);
+});
+
+test("where no model serves it, describing a flow is shown disabled with the reason", async ({ page, request }) => {
+  await use(request, "automation.draft", false);
+  try {
+    await page.goto("/#/flows");
+    const describe = page.getByRole("form", { name: "Describe a flow" });
+    await expect(describe.getByRole("textbox", { name: "Describe a flow" })).toBeDisabled();
+    await expect(describe).toContainText("Flows from words is turned off for your organization.");
+    await expect(page.getByRole("button", { name: "Start from scratch" })).toBeEnabled();
+  } finally {
+    await use(request, "automation.draft", true);
+  }
+});
+
+test("a template becomes a flow that is off, opened as its flowchart", async ({ page, request }) => {
+  await page.goto("/#/flows");
+  const withAi = page.getByRole("region", { name: "With AI" });
+  await expect(withAi.getByRole("heading", { name: "Summarize a text into a document" })).toBeVisible();
+  await expect(withAi.getByRole("listitem").filter({ hasText: "Write a one-page brief" }).first()).toContainText("Write the brief as a document");
+  await withAi.getByRole("button", { name: "Use the template Summarize a text into a document" }).click();
+  await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/);
+  await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Summarize a text into a document");
+  await expect(card(page, "/do/0/summarize")).toContainText("Summarize");
+  await expect(card(page, "/do/1/createDocument")).toContainText("Create document");
+  await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+  const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
+  expect(flow.enabled).toBe(false);
+});
+
+test("FAT-15: the picker offers the AI steps by name, and not the one whose feature an administrator turned off", async ({ page, request }) => {
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition: { document: head("picker", "Picker"), do: [] } });
+  await page.goto(`/#/flows/f/${flow.id}`);
+  await page.getByRole("button", { name: "Choose a step" }).click();
+  const add = page.getByRole("dialog");
+  const ai = add.getByRole("region", { name: "AI" });
+  for (const name of ["Ask", "Extract", "Summarize", "Classify", "Write", "Decide", "Write a document", "Research"]) await expect(ai.getByRole("button", { name: new RegExp(`^${name}\\b`) }).first()).toBeVisible();
+  await ai.getByRole("button", { name: /^Decide/ }).click();
+  // The step's form is made from what it takes: the author's question, and the material the model reads as data.
+  const panel = page.getByRole("complementary", { name: "Step" });
+  await expect(panel.getByRole("heading", { name: "Decide" })).toBeVisible();
+  await panel.getByRole("textbox", { name: "question", exact: true }).fill("Is this mail a complaint?");
+  await expect(card(page, "/do/0/aiDecide")).toContainText("Decide");
+  await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+
+  await use(request, "automation.research", false);
+  try {
+    await page.reload();
+    await chart(page).getByRole("button", { name: "Add a step here" }).last().click();
+    const again = page.getByRole("dialog").getByRole("region", { name: "AI" });
+    await expect(again.getByRole("button", { name: /^Decide/ })).toBeVisible();
+    await expect(again.getByRole("button", { name: /^Research/ })).toHaveCount(0);
+  } finally {
+    await use(request, "automation.research", true);
+  }
+});
+
+test("FAT-07: a Decide step's answer and its reason show in the run, and the path taken follows it", async ({ page, request }) => {
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+    document: head("complaints", "Complaints"),
+    schedule: { on: { one: { with: { type: "flowsfixture.mail.received" } } } },
+    do: [
+      { read: { call: "flowsfixture.mail.read:1@default", with: { id: "${ $workflow.input[0].data.id }" }, export: exported("read") } },
+      { decide: { call: "automation.ai.decide:1@default", with: { question: "Is this mail a complaint?", material: "${ $context.read.text }" }, export: exported("decide") } },
+      { checkIf: { do: [
+        { checkIfCondition: { switch: [{ checkIfYes: { when: "${ $context.decide.decision == true }", then: "checkIfYes" } }, { checkIfNo: { then: "checkIfNo" } }] } },
+        { checkIfYes: { do: [{ tell: { call: "flowsfixture.chat.message.send:1@default", with: { space: "support", text: "A complaint arrived." }, export: exported("tell") } }], then: "exit", metadata: { label: "A complaint" } } },
+        { checkIfNo: { do: [], metadata: { label: "Otherwise" } } },
+      ] } },
+    ],
+  } });
+  await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  await script([{ decision: true, reason: "The sender is angry and asks for a refund." }]);
+  await capability(request, "flowsfixture.mail.deliver", { from: "eve@example.com", subject: "Order 7", text: "It arrived broken again. I want my money back." });
+  const runs = () => capability<{ id: string; state: string }[]>(request, "automation.run.list", { format: "document", flow: flow.id });
+  await expect.poll(async () => (await runs())[0]?.state, { timeout: 20_000 }).toBe("done");
+
+  await page.goto(`/#/flows/r/${(await runs())[0].id}`);
+  await chart(page).locator('[data-pointer="/do/1/decide"]').click();
+  const details = page.getByRole("complementary", { name: "Step of the run" });
+  await expect(details.getByText("Decided: yes")).toBeVisible();
+  await expect(details.getByText("The sender is angry and asks for a refund.", { exact: true })).toBeVisible();
+  // The path the decision chose ran; the other did not.
+  await expect(card(page, "/do/2/checkIf/do/1/checkIfYes/do/0/tell")).toContainText("Done");
+  expect((await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space: "support" })).map((message) => message.text)).toEqual(["A complaint arrived."]);
+});
+
+test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the value the flow needs and runs it", async ({ page, request }) => {
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+    document: head("digest", "Weekly digest"),
+    input: { schema: { format: "json", document: { type: "object", required: ["topic"], properties: { topic: { type: "string", description: "What the digest is about." } } } } },
+    do: [{ post: { call: "flowsfixture.chat.message.send:1@default", with: { space: "team", text: "${ \"Digest: \\($workflow.input.topic)\" }" }, export: exported("post") } }],
+  } });
+  await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  await page.goto("/#/flows/mine");
+  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+  const composer = panel.getByRole("textbox", { name: "Ask Copilot" });
+
+  await script([{ toolCalls: [{ name: "automation_flow_list", arguments: { format: "document", starter: "manual" } }] }, { say: "Weekly digest needs a topic. What should it be about?" }]);
+  await composer.fill("@Weekly digest");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.getByText("Weekly digest needs a topic. What should it be about?")).toBeVisible({ timeout: 30_000 });
+  expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
+
+  await script([{ toolCalls: [{ name: "automation_flow_run", arguments: { id: flow.id, mode: "live", input: { topic: "Budget" } } }] }, { say: "Weekly digest is running." }]);
+  await composer.fill("Budget");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.locator('.cp-step[data-capability="automation.flow.run"]')).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText("Weekly digest is running.")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space: "team" })).map((message) => message.text), { timeout: 20_000 }).toEqual(["Digest: Budget"]);
+});

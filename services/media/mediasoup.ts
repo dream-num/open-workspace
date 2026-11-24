@@ -1,0 +1,124 @@
+import * as mediasoup from "mediasoup";
+import type { types } from "mediasoup";
+import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+
+/*
+ * The engine on mediasoup (RTC-003, RTC-030 to RTC-033), written against the pinned version's own declarations. A
+ * room is one Router on one Worker, which is one CPU core; the packets are forwarded by mediasoup's C++ worker
+ * subprocesses, which `pnpm install` fetches prebuilt, and never by this process.
+ *
+ * - The Router speaks the codecs of the published matrix (platform/core/src/call-signaling.ts, `CALL_CODECS`) and no
+ *   other. mediasoup does not transcode: `canConsume` is what says whether a receiver can use a producer.
+ * - With `ports` as one number, each worker listens through a WebRtcServer on that port plus its index, UDP and TCP:
+ *   a few fixed ports, which is what most firewalls and containers need (RTC-033). With a range, every transport
+ *   takes a port of its own from it.
+ * - A consumer is made paused and is resumed by the receiver (RTC-030).
+ */
+
+export interface MediasoupOptions {
+  /** How many workers; one per CPU core at most is of use. */
+  workers: number;
+  /** The address the workers bind. */
+  listenIp: string;
+  /** The address clients reach, when it differs from the one bound: a public address in front of a private one. */
+  announcedAddress?: string;
+  /** One port, for a WebRtcServer per worker from it on, or a range `[first, last]` for a port per transport. */
+  ports: number | [number, number];
+  /** Where mediasoup's own lines go; nothing of a session's keys is in them at this level. */
+  log?: (line: string) => void;
+}
+
+/** The Router's codecs: Opus, VP8, and H.264 constrained baseline as browsers offer it (packetization mode 1). */
+export const routerCodecs: types.RouterRtpCodecCapability[] = [
+  { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
+  { kind: "video", mimeType: "video/VP8", clockRate: 90000 },
+  { kind: "video", mimeType: "video/H264", clockRate: 90000, parameters: { "packetization-mode": 1, "profile-level-id": "42e01f", "level-asymmetry-allowed": 1 } },
+];
+
+/** mediasoup throws a TypeError or an UnsupportedError for parameters it will not take: the caller's mistake. */
+async function asked<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); } catch (error) {
+    const name = (error as Error)?.name;
+    if (error instanceof TypeError || name === "UnsupportedError" || name === "InvalidStateError") throw new EngineRefusal((error as Error).message);
+    throw error;
+  }
+}
+
+export async function createMediasoupEngine(options: MediasoupOptions): Promise<MediaEngine> {
+  const pool: { worker: types.Worker; server?: types.WebRtcServer; lost: Set<(reason: string) => void> }[] = [];
+  const listen = (port?: number): types.TransportListenInfo[] => (["udp", "tcp"] as const).map((protocol) => ({
+    protocol, ip: options.listenIp, ...(options.announcedAddress ? { announcedAddress: options.announcedAddress } : {}), ...(port !== undefined ? { port } : {}),
+  }));
+  try {
+    for (let index = 0; index < options.workers; index++) {
+      const worker = await mediasoup.createWorker({
+        logLevel: "warn",
+        ...(Array.isArray(options.ports) ? { rtcMinPort: options.ports[0], rtcMaxPort: options.ports[1] } : {}),
+      });
+      const entry: (typeof pool)[number] = { worker, lost: new Set() };
+      pool.push(entry);
+      worker.on("died", (error) => {
+        options.log?.(`A media worker died: ${error.message}`);
+        for (const tell of [...entry.lost]) tell("worker_died");
+        entry.lost.clear();
+      });
+      if (!Array.isArray(options.ports)) entry.server = await worker.createWebRtcServer({ listenInfos: listen(options.ports + index) });
+    }
+  } catch (error) {
+    for (const { worker } of pool) worker.close();
+    throw error;
+  }
+
+  const producerOf = (made: types.Producer): EngineProducer => ({
+    id: made.id, kind: made.kind,
+    pause: () => made.pause(), resume: () => made.resume(), close: () => made.close(),
+  });
+  const consumerOf = (made: types.Consumer): EngineConsumer => ({
+    id: made.id, kind: made.kind, rtpParameters: made.rtpParameters as EngineConsumer["rtpParameters"],
+    resume: () => made.resume(), close: () => made.close(),
+  });
+  function transportOf(made: types.WebRtcTransport): EngineTransport {
+    return {
+      id: made.id,
+      iceParameters: made.iceParameters as unknown as EngineTransport["iceParameters"],
+      iceCandidates: made.iceCandidates as unknown as EngineTransport["iceCandidates"],
+      dtlsParameters: made.dtlsParameters as unknown as EngineTransport["dtlsParameters"],
+      connect: (dtlsParameters) => asked(() => made.connect({ dtlsParameters: dtlsParameters as unknown as types.DtlsParameters })),
+      restartIce: async () => await made.restartIce() as unknown as EngineTransport["iceParameters"],
+      produce: async ({ kind, rtpParameters, paused }) => producerOf(await asked(() => made.produce({ kind, rtpParameters: rtpParameters as unknown as types.RtpParameters, paused }))),
+      consume: async ({ producer, rtpCapabilities }) => consumerOf(await asked(() => made.consume({
+        producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities, paused: true,
+      }))),
+      close: () => made.close(),
+    };
+  }
+
+  return {
+    name: "mediasoup", version: mediasoup.version, workers: pool.length,
+    async createRoom(index, lost) {
+      const entry = pool[index];
+      if (!entry || entry.worker.closed) throw new Error("That media worker is gone.");
+      const router = await entry.worker.createRouter({ mediaCodecs: routerCodecs });
+      entry.lost.add(lost);
+      const room: EngineRoom = {
+        rtpCapabilities: router.rtpCapabilities as unknown as EngineRoom["rtpCapabilities"],
+        async createTransport(closed) {
+          const made = await router.createWebRtcTransport(entry.server
+            ? { webRtcServer: entry.server, enableUdp: true, enableTcp: true, preferUdp: true }
+            : { listenInfos: listen(), enableUdp: true, enableTcp: true, preferUdp: true });
+          // The peer ended its DTLS: the transport is of no use, and the workspace is told (RTC-015).
+          made.on("dtlsstatechange", (state) => { if (state === "closed" || state === "failed") closed("dtls_" + state); });
+          return transportOf(made);
+        },
+        canConsume(producer, rtpCapabilities) {
+          try { return router.canConsume({ producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities }); } catch { return false; }
+        },
+        close() { entry.lost.delete(lost); router.close(); },
+      };
+      return room;
+    },
+    async close() {
+      for (const { worker, lost } of pool) { lost.clear(); worker.close(); }
+    },
+  };
+}

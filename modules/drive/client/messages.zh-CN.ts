@@ -11,6 +11,7 @@ export default {
   "drive.addedToStarred": "已加星标",
   "drive.admin.drive.files.name": "文件",
   "drive.admin.drive.team-drives.name": "管理共享云端硬盘",
+  "drive.admin.drive.protected.name": "受保护的文件",
   "drive.adminFiles.access": "有权访问的人",
   "drive.adminFiles.actions": "操作",
   "drive.adminFiles.atLeast.commenter": "评论者及以上",

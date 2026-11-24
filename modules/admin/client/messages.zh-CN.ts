@@ -19,6 +19,8 @@ export default {
   "admin.previewGroupPolicy": "预览",
   "admin.previewValue": "保存后生效的值：{value}",
   "admin.groupPolicies": "群组政策",
+  "admin.setting.workspace.journal.label": "撤销记录日志",
+  "admin.setting.workspace.journal.description": "每次撤销及其审计记录都会在发生时同时写入本机之外的位置：另一卷上的目录、syslog://host:514 或 s3://bucket/prefix。恢复时会重新应用其中比备份更新的内容。企业部署必须设置。",
   "admin.setting.knowledge.privateEmbeddings.label": "知识嵌入仅使用私有模型",
   "admin.setting.knowledge.privateEmbeddings.description": "仅将索引文本和语义搜索查询发送到标记为私有的连接。",
   "admin.setting.translation.automatic.label": "Chat 中的自动翻译",

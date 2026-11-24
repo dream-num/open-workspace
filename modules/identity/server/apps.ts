@@ -9,6 +9,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
+import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
@@ -28,6 +29,11 @@ import type { AccountsRepository, SessionHolder } from "./repository.ts";
  * only when the grant says `administer`. Every call asks again: whether the grant stands, whether the person still
  * belongs to the organization, and whether the organization allows the app. Taking a grant back, in the person's
  * account page or by an administrator blocking the app, stops its next call (AT-13).
+ *
+ * The page names the account that is signed in and the organization the grant is for, and the person may give it in
+ * another of their organizations instead (K6, AGF-030, decision 0056). An approval carries both back, so that it is
+ * for the account and the organization the person was shown; nothing in an app's request chooses either or stands
+ * in for the answer. A grant reaches its own organization alone: a person in two approves twice.
  */
 
 /** What a grant can name. `administer` lets an app use what its person may administer; nothing does without it. */
@@ -98,6 +104,8 @@ export interface AuthorizationRequest {
   response_type?: string; client_id?: string; redirect_uri?: string; scope?: string; state?: string;
   code_challenge?: string; code_challenge_method?: string; resource?: string;
 }
+/** The parameters of an authorization request the page is handed: whatever else an app adds to its address is dropped. */
+const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"] as const;
 
 export interface AppsOptions {
   /** The page's address: the issuer, and where the person answers. */
@@ -113,7 +121,6 @@ export interface AppsOptions {
 export function appsServer(options: AppsOptions) {
   const { page, repository, accounts, memberships, configuration } = options;
   const issuer = page.origin;
-
   /** Whether the organization lets people use the app now. */
   async function admitted(workspace: string, clientId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     const policy = await repository.policy(workspace, clientId);
@@ -170,7 +177,12 @@ export function appsServer(options: AppsOptions) {
     const refresh = secret();
     await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE);
     await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE);
-    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" ") };
+    // The connection says which organization it is for, so that a client connected twice can show which is which (AGF-030).
+    const organization = (await memberships.of(grant.userId)).find((entry) => entry.id === grant.workspace);
+    return {
+      access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" "),
+      organization_id: grant.workspace, ...(organization ? { organization_name: organization.name } : {}),
+    };
   }
 
   /** The person's grant to the app in their organization, made or widened to `scopes`. */
@@ -187,17 +199,22 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
-  /** What the page needs to ask the person, after checking that the request can be answered at all. */
-  async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[] }) {
+  /**
+   * What the page needs to ask the person, after checking that the request can be answered at all. The grant would
+   * be for the organization the person chose on the page, `wanted`, or else the one their session works in.
+   */
+  async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[] }, wanted?: string) {
     const client = await repository.client(asked.clientId);
     if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
     const workspaces = await memberships.of(holder.user.id);
-    const workspace = chosen(workspaces, holder.workspace);
-    if (!workspace) throw new OAuthError("access_denied", "You are not a member of an organization in this workspace yet.");
+    if (!workspaces.length) throw new OAuthError("access_denied", "You are not a member of an organization in this workspace yet.");
+    const workspace = wanted === undefined ? chosen(workspaces, holder.workspace) : workspaces.find((entry) => entry.id === wanted);
+    // An organization the person does not belong to is not theirs to give a grant in, whoever names it.
+    if (!workspace) throw new OAuthError("access_denied", "You are not an active member of that organization.", 403);
     const admission = await admitted(workspace.id, client.id);
     // Administration can be given only by someone who administers the organization.
     const scopes = asked.scopes.filter((scope) => scope !== "administer" || administers(workspace.role) || false);
-    return { client, workspace, scopes, refusal: admission.ok ? undefined : admission.reason };
+    return { client, workspace, workspaces, scopes, refusal: admission.ok ? undefined : admission.reason };
   }
 
   /** Checks an authorization request the way the authorization endpoint does, for the page's steps. */
@@ -346,7 +363,9 @@ export function appsServer(options: AppsOptions) {
           throw error;
         }
         const address = new URL(page);
-        address.hash = `/authorize?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => typeof entry[1] === "string"))}`;
+        // Only the request's own parameters reach the page: an app's address cannot carry an answer, an account or an organization.
+        const kept = requestParameters.flatMap((name): [string, string][] => typeof query[name] === "string" ? [[name, query[name]]] : []);
+        address.hash = `/authorize?${new URLSearchParams(kept)}`;
         return reply.redirect(address.href);
       });
 
@@ -401,7 +420,9 @@ export function appsServer(options: AppsOptions) {
     });
 
     // The page's own steps: what to ask the person, and their answer. Only the workspace's own page, signed in, takes them.
-    type Asked = AuthorizationRequest & { userCode?: string; approve?: boolean };
+    // `workspace` is the organization the person chose on the page; `account` is who the page showed as signed in.
+    type Asked = AuthorizationRequest & { userCode?: string; approve?: boolean; workspace?: string; account?: string };
+    const wanted = (body: Asked) => typeof body.workspace === "string" && body.workspace ? body.workspace : undefined;
     const pageRequest = async (raw: IncomingMessage, body: Asked) => {
       const holder = await options.holderOf(raw);
       if (!holder) throw new OAuthError("login_required", "Sign in to answer the app.", 401);
@@ -410,15 +431,16 @@ export function appsServer(options: AppsOptions) {
         if (!code || code.kind !== "device" || code.state !== "pending" || code.expiresAt <= Date.now()) {
           throw new OAuthError("invalid_request", "That code is not waiting for an answer. Check it, or start again in the program.", 404);
         }
-        return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes }) };
+        return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes }, wanted(body)) };
       }
       const checked = await checkedRequest(body);
-      return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes }) };
+      return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes }, wanted(body)) };
     };
-    const view = (found: { client: AppClient; workspace: WorkspaceSummary; scopes: string[]; refusal?: string }, holder: SessionHolder) => ({
+    const view = (found: { client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string }, holder: SessionHolder): ConsentRequestView => ({
       app: { id: found.client.id, name: found.client.name, ...(found.client.uri ? { uri: found.client.uri } : {}) },
       workspace: { id: found.workspace.id, name: found.workspace.name },
-      person: { name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
+      workspaces: found.workspaces.map(({ id, name }) => ({ id, name })),
+      person: { id: holder.user.id, name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
       scopes: found.scopes, ...(found.refusal ? { refusal: found.refusal } : {}),
     });
     const answerError = (reply: FastifyReply, error: unknown) => {
@@ -440,6 +462,11 @@ export function appsServer(options: AppsOptions) {
         const body = request.body ?? {};
         const found = await pageRequest(request.raw, body);
         const now = Date.now();
+        // An approval is for the account and the organization the page showed: it names both, and they must be the
+        // session's person and the organization the grant is made in. One that names neither approves nothing.
+        if (body.approve === true && (body.account !== found.holder.user.id || body.workspace !== found.workspace.id)) {
+          throw new OAuthError("invalid_request", "An approval names the account and the organization it is for. Answer on the workspace's page.");
+        }
         const approve = body.approve === true && !found.refusal;
         if ("device" in found && found.device) {
           if (!approve) {
@@ -482,6 +509,7 @@ const appSchema: JsonSchema = {
   type: "object", required: ["grant", "app", "name", "workspace", "scopes", "grantedAt"],
   properties: {
     grant: { type: "string" }, app: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, workspace: { type: "string" },
+    workspaceName: { type: "string", description: "The name of the organization the grant is for." },
     scopes: { type: "array", items: { enum: [...appScopes] } }, grantedAt: { type: "number" }, usedAt: { type: "number" },
   },
 };
@@ -503,12 +531,12 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
   return [
     capability<Record<string, never>>({
       ...base, id: "identity.app.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
-      description: "The apps the caller gave access to their account, in every organization, with what each may do and when it last did something.",
+      description: "The apps the caller gave access to their account, one entry for each organization a grant is for, with that organization's name, what the app may do there and when it last did something.",
       output: { type: "array", items: appSchema },
     }, async (_input, context) => {
       person(context);
-      return (await repository.grantsOf(context.actor.id)).map(({ grant, client }) => ({
-        grant: grant.id, app: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), workspace: grant.workspace,
+      return (await repository.grantsOf(context.actor.id)).map(({ grant, client, workspaceName }) => ({
+        grant: grant.id, app: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), workspace: grant.workspace, ...(workspaceName ? { workspaceName } : {}),
         scopes: grant.scopes, grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
       }));
     }),

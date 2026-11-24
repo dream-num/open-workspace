@@ -12,7 +12,7 @@ import { accountsServer, PAGE } from "./testing.ts";
 const workspace = (context: TestContext) => accountsServer(context);
 
 test("an app signs in for a person with PKCE, calls the API and MCP as them, and stops when its grant is taken back (K1, AT-13)", async (context) => {
-  const { call, token, person } = await workspace(context);
+  const { call, token, person, approval } = await workspace(context);
   const ada = await person("ada", "member");
 
   const metadata = (await call("GET", "/.well-known/oauth-authorization-server")).body;
@@ -45,9 +45,13 @@ test("an app signs in for a person with PKCE, calls the API and MCP as them, and
 
   // The page asks Ada, who approves.
   const asked = await call("POST", "/workspace-api/oauth/request", request, ada);
-  assert.deepEqual(asked.body, { app: { id: client, name: "Notes app" }, workspace: { id: "default", name: "My organization" }, person: { name: "ada", email: "ada@example.com" }, scopes: ["read", "write"] });
-  assert.equal((await call("POST", "/workspace-api/oauth/consent", { ...request, approve: true }, { cookie: ada.cookie, origin: "http://elsewhere.example" })).status, 403);
-  const answered = await call("POST", "/workspace-api/oauth/consent", { ...request, approve: true }, ada);
+  assert.deepEqual(asked.body, {
+    app: { id: client, name: "Notes app" }, workspace: { id: "default", name: "My organization" }, workspaces: [{ id: "default", name: "My organization" }],
+    person: { id: "ada", name: "ada", email: "ada@example.com" }, scopes: ["read", "write"],
+  });
+  const approved = await approval(request, ada);
+  assert.equal((await call("POST", "/workspace-api/oauth/consent", approved, { cookie: ada.cookie, origin: "http://elsewhere.example" })).status, 403);
+  const answered = await call("POST", "/workspace-api/oauth/consent", approved, ada);
   const back = new URL(answered.body.redirect);
   assert.equal(back.origin + back.pathname, "http://127.0.0.1:53682/callback");
   assert.equal(back.searchParams.get("state"), "s-1");
@@ -78,7 +82,7 @@ test("an app signs in for a person with PKCE, calls the API and MCP as them, and
   assert.equal((await call("GET", "/workspace-api/files", undefined, bearer(renewed.access_token))).status, 401);
 
   // Asked again, Ada approves again; then she takes the access back from her account page, and the next call is refused.
-  const again = new URL((await call("POST", "/workspace-api/oauth/consent", { ...request, approve: true }, ada)).body.redirect).searchParams.get("code")!;
+  const again = new URL((await call("POST", "/workspace-api/oauth/consent", approved, ada)).body.redirect).searchParams.get("code")!;
   const second = (await token({ grant_type: "authorization_code", client_id: client, code: again, redirect_uri: request.redirect_uri, code_verifier: verifier })).body;
   assert.equal((await call("GET", "/workspace-api/files", undefined, bearer(second.access_token))).status, 200);
   const apps = (await call("POST", "/workspace-api/capabilities/identity.app.list", {}, ada)).body;
@@ -93,7 +97,7 @@ test("an app signs in for a person with PKCE, calls the API and MCP as them, and
 });
 
 test("a program without a browser signs in with a device code; administration needs the grant to say so; an organization blocks an app (K1, AT-50)", async (context) => {
-  const { call, token, person } = await workspace(context);
+  const { call, token, person, approval } = await workspace(context);
   const grace = await person("grace", "admin");
   const client = (await call("POST", "/workspace-api/oauth/register", { client_name: "Workspace CLI", grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] })).body.client_id as string;
   const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
@@ -107,7 +111,7 @@ test("a program without a browser signs in with a device code; administration ne
     assert.equal((await token({ grant_type: deviceGrant, client_id: client, device_code: started.device_code })).body.error, "slow_down");
     const asked = (await call("POST", "/workspace-api/oauth/request", { userCode: started.user_code.toLowerCase() }, grace)).body;
     assert.equal(asked.app.name, "Workspace CLI");
-    assert.deepEqual((await call("POST", "/workspace-api/oauth/consent", { userCode: started.user_code, approve: true }, grace)).body, { done: true, approved: true });
+    assert.deepEqual((await call("POST", "/workspace-api/oauth/consent", await approval({ userCode: started.user_code }, grace), grace)).body, { done: true, approved: true });
     return (await token({ grant_type: deviceGrant, client_id: client, device_code: started.device_code })).body;
   }
 
@@ -130,6 +134,6 @@ test("a program without a browser signs in with a device code; administration ne
   const started = (await call("POST", "/workspace-api/oauth/device", { client_id: client }, {})).body;
   const refused = (await call("POST", "/workspace-api/oauth/request", { userCode: started.user_code }, grace)).body;
   assert.match(refused.refusal, /blocked this app/);
-  assert.deepEqual((await call("POST", "/workspace-api/oauth/consent", { userCode: started.user_code, approve: true }, grace)).body, { done: true, approved: false });
+  assert.deepEqual((await call("POST", "/workspace-api/oauth/consent", await approval({ userCode: started.user_code }, grace), grace)).body, { done: true, approved: false });
   assert.equal((await token({ grant_type: deviceGrant, client_id: client, device_code: started.device_code })).body.error, "access_denied");
 });

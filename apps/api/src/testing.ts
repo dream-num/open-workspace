@@ -59,13 +59,21 @@ export async function accountsServer(context: TestContext, variables: Record<str
   const mcp = (method: string, params: object, headers: Headers, path = "/workspace-api/mcp?toolsets=all") =>
     call("POST", path, { jsonrpc: "2.0", id: 1, method, params }, { ...headers, accept: "application/json, text/event-stream" });
 
-  /** An app signed in for someone with the device flow, approved by them on the page. */
-  async function app(name: string, who: Headers, scope = "read write") {
-    const client = (await call("POST", "/workspace-api/oauth/register", { client_name: name, grant_types: [DEVICE_GRANT, "refresh_token"] })).body.client_id as string;
+  /**
+   * The person's approval of what the page asks them, as the page sends it: with the account it showed as signed in
+   * and the organization the grant is for (AGF-030), the one named or else the one their session works in.
+   */
+  async function approval(request: object, who: Headers, workspace?: string) {
+    const asked = (await call("POST", "/workspace-api/oauth/request", { ...request, ...(workspace ? { workspace } : {}) }, who)).body;
+    return { ...request, approve: true, account: asked.person?.id as string, workspace: asked.workspace?.id as string };
+  }
+  /** An app signed in for someone with the device flow, approved by them on the page, in one of their organizations. */
+  async function app(name: string, who: Headers, scope = "read write", workspace?: string, client?: string) {
+    client ??= (await call("POST", "/workspace-api/oauth/register", { client_name: name, grant_types: [DEVICE_GRANT, "refresh_token"] })).body.client_id as string;
     const started = (await call("POST", "/workspace-api/oauth/device", form({ client_id: client, scope }), { "content-type": "application/x-www-form-urlencoded" })).body;
-    await call("POST", "/workspace-api/oauth/consent", { userCode: started.user_code, approve: true }, who);
+    await call("POST", "/workspace-api/oauth/consent", await approval({ userCode: started.user_code }, who, workspace), who);
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }
-  return { server, database, config, data, call, token, form, capability, mcp, person, organization, app };
+  return { server, database, config, data, call, token, form, capability, mcp, person, organization, app, approval };
 }

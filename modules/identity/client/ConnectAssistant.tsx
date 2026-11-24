@@ -10,7 +10,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Copy, KeyRound, Keyboard, Sparkles } from "@open-workspace/client-core/ui/icons";
 import "./connect.css";
 
-interface Granted { grant: string; app: string; name: string; scopes: string[]; grantedAt: number; usedAt?: number }
+interface Granted { grant: string; app: string; name: string; workspaceName?: string; scopes: string[]; grantedAt: number; usedAt?: number }
 
 /** The toolsets the page offers to put in the address; `core` is what the address lists without one (AGF-017). */
 const toolsetChoices = ["core", "all"] as const;
@@ -51,6 +51,9 @@ export default function ConnectAssistant({ app }: AppPageProps) {
   const scopes = ["read", "write", ...administers(who?.principal?.workspace?.role) ? ["administer"] : []];
   const scopeText = (scope: string) => t(scope === "read" ? "workspace.appCanRead" : scope === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister");
   const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  // A grant is for one organization (AGF-030): an app allowed in several has a way out of each, named apart.
+  const removal = (entry: Granted) => entry.workspaceName && apps?.some((other) => other.app === entry.app && other.grant !== entry.grant)
+    ? t("workspace.removeAccessOfIn", { app: entry.name, organization: entry.workspaceName }) : t("workspace.removeAccessOf", { app: entry.name });
   async function remove(entry: Granted) {
     setFailure("");
     try {
@@ -117,10 +120,11 @@ export default function ConnectAssistant({ app }: AppPageProps) {
           {apps.map((entry) => <li key={entry.grant} className="ca-row">
             <div>
               <strong>{entry.name}</strong>
+              {entry.workspaceName && <span>{t("workspace.consentIn", { name: entry.workspaceName })}</span>}
               <span>{entry.scopes.map(scopeText).join(" · ")}</span>
               <span>{t("workspace.appGrantedOn", { date: date(entry.grantedAt) })}{entry.usedAt ? ` · ${t("workspace.appLastUsed", { date: date(entry.usedAt) })}` : ""}</span>
             </div>
-            <button type="button" className="text-button" aria-label={t("workspace.removeAccessOf", { app: entry.name })} onClick={() => void remove(entry)}>{t("workspace.removeAccess")}</button>
+            <button type="button" className="text-button" aria-label={removal(entry)} onClick={() => void remove(entry)}>{t("workspace.removeAccess")}</button>
           </li>)}
         </ul>}
       </section>

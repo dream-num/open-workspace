@@ -34,7 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W5 | Shows and hides by the capabilities that come with each file | planned |
 | U1 | Shared shell and product home styles read the interface tokens; the editor theme adapter reads the same ramps | in progress |
 | U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
-| W10 | Entry points for an embedded file picker and editor (AT-02) | Implemented in [#179](https://github.com/dream-num/open-workspace/pull/179), with Google reference measurements outstanding |
+| W10 | Entry points for an embedded file picker and editor (AT-02) | done. Implemented in [#179](https://github.com/dream-num/open-workspace/pull/179); the picker follows Google Picker's measures of 2026-11-24 |
 | K2 | The live channel: `connectLive()` with reconnecting, a growing pause and resuming after the last event; `useLiveEvents(types, handler, onReset)`; Drive's lists and the editor shell refresh on `files.file.*` | done |
 | C1 | The context provider contribution point (`surface.ts`: the frame describes every page, an editor's session what is selected in it) and the side panels apps contribute (`AppManifest.panel`, `panels.tsx`: a button in every header, the panel on the right) | done |
 | G3 | Texts as message ids from the module catalogs; the language chosen from the resolved context, not the browser | message ids done (G3.1, `src/i18n`); the language still comes from the browser until G2 |

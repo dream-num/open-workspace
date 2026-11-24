@@ -170,10 +170,33 @@ Chromium measurements of the Open Workspace picker in a separate portal origin o
 
 | Portal viewport | Picker width | Horizontal content width | Side padding | Search field height | File row height | Text size / line height |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1440 × 900 | 1440 px | 1440 px | 24 px | 44 px | 48 px | 14 px / 19.6 px |
-| 390 × 844 | 390 px | 390 px | 16 px | 44 px | 48 px | 14 px / 19.6 px |
+| 1440 × 900 | 1440 px | 1440 px | 24 px | 48 px | 48 px | 14 px / 19.6 px |
+| 390 × 844 | 390 px | 390 px | 16 px | 48 px | 48 px | 14 px / 19.6 px |
 
-The end-to-end test attaches the measurements for both viewport sizes. Comparison with Google Picker in a third-party page and with an embedded Google Docs editor still requires the owner's authorized Chrome session. The Drive measurements above concern the main Drive interface.
+The end-to-end test attaches the measurements for both viewport sizes and holds the three heights of 48px. The Drive measurements above concern the main Drive interface.
+
+### Google Picker, measured on 2026-11-24
+
+Read in the owner's Business Plus test organization, in Google Docs under File › Open, which shows Google Picker in a frame of its own, at 1440×867 CSS pixels, light theme. The view was switched to the list and back to the grid; nothing else was changed. On a phone Google serves no picker of this kind, so the narrow width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
+
+| Part | Google Picker |
+| --- | --- |
+| Dialog | 1192×737 in a window of 1440×867, radius 28px, on `#e9eef6`, over a scrim of black at 32%. The host frames it; the picker fills its frame |
+| Head | The Drive mark and "Open a file" 400 22px/28px `#1f1f1f`; a search pill 48px high, radius 36px, on `#dde3ea`, "Search in Drive or paste URL" in 16px, with Clear (20px) and Filter (40px round) at its end; Close 36px round at the right |
+| Tabs | A row 48px high: Recent, My Drive, Shared drives, Shared with me, Starred, Computers, Upload. Labels 500 14px/20px, `#444746`; the chosen one `#0b57d0` with a bar 3px high, radius 3px 3px 0 0, as wide as its label |
+| Above the files | At the right a chip of the file type the host asked for ("Text documents" with ×), 32px high, radius 8px, `#c2e7ff` with `#001d35`; then List and Grid as a pair, 55×32 each, the chosen one `#c2e7ff`, the other `#dde3ea` |
+| Grid | Under a heading per day (500 14px/20px `#444746`, 44px high): tiles 154×194, radius 12px, white, with a thumbnail 138×138 and under it a row 48px high with the file's icon and name in 14px/20px |
+| List | Rows 48px high, the name in 500 14px/20px `#1f1f1f` |
+| Upload | A field 1161×584 with a 2px dashed `#747775` border and radius 28px: a picture, "Browse" as a filled pill 96×40 in `#0b57d0` with 500 14px/20px white, and "or drag a file to upload to My Drive and select" |
+
+### The workspace's picker beside it
+
+| Part | The workspace | Why it differs |
+| --- | --- | --- |
+| Frame | Fills the frame the host gives it, on the tonal surface `#e9eef6`, with the files on a white panel whose lower corners are 24px | The same: the host decides the dialog. A portal that wants Google's proportions gives a frame of about 83% of its width |
+| Head | "Select a file" 400 22px/28px and a search pill 48px high | No mark, no filter and no Close: Cancel and Select stand in a footer, since the session and its host decide what closes the picker |
+| Tabs | Files and Upload, 48px high, 500 14px/20px, the chosen one in the primary color with a 3px bar | One list: a session names the files it grants, so there is no My Drive, Shared with me or Starred to choose between. Upload is shown disabled with its reason while a session only reads |
+| Files | A list with rows 48px high, 500 14px/20px, the file's icon and name | No grid and no day headings: the granted files are few and have no thumbnails yet |
 
 ## On a phone
 

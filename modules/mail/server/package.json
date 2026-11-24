@@ -26,7 +26,15 @@
       {
         "export": "mailFixture",
         "from": "./fixture",
-        "order": 126
+        "order": 126,
+        "display": {
+          "name": "Mail test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "邮件测试夹具"
+            }
+          }
+        }
       }
     ]
   }

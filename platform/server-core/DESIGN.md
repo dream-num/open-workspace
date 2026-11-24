@@ -54,6 +54,11 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Open
 
+- The cluster (N2). A machine joins at the workspace's own address (`/workspace-api/cluster/join`), not at the control listener: behind a load balancer only that address is reached. The token's secret is never sent (an HMAC of the request proves it), and the answer is signed by the authority and sealed to a key of the machine's, so a machine in the middle can neither pose as the cluster nor read the configuration, over HTTPS or not. The design says the machine checks the authority over HTTPS; this checks it on the answer instead. To be confirmed by the owner
+- The cluster's version and features follow the machine that runs alone, so that one machine upgraded carries its cluster; with other machines running, a machine of another version is refused until N7's one-at-a-time upgrade says how versions N and N+1 run side by side
+- A machine without the stores (media, recorder, speech) learns which callers to take with each heartbeat, so one removed is refused by it within ten seconds; the machines with the stores refuse it at once. Telling them at once is the bus's (N3)
+- Removing a machine does not change the database's or the object store's credentials it was given: rotating them is an operator's step until secrets are rotated from Admin (N7)
+
 - One question per principal and event goes to the authorization service; for a resource like a file, each resolves its placement again. A port that answers for one resource which of many principals may read it belongs to `modules/authorization` (decision 0037)
 
 - Settled in W3: a small container of our own, not `redi` ([decision 0008](../../docs/decisions/0008-own-module-container.md))

@@ -77,6 +77,21 @@ Needs: W2, W7, and the definition's `leftOut` in `platform/core`.
 
 Proves: AGT-01 (`apps/api/src/catalog.test.ts`).
 
+## N2: The cluster and joining
+
+Needs: W6, W14, N1; N0 for the published package. Design: [docs/design/cluster.md](../../docs/design/cluster.md), [decision 0017](../../docs/decisions/0017-several-machines.md).
+
+1. The contract in `platform/core/src/cluster.ts`: roles, the token's form, the join request and answer, the reasons for refusing, the views, the `workspace.cluster.*` capabilities and events: done
+2. The authority and certificates (`cluster/x509.ts`), joining's cryptography (`cluster/join.ts`): done
+3. The store (`cluster/repository.ts`, migration 202 on both databases) and the service (`cluster/service.ts`): done
+4. Removing a machine gives back its tasks (`TaskRepository.releaseHeld`, leases under the machine's id): done
+5. The control listener, the agent and calls between machines over TLS with certificates on both sides (`cluster/control.ts`): done
+6. The node file and `config.ts` reading it beneath the environment: done
+
+Proves: CL-02, CL-03, CL-08 in `cluster/service.test.ts` and `apps/api/src/cluster.test.ts`; CL-03's call and CL-04 over TLS in `cluster/control.test.ts`; CL-04 and the roster side of CL-12 in `apps/api/src/cluster.test.ts` on PostgreSQL.
+
+Leaves to: N3 (the bus wakes the roster's readers and tells the other machines of a removal), N5 (the gateway that routes from `routable`, roles as processes, draining), N7 (upgrades one machine at a time, rotation of secrets).
+
 ## W16 group limits
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.

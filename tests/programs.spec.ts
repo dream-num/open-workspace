@@ -121,7 +121,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
-    "copilot_agent_get", "copilot_agent_update", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
+    "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",

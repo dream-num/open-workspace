@@ -1,10 +1,11 @@
-import type { AutomationRepository, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
   let state = {
     adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
+    connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
@@ -88,6 +89,42 @@ export function memoryAutomation(): AutomationRepository {
       if (index >= 0) state.steps[index] = copy(step); else state.steps.push(copy(step));
     },
     async steps(run) { return state.steps.filter((entry) => entry.run === run).sort((left, right) => left.position - right.position).map(copy); },
+
+    async connections(workspace) {
+      return [...state.connections.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)).map(copy);
+    },
+    async connection(workspace, id) { const found = state.connections.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
+    async putConnection(connection) { state.connections.set(connection.id, copy(connection)); },
+    async removeConnection(workspace, id) {
+      if (state.connections.get(id)?.workspace !== workspace) return;
+      state.connections.delete(id);
+      for (const approval of [...state.approvals.values()]) if (approval.workspace === workspace && approval.connection === id) state.approvals.delete(approval.id);
+    },
+    async approvals(workspace, filter = {}) {
+      return [...state.approvals.values()].filter((entry) => entry.workspace === workspace && (!filter.state || entry.state === filter.state)
+        && (!filter.connection || entry.connection === filter.connection) && (!filter.flow || entry.flow === filter.flow))
+        .sort((left, right) => right.requestedAt - left.requestedAt || right.id.localeCompare(left.id)).map(copy);
+    },
+    async approval(workspace, id) { const found = state.approvals.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
+    async approvalFor(workspace, connection, flow, scope) {
+      const found = [...state.approvals.values()].find((entry) => entry.workspace === workspace && entry.connection === connection && entry.flow === flow && entry.scope === scope);
+      return found && copy(found);
+    },
+    async addApproval(approval) {
+      if (await store.approvalFor(approval.workspace, approval.connection, approval.flow, approval.scope)) return false;
+      state.approvals.set(approval.id, copy(approval));
+      return true;
+    },
+    async putApproval(approval) { state.approvals.set(approval.id, copy(approval)); },
+    async callbackByToken(tokenHash) { const found = [...state.callbacks.values()].find((entry) => entry.tokenHash === tokenHash); return found && copy(found); },
+    async callbackOf(run, step) { const found = [...state.callbacks.values()].find((entry) => entry.run === run && entry.step === step); return found && copy(found); },
+    async putCallback(wait) { state.callbacks.set(wait.id, copy(wait)); },
+    async settleCallback(id, to, at, body) {
+      const found = state.callbacks.get(id);
+      if (!found || found.state !== "pending") return false;
+      state.callbacks.set(id, { ...found, state: to, settledAt: at, ...(body !== undefined ? { body: copy(body) } : {}) });
+      return true;
+    },
 
     async atomically(change) {
       const before = structuredClone(state);

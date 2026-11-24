@@ -1,4 +1,8 @@
 import type { FlowDocument, FlowRunError, FlowRunState, FlowRunStep } from "@open-workspace/automation-contracts";
+import type {
+  ApprovalState, ConnectionApproval, ConnectionData, ConnectionHealth, ConnectionLimits, ConnectionOperation, ConnectionProof, ConnectionUsers,
+} from "@open-workspace/automation-contracts/connections";
+import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -121,6 +125,89 @@ export interface StepRecord {
   preview?: true;
   confirm?: true;
   path?: string;
+  /** What a step that calls through an outside connection waits for, while it waits (X6). */
+  wait?: FlowStepWait;
+}
+
+/*
+ * Outside connections for flows (X6; AGF-013 to AGF-015). A connection is an organization's: where an outside
+ * service is, how the workspace proves itself to it, and what flows may do through it. Its secrets are not here: they
+ * are sealed among the workspace's secrets, and a connection keeps only their references. Beside it, the approvals
+ * administrators gave or declined, and the addresses steps wait at for a service to call back.
+ */
+
+/** An outside service an organization's flows may call. */
+export interface Connection {
+  id: string;
+  workspace: string;
+  name: string;
+  description?: string;
+  /** The service's address; an operation is a path under it. */
+  address: string;
+  proof: ConnectionProof;
+  /** The reference of the key or client secret the proof needs, sealed; never the secret. */
+  secretRef?: string;
+  /** The reference of the signing secret: it signs the requests of a signed connection, and the service's callbacks. */
+  signingRef: string;
+  /** After a rotation, the secret before it, which callbacks may still be signed with until `previousSigningUntil`. */
+  previousSigningRef?: string;
+  previousSigningUntil?: number;
+  operations: ConnectionOperation[];
+  users: ConnectionUsers;
+  data: ConnectionData;
+  approval: ConnectionApproval;
+  signedCallbacks: boolean;
+  limits: ConnectionLimits;
+  enabled: boolean;
+  health?: ConnectionHealth;
+  /** Raised by each change, which names the version it was read at. */
+  version: number;
+  createdAt: number;
+  changedAt: number;
+  changedBy: string;
+}
+
+/** A flow's request to use a connection, and what an administrator answered. */
+export interface Approval {
+  id: string;
+  workspace: string;
+  connection: string;
+  flow: string;
+  /** `flow` for the flow's use from now on, or `run:<run>:<step>` for one step of one run. One approval per scope. */
+  scope: string;
+  run?: string;
+  /** The kinds of data the run would send, for an approval of one run. */
+  kinds?: string[];
+  /** Whose flow it is: whom the run that asked runs as. */
+  owner: { id: string; name: string };
+  state: ApprovalState;
+  requestedAt: number;
+  decidedAt?: number;
+  decidedBy?: { id: string; name: string };
+  note?: string;
+}
+
+/** The address a step waits at for the service to call back, once, before it expires (AGF-014). */
+export interface CallbackWait {
+  id: string;
+  workspace: string;
+  run: string;
+  flow: string;
+  /** The step's key in its run. */
+  step: string;
+  connection: string;
+  /** The SHA-256 of the address's token: the token itself is given to the service and kept nowhere. */
+  tokenHash: string;
+  state: "pending" | "received" | "expired" | "cancelled";
+  createdAt: number;
+  expiresAt: number;
+  settledAt?: number;
+  /** The HTTP status the service answered the step's call with. */
+  status: number;
+  /** The JSON Schema the callback's body must match. */
+  schema?: Record<string, unknown>;
+  /** The callback's body, once received: the step's output. */
+  body?: unknown;
 }
 
 export interface RunFilter { flow?: string; state?: FlowRunState; after?: number; before?: number; actor?: string; limit: number }
@@ -149,6 +236,31 @@ export interface AutomationRepository {
   putStep(step: StepRecord): Promise<void>;
   /** A run's steps, in the order they were reached. */
   steps(run: string): Promise<StepRecord[]>;
+
+  /** An organization's connections, by name. */
+  connections(workspace: string): Promise<Connection[]>;
+  connection(workspace: string, id: string): Promise<Connection | undefined>;
+  putConnection(connection: Connection): Promise<void>;
+  /** Removes a connection with the approvals given for it. */
+  removeConnection(workspace: string, id: string): Promise<void>;
+  /** An organization's approvals, newest first. */
+  approvals(workspace: string, filter?: { state?: ApprovalState; connection?: string; flow?: string }): Promise<Approval[]>;
+  approval(workspace: string, id: string): Promise<Approval | undefined>;
+  /** The approval of a flow's use of a connection in one scope, if it was ever asked for. */
+  approvalFor(workspace: string, connection: string, flow: string, scope: string): Promise<Approval | undefined>;
+  /** Adds an approval, unless its connection, flow and scope have one already: answers whether it was added. */
+  addApproval(approval: Approval): Promise<boolean>;
+  putApproval(approval: Approval): Promise<void>;
+  /** The wait behind an address's token, by the token's hash. */
+  callbackByToken(tokenHash: string): Promise<CallbackWait | undefined>;
+  /** The wait of one step of a run. */
+  callbackOf(run: string, step: string): Promise<CallbackWait | undefined>;
+  putCallback(wait: CallbackWait): Promise<void>;
+  /**
+   * Ends a wait that is still pending, as received with its body, expired or cancelled: answers whether this call
+   * ended it. Two callbacks at once, or a callback and the time running out, end it once.
+   */
+  settleCallback(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown): Promise<boolean>;
 
   /** Install a W7 row as a Drive file and initial document revision in the same transaction as its creation. */
   adoptFlow(workspace: string, id: string): Promise<void>;

@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "@open-workspace/automation-server/repository";
+import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -102,10 +102,74 @@ const documents = (big: string) => `
   );
 `;
 
+/*
+ * Outside connections for flows (X6). A connection's settings are one JSON text; its secrets are in `secrets`, and
+ * only their references are here. An approval is unique for its connection, flow and scope.
+ */
+const connections = (big: string) => `
+  CREATE TABLE automation_connections (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    settings TEXT NOT NULL,
+    secret_ref TEXT,
+    signing_ref TEXT NOT NULL,
+    previous_signing_ref TEXT,
+    previous_signing_until ${big},
+    enabled INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL
+  );
+  CREATE INDEX automation_connections_workspace ON automation_connections (workspace_id, name);
+  CREATE TABLE automation_approvals (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    connection_id TEXT NOT NULL,
+    flow_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    run_id TEXT,
+    kinds TEXT,
+    owner TEXT NOT NULL,
+    state TEXT NOT NULL,
+    requested_at ${big} NOT NULL,
+    decided_at ${big},
+    decided_by TEXT,
+    note TEXT,
+    UNIQUE (workspace_id, connection_id, flow_id, scope)
+  );
+  CREATE INDEX automation_approvals_workspace ON automation_approvals (workspace_id, requested_at);
+`;
+
+/* The addresses steps wait at for an outside service to call back (X6, AGF-014): one per step of a run, found by the hash of its token. */
+const callbacks = (big: string) => `
+  CREATE TABLE automation_callbacks (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    run_id TEXT NOT NULL,
+    flow_id TEXT NOT NULL,
+    step_key TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    expires_at ${big} NOT NULL,
+    settled_at ${big},
+    status INTEGER NOT NULL,
+    schema TEXT,
+    body TEXT,
+    UNIQUE (run_id, step_key)
+  );
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
   w7FlowUpgrade,
+  { id: 74, name: "outside connections for flows and their approvals", sqlite: connections("INTEGER"), postgres: connections("BIGINT") },
+  { id: 75, name: "addresses flows wait at for a callback", sqlite: callbacks("INTEGER"), postgres: callbacks("BIGINT") },
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
@@ -176,16 +240,74 @@ export interface StepRow {
 }
 export const stepValues = (step: StepRecord) => [step.run, step.key, step.position, step.pointer, step.name, JSON.stringify(step.iteration), step.state, step.attempt,
   step.startedAt ?? null, step.durationMs ?? null, json(step.input), json(step.output), json(step.error),
-  step.preview || step.confirm || step.path !== undefined ? JSON.stringify({ preview: step.preview, confirm: step.confirm, path: step.path }) : null];
+  step.preview || step.confirm || step.path !== undefined || step.wait ? JSON.stringify({ preview: step.preview, confirm: step.confirm, path: step.path, wait: step.wait }) : null];
 export const stepRow = (row: StepRow): StepRecord => {
   const startedAt = number(row.started_at);
   const durationMs = number(row.duration_ms);
   const error = parsed<StepRecord["error"]>(row.error);
-  const marks = parsed<{ preview?: true; confirm?: true; path?: string }>(row.marks) ?? {};
+  const marks = parsed<{ preview?: true; confirm?: true; path?: string; wait?: StepRecord["wait"] }>(row.marks) ?? {};
   return {
     run: row.run_id, key: row.step_key, position: Number(row.position), pointer: row.pointer, name: row.name, iteration: JSON.parse(row.iteration), state: row.state as StepRecord["state"],
     attempt: Number(row.attempt), ...(startedAt !== undefined ? { startedAt } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
     ...(row.input !== null ? { input: JSON.parse(row.input) } : {}), ...(row.output !== null ? { output: JSON.parse(row.output) } : {}), ...(error ? { error } : {}),
     ...(marks.preview ? { preview: true as const } : {}), ...(marks.confirm ? { confirm: true as const } : {}), ...(marks.path !== undefined ? { path: marks.path } : {}),
+    ...(marks.wait ? { wait: marks.wait } : {}),
+  };
+};
+
+export interface ConnectionRow {
+  id: string; workspace_id: string; name: string; address: string; settings: string; secret_ref: string | null; signing_ref: string; previous_signing_ref: string | null;
+  previous_signing_until: number | string | null; enabled: number | boolean; version: number | string; created_at: number | string; changed_at: number | string; changed_by: string;
+}
+type ConnectionSettings = Pick<Connection, "description" | "proof" | "operations" | "users" | "data" | "approval" | "signedCallbacks" | "limits" | "health">;
+export const connectionColumns = "id, workspace_id, name, address, settings, secret_ref, signing_ref, previous_signing_ref, previous_signing_until, enabled, version, created_at, changed_at, changed_by";
+export const connectionValues = (connection: Connection) => {
+  const { description, proof, operations, users, data, approval, signedCallbacks, limits, health } = connection;
+  const settings: ConnectionSettings = { ...(description !== undefined ? { description } : {}), proof, operations, users, data, approval, signedCallbacks, limits, ...(health ? { health } : {}) };
+  return [connection.id, connection.workspace, connection.name, connection.address, JSON.stringify(settings), connection.secretRef ?? null, connection.signingRef,
+    connection.previousSigningRef ?? null, connection.previousSigningUntil ?? null, connection.enabled ? 1 : 0, connection.version, connection.createdAt, connection.changedAt, connection.changedBy];
+};
+export const connectionRow = (row: ConnectionRow): Connection => {
+  const previousSigningUntil = number(row.previous_signing_until);
+  return {
+    id: row.id, workspace: row.workspace_id, name: row.name, address: row.address, ...(JSON.parse(row.settings) as ConnectionSettings),
+    ...(row.secret_ref !== null ? { secretRef: row.secret_ref } : {}), signingRef: row.signing_ref,
+    ...(row.previous_signing_ref !== null ? { previousSigningRef: row.previous_signing_ref } : {}), ...(previousSigningUntil !== undefined ? { previousSigningUntil } : {}),
+    enabled: Boolean(row.enabled), version: Number(row.version), createdAt: Number(row.created_at), changedAt: Number(row.changed_at), changedBy: row.changed_by,
+  };
+};
+
+export interface ApprovalRow {
+  id: string; workspace_id: string; connection_id: string; flow_id: string; scope: string; run_id: string | null; kinds: string | null; owner: string; state: string;
+  requested_at: number | string; decided_at: number | string | null; decided_by: string | null; note: string | null;
+}
+export const approvalColumns = "id, workspace_id, connection_id, flow_id, scope, run_id, kinds, owner, state, requested_at, decided_at, decided_by, note";
+export const approvalValues = (approval: Approval) => [approval.id, approval.workspace, approval.connection, approval.flow, approval.scope, approval.run ?? null, json(approval.kinds),
+  JSON.stringify(approval.owner), approval.state, approval.requestedAt, approval.decidedAt ?? null, json(approval.decidedBy), approval.note ?? null];
+export const approvalRow = (row: ApprovalRow): Approval => {
+  const kinds = parsed<string[]>(row.kinds);
+  const decidedAt = number(row.decided_at);
+  const decidedBy = parsed<Approval["decidedBy"]>(row.decided_by);
+  return {
+    id: row.id, workspace: row.workspace_id, connection: row.connection_id, flow: row.flow_id, scope: row.scope, ...(row.run_id !== null ? { run: row.run_id } : {}),
+    ...(kinds ? { kinds } : {}), owner: JSON.parse(row.owner), state: row.state as Approval["state"], requestedAt: Number(row.requested_at),
+    ...(decidedAt !== undefined ? { decidedAt } : {}), ...(decidedBy ? { decidedBy } : {}), ...(row.note !== null ? { note: row.note } : {}),
+  };
+};
+
+export interface CallbackRow {
+  id: string; workspace_id: string; run_id: string; flow_id: string; step_key: string; connection_id: string; token_hash: string; state: string;
+  created_at: number | string; expires_at: number | string; settled_at: number | string | null; status: number | string; schema: string | null; body: string | null;
+}
+export const callbackColumns = "id, workspace_id, run_id, flow_id, step_key, connection_id, token_hash, state, created_at, expires_at, settled_at, status, schema, body";
+export const callbackValues = (wait: CallbackWait) => [wait.id, wait.workspace, wait.run, wait.flow, wait.step, wait.connection, wait.tokenHash, wait.state, wait.createdAt, wait.expiresAt,
+  wait.settledAt ?? null, wait.status, json(wait.schema), json(wait.body)];
+export const callbackRow = (row: CallbackRow): CallbackWait => {
+  const settledAt = number(row.settled_at);
+  const schema = parsed<Record<string, unknown>>(row.schema);
+  return {
+    id: row.id, workspace: row.workspace_id, run: row.run_id, flow: row.flow_id, step: row.step_key, connection: row.connection_id, tokenHash: row.token_hash,
+    state: row.state as CallbackWait["state"], createdAt: Number(row.created_at), expiresAt: Number(row.expires_at), ...(settledAt !== undefined ? { settledAt } : {}),
+    status: Number(row.status), ...(schema ? { schema } : {}), ...(row.body !== null ? { body: JSON.parse(row.body) } : {}),
   };
 };

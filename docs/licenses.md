@@ -71,7 +71,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | vLLM, SGLang, Ollama, Xinference | The company's own model servers | Apache-2.0, MIT | Theirs | Supported through the OpenAI-compatible preset |
 | Tantivy, Meilisearch Community Edition | Search beyond the database | MIT | Ours or theirs | Possible; never Meilisearch's Enterprise Edition (BUSL-1.1) |
 | Redis | The bus, where a company already runs it | RSALv2, SSPLv1 or AGPLv3 since 8 | Theirs only | Works over the protocol; never shipped or the default |
-| Nextcloud | A source of files and a host (W11) | AGPL-3.0 | Theirs only | Planned; its entry app is an open question of decision 0019 |
+| Nextcloud | A source of files and a host (W11) | AGPL-3.0 | Theirs only | Read as a source over its WebDAV and OCS interfaces, with nothing of Nextcloud installed or linked (`connectors/nextcloud`); its entry app is an open question of decision 0019 |
 | MinIO | | AGPL-3.0, no longer published as binaries | | No longer named |
 
 ## Models

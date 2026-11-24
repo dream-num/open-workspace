@@ -18,12 +18,15 @@ interface ResourceKind {                       // contributed by a module for it
 }
 ```
 
+Published since W11, in [`contracts/index.ts`](contracts/index.ts) (`@open-workspace/drive-contracts`): `DriveProvider`, what a connector to an outside source of files implements, with `ProviderAbilities` (CON-01), `SourceRef`, `SourceEntry`, `SourceActions` and `DriveSources`, the service a connector registers its provider with. Every call of a provider is handed the verified `ExecutionContext` and no user of the source. [`contracts/testing.ts`](contracts/testing.ts) is the set of tests every provider runs (CON-04).
+
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
 
 - `files`, `file_content`: exist
 - `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its recorded owner as the first manager. This is the creator unless an administrator transferred the project before the migration. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
+- `files.source_json` (W11, migration 171): for a mounted file, the connector and the file's id and path at the source. Written with the entry and never changed by a later write of it; both stores keep that, by the contract tests.
 - `file_versions` (file, revision, snapshot ref, by, at): W8
 - Bytes in `BlobStorage`
 
@@ -32,6 +35,19 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A file's id survives renaming and moving. A save names the revision it started from and is refused if the file has moved on.
 - Creating a file gives its creator the manager role on it; in a team Drive that is a grant and not ownership.
 - Trash marks first; cleaning happens later and never removes a version something still refers to.
+
+## Mounted files (W11)
+
+A file kept at an outside source is mounted, not imported: its entry names the source (`source: { provider, id, path }`) and holds no content. `server/sources.ts` holds the providers connectors registered and the capabilities; what follows holds for every provider.
+
+- **One person's.** The entry belongs to whoever mounted it and is hidden from everyone else. Another person mounts the file themselves and is then asked about at the source in their own name. So no one reads a source through someone else's identity there, and a service account's reach is no one's permission (NAS-03, CON-03).
+- **Reading only.** `access.ts` puts a boundary around the entry in the placement the authorization service decides from: every action is answered there, `read` alone is allowed, and no grant may be put on it. Renaming, moving, trashing, deleting, copying, duplicating, downloading, exporting, sharing, saving and an administrator's grant or transfer are therefore refused in the one place that decides, by every way in: the page's routes, the capabilities, the documents port other modules use. The refusal says where the file is kept. A person's own star and opening are their marks and still work; `drive.source.unmount` takes the entry off.
+- **The source is the authority (CON-02).** Opening asks the provider at that moment, as the caller, and Drive checks the answer again: the id must be the one mounted and the source must allow reading. Nothing of the content is kept: no blob, no snapshot, no cover. The collaboration service's mirror and the documents port's `read` and `bytes` leave a mounted file alone.
+- **Who is asking** is in the call's context. No route and no capability takes a user of the source; the capabilities' inputs are closed, so a forged `userId` is an unknown field and is refused. A catalog a browser hands over is stored without any `source` it names.
+- **What a connector lacks is switched off (CON-01).** This step's connector supports reading alone. Export stays off as well: reading is not exporting (NC-04).
+- **Limits.** A mounted file's bytes are streamed from the source up to the largest file the organization takes (`files.maxUploadMegabytes`); `drive.file.read` reads text up to what it reads of an upload.
+
+An Office or PDF file is mounted with the editor that opens it (`openWith`): the entry is of that editor's kind with `importName` set, as an upload opened with an editor is, and the page converts the bytes for viewing each time, since the person may not save the conversion.
 
 ## Team Drive roles (W15)
 
@@ -60,3 +76,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Storage quotas; retention of the trash
+- Mounted sources after W11: a folder or a whole source mounted as a place of its own (P1), whether download, copy and print follow the source's own answer about export instead of staying off, and showing in the list where a file is kept. The page shows a mounted file as any file the person may only view; a label naming its source needs a measure from Google Drive's own treatment of shortcuts and is not drawn yet.
+- A mounted file is opened by the path it had when mounted and refused when another file is there: following a file the source moved is the connector's to offer (`connectors/nextcloud/DESIGN.md`).

@@ -1,8 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
-import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedEntry, type EmbedFrameMessage, type EmbedGrant, type EmbedWrite } from "../platform/core/src/embedding";
-import { call, closeAccounts, PAGE, prepareAccounts } from "./support/accounts";
+import { EMBED_APP_BRIDGE, EMBED_PROTOCOL, embedRoutes, type AppEmbedSession, type EmbedContent, type EmbedEntry, type EmbedFrameMessage, type EmbedGrant, type EmbedHostMessage, type EmbedWrite } from "../platform/core/src/embedding";
+import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 const originsKey = "workspace.embedOrigins";
 let portal: Server;
@@ -168,5 +168,130 @@ test("a portal picks a scoped file and opens its editor without signing in to th
       const own = await setting();
       if (own?.value?.includes(audience)) await allow(original?.value, own.version);
     } finally { await page.close(); await closeAccounts(accounts); }
+  }
+});
+
+/*
+ * The embedded editor for apps (K5, MOD-02). A native app signed in for its person (K1) opens a file on the page's
+ * mobile editor in a WebView: a phone-sized window with no cookie of the workspace, where the app has installed its
+ * bridge (here Android's, `OpenWorkspace.postMessage`) and speaks to the page with `window.postMessage`.
+ */
+test("an app opens, edits and saves a document in its WebView without a browser session (K5)", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const accounts = await prepareAccounts(browser);
+  const [owner] = accounts;
+  const DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
+  const form = (values: Record<string, string>) => ({ headers: { "Content-Type": "application/x-www-form-urlencoded" }, data: new URLSearchParams(values).toString() });
+  const appName = `Workspace for Android ${Date.now()}`;
+  let fileId: string | undefined;
+  const contexts: import("@playwright/test").BrowserContext[] = [];
+  try {
+    // The app signs in for its person with a device code she confirms on the page (K1).
+    const { client_id: client } = await (await owner.request.post(api("oauth/register"), { data: { client_name: appName, grant_types: [DEVICE, "refresh_token"] } })).json() as { client_id: string };
+    const device = await (await owner.request.post(api("oauth/device"), form({ client_id: client, scope: "read write" }))).json() as { device_code: string; user_code: string };
+    await visit(owner, "#/device");
+    await owner.getByLabel("Enter the code shown on your device").fill(device.user_code);
+    await owner.getByRole("button", { name: "Next", exact: true }).click();
+    await owner.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(owner.getByRole("heading", { name: "You're signed in" })).toBeVisible();
+    const tokens = await (await owner.request.post(api("oauth/token"), form({ grant_type: DEVICE, client_id: client, device_code: device.device_code }))).json() as { access_token: string };
+    const native = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${tokens.access_token}` } });
+    contexts.push(native);
+    const openSession = async (input: object) => {
+      const response = await native.request.post(api("capabilities/identity.embed.session.create"), { data: input });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json() as Promise<AppEmbedSession>;
+    };
+
+    fileId = (await call<{ id: string }>(owner, "office.document.create", { kind: "doc", name: "Site visit notes", text: "Notes from the visit." })).id;
+    const session = await openSession({ fileId });
+    expect(session).toMatchObject({ entry: "editor", access: "edit", audience: `app:${client}`, page: embedRoutes.app });
+    const reader = await openSession({ fileId, access: "read" });
+    const content = async () => {
+      const response = await native.request.get(new URL(embedRoutes.content, PAGE).href, { headers: { Authorization: `Bearer ${reader.token}`, "X-Workspace-Embed-Audience": reader.audience } });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json() as Promise<EmbedContent>;
+    };
+
+    // The WebView: phone-sized, signed in to nothing, with the app's bridge.
+    const webView = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    contexts.push(webView);
+    await webView.addInitScript((bridge) => {
+      const scope = window as unknown as Record<string, unknown> & { fromPage: unknown[] };
+      scope.fromPage = [];
+      scope[bridge] = { postMessage: (text: string) => scope.fromPage.push(JSON.parse(text)) };
+    }, EMBED_APP_BRIDGE.android);
+    const page = await webView.newPage();
+    const scopedHeaders: Promise<Record<string, string>>[] = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith(PAGE + "/workspace-api/")) scopedHeaders.push(request.allHeaders());
+    });
+    const fromPage = () => page.evaluate(() => (window as unknown as { fromPage: EmbedFrameMessage[] }).fromPage);
+    const types = async () => (await fromPage()).map((message) => message.type);
+    const tell = (message: EmbedHostMessage) => page.evaluate((sent) => window.postMessage(sent, location.origin), message);
+
+    await page.goto(PAGE + session.page);
+    await expect.poll(types).toContain("ready");
+    await tell({ protocol: EMBED_PROTOCOL, type: "open", token: session.token, audience: session.audience });
+    const head = page.locator(".emb-editor header");
+    await expect(head.getByRole("heading", { name: "Site visit notes" })).toBeVisible({ timeout: 40_000 });
+    await expect(head.getByRole("status")).toHaveText("Editing", { timeout: 40_000 });
+    // No shell: no Drive, no account; the way back is the phone editor's Back, 44×44 with 6px corners (docs/ui/editor.md).
+    await expect(page.getByRole("navigation", { name: "Drive" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Account:/ })).toHaveCount(0);
+    const back = head.getByRole("button", { name: "Close", exact: true });
+    const geometry = await back.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      return { x: Math.round(box.x), width: Math.round(box.width), height: Math.round(box.height), radius: getComputedStyle(button).borderTopLeftRadius };
+    });
+    expect(geometry).toEqual({ x: 8, width: 44, height: 44, radius: "6px" });
+    await test.info().attach("webview-editor-390.json", { body: JSON.stringify(geometry), contentType: "application/json" });
+    await test.info().attach("webview-editor-390.png", { body: await page.screenshot(), contentType: "image/png" });
+
+    // The person edits; the page saves by itself and tells the app.
+    await page.locator(".emb-canvas canvas:visible").last().click({ position: { x: 120, y: 60 } });
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Seen on site");
+    await expect.poll(async () => JSON.stringify((await content()).snapshot), { timeout: 30_000 }).toContain("Seen on site");
+    await expect.poll(types, { timeout: 30_000 }).toContain("saved");
+
+    // The app renews its session before it runs out: the editor stays open on the new credential.
+    const renewed = await openSession({ fileId });
+    await tell({ protocol: EMBED_PROTOCOL, type: "open", token: renewed.token, audience: renewed.audience });
+    await page.keyboard.type(" again");
+    await expect.poll(async () => JSON.stringify((await content()).snapshot), { timeout: 30_000 }).toContain("Seen on site again");
+    await expect(head.getByRole("heading", { name: "Site visit notes" })).toBeVisible();
+
+    // Back saves what is pending and tells the app it may close the WebView; so does the app's own close request.
+    await back.tap();
+    await expect.poll(async () => (await fromPage()).find((message) => message.type === "closed"), { timeout: 20_000 }).toMatchObject({ type: "closed", saved: true });
+    await tell({ protocol: EMBED_PROTOCOL, type: "close" });
+    await expect.poll(async () => (await fromPage()).filter((message) => message.type === "closed").length).toBe(2);
+
+    // Every request the WebView made carried the session alone, and that session lists nothing of Drive.
+    const seen = await Promise.all(scopedHeaders);
+    expect(seen.length).toBeGreaterThan(2);
+    for (const headers of seen) {
+      expect(headers.cookie).toBeUndefined();
+      expect(headers.authorization?.startsWith("Bearer owe_")).toBe(true);
+      expect(headers["x-workspace-embed-audience"]).toBe(`app:${client}`);
+    }
+    expect((await page.request.post(api("capabilities/drive.file.list"), { data: {}, headers: { Authorization: `Bearer ${renewed.token}` } })).status()).toBe(401);
+
+    // The same address in a browser, with no app around it, waits for nobody.
+    const plain = await webView.newPage();
+    await webView.clearCookies();
+    await plain.addInitScript((bridge) => { delete (window as unknown as Record<string, unknown>)[bridge]; }, EMBED_APP_BRIDGE.android);
+    await plain.goto(PAGE + session.page);
+    await expect(plain.getByRole("alert")).toHaveText("Open this file picker or editor from your company application.");
+
+    // Taking the app's access away ends the session: the page says so and tells the app.
+    const grants = await call<{ grant: string; app: string }[]>(owner, "identity.app.list");
+    for (const { grant } of grants.filter((entry) => entry.app === client)) await call(owner, "identity.app.revoke", { grant });
+    await expect(page.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    await expect.poll(async () => (await fromPage()).some((message) => message.type === "error" && message.code === "unavailable")).toBe(true);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+    try { if (fileId) await remove(owner, fileId); } finally { await closeAccounts(accounts); }
   }
 });

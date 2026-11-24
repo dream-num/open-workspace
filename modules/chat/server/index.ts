@@ -50,6 +50,13 @@ export const chat: ServerModule = {
       id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts",
       description: "Writes down what is said in a voice message, in the background after it is sent. The transcript becomes the message's text, which its readers open and search finds.",
     }],
+    aiFeatures: [{
+      id: "chat.dictation", name: "Voice input in Chat", uses: [CHAT_VOICE_USE], sends: ["recordings"], runs: "asked",
+      description: "Turns what a person says into the text of their message with a speech model; the audio goes to the model while they speak.",
+    }, {
+      id: "chat.voiceTranscripts", name: "Transcripts of voice messages", uses: [CHAT_VOICE_MESSAGE_USE], sends: ["recordings"], runs: "itself",
+      description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
+    }],
   },
   async start({ config, app }, services) {
     const repository = services.get(CHAT_REPOSITORY);

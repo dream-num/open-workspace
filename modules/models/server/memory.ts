@@ -49,6 +49,10 @@ export function memoryModels(): ModelsRepository {
     async audioSeconds(workspace, since) {
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since).reduce((sum, record) => sum + (record.audioSeconds ?? 0), 0);
     },
+    async spent(workspace, since, actor) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (!actor || record.actor.id === actor))
+        .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
+    },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

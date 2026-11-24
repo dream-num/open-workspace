@@ -95,5 +95,5 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
         designated_at = $8, designated_by = $9, updated_at = $10, updated_by = $11 WHERE workspace_id = $12 AND version = $13`,
       [...rest, workspace, expected])).rowCount ?? 0) > 0;
     },
-  }, { joins: true });
+  }, { lock: "sites", joins: true });
 }

@@ -11,5 +11,5 @@ export function postgresGlossaries(database: PostgresDatabase): GlossaryReposito
     async put(on, workspace, glossary) {
       await on.query(`INSERT INTO organization_glossaries (${glossaryColumns}) VALUES ($1,$2,$3,$4,$5,$6)${updateGlossary}`, glossaryValues(workspace, glossary));
     },
-  });
+  }, { lock: "glossaries" });
 }

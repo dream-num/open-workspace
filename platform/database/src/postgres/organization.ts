@@ -156,6 +156,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
-  }, { readJoins: ["membershipsOf", "groupsOf", "group", "administeredGroups"] });
+  }, { lock: "organization", readJoins: ["membershipsOf", "groupsOf", "group", "administeredGroups"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

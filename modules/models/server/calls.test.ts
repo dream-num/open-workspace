@@ -41,9 +41,10 @@ const uses = new Map([
   declared({ id: "knowledge.embedding", kind: "embedding", label: "Search", description: "Turns passages into vectors.", priority: "batch" }),
   declared({ id: "translation.document", kind: "translation", label: "Document translation", description: "Translates content." }),
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
+  declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "streamWaitMs" | "uses" | "policy">> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy">> = {}) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -287,4 +288,49 @@ test("translation validates its use and languages, runs the organization's langu
   assert.ok(!JSON.stringify(usage).match(/Rocket|Fusée|Launch|stub-key/));
   await repository.putUse({ ...base, model, enabled: false });
   await assert.rejects(service.translate(input, context), { code: "not_enabled" });
+});
+
+test("a text is read aloud through a use of the kind speech: what a voice reads at once goes to the model with the organization's voice, and usage keeps the attempt and no word (V5-06)", async () => {
+  const { service, repository } = await setUp(undefined, undefined, { reading: async () => ({ voice: "verse", maxCharacters: 60 }) });
+  // No speech model yet: the use says so, and nothing is called.
+  assert.equal((await service.available("copilot.speech", context)).state, "not_configured");
+  await assert.rejects(service.speak({ use: "copilot.speech", text: "Hello." }, context), (error: WorkspaceError) => error.code === "not_configured");
+  await repository.putModel({ connection: "c1", model: "tts-1", name: "Speech", capabilities: ["speech"], corrected: false, enabled: true });
+  await repository.putDefault({ kind: "speech", model: { connection: "c1", model: "tts-1" }, changedBy: "ada", changedAt: 1 });
+  assert.equal((await service.available("copilot.speech", context)).state, "ready");
+
+  const text = "The costs add up to 1300. Rent is the largest of them. Food comes second, far behind it, at 300.";
+  const spoken = await service.speak({ use: "copilot.speech", text }, context);
+  // The stand-in answers with a WAV file; the audio is whatever the provider made, with its type.
+  assert.deepEqual([spoken.mediaType, spoken.characters, spoken.complete, Buffer.from(spoken.bytes.subarray(0, 4)).toString("latin1")], ["audio/wav", 54, false, "RIFF"]);
+  const whole = await service.speak({ use: "copilot.speech", text: "  Done.  ", voice: "ash" }, context);
+  assert.deepEqual([whole.characters, whole.complete], [5, true]);
+  const sent = (await control("requests") as { path: string; model?: string; input?: string; voice?: string; keyed: boolean; messages: unknown[] }[]).filter((entry) => entry.path === "/v1/audio/speech");
+  assert.deepEqual(sent.map((entry) => [entry.model, entry.input, entry.voice, entry.keyed, entry.messages]), [
+    ["tts-1", "The costs add up to 1300. Rent is the largest of them.", "verse", true, []],
+    ["tts-1", "Done.", "ash", true, []],
+  ]);
+  const usage = await repository.usage("default", { limit: 10 });
+  assert.deepEqual(usage.map((record) => [record.use, record.module, record.operation, record.model, record.outcome, record.audioSeconds]).reverse(), [
+    ["copilot.speech", "copilot", "speak", "tts-1", "done", undefined], ["copilot.speech", "copilot", "speak", "tts-1", "done", undefined],
+  ]);
+  assert.doesNotMatch(JSON.stringify(usage), /costs|Rent|Done/);
+  // Reading aloud is not held to the budget of seconds heard.
+  assert.equal(await repository.audioSeconds("default", 0), 0);
+
+  await assert.rejects(service.speak({ use: "minutes.summary", text: "Hello." }, context), /not a use that reads text aloud/);
+  await assert.rejects(service.speak({ use: "nobody.declared", text: "Hello." }, context), (error: WorkspaceError) => error.code === "not_found");
+  await assert.rejects(service.speak({ use: "copilot.speech", text: "   " }, context), /nothing to read aloud/);
+});
+
+test("a speech model that fails is not answered for: the next model of the use reads, and a provider that answers without audio has failed (V5-06)", async () => {
+  let asked = 0;
+  const { service, repository } = await setUp(undefined, undefined, {
+    synthesisFor: () => ({ speak: async ({ model }) => { asked += 1; return { bytes: model === "tts-1" ? new Uint8Array() : new Uint8Array([1, 2, 3]), mediaType: "audio/mpeg" }; } }),
+  });
+  for (const model of ["tts-1", "tts-1-hd"]) await repository.putModel({ connection: "c1", model, name: model, capabilities: ["speech"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use: "copilot.speech", enabled: true, model: { connection: "c1", model: "tts-1" }, fallbacks: [{ connection: "c1", model: "tts-1-hd" }], version: 1, changedAt: 1, changedBy: "ada" });
+  const spoken = await service.speak({ use: "copilot.speech", text: "Hello there." }, context);
+  assert.deepEqual([[...spoken.bytes], spoken.mediaType, spoken.characters, spoken.complete, asked], [[1, 2, 3], "audio/mpeg", 12, true, 2]);
+  assert.deepEqual((await repository.usage("default", { limit: 10 })).map((record) => [record.model, record.outcome]).reverse(), [["tts-1", "failed"], ["tts-1-hd", "done"]]);
 });

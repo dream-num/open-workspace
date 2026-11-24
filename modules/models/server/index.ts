@@ -9,8 +9,9 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
+import { reading } from "./speech.ts";
 import { tidying, tidyUse } from "./tidy.ts";
-import { voicePolicy, voiceSettings } from "./voice-settings.ts";
+import { readingChoices, voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
 
 /*
@@ -19,7 +20,9 @@ import { serveVoice } from "./voice.ts";
  * keys and the models they offer, and each organization's choice of model for every use the loaded modules declare.
  * Admin › Apps › AI models is its client side (modules/models/client). Voice input is speech recognition through it
  * (V1; docs/design/voice-input.md): the voice endpoint streams what a person says to the model of a use and the text
- * back, for the one VoiceInput every composer shares (platform/client-core/src/voice).
+ * back, for the one VoiceInput every composer shares (platform/client-core/src/voice). With V5 it also tidies what was
+ * said, where an organization turned that on (tidy.ts), and reads text aloud through a use of the kind speech, or says
+ * that the person's device may (speech.ts).
  */
 export const models: ServerModule = {
   manifest: {
@@ -37,14 +40,16 @@ export const models: ServerModule = {
     // Every use the loaded modules declare, read once: the manifests do not change while the server runs.
     const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
     const configuration = services.get(CONFIGURATION);
-    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: withPrivateConnections(voicePolicy(configuration, repository), configuration) });
+    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: withPrivateConnections(voicePolicy(configuration, repository), configuration),
+      reading: (caller) => readingChoices(configuration, caller) });
     const tidy = tidying({ models: calls.service, uses, configuration });
+    const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG), tidies: tidy.on });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities, ...tidy.capabilities],
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities],
       close: () => voice.close(),
     }));
   },

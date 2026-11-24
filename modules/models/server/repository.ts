@@ -108,7 +108,8 @@ export interface UsageRecord {
   use: string;
   connection: string;
   model: string;
-  operation: "generate" | "embed" | "transcribe" | "translate";
+  /** `speak` is a text read aloud by a speech model (V5): its attempt, model and outcome, with no count of its own. */
+  operation: "generate" | "embed" | "transcribe" | "translate" | "speak";
   inputTokens?: number;
   outputTokens?: number;
   /** The seconds of audio heard, for speech: how speech is counted and priced. */

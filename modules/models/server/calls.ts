@@ -2,19 +2,21 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { joinTranscript } from "@open-workspace/core/voice";
+import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, TranscribeInput, TranscriptResult, TranscriptStream,
+  TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
+  TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
+import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
-import { failureOf, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
+import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
@@ -36,6 +38,10 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutc
  * and is told "busy" when none is free within seconds, rather than listening into a queue; once audio has reached a
  * model the session does not change to another. A model that only answers at the end takes the audio the session
  * kept in memory when it ends. Speech is counted as usage in seconds of audio; the audio is kept nowhere.
+ *
+ * Reading aloud (V5; section 7 there) is a call like the others, through a use of the kind `speech`: the text an
+ * organization lets a voice read at once goes to the model, the audio comes back in memory, and the attempt is
+ * recorded as usage with its outcome. Neither the text nor the audio is kept.
  */
 
 /** A use as a module declared it, with the module. */
@@ -57,6 +63,9 @@ export interface CallsOptions {
   restMs?: number;
   providerFor?(endpoint: Endpoint): Provider;
   speechFor?(endpoint: Endpoint): SpeechEngine;
+  synthesisFor?(endpoint: Endpoint): SynthesisEngine;
+  /** What an organization set for reading aloud: the voice, and the most characters read at once. */
+  reading?(context: ExecutionContext): Promise<{ voice: string; maxCharacters: number }>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
@@ -69,11 +78,12 @@ export const queueOf = (connection: string) => `models.${connection}`;
 export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
-type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult | string[] } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
+type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | string[];
+type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; language?: string; hints?: string[] }
 interface Call {
-  operation: "generate" | "embed" | "transcribe" | "translate";
+  operation: "generate" | "embed" | "transcribe" | "translate" | "speak";
   use: DeclaredUse;
   context: ExecutionContext;
   priority: "interactive" | "batch";
@@ -81,6 +91,8 @@ interface Call {
   embed?: EmbedInput;
   transcribe?: Recording;
   translate?: TranslateInput;
+  /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
+  speak?: { text: string; voice: string; complete: boolean };
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -148,6 +160,7 @@ export function createCalls(options: CallsOptions): Calls {
   const restMs = options.restMs ?? 5_000;
   const providerFor = options.providerFor ?? sdkProvider;
   const speechFor = options.speechFor ?? sdkSpeech;
+  const synthesisFor = options.synthesisFor ?? sdkSynthesis;
   const streamWaitMs = options.streamWaitMs ?? 3_000;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
   const queues = new Map<string, QueueDefinition>();
@@ -198,9 +211,6 @@ export function createCalls(options: CallsOptions): Calls {
 
   function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number): Availability | undefined {
     const { declaration } = use;
-    if (declaration.kind === "speech") {
-      return { state: "unsupported", reason: `${declaration.label}: reading text aloud is not called through the models module yet; it comes with package V5.` };
-    }
     if (setting && !setting.enabled) return { state: "not_enabled", reason: `${declaration.label} is turned off for your organization. An administrator can turn it on in ${ON_A_PAGE}.` };
     if (!found) {
       return {
@@ -319,6 +329,13 @@ export function createCalls(options: CallsOptions): Calls {
         await record(call, candidate, attempt, started, "done", undefined, seconds !== undefined ? { audioSeconds: seconds } : {});
         return { ok: true, result: { text: answer.text, ...(answer.language ? { language: answer.language } : {}), ...(seconds !== undefined ? { seconds } : {}) } };
       }
+      if (call.operation === "speak") {
+        const { text, voice, complete } = call.speak!;
+        const answer = await synthesisFor(endpoint).speak({ model: model.model, text, voice, signal });
+        if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without audio.");
+        await record(call, candidate, attempt, started, "done");
+        return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType, characters: text.length, complete } };
+      }
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
         await record(call, candidate, attempt, started, "done", undefined, { inputTokens: answer.inputTokens });
@@ -381,7 +398,9 @@ export function createCalls(options: CallsOptions): Calls {
       ran = true;
       const outcome = await make(call, candidate, index, slot);
       settle(outcome);
+      // What the task keeps of the call is a count, never the answer: not the text, and not the audio.
       if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
+        : "bytes" in outcome.result ? { characters: outcome.result.characters }
         : "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
       if (outcome.denied) return { sent: false };
       // The task fails as the call did, so the queue counts a service out of reach, and the person's task says why.
@@ -431,8 +450,9 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** Tries the use's models in order until one answers. */
-  async function call(operation: Call["operation"], useId: string, context: ExecutionContext, input: GenerateInput | EmbedInput | TranslateInput | (Recording & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
-    selected?: (candidate: Candidate) => void): Promise<GenerateResult | Embeddings | TranscriptResult | string[]> {
+  async function call(operation: Call["operation"], useId: string, context: ExecutionContext,
+    input: GenerateInput | EmbedInput | TranslateInput | ((Recording | NonNullable<Call["speak"]>) & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
+    selected?: (candidate: Candidate) => void): Promise<Answered> {
     const generate = operation === "generate" ? input as GenerateInput : undefined;
     const { use, list } = await admitted(useId, context, needsOf(generate));
     if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
@@ -442,7 +462,8 @@ export function createCalls(options: CallsOptions): Calls {
     const current: Call = {
       operation, use, context, selected, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
-      ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput } : { transcribe: input as Recording }),
+      ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput }
+        : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : { transcribe: input as Recording }),
     };
     let last = "";
     for (const [position, candidate] of list.entries()) {
@@ -479,6 +500,17 @@ export function createCalls(options: CallsOptions): Calls {
     }
     const pcm = found.sampleRate === ENGINE_RATE ? found.pcm : resampler(found.sampleRate, ENGINE_RATE)(found.pcm);
     return await call("transcribe", input.use, context, { pcm, language: input.language, hints: input.hints, priority: input.priority, signal: input.signal }, selected) as TranscriptResult;
+  }
+
+  /** Reads a text aloud through a use of the kind `speech`: what the organization lets a voice read at once, as audio in memory. */
+  async function speak(input: SpeakInput, context: ExecutionContext): Promise<SpokenAudio> {
+    const use = uses.get(input.use);
+    if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+    if (use.declaration.kind !== "speech") throw new WorkspaceError("invalid_input", `${input.use} is not a use that reads text aloud.`);
+    const reading = await options.reading?.(context) ?? { voice: "alloy", maxCharacters: 4096 };
+    const excerpt = speechExcerpt(input.text, reading.maxCharacters);
+    if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
+    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal }) as SpokenAudio;
   }
 
   async function engineOf(candidate: Candidate) {
@@ -653,8 +685,7 @@ export function createCalls(options: CallsOptions): Calls {
       }
       return { text: text(), done, partials: session.partials };
     },
-    // Reading aloud comes with the next step of V5; until then the port says so.
-    speak: async () => { throw new WorkspaceError("unsupported", "Reading text aloud is not called through the models module yet."); },
+    speak,
     async translate(input, context) {
       const use = uses.get(input.use);
       if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);

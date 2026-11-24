@@ -1,0 +1,281 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { after, before, beforeEach, type TestContext } from "node:test";
+import { flowDslVersion, type FlowDocument, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
+import { routes } from "@open-workspace/core/api";
+import { noteRepeat, repeatKey } from "@open-workspace/copilot-server/flows";
+import { copilotScenario } from "./copilot-testing.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+
+/*
+ * The Workspace Agent and flows (WA4) through the server as it is put together, over HTTP and MCP, on SQLite and
+ * PostgreSQL:
+ *
+ * - WAT-14: Ada's flow "send the signed contract to finance" starts on her agent's judgment "when the customer has
+ *   signed and legal has approved": the agent is asked only when the contract or its thread changes; once both hold,
+ *   under For me, the run waits as a proposal; the activity list and the flow's judgments give the reasons and sources;
+ * - WAT-15: a flow's step asks the agent for the weekly summary as a title and three points: the next step receives
+ *   them, and the agent was offered only the tools the step named;
+ * - WAT-16: Ada posts the same numbers to a space three Fridays running: her agent proposes a flow that does it, saved
+ *   off when she accepts; nothing runs until she turns it on;
+ * - an approval addressed to Ada is approved by her agent where her rule names the flow, marked as the agent's.
+ *
+ * The model is the stand-in of tests/support; the engines' own scenarios are modules/automation/server/judgment.test.ts
+ * and modules/copilot/server/flows.test.ts.
+ */
+
+const KEY = "stub-key-for-tests";
+const DAY = 86_400_000;
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+let stub: { port: number; url: string; stop(): void };
+before(async () => {
+  const child = spawn(process.execPath, [join(root, "tests/support/model-stub.mjs")], { stdio: ["ignore", "pipe", "inherit"] });
+  const [line] = await new Promise<string[]>((resolve) => createInterface({ input: child.stdout! }).once("line", (text) => resolve([text])));
+  const { port } = JSON.parse(line) as { port: number };
+  stub = { port, url: `http://127.0.0.1:${port}/v1`, stop: () => child.kill() };
+});
+after(() => stub.stop());
+beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+interface StubRequest { path: string; tools?: string[]; messages?: { role: string; content: unknown }[] }
+const requests = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as StubRequest[]).filter((request) => request.path === "/v1/chat/completions");
+const answer = (value: object, closing = "Done.") => [{ toolCalls: [{ name: "give_answer", arguments: value }] }, { text: closing }];
+
+const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,chat,automation,copilot";
+interface Judgment { id: string; decision: string; reasons: string; sources: { type: string; id: string }[]; changes: number; proposal?: string; run?: string; agent?: { id: string; name: string } }
+interface Proposal { id: string; state: string; capability: string; input: Record<string, any>; why: string }
+interface Activity { id: string; capability: string; outcome: string; reason?: string; sources?: { type: string; id: string }[] }
+
+const CHAT_KEY = "agent-flows-test-chat-key";
+/** Chat's message server: the Matrix stand-in of tests/support. */
+async function homeserver(context: TestContext) {
+  const child = spawn(process.execPath, [join(root, "tests/support/matrix-homeserver.mjs")], {
+    env: { ...process.env, PORT: "0", MATRIX_JWT_KEY: CHAT_KEY, MATRIX_JWT_ISSUER: "open-workspace", MATRIX_JWT_AUDIENCE: "open-workspace-chat", MATRIX_SERVER_NAME: "chat.test" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  context.after(() => new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill(); }));
+  return new Promise<string>((resolve, reject) => {
+    child.stdout!.on("data", (chunk: Buffer) => { const found = /(http:\/\/\S+)/.exec(chunk.toString()); if (found) resolve(found[1]); });
+    child.once("exit", (code) => reject(new Error(`The stand-in stopped with ${code}.`)));
+  });
+}
+
+async function workspace(context: TestContext, db: Record<string, string>) {
+  const server = await accountsServer(context, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES,
+    WORKSPACE_CHAT_MATRIX_URL: await homeserver(context), WORKSPACE_CHAT_MATRIX_JWT_KEY: CHAT_KEY,
+  });
+  const { capability, database, mcp } = server;
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const ada = await server.person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const grace = await server.person("grace", "member");
+  const ok = async <T = Record<string, unknown>>(id: string, input: object, who: Headers): Promise<T> => {
+    const result = await capability(id, input, who);
+    assert.equal(result.status, 200, `${id}: ${JSON.stringify(result.body)}`);
+    return result.body as T;
+  };
+  const tool = async <T = Record<string, unknown>>(name: string, args: object, headers: Headers) => {
+    const result = (await mcp("tools/call", { name, arguments: args }, headers)).body.result as { isError?: boolean; structuredContent?: unknown; content: { text: string }[] };
+    let value: unknown = result.structuredContent;
+    if (value === undefined) { try { value = JSON.parse(result.content[0].text); } catch { value = result.content[0].text; } }
+    return { value: value as T, isError: result.isError, text: result.content[0].text };
+  };
+  const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY }, ada);
+  await ok("models.connection.test", { id: made.id }, ada);
+  await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } }, ada);
+  await ok("models.default.set", { kind: "fast", model: { connection: made.id, model: "gpt-4.1-mini" } }, ada);
+  // Copilot, the agent's work and the AI steps of flows are turned on with the defaults (decision 0054).
+  const turned = await turnOnWithDefaults((id, input) => capability(id, input, ada));
+  assert.ok(turned.includes("copilot.agentWork"), turned.join(", "));
+  const agent = await ok<{ id: string; name: string }>("copilot.agent.get", {}, ada);
+  /** Waits until `check` holds, reading again every 100 ms. */
+  const until = async <T>(read: () => Promise<T>, check: (value: T) => boolean, what: string, tries = 300): Promise<T> => {
+    for (let attempt = 0; attempt < tries; attempt++) {
+      const value = await read();
+      if (check(value)) return value;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail(`never: ${what}`);
+  };
+  /** A Chat space its first member makes, with the others in it. */
+  async function space(id: string, name: string, members: string[]) {
+    const who: Record<string, Headers> = { ada, grace };
+    const made = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name, people: members.slice(1), id }, who[members[0]]);
+    return made.id;
+  }
+  /** Makes a flow from a definition and turns it on as Ada once its checks pass. */
+  async function flowOf(definition: FlowDocument, who = ada) {
+    const flow = await ok<FlowView>("automation.flow.create", { definition }, who);
+    const checked = await ok<{ findings: { severity: string; code: string; message: string }[] }>("automation.flow.verify", { id: flow.id, revision: flow.draftRevision }, who);
+    assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), []);
+    return ok<FlowView>("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, who);
+  }
+  const run = (id: string, who = ada) => ok<FlowRunView & { answer?: unknown }>("automation.run.get", { id }, who);
+  return { ...server, ok, tool, until, space, flowOf, run, ada, grace, agent };
+}
+
+const head = (name: string, title: string, metadata?: Record<string, unknown>): FlowDocument["document"] =>
+  ({ dsl: flowDslVersion, namespace: "default", name, version: "1.0.0", title, ...(metadata ? { metadata } : {}) });
+
+copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only when the contract or its thread changes; under For me it waits as a proposal, with reasons and sources", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, until, ada, grace, call } = server;
+  const deal = await server.space("deal-room", "Acme deal", ["ada", "grace"]);
+  const finance = await server.space("finance-room", "Finance", ["ada"]);
+  const lunch = await server.space("lunch-room", "Lunch", ["ada", "grace"]);
+  const contract = (await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Acme contract" }, ada)).id;
+  const flow = await server.flowOf({
+    document: head("send-signed-contract", "Send the signed contract to finance", { agentStarter: { condition: "When the customer has signed and legal has approved.", window: { hours: 24 } } }),
+    schedule: { on: { any: [{ with: { type: "files.file.changed", subject: contract } }, { with: { type: "chat.message.created", data: { conversation: deal } } }] } },
+    do: [{ tell: { call: "chat.message.send:1@default", with: { conversation: finance, text: "The signed Acme contract is ready for finance." } } }],
+  });
+  const judgments = () => ok<Judgment[]>("automation.judgment.list", { flow: flow.id }, ada);
+
+  // A message elsewhere is nothing the flow watches; the customer's signature in the deal's thread is, and legal has not approved.
+  await script(answer({ holds: false, reasons: "The customer signed; legal has not approved yet.", sources: [{ type: "chat.conversation", id: deal }] }, "Not yet."));
+  await ok("chat.message.send", { conversation: lunch, text: "Pizza at noon?" }, grace);
+  await ok("chat.message.send", { conversation: deal, text: "The customer signed the contract." }, grace);
+  const [first] = await until(judgments, (found) => found.length === 1, "the first judgment");
+  assert.deepEqual([first.decision, first.changes, first.agent?.id], ["no", 1, server.agent.id], "asked once, about the deal's thread alone");
+  const asked = (await requests()).filter((request) => request.tools?.includes("give_answer"));
+  assert.equal(asked.length, 2, "one question: the answer, then its closing sentence");
+  assert.ok(asked[0].tools!.every((name) => name === "give_answer" || !/_(create|send|update|delete|remove|share|move)$/.test(name)), `it decides with tools that only read: ${asked[0].tools}`);
+  assert.equal((await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada)).length, 0);
+
+  // Legal approves and the contract is marked signed: both hold, and sending to finance speaks for Ada, so under For me it is proposed.
+  await script(answer({ holds: true, reasons: "The customer signed and legal approved in the deal's thread.", sources: [{ type: "chat.conversation", id: deal }, { type: "drive.file", id: contract }] }));
+  const renamed = await call("PATCH", routes.file(contract), { name: "Acme contract (signed)" }, ada);
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  await ok("chat.message.send", { conversation: deal, text: "Legal approved." }, grace);
+  const [latest] = await until(judgments, (found) => found.length === 2, "the second judgment");
+  assert.deepEqual([latest.decision, latest.changes, latest.sources.map((source) => source.id)], ["proposed", 2, [deal, contract]]);
+  assert.equal((await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada)).length, 0, "nothing runs before Ada's yes");
+
+  // The same over MCP, with her assistant's token: the judgments, the proposal and the activity with reasons and sources.
+  const assistant = await server.app("Ada's assistant", ada);
+  assert.deepEqual((await tool<Judgment[]>("automation_judgment_list", { flow: flow.id }, assistant.headers)).value, await judgments());
+  const [proposal] = (await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers)).value;
+  assert.deepEqual([proposal.id, proposal.capability, proposal.input.id], [latest.proposal, "automation.flow.run", flow.id]);
+  assert.match(proposal.why, /legal approved/);
+  const activity = await ok<Activity[]>("copilot.activity.list", {}, ada);
+  const decided = activity.filter((entry) => entry.capability === "automation.flow.run");
+  assert.deepEqual(decided.map((entry) => entry.outcome), ["proposed", "decided"]);
+  assert.match(decided[1].reason!, /^Not yet: /);
+  assert.deepEqual(decided[0].sources?.map((source) => source.id), [deal, contract]);
+  const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { type: "automation.flow.judged" }, ada)).map((event) => event.data.decision);
+  assert.deepEqual(events.sort(), ["no", "proposed"]);
+
+  // Ada says yes: the run starts as hers, and finance is told.
+  const accepted = await tool<{ proposal: Proposal; output: { run: string } }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
+  assert.equal(accepted.isError, undefined, accepted.text);
+  const done = await until(() => server.run(accepted.value.output.run), (found) => found.state === "done" || found.state === "failed", "the run ended");
+  assert.equal(done.state, "done", JSON.stringify(done));
+  const told = await ok<{ messages: { text: string; sender: { id: string } }[] }>("chat.message.list", { conversation: finance }, ada);
+  assert.deepEqual(told.messages.filter((message) => message.text).map((message) => [message.text, message.sender.id]), [["The signed Acme contract is ready for finance.", "ada"]]);
+});
+
+copilotScenario("WAT-15: a flow's step asks the agent for the weekly summary as a title and three points; the next step receives them, and the agent was offered only the tools the step named", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, until, ada } = server;
+  const deal = await server.space("deal-room", "Acme deal", ["ada"]);
+  await ok("chat.message.send", { conversation: deal, text: "Signups this week: 120." }, ada);
+  const output = { type: "object", required: ["title", "points"], properties: { title: { type: "string" }, points: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 3 } } };
+  const flow = await server.flowOf({
+    document: head("weekly-summary", "Weekly summary"),
+    do: [
+      { summarize: {
+        call: "copilot.agent.step:1@default", export: { as: "${ $context + { summarize: . } }" },
+        with: { task: "Draft the weekly summary from this sheet and these threads, as a title and three points.", tools: ["chat.message.list"], output, data: { threads: [deal] } },
+      } },
+      { received: { set: { title: "${ $context.summarize.answer.title }", points: "${ $context.summarize.answer.points }" } } },
+    ],
+  });
+  await script([
+    { toolCalls: [{ name: "chat_message_list", arguments: { conversation: deal } }] },
+    { toolCalls: [{ name: "drive_file_list", arguments: {} }] },
+    ...answer({ title: "Week 47", points: ["120 signups", "The Acme deal is signed", "Launch on Monday"] }),
+  ]);
+  const started = await tool<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live" }, (await server.app("Ada's assistant", ada)).headers);
+  assert.equal(started.isError, undefined, started.text);
+  const done = await until(() => server.run(started.value.run), (found) => found.state === "done" || found.state === "failed", "the run ended");
+  assert.equal(done.state, "done", JSON.stringify(done));
+  assert.deepEqual(done.answer, { title: "Week 47", points: ["120 signups", "The Acme deal is signed", "Launch on Monday"] }, "the next step received a title and three points");
+  const offered = (await requests()).filter((request) => request.tools?.includes("give_answer"));
+  assert.ok(offered.length >= 3);
+  assert.ok(offered.every((request) => JSON.stringify([...request.tools!].sort()) === JSON.stringify(["chat_message_list", "give_answer"])), `only the tools the step named: ${offered.map((request) => request.tools).join(" | ")}`);
+  const step = (done as unknown as { steps: { name?: string; outputValue?: { run: string; called: string[] } }[] }).steps.find((entry) => entry.name === "summarize")!.outputValue!;
+  assert.deepEqual(step.called, ["chat.message.list"], "it used the named tool and nothing else");
+  const agentRun = (await ok<{ run: { steps: { capability: string; outcome: string }[] } }>("copilot.run.read", { id: step.run }, ada)).run;
+  assert.ok(!agentRun.steps.some((entry) => entry.capability === "drive.file.list" && entry.outcome === "done"));
+  // The step is a step of flows alone: no route or tool offers it.
+  assert.notEqual((await server.capability("copilot.agent.step", { task: "x", tools: [], output }, ada)).status, 200);
+  assert.ok((await ok<{ id: string }[]>("automation.function.list", {}, ada)).some((entry) => entry.id === "copilot.agent.step:1@default" || entry.id === "copilot.agent.step"));
+});
+
+copilotScenario("WAT-16: Ada posts the same numbers to a space three Fridays running; her agent proposes a flow that does it, and nothing runs until she turns it on", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, until, ada, database } = server;
+  const numbers = await server.space("numbers-room", "Weekly numbers", ["ada"]);
+  const text = "Signups this week: 120";
+  // What the agent saw on the two weeks before: the same post, on the same weekday as today, at the same time.
+  const key = repeatKey("chat.message.created", numbers, text);
+  const at = Date.now();
+  let repeats = noteRepeat([], { key, type: "chat.message.created", at: at - 14 * DAY, timeZone: "UTC" }).repeats;
+  repeats = noteRepeat(repeats, { key, type: "chat.message.created", at: at - 7 * DAY, timeZone: "UTC" }).repeats;
+  const current = await database.copilot.work("default", "ada");
+  const kept = current ? await database.copilot.putWork({ ...current, repeats, version: current.version + 1 }, current.version)
+    : await database.copilot.putWork({ workspace: "default", person: "ada", day: "", calls: 0, repeats, version: 1 }, 0);
+  assert.ok(kept);
+
+  await ok("chat.message.send", { conversation: numbers, text }, ada);
+  const proposals = () => ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada);
+  const [proposal] = await until(proposals, (found) => found.some((entry) => entry.capability === "automation.flow.create"), "a flow proposed");
+  const definition = proposal.input.definition as FlowDocument & { schedule: { cron: string } };
+  assert.equal(definition.schedule.cron.split(" ")[4], String(new Date(at).getUTCDay()), "on the weekday she posts");
+  assert.match(proposal.why, /nothing runs until you check it and turn it on/);
+  assert.equal((await ok<FlowView[]>("automation.flow.list", { format: "document" }, ada)).length, 0, "nothing was made before her yes");
+
+  // She accepts over MCP: the flow is saved as the proposal had it, off, and passes its checks; nothing ran.
+  const assistant = await server.app("Ada's assistant", ada);
+  const accepted = await tool<{ output: FlowView }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
+  assert.equal(accepted.isError, undefined, accepted.text);
+  const [flow] = await ok<(FlowView & { enabled: boolean })[]>("automation.flow.list", { format: "document" }, ada);
+  assert.deepEqual([flow.id, flow.enabled], [accepted.value.output.id, false]);
+  const checked = await ok<{ findings: { severity: string; code: string }[] }>("automation.flow.verify", { id: flow.id, revision: flow.draftRevision }, ada);
+  assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), [], "an ordinary definition, checked like any other");
+  assert.deepEqual(await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada), []);
+  // The same post again proposes nothing more.
+  await ok("chat.message.send", { conversation: numbers, text }, ada);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.deepEqual((await proposals()).filter((entry) => entry.capability === "automation.flow.create"), []);
+});
+
+copilotScenario("WSA-029: an approval Grace's flow asks of Ada is approved by Ada's agent where her rule names the flow, marked as the agent's", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, until, ada, grace, agent } = server;
+  const flow = await server.flowOf({
+    document: head("purchase", "Purchase request"),
+    do: [{ approve: { call: "automation.decision.ask:1@default", with: { message: "Approve 3 chairs for 240 EUR?", approvers: ["ada"] } } }],
+  }, grace);
+  const assistant = await server.app("Ada's assistant", ada);
+  const rule = await tool<{ flows: string[]; version: number }>("copilot_approvals_get", {}, assistant.headers);
+  assert.deepEqual(rule.value.flows, []);
+  const set = await tool<{ flows: string[] }>("copilot_approvals_set", { flows: [flow.id], expectedVersion: rule.value.version }, assistant.headers);
+  assert.deepEqual(set.value.flows, [flow.id]);
+  assert.deepEqual((await ok<{ flows: string[] }>("copilot.approvals.get", {}, ada)).flows, [flow.id], "the same rule over HTTP");
+
+  const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live" }, grace);
+  const done = await until(() => server.run(started.run, grace), (found) => found.state === "done" || found.state === "failed", "the run went on");
+  assert.equal(done.state, "done", JSON.stringify(done));
+  const [decision] = await ok<{ state: string; answeredBy?: { id: string; agent?: { id: string } }; note?: string }[]>("automation.decision.list", { state: "approved" }, ada);
+  assert.deepEqual([decision.state, decision.answeredBy?.id, decision.answeredBy?.agent?.id], ["approved", "ada", agent.id]);
+  assert.match(decision.note!, /agent/);
+  const activity = await ok<Activity[]>("copilot.activity.list", {}, ada);
+  assert.deepEqual(activity.filter((entry) => entry.capability === "automation.decision.answer").map((entry) => entry.outcome), ["done"]);
+});
+

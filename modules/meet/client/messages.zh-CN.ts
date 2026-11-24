@@ -22,6 +22,7 @@ export default {
   "meet.home.calls": "通话",
   "meet.home.previousWeek": "上一周",
   "meet.home.nextWeek": "下一周",
+  "meet.home.callsOff": "您的组织已关闭通话。仍可安排和分享会议，但在管理员于“管理 › 应用”中开启通话之前，任何人都无法开始或加入会议。",
   "meet.home.notice": "您的会议是安全的：组织外的人员未经邀请或主持人准许无法加入。",
   "meet.home.nothingToday": "今天没有安排会议",
   "meet.home.nothingTodayText": "您创建的会议和受邀参加的会议会显示在这里。",

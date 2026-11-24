@@ -86,7 +86,9 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.equal(await store.putWork(work({ nextWake: 900 }), 0), true);
     assert.equal(await store.putWork(work(), 0), false, "made once");
     assert.equal(await store.putWork(work({ version: 2, calls: 3 }), 2), false, "a change read at another version is refused");
-    const stopped = work({ version: 2, nextWake: 900, stoppedAt: 400, stoppedBy: "ada", calls: 3 });
+    // What its person repeats is kept with the work (WA4).
+    const stopped = work({ version: 2, nextWake: 900, stoppedAt: 400, stoppedBy: "ada", calls: 3,
+      repeats: [{ key: "k1", type: "chat.message.created", seen: [{ at: 300, date: "2026-11-20", weekDay: 5, minute: 960 }], timeZone: "Europe/Berlin", proposedAt: 350 }] });
     assert.equal(await store.putWork(stopped, 1), true);
     assert.deepEqual(await store.work("default", "ada"), stopped);
     assert.deepEqual(await store.unplanned(500, 10), [{ workspace: "default", person: "bob" }]);

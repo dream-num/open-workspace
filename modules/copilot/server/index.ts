@@ -2,7 +2,7 @@ import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
-import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
@@ -32,6 +32,7 @@ import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilitie
 import { createWork, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
+import { approvalSetting, createFlowAgents } from "./flows.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -98,12 +99,14 @@ const settings: ServerConfigDefinition[] = [
   ...workSettings,
   // The skills people write (WA6): the organization's switch for its people's own.
   personalSkillsSetting,
+  // The person's own rule of which flows' approvals their agent gives for them (WA4).
+  approvalSetting,
 ];
 
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS, SKILLS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -224,6 +227,10 @@ export const copilot: ServerModule = {
     services.provide(COPILOT_RUNS, runs);
     work.attach(runs);
     work.define();
+    // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
+    const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events });
+    services.provide(FLOW_AGENTS, flows.provider);
+    flows.define();
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       if (event.type !== "organization.member.changed") return;
@@ -280,7 +287,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work), ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

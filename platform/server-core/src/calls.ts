@@ -2,6 +2,7 @@ import type {
   AdmissionDecision, CallMode, CallOrigin, CallPolicy, CallView, InvitationView, JoinAnswer, ParticipantView,
 } from "@open-workspace/core/call";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
+import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
 
@@ -68,6 +69,13 @@ export interface Calls {
    * admit, down to the media (RTC-025): a member who left a conversation, a meeting's guests turned off.
    */
   revisit(context: ExecutionContext, origin: CallOrigin): Promise<void>;
+  /**
+   * Whether calls can be started and joined for the context's organization now (RTC-001, RTC-006): `not_enabled` where
+   * the organization turned calls off. An origin's module gives it as the availability of what starts or joins a
+   * call, so that its entries and the capabilities programs discover follow the real state. Optional: a module reads
+   * an implementation without it as always ready.
+   */
+  available?(context: ExecutionContext): Promise<Availability>;
 }
 
 export const CALLS = token<Calls>("rtc.calls", "calls, their participants, admission and media");

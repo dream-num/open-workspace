@@ -7,6 +7,7 @@ import {
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { durationParts } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
@@ -432,8 +433,10 @@ export function StepPanel(props: PanelProps) {
     const required = (fn?.input.required ?? []) as string[];
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const finds = node.function.split(":")[0] === tableSteps.find.id;
+    // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
+    const asks = node.function.split(":")[0] === AGENT_STEP;
     // The Ask step's skills are chosen by name among the owner's, not typed (FLW-016).
-    const asks = node.function.split(":")[0] === "automation.ai.ask";
+    const skilled = node.function.split(":")[0] === "automation.ai.ask";
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
@@ -446,10 +449,12 @@ export function StepPanel(props: PanelProps) {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
         }}/>}
-        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
-        {asks && <SkillChoice value={input.skills} problem={problemAt(`${node.pointer}/with/skills`)}
+        {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}
+          onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.output; else next.output = value; change(next); }}/>}
+        {skilled && <SkillChoice value={input.skills} problem={problemAt(`${node.pointer}/with/skills`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.skills; else next.skills = value; change(next); }}/>}
         {outside && properties.schema && <JsonField name="schema" hint={typeof properties.schema.description === "string" ? properties.schema.description : undefined} value={input.schema}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.schema; else next.schema = value; change(next); }}/>}
@@ -565,6 +570,59 @@ const FIELD_TYPES = ["string", "number", "boolean"] as const;
 
 /** The starter select's value for a flow on a schedule, which no event type can be. */
 const TIMED = " schedule";
+/** The starter select's value for a flow on its owner's agent's judgment (WA4). */
+const JUDGED = " agent";
+
+type Starter = { condition?: string; window?: { hours?: number; until?: string } };
+
+/** The agent starter: the condition in words, what the agent watches and the window to run in (WSA-027). */
+function AgentStarter({ definition, starters, onChange }: { definition: FlowDocument; starters: FlowStarter[]; onChange(next: FlowDocument): void }) {
+  const t = useT();
+  const id = useId();
+  const metadata = (definition.document.metadata ?? {}) as Record<string, unknown>;
+  const starter = (metadata[AGENT_STARTER_KEY] ?? {}) as Starter;
+  const filters = watchedFilters(definition);
+  const setStarter = (next: Starter) => onChange({ ...definition, document: { ...definition.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: next } } });
+  const setFilters = (next: Record<string, unknown>[]) => onChange({ ...definition, schedule: { on: { any: next.map((filter) => ({ with: { ...filter, type: String(filter.type ?? "") } })) } } });
+  const modules = [...new Set(starters.map((entry) => entry.module))];
+  return <div className="fl-object">
+    <p className="fl-field-hint">{t("flows.agentStarter.lead")}</p>
+    <div className="fl-field">
+      <label htmlFor={`${id}-condition`}>{t("flows.agentStarter.condition")}</label>
+      <textarea id={`${id}-condition`} rows={3} value={starter.condition ?? ""} placeholder={t("flows.agentStarter.conditionPlaceholder")}
+        onChange={(event) => setStarter({ ...starter, condition: event.target.value })}/>
+    </div>
+    <fieldset className="fl-object">
+      <legend>{t("flows.agentStarter.watches")}</legend>
+      {filters.map((filter, index) => <div key={index} className="fl-pair">
+        <select aria-label={t("flows.agentStarter.event")} value={String(filter.type ?? "")} onChange={(event) => setFilters(filters.map((each, at) => at === index ? { type: event.target.value } : each))}>
+          <option value="">{t("flows.agentStarter.chooseEvent")}</option>
+          {modules.map((module) => <optgroup key={module} label={module}>
+            {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type}</option>)}
+          </optgroup>)}
+        </select>
+        <input aria-label={t("flows.agentStarter.subject")} placeholder={t("flows.agentStarter.subjectPlaceholder")} value={typeof filter.subject === "string" ? filter.subject : ""}
+          onChange={(event) => setFilters(filters.map((each, at) => {
+            if (at !== index) return each;
+            const { subject: _subject, ...rest } = each;
+            return event.target.value ? { ...rest, subject: event.target.value } : rest;
+          }))}/>
+        <button type="button" className="fl-icon-button" aria-label={t("flows.agentStarter.removeWatch")} onClick={() => setFilters(filters.filter((_each, at) => at !== index))}><X size={16}/></button>
+      </div>)}
+      <button type="button" className="fl-text-button" onClick={() => setFilters([...filters, { type: "" }])}><Plus size={16}/>{t("flows.agentStarter.addWatch")}</button>
+    </fieldset>
+    <div className="fl-field">
+      <label htmlFor={`${id}-hours`}>{t("flows.agentStarter.window")}</label>
+      <input id={`${id}-hours`} type="number" min={1} max={720} value={starter.window?.hours ?? ""} placeholder={t("flows.agentStarter.windowPlaceholder")}
+        onChange={(event) => {
+          const { hours: _hours, ...rest } = starter.window ?? {};
+          const window = event.target.value ? { ...rest, hours: Number(event.target.value) } : rest;
+          setStarter({ ...starter, ...(Object.keys(window).length ? { window } : { window: undefined }) });
+        }}/>
+      <p className="fl-field-hint">{t("flows.agentStarter.windowHint")}</p>
+    </div>
+  </div>;
+}
 
 function StarterPanel({ definition, starters, editable, onChange, findings }: PanelProps) {
   const t = useT();
@@ -572,12 +630,13 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
   const filter = schedule?.on?.one?.with;
   // A flow on a schedule is shown as one; its times are not edited here yet, and choosing another starter replaces them.
   const timed = isTimed(definition);
-  const type = timed ? TIMED : filter?.type as string | undefined;
+  const judged = startsOnAgent(definition);
+  const type = judged ? JUDGED : timed ? TIMED : filter?.type as string | undefined;
   const starter = starters.find((entry) => entry.type === type);
   const input = definition.input?.schema?.document as Schema | undefined;
   const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
   const required = (input?.required ?? []) as string[];
-  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule"));
+  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`));
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
@@ -590,10 +649,18 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <label htmlFor="fl-starter">{t("flows.panel.starterKind")}</label>
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
-          if (event.target.value) { next.schedule = { on: { one: { with: { type: event.target.value } } } }; delete next.input; } else delete next.schedule;
+          // Only the agent starter keeps a condition beside the events it watches.
+          const { [AGENT_STARTER_KEY]: _agent, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          next.document = { ...definition.document, metadata };
+          if (event.target.value === JUDGED) {
+            next.schedule = { on: { any: [] } };
+            next.document = { ...next.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: { condition: "" } } };
+            delete next.input;
+          } else if (event.target.value) { next.schedule = { on: { one: { with: { type: event.target.value } } } }; delete next.input; } else delete next.schedule;
           onChange(next);
         }}>
           <option value="">{t("flows.starter.manual")}</option>
+          <option value={JUDGED}>{t("flows.starter.agent")}</option>
           {timed && <option value={TIMED} disabled>{t("flows.starter.schedule")}</option>}
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type}</option>)}
@@ -604,6 +671,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         {timed && <p className="fl-field-hint">{t("flows.starter.scheduleHint")}</p>}
         {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
       </div>
+      {judged && <AgentStarter definition={definition} starters={starters} onChange={onChange}/>}
       {type === TABLE_RECORD_ADDED && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.table.starterLead")}</p>
         <TableChoice value={(filter?.data ?? {}) as TableValue} onChange={(next) => {

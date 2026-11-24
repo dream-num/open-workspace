@@ -5,6 +5,7 @@ import {
 } from "@open-workspace/automation-contracts/tree";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { decisionSteps } from "@open-workspace/automation-contracts/durable";
+import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
@@ -208,6 +209,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       <aside className="fl-side" aria-label={t(`flows.editor.side.${side}`)}>
         {side === "step" && <StepPanel definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable}
           onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift} onPlace={move}/>}
+        {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
         {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
         {side === "versions" && <Versions id={id} flow={flow} revision={revision.current} locale={locale}/>}
         {side === "test" && <TestRun flow={flow} definition={definition} revision={revision.current} starters={starters} run={test.value} reload={() => void test.reload()}
@@ -216,6 +218,24 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     </div>
     {adding && <AddStep functions={[...functions.values()]} onClose={() => setAdding(undefined)} onChoose={choose}/>}
   </div>;
+}
+
+/** What the owner's agent decided each time it was asked, with its reasons and the run it started (WA4, WSA-027). */
+function Judgments({ id, locale }: { id: string; locale: string }) {
+  const t = useT();
+  const judged = useLoaded(() => api.judgments(id), [id]);
+  return <section className="fl-panel-form fl-judgments" aria-labelledby={`${id}-judgments`}>
+    <h2 id={`${id}-judgments`}>{t("flows.judgments.title")}</h2>
+    {!judged.value?.length && <p className="fl-panel-lead" role="status">{t("flows.judgments.none")}</p>}
+    {Boolean(judged.value?.length) && <ol className="fl-judgment-list">
+      {judged.value!.map((entry) => <li key={entry.id} className="fl-judgment" data-decision={entry.decision}>
+        <span className="fl-judgment-head"><strong>{t(`flows.judgments.decision.${entry.decision}`)}</strong> · {formatWhen(entry.at, locale)}</span>
+        {entry.reasons && <span className="fl-field-hint">{entry.reasons}</span>}
+        {entry.startAt !== undefined && <span className="fl-field-hint">{t("flows.judgments.startAt", { at: formatWhen(entry.startAt, locale) })}</span>}
+        {entry.sources.length > 0 && <span className="fl-field-hint">{t("flows.judgments.sources", { count: String(entry.sources.length) })}</span>}
+      </li>)}
+    </ol>}
+  </section>;
 }
 
 /** The checks, each naming its card and how to fix it (FLW-020). */

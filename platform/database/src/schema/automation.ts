@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "@open-workspace/automation-server/repository";
+import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -210,6 +210,23 @@ const watches = (big: string) => `
   CREATE INDEX automation_table_watches_file ON automation_table_watches (workspace_id, file_id);
 `;
 
+/*
+ * The flows that start on their owner's Workspace Agent's judgment (WA4): one row per flow, whether it is armed, its
+ * version, and the rest as JSON text: what it watches, what changed since the agent last looked, the run planned for a
+ * time the agent chose, and its last judgments.
+ */
+const agentWatches = `
+  CREATE TABLE automation_agent_watches (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    flow_id TEXT NOT NULL,
+    armed INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, flow_id)
+  );
+  CREATE INDEX automation_agent_watches_armed ON automation_agent_watches (workspace_id, armed);
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
@@ -218,6 +235,7 @@ export const automationMigrations: Migration[] = [
   { id: 75, name: "addresses flows wait at for a callback", sqlite: callbacks("INTEGER"), postgres: callbacks("BIGINT") },
   { id: 77, name: "what the steps of durable runs wait for", sqlite: waits("INTEGER"), postgres: waits("BIGINT") },
   { id: 78, name: "what flows that start on a table have seen of it", sqlite: watches("INTEGER"), postgres: watches("BIGINT") },
+  { id: 186, name: "what flows that start on their agent's judgment watch and what it decided", sqlite: agentWatches, postgres: agentWatches },
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
@@ -396,4 +414,14 @@ export const watchValues = (watch: TableWatch) =>
 export const watchRow = (row: WatchRow): TableWatch => ({
   workspace: row.workspace_id, flow: row.flow_id, revision: Number(row.revision), file: row.file_id, target: JSON.parse(row.target) as TableWatch["target"],
   seen: Number(row.seen), added: Number(row.added), armedAt: Number(row.armed_at), checkedAt: Number(row.checked_at), version: Number(row.version),
+});
+
+export interface AgentWatchRow { workspace_id: string; flow_id: string; armed: number | boolean; version: number | string; body: string }
+export const agentWatchColumns = "workspace_id, flow_id, armed, version, body";
+export const agentWatchValues = (watch: AgentWatch) => {
+  const { workspace: _workspace, flow: _flow, armed: _armed, version: _version, ...body } = watch;
+  return [watch.workspace, watch.flow, watch.armed ? 1 : 0, watch.version, JSON.stringify(body)];
+};
+export const agentWatchRow = (row: AgentWatchRow): AgentWatch => ({
+  workspace: row.workspace_id, flow: row.flow_id, armed: Boolean(Number(row.armed)), version: Number(row.version), ...JSON.parse(row.body) as Omit<AgentWatch, "workspace" | "flow" | "armed" | "version">,
 });

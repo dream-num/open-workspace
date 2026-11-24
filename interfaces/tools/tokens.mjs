@@ -174,6 +174,12 @@ export function styleProblems(css, tokens = readTokens()) {
   return [...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
 }
 
+/** Every modifier of the token set with its contexts, as a pack lists them in its `tokens.contexts`. */
+export function tokenContexts() {
+  const resolver = read("theme.resolver.json");
+  return Object.fromEntries(Object.entries(resolver.modifiers).map(([name, modifier]) => [name, Object.keys(modifier.contexts)]));
+}
+
 export function stylesheet(light = readTokens("light"), dark = readTokens("dark")) {
   const blocks = [];
   for (const [theme, tokens] of [["light", light], ["dark", dark]]) {
@@ -230,6 +236,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const problems = styleProblems(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));
     if (!problems.length) continue;
     console.error(`${file}:\n  ${problems.join("\n  ")}`);
+    process.exitCode = 1;
+  }
+  // The pack names the contexts its token set has (U2); they are the resolver's.
+  const { google } = await import("../google/index.ts");
+  if (JSON.stringify(google.tokens.contexts) !== JSON.stringify(tokenContexts())) {
+    console.error(`interfaces/google/index.ts lists the token contexts ${JSON.stringify(google.tokens.contexts)}; the token set has ${JSON.stringify(tokenContexts())}.`);
     process.exitCode = 1;
   }
   if (!process.exitCode) console.log(`Design tokens: ${pairs.length} text contrasts pass in light and dark.`);

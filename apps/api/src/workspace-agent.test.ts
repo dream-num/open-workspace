@@ -131,6 +131,22 @@ copilotScenario("each person is offered an agent of their own with a name from t
   assert.equal(renamed.value.label, "Mochi Two · ada's agent");
   assert.equal((await tool("copilot_agent_update", { name: "Kiwi Chen", expectedVersion: 5 }, assistant.headers)).isError, true);
 
+  // The face's still twin, drawn on the server by Open Bot Avatar for where nothing moves (decision 0061, point 5):
+  // over HTTP and MCP, named by the agent's label, in a state and a mood, from the agent's face or a face given.
+  type Still = { face: { shape: string; color: string; eyes: string }; state: string; mood: string; label: string; svg: string };
+  const kept = (await ok<Agent>("copilot.agent.get", {}, ada)).face;
+  const still = await ok<Still>("copilot.agent.face", { state: "waiting", mood: "happy", size: 48 }, ada);
+  assert.deepEqual([still.face, still.state, still.mood, still.label], [kept, "waiting", "happy", "Mochi Two · ada's agent"]);
+  assert.match(still.svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 100 100" width="48" height="48" role="img" aria-label="Mochi Two · ada&#39;s agent"/);
+  assert.match(still.svg, new RegExp(`fill="${kept.color}"`), "drawn in the agent's body color");
+  assert.doesNotMatch(still.svg, /<script|<foreignObject|\son[a-z]+=|xlink:href="(?!#)/i, "a still holds no script and no outside link");
+  assert.equal((await ok<Still>("copilot.agent.face", { state: "waiting", mood: "happy", size: 48 }, ada)).svg, still.svg, "the same face, state and mood give the same SVG");
+  const given = await tool<Still>("copilot_agent_face", { face: { shape: "chat-bubble", color: "#1F7CF2", eyes: "#ffffff" } }, assistant.headers);
+  assert.deepEqual([given.isError, given.value.face, given.value.state], [undefined, { shape: "chat-bubble", color: "#1f7cf2", eyes: "#ffffff" }, "idle"]);
+  assert.match(given.value.svg, /fill="#1f7cf2"/);
+  assert.equal((await ok<Agent>("copilot.agent.get", {}, ada)).version, 5, "drawing a face given keeps nothing");
+  assert.equal((await capability("copilot.agent.face", { face: { shape: "dragon", color: "#000000", eyes: "#ffffff" } }, ada)).status, 400);
+
   // Each change is an event.
   const events = (await ok<{ type: string; data: { changed?: string[] } }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.agent."));
   assert.equal(events.filter((event) => event.type === "copilot.agent.created").length, 3);

@@ -112,7 +112,7 @@ A JSON Web Token signed with RS256, the algorithm every OpenID Connect library s
 
 ### Signing out
 
-RP-Initiated Logout 1.0 at the end-session endpoint, by GET or POST, with `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state`. The address to return to must be one the app registered for signing out, compared exactly, and the app is known by `client_id` or by the hint's audience; otherwise nothing is redirected. A hint is checked with the workspace's own keys and issuer; it may have expired, since it only names who it was for. When the hint names the account the browser's session is, the workspace ends that session and returns to the tool. Without such a hint the page asks the person whether to sign out, since a link on any site could otherwise sign them out; their answer is taken only from the workspace's own page. Without a session nothing is ended and the tool is returned to. Back-channel logout is not built (EN1).
+RP-Initiated Logout 1.0 at the end-session endpoint, by GET or POST, with `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state`. The address to return to must be one the app registered for signing out, compared exactly, and the app is known by `client_id` or by the hint's audience; otherwise nothing is redirected. A hint is checked with the workspace's own keys and issuer; it may have expired, since it only names who it was for. When the hint names the account the browser's session is, the workspace ends that session and returns to the tool. Without such a hint the page asks the person whether to sign out, since a link on any site could otherwise sign them out; their answer is taken only from the workspace's own page. Without a session nothing is ended and the tool is returned to. Telling the tools by back-channel logout when a session ends here is not built; the workspace takes the company's provider's back-channel logout (EN1, ENT-011).
 
 ### Data (migration 183)
 
@@ -125,6 +125,17 @@ RP-Initiated Logout 1.0 at the end-session endpoint, by GET or POST, with `id_to
 
 `platform/core/src/sign-in-service.ts`: the routes, the details (`ssoClaims`), `SsoApp` and what a creation or a rotation answers, the capabilities `identity.ssoapp.list`, `.create`, `.update`, `.rotate`, `.remove`, `identity.signingkey.list`, `.rotate`, and the events `identity.ssoapp.created`, `.changed`, `.rotated`, `.removed` and `identity.signingkey.rotated`. `ConsentRequestView` gains, by addition, `signIn`, `granted` and `reauthenticate`. Managing sign-in apps is administration: over HTTP and the command line, and over MCP where an organization opened administration to programs (decision 0024). Signing in itself is the protocol's and no capability; each sign-in a tool completes is in the organization's audit log as `identity.ssoapp.signin`.
 
+## Sessions for an app's WebView (K5)
+
+A native app opens documents on the page's mobile editors in a WebView (decision 0013, MOD-02). It holds an OAuth token for its person (K1) and calls `identity.embed.session.create { fileId, access? }` with it. Only an app acting for a person may: a browser session, a service account or an agent is refused. The session is W10's embedded session, kept as the hash of an opaque `owe_` credential in `embed_sessions` (no new table, no migration), with these differences:
+
+- Its audience is `app:<client id>`, not a portal origin, so no organization setting lists it. In its place, every request to the embedded endpoints asks `Identity.delegation` whether the grant the session was made under still stands, and refuses a session whose grant is gone, belongs to another app, or that has no grant at all.
+- It is for one file with an Office editor. Its access is `edit` when the person may edit the file and the grant holds `write`, else `read`; asking for `edit` without both is refused, asking for `read` narrows it. A file the person cannot see is not found.
+- It lasts at most `EMBED_LIMITS.lifetimeSeconds` (600 s). The app renews it by creating another and sending it to the page, which keeps the open editor.
+- Its answer is a credential, so it is `oneTimeResult`, refuses an idempotency key, and is left out of MCP and flows.
+
+The capability is identity's in name and contract (`platform/core/src/embedding.ts`), and served by `apps/api/src/embedding.ts`, which already owns the session store, the embedded endpoints and the check that a kind of file has an editor (which needs the Office module, and a module may not reach another). The page's side, the WebView's entry and the messages over the app's bridge, is W10's embedded entry in `platform/client-core/src/embed/` ([guide](../../docs/guides/embedding.md#in-a-native-apps-webview)).
+
 ## Interface
 
 The sign-in page and the account menu follow Google's: the account chooser, and the panel under the account picture (measured). The sign-in page itself is not measured yet.
@@ -133,6 +144,9 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
+- Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
+- A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
+- ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)
 - Confidential clients, with a secret of their own, for servers that act for people. An app's own account, for work nobody asked for in person, is the service account of K6
 - A service account in a shared drive. Drive takes as a member of a shared drive only someone the directory of members knows (`Memberships.of`), and hides a shared drive from a guest unless the drive allows guests. So a service account can be given a role on a folder inside a shared drive that allows people outside it and guests, and cannot be made a member of the drive itself. Either Drive asks `SERVICE_ACCOUNTS` where it asks for a member, or the directory answers for service accounts; and whether a drive's "allow guests" should govern service accounts at all is a choice for the owner. AGT-25's "read on one Team Drive" waits for it
 - A service account's name in the editors' version history and beside comments. Office asks `Memberships.people`, which leaves out whoever is not a member; `SERVICE_ACCOUNTS.people` answers the same question for service accounts and is not asked yet. The audit log, events and the owner of a file already name it
@@ -149,5 +163,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - The `groups` claim carries the ids of the organization's groups, as Microsoft Entra's does by default. Their names would need a port from `modules/organization` that answers a group's name, which K8 could not add (the module is outside its parts)
 - `sub` is the account's id, the same for every tool and organization (`subject_types_supported: public`). Pairwise subjects, one per organization or per tool, would keep tools of two organizations from matching a person; whether to offer them is the owner's to decide
 - Whether an administrator may let a sign-in app skip the person's consent altogether, as Google's console does for apps it trusts. Today each person allows each app once
-- Back-channel and front-channel logout (EN1): a tool is not told when the workspace's session ends
+- Back-channel and front-channel logout to the tools signed in here: a tool is not told when the workspace's session ends. EN1 built the other direction, the company's provider signing people out of the workspace
+- Whether an app's session for the WebView should move into this module once the session store and the editor check are ports of `platform/server-core` (K5). Today it lives beside W10's in `apps/api/src/embedding.ts`
+- Whether an organization should be able to turn WebView sessions off for an app while leaving its other calls on. Today Admin › Security › App access control blocks the app as a whole, which ends them too (K5)
 - Settled: no personal access tokens (the owner, 2026-11-21; decision 0023)

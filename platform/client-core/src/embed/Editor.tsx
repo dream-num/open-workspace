@@ -1,11 +1,12 @@
 import { fileRef } from "@open-workspace/core/files";
 import { useEffect, useRef, useState } from "react";
-import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedMutation, type EmbedResource, type EmbedWrite } from "@open-workspace/core/embedding";
+import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedErrorCode, type EmbedMutation, type EmbedResource, type EmbedWrite } from "@open-workspace/core/embedding";
 import { editorFor, kindById } from "../apps";
 import type { EditorSession } from "../editor/session";
 import { formFactor } from "../formFactor";
 import { getLocale, loadLocale, useT } from "../i18n";
 import { ProductIcon } from "../shell";
+import { ArrowLeft } from "../ui/icons";
 import { EmbedRequestError, type EmbedConnection } from "./connection";
 
 type State = "loading" | "ready" | "saving" | "saved" | "error" | "conflict" | "unavailable";
@@ -23,6 +24,7 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
   const [state, setState] = useState<State>("loading");
   const [attempt, setAttempt] = useState(0);
   const save = useRef<() => void>(() => {});
+  const close = useRef<() => void>(() => {});
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -44,14 +46,21 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
     const inputs = ["pointerdown", "keydown", "paste", "drop", "compositionstart"] as const;
     for (const type of inputs) container.addEventListener(type, touch, true);
 
+    const report = (code: EmbedErrorCode) => connection.send({ protocol: EMBED_PROTOCOL, type: "error", code });
     function fail(error: unknown) {
       if (signal.aborted) return;
       paused = true;
       if (error instanceof EmbedRequestError && [401, 403, 404, 410].includes(error.status)) {
         container.hidden = true;
         setState("unavailable");
-      } else if (error instanceof EmbedRequestError && error.status === 409) setState("conflict");
-      else setState("error");
+        report("unavailable");
+      } else if (error instanceof EmbedRequestError && error.status === 409) {
+        setState("conflict");
+        report("conflict");
+      } else {
+        setState("error");
+        report("save_failed");
+      }
     }
     async function flush() {
       if (!session || !editable || saving || paused || signal.aborted) return;
@@ -97,15 +106,39 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
       paused = false;
       void flush();
     };
+    const pending = () => dirty || mutations.length > 0 || awaitingReceipt !== undefined || saving;
+    let closing = false;
+    /*
+     * Closing, by the person or at the host's request: save what is pending, then tell the host whether all of it
+     * was saved, so that an app dismisses its WebView only when nothing is lost or the person was told.
+     */
+    close.current = async () => {
+      if (closing) return;
+      closing = true;
+      if (session && editable && touched) {
+        clearTimeout(timer);
+        session.prepareSave?.();
+        paused = false;
+      }
+      const deadline = Date.now() + 15_000;
+      while (session && editable && pending() && !paused && !signal.aborted && Date.now() < deadline) {
+        if (saving) await new Promise((resolve) => setTimeout(resolve, 50));
+        else await flush();
+      }
+      if (signal.aborted) return;
+      connection.send({ protocol: EMBED_PROTOCOL, type: "closed", resource: fileRef(workspace, id), ...(session ? { revision: content.revision } : {}), saved: !pending() });
+      closing = false;
+    };
+    connection.onClose(() => void close.current());
     const warn = (event: BeforeUnloadEvent) => {
-      if (dirty || mutations.length || awaitingReceipt || saving) event.preventDefault();
+      if (pending()) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     const load = async () => {
       const product = kindById(kind);
       const form = formFactor();
       const loader = product && editorFor(product, form);
-      if (!loader) { setState("unavailable"); return; }
+      if (!loader) { setState("unavailable"); report("unavailable"); return; }
       const [module, fetched] = await Promise.all([loader(), connection.request<EmbedContent>(embedRoutes.content, undefined, signal)]);
       await loadLocale();
       if (signal.aborted) return;
@@ -127,8 +160,15 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
       setState("ready");
     };
     setState("loading");
-    void load().catch(() => { if (!signal.aborted) setState("unavailable"); });
+    void load().catch(() => {
+      if (signal.aborted) return;
+      setState("unavailable");
+      report("unavailable");
+    });
     return () => {
+      // Edits this editor could not save are lost with it: a host that asks to close afterwards hears so.
+      const unsaved = pending();
+      connection.onClose(unsaved ? () => connection.send({ protocol: EMBED_PROTOCOL, type: "closed", resource: fileRef(workspace, id), saved: false }) : undefined);
       controller.abort();
       clearTimeout(timer);
       window.removeEventListener("beforeunload", warn);
@@ -140,7 +180,11 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
   }, [connection, workspace, id, kind, access, attempt]);
 
   return <main className="emb-editor">
-    <header><ProductIcon kind={kind} size={28}/><h1>{name}</h1>
+    <header>
+      {/* In an app's WebView the head carries the way back, as the phone editors' does; a portal has its own. */}
+      {connection.host === "app" && <button className="emb-back" type="button" aria-label={t("workspace.close")} title={t("workspace.close")}
+        onClick={() => close.current()}><ArrowLeft size={24} className="ow-mirror"/></button>}
+      <ProductIcon kind={kind} size={28}/><h1>{name}</h1>
       <span role="status">{t(state === "ready" && access === "read" ? "workspace.embedReadOnly" : labels[state])}</span>
       {access === "edit" && ["ready", "saved", "error", "saving"].includes(state) && <button onClick={() => save.current()}>{t("workspace.embedSave")}</button>}
       {state === "conflict" && <button onClick={() => setAttempt((value) => value + 1)}>{t("workspace.embedReload")}</button>}

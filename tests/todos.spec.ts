@@ -136,7 +136,7 @@ test("LAT-03 to LAT-05: the block is dragged and stretched, the due date moved i
   await page.reload();
   await chip.click();
   const panel = dialog(page, "Task");
-  await panel.getByLabel("Due date").fill("2026-11-25");
+  await panel.getByLabel("Due date", { exact: true }).fill("2026-11-25");
   await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(snackbar(page, "Task saved")).toBeVisible();
   await expect(chip).toHaveAccessibleName("Prepare the slides, planned 2:00 PM – 3:00 PM, After the due date");

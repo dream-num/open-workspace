@@ -66,7 +66,14 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.deepEqual((await store.organizations()).map((entry) => `${entry.id}:${entry.members}`).sort(), ["default:0", "w-2:0"]);
     await store.rename("w-2", "Renamed");
     await store.setJoinPolicy("w-2", "domain");
-    assert.deepEqual(plain(await store.organization("w-2")), { id: "w-2", name: "Renamed", joinPolicy: "domain", createdAt: 5 });
+    assert.deepEqual(plain(await store.organization("w-2")), { id: "w-2", name: "Renamed", joinPolicy: "domain", createdAt: 5, groupMembers: "organization" });
+    // Who sees a group's members is each organization's own (PE2).
+    await store.setGroupMembers("w-2", "members");
+    assert.equal((await store.organization("w-2"))?.groupMembers, "members");
+    assert.equal((await store.organization("default"))?.groupMembers, "organization");
+    assert.deepEqual((await store.organizations()).map((entry) => `${entry.id}:${entry.groupMembers}`).sort(), ["default:organization", "w-2:members"]);
+    await store.setGroupMembers("w-2", "organization");
+    assert.equal((await store.organization("w-2"))?.groupMembers, "organization");
   });
 
   test(`${name}: a person's memberships are each their own, with a role and a state`, async () => {

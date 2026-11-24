@@ -17,10 +17,12 @@ import type { Todo } from "./todos";
 export interface GridMove { days?: number; minutes?: number; endMinutes?: number }
 
 /** A pointer drag on the grid: how far it went in days and quarter hours, and whether it went anywhere. */
-function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMove) => void) {
-  const start = useRef<{ x: number; y: number; stretch: boolean }>(undefined);
+function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMove) => void, onTap: () => void) {
+  const start = useRef<{ x: number; y: number; stretch: boolean; open: boolean }>(undefined);
   /** Set by a drag, so that the click its release makes does not also open the to-do. */
   const dragged = useRef(false);
+  /** Set when a press that did not move opened the to-do, so that a click reaching the button does not open it twice. */
+  const tapped = useRef(false);
   const [offset, setOffset] = useState<{ x: number; y: number; stretch: boolean }>();
   const moveOf = (x: number, y: number, stretch: boolean, timed: boolean): GridMove => {
     const days = stretch ? 0 : Math.round(x / Math.max(1, columnWidth()));
@@ -30,14 +32,18 @@ function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMov
   return {
     offset,
     /** Whether the click now coming ends a drag: answered once. */
-    wasDrag: () => { const was = dragged.current; dragged.current = false; return was; },
+    wasDrag: () => { const was = dragged.current || tapped.current; dragged.current = false; tapped.current = false; return was; },
     handlers: (timed: boolean) => ({
       onPointerDown: (event: PointerEvent<HTMLElement>) => {
         if (event.button !== 0) return;
         const stretch = (event.target as HTMLElement).dataset.stretch === "true";
         if ((event.target as HTMLElement).dataset.ring === "true") return;
-        start.current = { x: event.clientX, y: event.clientY, stretch };
+        // The pointer is captured at the press so a drag goes on outside the mark; the click a capture leaves goes to
+        // the mark rather than its button, so a press on the button that does not move opens the to-do from here.
+        const open = Boolean((event.target as HTMLElement).closest?.(".cal-task-open, .cal-due-label"));
+        start.current = { x: event.clientX, y: event.clientY, stretch, open };
         dragged.current = false;
+        tapped.current = false;
         event.currentTarget.setPointerCapture?.(event.pointerId);
       },
       onPointerMove: (event: PointerEvent<HTMLElement>) => {
@@ -51,7 +57,10 @@ function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMov
         setOffset(undefined);
         if (!from) return;
         const x = event.clientX - from.x, y = event.clientY - from.y;
-        if (Math.abs(x) + Math.abs(y) <= 4) return;
+        if (Math.abs(x) + Math.abs(y) <= 4) {
+          if (from.open) { tapped.current = true; onTap(); }
+          return;
+        }
         dragged.current = true;
         const move = moveOf(x, y, from.stretch, timed);
         if (move.days || move.minutes || move.endMinutes) onDone(move);
@@ -82,7 +91,7 @@ export function TodoBlock({ todo, style, hour, zone, columnWidth, short, onOpen,
   const t = useT();
   const locale = useLocale();
   const movable = todo.access !== "read";
-  const drag = useDrag(hour, columnWidth, onMove);
+  const drag = useDrag(hour, columnWidth, onMove, onOpen);
   const start = timeText(todo.planned!.startAt, zone, locale), end = timeText(todo.planned!.endAt, zone, locale);
   const done = todo.state === "done";
   return <div className={`cal-task-block ${short ? "short" : ""} ${done ? "done" : ""} ${todo.planned!.afterDue ? "late" : ""}`}
@@ -108,7 +117,7 @@ export function DueMark({ todo, timed, style, hour, zone, columnWidth, onOpen, o
   const t = useT();
   const locale = useLocale();
   const movable = todo.access !== "read";
-  const drag = useDrag(hour, columnWidth, onMove);
+  const drag = useDrag(hour, columnWidth, onMove, onOpen);
   const done = todo.state === "done";
   const when = timed && todo.due?.at ? timeText(todo.due.at, zone, locale) : t("calendar.allDay");
   return <div className={`${timed ? "cal-due-line" : "cal-due"} ${done ? "done" : ""} ${todo.overdue ? "overdue" : ""}`}

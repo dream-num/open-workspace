@@ -78,6 +78,9 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   const listed = await openPanel(page);
   const face = listed.getByRole("img", { name: agent.label }).last();
   await expect(face).toBeVisible();
+  // Open Bot Avatar's living face takes the still's place once the package has loaded: one canvas, no still SVG.
+  await expect(face.locator("canvas")).toHaveCount(1);
+  await expect(face.locator(".cp-face-still")).toHaveCount(0);
   await expect(listed.locator(".cp-agent-label").filter({ hasText: agent.label })).toBeVisible();
 
   await listed.getByRole("button", { name: "Name and face" }).click();
@@ -85,7 +88,9 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await identity.getByRole("textbox", { name: "Name" }).fill("Mochi");
   await identity.getByRole("combobox", { name: "Persona" }).selectOption("calm");
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
-  await identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: "#d93025" }).click();
+  // The swatches are Open Bot Avatar's eleven colors, each read by its name.
+  await expect(identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio")).toHaveCount(11);
+  await identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: "Red", exact: true }).click();
   await identity.getByRole("radio", { name: "Light eyes" }).click();
   const preview = identity.getByRole("img").first();
   await expect(preview).toHaveAttribute("data-shape", "ghost");
@@ -118,7 +123,11 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/copilot");
   await page.getByRole("tab", { name: "Your agent", exact: true }).click();
-  await expect(page.getByRole("form", { name: "Your agent" }).getByRole("img").first()).toHaveAttribute("data-still", "true");
+  const still = page.getByRole("form", { name: "Your agent" }).getByRole("img").first();
+  await expect(still).toHaveAttribute("data-still", "true");
+  // The still twin is the package's SVG, drawn in the page; nothing moves, so no canvas is mounted.
+  await expect(still.locator(".cp-face-still svg")).toHaveCount(1);
+  await expect(still.locator("canvas")).toHaveCount(0);
   await capability(request, "copilot.agent.update", { name: agent.name, expectedVersion: (await capability(request, "copilot.agent.get")).body.version });
 });
 

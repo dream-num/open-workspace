@@ -87,6 +87,8 @@ const groupAdministrators = `
   CREATE INDEX workspace_group_administrators_user ON workspace_group_administrators (workspace_id, user_id);
 `;
 
+const groupMembersColumn = "ALTER TABLE workspaces ADD COLUMN group_members TEXT NOT NULL DEFAULT 'organization';";
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -96,12 +98,16 @@ export const organizationMigrations: Migration[] = [{
 // How a member's name is read (PE1): pinyin, kana or a romanization, given by the member or an administrator, so that
 // the directory finds them by it. Kept with the membership: a person's name is the accounts module's, how their
 // organization finds it is the organization's.
-{ id: 177, name: "the reading of a member's name", sqlite: "ALTER TABLE memberships ADD COLUMN reading TEXT;", postgres: "ALTER TABLE memberships ADD COLUMN reading TEXT;" }];
+{ id: 177, name: "the reading of a member's name", sqlite: "ALTER TABLE memberships ADD COLUMN reading TEXT;", postgres: "ALTER TABLE memberships ADD COLUMN reading TEXT;" },
+// Who sees a group's members (PE2, PEO-009): everyone in the organization, as before, or only the group's members.
+{ id: 191, name: "who sees a group's members", sqlite: groupMembersColumn, postgres: groupMembersColumn }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
-export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string }
-export const organizationRow = (row: OrganizationRow): Organization =>
-  ({ id: row.id, name: row.name, joinPolicy: row.join_policy as JoinPolicy, createdAt: Number(row.created_at) });
+export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
+export const organizationRow = (row: OrganizationRow): Organization => ({
+  id: row.id, name: row.name, joinPolicy: row.join_policy as JoinPolicy, createdAt: Number(row.created_at),
+  groupMembers: row.group_members === "members" ? "members" : "organization",
+});
 
 export interface MemberRow {
   user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;

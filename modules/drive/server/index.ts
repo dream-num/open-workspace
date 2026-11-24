@@ -16,6 +16,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -35,6 +36,7 @@ import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
+import { moveVerification } from "./verify.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -79,6 +81,14 @@ const fileEvents = [
     { id: { type: "string" }, kind: { type: "string" }, from: { type: "string" }, to: { type: "string" } }),
 ];
 
+/**
+ * How content, entries and lists are cached (ENT-012): by nobody but the browser that asked, and not even there, so that
+ * after access is taken away no copy is served again from a cache without the server asking who is calling.
+ */
+const PRIVATE = "private, no-store";
+/** What a copy of a file's content leaving the workspace is recorded as in the audit log (ENT-013). */
+export const DOWNLOAD = "drive.file.download";
+
 const settings: ConfigDefinition[] = [{
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
@@ -87,7 +97,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES],
     configuration: settings, events: fileEvents,
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -118,6 +128,21 @@ export const files: ServerModule = {
     };
     const authorization = services.find(AUTHORIZATION);
     const memberships = services.find(MEMBERSHIPS);
+    const audit = services.find(AUDIT_LOG);
+    /**
+     * Records that a copy of a file's content left the workspace (ENT-013): a download of its bytes on the page, or its
+     * content read by a program. A copy taken cannot be taken back, so an administrator must at least know which left.
+     * A record that cannot be written does not stop the download, as the pipeline's own records do not.
+     */
+    const taken = async (caller: Caller, file: string) => {
+      const context = caller.context;
+      if (!audit || !context) return;
+      await audit.add({
+        id: randomUUID(), workspace: caller.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: DOWNLOAD, outcome: "done",
+        requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+        ...(context.delegation ? { delegation: context.delegation } : {}), operation: { resource: fileRef(caller.workspace, file) },
+      }).catch((error: unknown) => app.log.warn({ err: error }, "A download could not be recorded in the audit log."));
+    };
     // The outside sources connectors register while they start, after this module (sources.ts).
     const sources = driveSources();
     services.provide(DRIVE_SOURCES, sources);
@@ -263,7 +288,7 @@ export const files: ServerModule = {
       uploadRoutesOf(scope, uploads, allow, me);
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
-        async (request, reply) => reply.header("Cache-Control", "no-store").send((await access.visible(me(request))).views));
+        async (request, reply) => reply.header("Cache-Control", PRIVATE).send((await access.visible(me(request))).views));
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write"),
@@ -343,7 +368,7 @@ export const files: ServerModule = {
         schema: { summary: "Read one file's entry", description: "The file as the caller sees it, with their role and what they may do. 404 for one they have no role on.", tags, params: idParams },
       }, async (request, reply) => {
         const view = await access.view(me(request), request.params.id);
-        return view ? reply.header("Cache-Control", "no-store").send(view) : reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
+        return view ? reply.header("Cache-Control", PRIVATE).send(view) : reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
       });
 
       scope.patch<WithId & { Body: Record<string, unknown> }>(routes.file(":id"), {
@@ -388,13 +413,14 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const file = await allowed(caller, request.params.id, "read");
-        reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
+        reply.header("Cache-Control", PRIVATE).header(CONTENT_REVISION, contentRevision(file));
         // A mounted file's bytes are its source's, asked for there as the caller at this request and kept nowhere here.
         if (isMounted(file)) {
           const abort = new AbortController();
           // A reader who goes away before the end stops the transfer from the source too.
           reply.raw.once("close", () => { if (!reply.raw.writableFinished) abort.abort(); });
           const opened = await sources.open(caller, file, await largest(caller), abort.signal);
+          await taken(caller, file.id);
           reply.header(CONTENT_KIND, "bytes").type(opened.entry.mediaType || file.mediaType || "application/octet-stream");
           return reply.send(Readable.from(opened.bytes));
         }
@@ -411,6 +437,8 @@ export const files: ServerModule = {
         reply.type(stored.mediaType || "application/octet-stream").header("Accept-Ranges", "bytes");
         if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${size}`).send();
         const bytes = await blobs.read(key, range);
+        // One record a download: a player or a resumed download asks again for later ranges of the same copy.
+        if (!range || range.start === 0) await taken(caller, file.id);
         if (range) return reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${size}`).header("Content-Length", range.end - range.start + 1).send(bytes);
         if (size !== undefined) reply.header("Content-Length", size);
         return reply.send(bytes);
@@ -570,14 +598,26 @@ export const files: ServerModule = {
           const caller = callerOf(context);
           const entry = await sources.stat(caller, file);
           const type = entry.mediaType ?? file.mediaType ?? "";
-          if (READABLE.test(type) && (entry.size ?? Infinity) <= READABLE_SIZE) return textOf((await sources.open(caller, file, READABLE_SIZE)).bytes);
+          if (READABLE.test(type) && (entry.size ?? Infinity) <= READABLE_SIZE) {
+            const text = await textOf((await sources.open(caller, file, READABLE_SIZE)).bytes);
+            await taken(caller, file.id);
+            return text;
+          }
           return `${file.name} is a ${type || "binary"} file of ${entry.size ?? "unknown"} bytes kept in ${sources.nameOf(file.source.provider)}. Its content is not text.`;
         }
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (file.driveId) await access.check(callerOf(context), file.id, "download");
-        if (stored.kind === "snapshot") return stored.body ?? "";
-        if (READABLE.test(stored.mediaType ?? "") && (stored.size ?? file.size ?? Infinity) <= READABLE_SIZE) return textOf(await blobs.read(blobOf(file.id, stored)!));
+        // What a program reads is a copy that left, as a download is.
+        if (stored.kind === "snapshot") {
+          await taken(callerOf(context), file.id);
+          return stored.body ?? "";
+        }
+        if (READABLE.test(stored.mediaType ?? "") && (stored.size ?? file.size ?? Infinity) <= READABLE_SIZE) {
+          const text = await textOf(await blobs.read(blobOf(file.id, stored)!));
+          await taken(callerOf(context), file.id);
+          return text;
+        }
         return `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.`;
       }),
       capability<{ name: string; folder?: string; project?: boolean }>({
@@ -658,10 +698,12 @@ export const files: ServerModule = {
       }),
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
+    // A move proved against what its source held (ENT-004).
+    capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
-        repository, authorization, announce,
+        repository, authorization, announce, audit,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
     }

@@ -22,6 +22,8 @@ import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor } from "
 import type { startRunner } from "./runner.ts";
 import { scheduleOf, scheduleView, type startSchedules } from "./schedule.ts";
 import type { Tables } from "./tables.ts";
+import type { Judgments } from "./judgment.ts";
+import { agentStarterOf, startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
 
 /*
@@ -60,6 +62,8 @@ export interface DocumentOptions {
   waitDays?(workspace: string): Promise<number>;
   /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
   tables?: Pick<Tables, "verify" | "baseline">;
+  /** Flows that start on their owner's agent's judgment (WA4): their checks, and their watch armed and disarmed. */
+  judgments?: Pick<Judgments, "verify" | "arm" | "disarm">;
 }
 
 /** Whom a run runs as, as a reader is shown it: a name and an id. */
@@ -71,7 +75,8 @@ const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
 export function summaryOf(definition: FlowDocument) {
   const timed = scheduleOf(definition);
   const rule = timed?.cron ?? (timed?.every !== undefined ? `every ${JSON.stringify(timed.every)}` : timed?.after !== undefined ? `after ${JSON.stringify(timed.after)}` : undefined);
-  const starter = rule ? `On a schedule (${rule})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
+  const judged = agentStarterOf(definition);
+  const starter = judged ? `When the agent decides: ${judged.condition}` : rule ? `On a schedule (${rule})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
   return [starter, ...[...walk(readFlow(definition))].map((node) => node.name)].filter(Boolean).join(" → ").slice(0, 500);
 }
 
@@ -151,7 +156,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), ...(options.tables ? { starter: options.tables.verify } : {}) });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), ...(options.tables || options.judgments ? { starter: async (asking: ExecutionContext, checked: FlowDocument) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? []] } : {}) });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
@@ -208,7 +213,8 @@ export function documentCapabilities(options: DocumentOptions) {
     if (errors.length) {
       throw new WorkspaceError("precondition_failed", `${file.name} stays off: ${errors.length === 1 ? "a check" : `${errors.length} checks`} failed. ${errors[0].message} ${errors[0].fix}`);
     }
-    const starterEvent = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
+    // A flow on its agent's judgment is started by its watch, never by an event alone (WA4).
+    const starterEvent = definition.schedule && "on" in definition.schedule && !startsOnAgent(definition) ? definition.schedule.on?.one?.with?.type : undefined;
     // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
     const schedule = await options.schedules?.arm(definition, revision, context);
     // A flow on a table counts the table's records now, as whom it will run as: only records added after this start runs (F4).
@@ -222,6 +228,7 @@ export function documentCapabilities(options: DocumentOptions) {
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
       if (watch) await store.putTableWatch(watch); else await store.removeTableWatch(context.workspace, id);
+      await options.judgments?.arm(store, definition, context.workspace, id, revision);
       await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
     });
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
@@ -237,6 +244,7 @@ export function documentCapabilities(options: DocumentOptions) {
     await repository.atomically(async (store) => {
       await store.putDocumentFlow(off);
       await store.removeTableWatch(flow.workspace, id);
+      await options.judgments?.disarm(store, flow.workspace, id);
       if (paused) await events.publish(context, flowEvents.paused.type, { id, owner: (flow.enabledBy ?? flow.owner).id, reason: paused.reason }, { subject: id });
       await events.publish(context, flowEvents.disabled.type, { id, revision: flow.activeRevision ?? 0 }, { subject: id });
     });

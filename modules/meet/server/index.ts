@@ -71,6 +71,8 @@ export const meet: ServerModule = {
       },
     });
     for (const rules of service.rules) calls.origin(rules);
-    return { capabilities: meetCapabilities(service) };
+    // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
+    const available = calls.available?.bind(calls);
+    return { capabilities: meetCapabilities(service, available) };
   },
 };

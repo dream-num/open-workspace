@@ -336,3 +336,8 @@
 .fl-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-14); }
 .fl-waiting p { margin: 0; }
 .fl-waiting-actions { display: flex; gap: 8px; }
+
+/* What the owner's agent decided about a flow on its judgment (WA4): one entry each time it was asked. */
+.fl-judgment-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fl-judgment { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.fl-judgment-head { color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }

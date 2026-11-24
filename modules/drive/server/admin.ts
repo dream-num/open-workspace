@@ -5,6 +5,9 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { ancestry } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { teamDriveEvents } from "@open-workspace/core/team-drives";
+import { randomUUID } from "node:crypto";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf } from "@open-workspace/server-core/documents";
 import { driveIdOf, fileRef } from "./access.ts";
@@ -92,8 +95,16 @@ export function adminFileCapabilities(options: {
   announce: Announce;
   /** Whether someone belongs to the organization, for a file handed to them. */
   isMember(workspace: string, userId: string): Promise<boolean>;
+  /** Where each file handed over is recorded, one record a file (ENT-014). */
+  audit?: AuditRepository;
 }): Capability[] {
-  const { repository, authorization, announce } = options;
+  const { repository, authorization, announce, audit } = options;
+  /** One record in the audit for one file handed over: who did it, the file, whose it was and whose it became. */
+  const recorded = (context: ExecutionContext, file: string, from: string, to: string) => audit?.add({
+    id: randomUUID(), workspace: context.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: "drive.admin.file.transfer", outcome: "done",
+    requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+    ...(context.delegation ? { delegation: context.delegation } : {}), operation: { resource: at(context, file), handover: { from, to } },
+  });
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const at = (context: ExecutionContext, file: string) => fileRef(context.workspace, file);
   async function found(context: ExecutionContext, file: string) {
@@ -199,6 +210,66 @@ export function adminFileCapabilities(options: {
       if (await options.isMember(context.workspace, previous)) await authorization.administerGrant(context, at(context, file), { kind: "user", id: previous }, "editor");
       const { entry: now, catalog } = await found(context, file);
       return shown(now, catalog);
+    }),
+    capability<{ from: string; to: string }>({
+      ...change, id: "drive.admin.owner.transfer",
+      description: "Hands everything a member owns to a successor in one step, as when someone leaves (ENT-014): every file and folder of their My Drive, and their place as manager of each shared drive where they were the last manager. Ids, and so links, stay the same; shares stay as they were; each file handed over is in the audit log with whose it was and whose it became. Files mounted from an outside source stay with the leaver, listed with the reason. Running it again hands over only what is still theirs.",
+      input: {
+        type: "object", required: ["from", "to"], additionalProperties: false,
+        properties: { from: { type: "string", description: "The id of the member who leaves, or left." }, to: { type: "string", description: "The id of the successor, an active member of the organization." } },
+        examples: [{ from: "user-ada", to: "user-grace" }],
+      },
+      output: {
+        type: "object", required: ["from", "to", "files", "drives", "kept"],
+        properties: {
+          from: { type: "string", description: "Whose it was." }, to: { type: "string", description: "Whose it is now." },
+          files: { type: "array", description: "The files and folders handed over.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } } },
+          drives: { type: "array", description: "The shared drives the successor now manages in the leaver's place.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
+          kept: { type: "array", description: "What could not be handed over, with why.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, reason: { type: "string" } } } },
+        },
+      },
+    }, async ({ from, to }, context) => {
+      administering(context);
+      if (from === to) throw new WorkspaceError("invalid_input", "Choose a successor other than the person who leaves.");
+      if (!await options.isMember(context.workspace, to)) throw new WorkspaceError("invalid_input", "The successor must be an active member of this organization.");
+      const handed = await repository.atomically(async (store) => {
+        const catalog = await store.catalog(context.workspace);
+        const files: { id: string; name: string; kind: string }[] = [];
+        const kept: { id: string; name: string; reason: string }[] = [];
+        // What a shared drive holds is the drive's, never a person's: only My Drive's files are handed.
+        for (const entry of catalog.filter((candidate) => candidate.owner === from && candidate.kind !== "project" && !driveIdOf(catalog, candidate.id))) {
+          if (entry.source) {
+            kept.push({ id: entry.id, name: entry.name, reason: "Mounted from an outside source in the leaver's own name there; the successor mounts it themselves." });
+            continue;
+          }
+          await store.setOwner(context.workspace, entry.id, to);
+          await announce(callerOf(context), "files.file.transferred", { id: entry.id, kind: entry.kind, from, to }, entry.id);
+          files.push({ id: entry.id, name: entry.name, kind: entry.kind });
+        }
+        const drives: { id: string; name: string }[] = [];
+        for (const drive of catalog.filter((candidate) => candidate.kind === "project" && !candidate.trashedAt)) {
+          const members = await store.teamDriveMembers(context.workspace, drive.id);
+          const managers = members.filter((member) => member.role === "manager");
+          if (managers.length !== 1 || managers[0].userId !== from) continue;
+          const already = members.some((member) => member.userId === to);
+          await store.putTeamDriveMember(context.workspace, drive.id, to, "manager");
+          await store.putTeamDriveMember(context.workspace, drive.id, from, null);
+          if (already) await announce(callerOf(context), teamDriveEvents.changed.type, { id: drive.id, fields: ["members"] }, drive.id);
+          else await announce(callerOf(context), teamDriveEvents.memberAdded.type, { id: drive.id, userId: to, role: "manager" }, drive.id);
+          await announce(callerOf(context), teamDriveEvents.memberRemoved.type, { id: drive.id, userId: from }, drive.id);
+          drives.push({ id: drive.id, name: drive.name });
+        }
+        return { files, drives, kept };
+      });
+      // A grant the successor had on a file of the leaver's is covered by owning it now; the leaver, if still a member,
+      // keeps editing what was theirs, as handing one file over leaves them (W13).
+      const stays = await options.isMember(context.workspace, from);
+      for (const file of handed.files) {
+        await authorization.administerRevoke(context, at(context, file.id), { kind: "user", id: to });
+        if (stays) await authorization.administerGrant(context, at(context, file.id), { kind: "user", id: from }, "editor");
+        await recorded(context, file.id, from, to)?.catch(() => undefined);
+      }
+      return { from, to, ...handed };
     }),
   ];
 }

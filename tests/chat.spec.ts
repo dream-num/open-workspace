@@ -915,7 +915,7 @@ test("CAT-44 and CAT-45: with automatic translation on, another's message shows 
 
     // The preview in the list stays as written.
     await visit(grace, "#/chat");
-    await expect(grace.getByRole("link").filter({ hasText: name })).toContainText("The demo starts at noon.");
+    await expect(grace.locator("a.ch-row").filter({ hasText: name })).toContainText("The demo starts at noon.");
   } finally {
     await automatic(null).catch(() => {});
     await withdrawTranslation(grace);

@@ -11,6 +11,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import type { ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { durationParts, longestMs } from "@open-workspace/automation-contracts/durable";
+import { AGENT_STARTER_KEY, CONDITION_LIMIT, startsOnAgent, watchedFilters, WINDOW_HOURS_LIMIT } from "@open-workspace/automation-contracts/judgment";
 import { scheduleFindings } from "./schedule.ts";
 
 /*
@@ -115,6 +116,46 @@ function sampled(value: unknown, schema: Record<string, unknown> | undefined, va
   return value;
 }
 
+/** What the checks find at an agent starter: its condition, its window and the events it watches (WA4). */
+export function agentStarterFindings(definition: FlowDocument, events: EventDefinition[], blocked: ReadonlySet<string>): FlowFinding[] {
+  const findings: FlowFinding[] = [];
+  const pointer = `/document/metadata/${AGENT_STARTER_KEY}`;
+  const error = (code: string, message: string, fix: string, at = pointer) => findings.push({ severity: "error", code, message, fix, pointer: at });
+  const starter = definition.document?.metadata?.[AGENT_STARTER_KEY] as { condition?: unknown; window?: { hours?: unknown; until?: unknown } } | undefined;
+  if (!starter || typeof starter !== "object" || typeof starter.condition !== "string" || !starter.condition.trim()) {
+    error("agent_condition", "The agent starter says no condition.", "Write when the flow should run, in words: \"when the customer has signed and legal has approved\".", `${pointer}/condition`);
+  } else if (starter.condition.length > CONDITION_LIMIT) {
+    error("agent_condition", `The condition is longer than ${CONDITION_LIMIT.toLocaleString("en")} characters.`, "Shorten it.", `${pointer}/condition`);
+  }
+  const window = starter && typeof starter === "object" ? starter.window : undefined;
+  if (window !== undefined) {
+    if (!window || typeof window !== "object") error("agent_window", "The window is not a number of hours or a time.", "Give hours, until, or both.", `${pointer}/window`);
+    else {
+      if (window.hours !== undefined && (typeof window.hours !== "number" || !(window.hours > 0) || window.hours > WINDOW_HOURS_LIMIT)) {
+        error("agent_window", `A window is more than no hours and at most ${WINDOW_HOURS_LIMIT} (30 days).`, "Give another number of hours.", `${pointer}/window/hours`);
+      }
+      if (window.until !== undefined && (typeof window.until !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(window.until) || !Number.isFinite(Date.parse(window.until)))) {
+        error("agent_window", "The window's end is not a time with its offset (RFC 3339).", "Give a time such as 2026-11-27T17:00:00+01:00.", `${pointer}/window/until`);
+      }
+    }
+  }
+  const schedule = definition.schedule as Record<string, unknown> | undefined;
+  if (schedule && (schedule.cron !== undefined || schedule.every !== undefined || schedule.after !== undefined)) {
+    error("agent_schedule", "The agent decides when the flow runs, so it does not start on a schedule as well.", "Remove the schedule, or the agent starter.", "/schedule");
+    return findings;
+  }
+  const filters = watchedFilters(definition);
+  if (!filters.length) error("agent_watch", "The agent starter watches nothing: the agent looks only when something it watches changes.", "Choose the documents, threads or events it watches.", "/schedule");
+  for (const [index, filter] of filters.entries()) {
+    const at = Array.isArray((schedule?.on as { any?: unknown } | undefined)?.any) ? `/schedule/on/any/${index}/with` : "/schedule/on/one/with";
+    const type = filter.type;
+    if (typeof type !== "string") { error("agent_watch_event", "A watched change names no event.", "Choose the event the agent looks at.", at); continue; }
+    if (!events.some((event) => event.type === type)) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another event: the list shows every event the installed modules publish.", at);
+    else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", at);
+  }
+  return findings;
+}
+
 export interface Verified { findings: FlowFinding[]; functions: Map<string, CatalogEntry> }
 
 export async function verifyFlow(definition: FlowDocument, context: ExecutionContext, options: VerifyOptions): Promise<Verified> {
@@ -180,7 +221,10 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   // 3. The starter: an event a module declares, or a person.
   const schedule = definition.schedule as Record<string, unknown> | undefined;
   let eventData: Record<string, unknown> | undefined;
-  if (schedule) {
+  // The agent starter (WA4): the events it watches are the DSL's event consumption, its condition and window are kept beside them.
+  const byAgent = startsOnAgent(definition);
+  if (byAgent) findings.push(...agentStarterFindings(definition, options.events(), blocked));
+  if (schedule && !byAgent) {
     const type = (schedule.on as { one?: { with?: { type?: unknown } } } | undefined)?.one?.with?.type;
     if (schedule.cron !== undefined || schedule.every !== undefined || schedule.after !== undefined) {
       if (schedule.on !== undefined) error("schedule_both", "The flow starts both on a schedule and on an event.", "Keep one of the two starters.", "/schedule");

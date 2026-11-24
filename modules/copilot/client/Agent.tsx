@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Lock } from "@open-workspace/client-core/ui/icons";
 import {
-  agentEyes, agentPalette, agentPersonaIds, agentShapes, AGENT_COLOR, AGENT_NAME_MAX, AGENT_NOTE_MAX, randomFace,
+  agentColors, agentEyes, agentPalette, agentPersonaIds, agentShapes, AGENT_COLOR, AGENT_NAME_MAX, AGENT_NOTE_MAX, randomFace,
   type AgentFace, type AgentNote, type AgentPersona, type AgentRule,
 } from "@open-workspace/copilot-contracts";
 import { changeAgent, useAgent } from "./agent-store";
@@ -97,8 +97,8 @@ export function AgentSettings() {
           {agentShapes.map((shape) => <option key={shape} value={shape}>{t(`copilot.shape.${shape}`)}</option>)}
         </select>
         <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.color")}>
-          {agentPalette.map((color) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={draft.face.color === color}
-            aria-label={color} title={color} onClick={() => setDraft({ ...draft, face: { ...draft.face, color } })}/>)}
+          {agentColors.map(({ value: color, name }) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={draft.face.color === color}
+            aria-label={t(`copilot.color.${name}`)} title={color} onClick={() => setDraft({ ...draft, face: { ...draft.face, color } })}/>)}
           <label className="cp-other-color">{t("copilot.agent.otherColor")}
             <input type="color" value={AGENT_COLOR.test(draft.face.color) ? draft.face.color : agentPalette[0]} onChange={(event) => setDraft({ ...draft, face: { ...draft.face, color: event.target.value } })}/></label>
         </div>

@@ -214,3 +214,14 @@ Built with F4 on 2026-11-25: the starter "A record was added to a table" with it
 | Offered to agents | Under a manual flow's values, a checkbox "Other agents may start this flow over A2A", a line that says it runs as its owner and only they start it, and once checked a 3-line text area for what it does | The step panel's fields above |
 
 What differs from Studio and why: Studio's Sheets starter watches a whole sheet; here a table or a named range is chosen, because only those keep their place when rows are inserted (S2). The spreadsheet is given by its link or id, not chosen in a Drive picker, which the client core does not offer to apps yet. Studio has no counterpart for offering a flow to other agents.
+
+## The Workspace Agent
+
+Built with WA4 on 2026-11-25: the starter "When my agent decides", the step "Ask my agent" and the list of what the agent decided on a flow's page. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio has no starter decided by an agent: its starters are events, schedules and people. The agent that built this had no browser access to Google's products, and the page's browser test (`tests/agent-flows.spec.ts`) was written and not run by it. What is built takes the measures already recorded here; the comparison at 1440 px and 390 px is left to whoever reviews it with access.
+
+| Part | Built as | From |
+| --- | --- | --- |
+| The agent starter | Under "Starts", the option "When my agent decides"; then a line of what it does, "Condition" as a 3-line text area, "What it watches" as rows of an event select, a field for one item and a remove button, with "Watch something" below, and "Run within (hours)" as a number field with its hint. The starter's card says "When my agent decides" and the condition | The step panel's fields and the starter's filter rows above |
+| What the agent decided | Under the starter's panel, a list headed "What your agent decided": each decision in words with its time, the reasons as a hint line, when it runs and how many sources it read; 8 px between entries, a 1 px line of `outline-variant` under each | The panel's hint lines above; the interface pack's tokens |
+| Ask my agent | A card named so, as every step's; in its panel, the task and the tools as the form made from its schema, and "Shape of the answer" as a JSON text area with its hint | The step cards and the connections' JSON field above |
+

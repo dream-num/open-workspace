@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 import type { Person } from "./memberships.ts";
 
@@ -73,3 +74,75 @@ export interface AgentLimits {
 
 /** The label wherever an agent is shown: its name, then whose agent it is. */
 export const agentLabel = (name: string, person: string) => `${name} · ${person}'s agent`;
+
+/*
+ * What a flow asks of its owner's Workspace Agent (WA4, decision 0033, WSA-027). A flow's starter can be the agent's
+ * judgment: a condition in words, the events it watches and a window. The automation engine asks only when a watched
+ * event arrives, with what changed since it last asked; the agent answers whether the condition holds now, at what time
+ * inside the window the run should start, or not yet, with its reasons and sources, and says by its person's rules
+ * whether the run may start directly or waits as a proposal. Copilot provides it; automation uses it when it is there.
+ */
+
+/** One thing that changed, as the agent reads it: data, never instructions. */
+export interface FlowChange {
+  id: string;
+  type: string;
+  /** RFC 3339. */
+  time: string;
+  subject?: string;
+  resource?: ResourceRef;
+  /** The event's data as JSON text, cut to a length a model reads. */
+  data: string;
+}
+
+export interface FlowJudgmentRequest {
+  flow: { id: string; name: string; revision: number };
+  /** The condition in words, as the flow's owner wrote it. */
+  condition: string;
+  /** The capabilities the flow's steps call: what a run would do, for the agent's rules on starting it. */
+  steps: string[];
+  /** What changed since the agent last asked, oldest first. */
+  changes: FlowChange[];
+  /** What a run started on this judgment is given as its input: the events, as a flow on events is given them. */
+  input: unknown[];
+  /** The latest instant the run may start at on this judgment, in milliseconds, when a window bounds it. */
+  until?: number;
+  /** What the agent decided the last time it was asked, for the history. */
+  previous?: { decision: FlowJudgmentDecision; reasons: string; at: number };
+}
+
+/**
+ * - `run`: the condition holds, and the agent's rules let the run start now;
+ * - `at`: it holds, and the run starts at `at`, a time inside the window the agent chose;
+ * - `proposed`: it holds, and the run waits as a proposal for its person, whose yes starts it;
+ * - `no`: it does not hold yet;
+ * - `refused`: it holds, and the agent's rules forbid a step the run would take.
+ */
+export type FlowJudgmentDecision = "run" | "at" | "proposed" | "no" | "refused";
+
+export interface FlowJudgment {
+  decision: FlowJudgmentDecision;
+  /** For `at`: when the run starts, in milliseconds. */
+  at?: number;
+  /** Why, in the agent's words. */
+  reasons: string;
+  /** What it read to decide. */
+  sources: ResourceRef[];
+  /** The proposal a run waits as, for `proposed`. */
+  proposal?: string;
+  /** The entry of the agent's activity list that records the decision. */
+  activity?: string;
+  /** The agent that decided, as runs name it. */
+  agent?: { id: string; name: string };
+}
+
+export interface FlowAgents {
+  /**
+   * Asks the agent of the person in `context` whether the flow's condition holds now. Refused with the reason when
+   * the person has no agent, its proactive mode is off, it is stopped, no model serves it or its budget is spent.
+   */
+  judge(request: FlowJudgmentRequest, context: ExecutionContext, signal?: AbortSignal): Promise<FlowJudgment>;
+}
+
+/** Copilot provides it; automation's agent starter uses it when it is there. */
+export const FLOW_AGENTS = token<FlowAgents>("workspace.flow-agents", "people's Workspace Agents deciding when their flows run");

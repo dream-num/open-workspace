@@ -32,6 +32,15 @@ Needs: R3's signaling in `modules/rtc`.
 
 Step 6 has not run anywhere yet: it needs the media service started beside the test servers and the page's server forwarding the signaling WebSocket, which the file's first comment lists. Until it has, no browser is known to have sent or received a packet, and RAT-07 over real media, RAT-33 and RAT-34 are written, not passed. RAT-33 also asks for a look at the screen beside Google Meet, which no test gives: the stage and the bar take the measured values, and the side panels are still light where Google Meet's are dark. RAT-34's physical devices, a real phone's two cameras and a real browser in the background, are stood in for by Chrome's own stand-in camera, an event of the browser sent by the test, and a frozen page.
 
+## R8: Calls turned off
+
+Needs: the calls port's `available()` (platform/server-core/src/calls.ts).
+
+1. What holds a meeting (`meet.session.create`, `.join`, `meet.call.start`, `meet.message.post`) takes the calls port's availability, so the catalog and MCP say `not_enabled` with the reason where the organization turned calls off; making, reading and changing meetings stay ready. Done: `server/capabilities.ts`
+2. The home page reads the session's services turned off, says why, and disables Join, the instant meeting, Join now and calling. Done: `client/Meet.tsx`
+
+Proves: Meet's part of RAT-01, in `apps/api/src/rtc-platform.test.ts` on both databases and `tests/calls-platform.spec.ts`, which was written and not run.
+
 ## R5 to R7: A meeting's records
 
 Needs: the recording, transcription and minutes modules.

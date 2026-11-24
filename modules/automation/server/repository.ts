@@ -4,7 +4,9 @@ import type {
 } from "@open-workspace/automation-contracts/connections";
 import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
+import type { EventEnvelope } from "@open-workspace/core/event";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -181,7 +183,8 @@ export interface RunWait {
   /** What ended it: the event, or the answer. */
   body?: unknown;
   settledAt?: number;
-  settledBy?: { id: string; name: string };
+  /** Who ended it; `agent` when a person's Workspace Agent answered a decision for them (WA4). */
+  settledBy?: { id: string; name: string; agent?: { id: string; name: string } };
 }
 
 /*
@@ -289,6 +292,31 @@ export interface TableWatch {
   version: number;
 }
 
+/**
+ * A flow that starts on its owner's agent's judgment (WA4): what it watches and what it has seen and decided. Kept
+ * while the flow is off too, so that its judgments can still be read; `armed` says whether watched events count.
+ * The changes since the agent last looked wait in `pending`, and a run planned for a time the agent chose in `planned`.
+ */
+export interface AgentWatch {
+  workspace: string;
+  flow: string;
+  /** The revision that was turned on with it. */
+  revision: number;
+  armed: boolean;
+  starter: FlowAgentStarter;
+  /** The filters of the events it watches, as an event starter's. */
+  filters: Record<string, unknown>[];
+  armedAt: number;
+  /** What changed since the agent last looked, oldest first. */
+  pending: EventEnvelope[];
+  askedAt?: number;
+  planned?: { judgment: string; at: number; input: unknown[] };
+  /** Newest first. */
+  judgments: FlowJudgmentView[];
+  /** Raised by each change, which names the version it read. */
+  version: number;
+}
+
 export interface RunFilter { flow?: string; state?: FlowRunState; after?: number; before?: number; actor?: string; limit: number }
 
 export interface AutomationRepository {
@@ -351,7 +379,7 @@ export interface AutomationRepository {
   /** An organization's waits, newest first: by kind, state and the event type they wait for. */
   waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; limit: number }): Promise<RunWait[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
-  settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string }): Promise<boolean>;
+  settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }): Promise<boolean>;
 
   /** What a flow that starts on a table has seen of it (F4). */
   tableWatch(workspace: string, flow: string): Promise<TableWatch | undefined>;
@@ -365,6 +393,17 @@ export interface AutomationRepository {
    */
   advanceTableWatch(workspace: string, flow: string, version: number, change: { seen: number; added: number; checkedAt: number }): Promise<boolean>;
   removeTableWatch(workspace: string, flow: string): Promise<void>;
+
+  /** A flow that starts on its agent's judgment (WA4). */
+  agentWatch(workspace: string, flow: string): Promise<AgentWatch | undefined>;
+  /** The armed watches of an organization, by flow. */
+  agentWatches(workspace: string): Promise<AgentWatch[]>;
+  /**
+   * Keeps a watch. With `expectedVersion`, only over the version it was read at, answering whether this call kept it,
+   * so that two changes at once keep one; without, over whatever was there.
+   */
+  putAgentWatch(watch: AgentWatch, expectedVersion?: number): Promise<boolean>;
+  removeAgentWatch(workspace: string, flow: string): Promise<void>;
 
   /** Install a W7 row as a Drive file and initial document revision in the same transaction as its creation. */
   adoptFlow(workspace: string, id: string): Promise<void>;

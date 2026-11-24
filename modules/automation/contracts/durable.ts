@@ -78,7 +78,8 @@ export interface FlowDecision {
   state: "pending" | "approved" | "declined" | "expired" | "cancelled";
   askedAt: number;
   until: number;
-  answeredBy?: { id: string; name: string };
+  /** Who answered; `agent` when their Workspace Agent answered for them by their rules (WA4, WSA-029). */
+  answeredBy?: { id: string; name: string; agent?: { id: string; name: string } };
   answeredAt?: number;
   note?: string;
 }
@@ -113,7 +114,7 @@ const decisionState = { enum: ["pending", "approved", "declined", "expired", "ca
 
 export const flowDecisionSchema = shape({
   id, run: id, flow: id, name: text, step: text, message: text, approvers: { type: "array", items: person }, asker: shape({ id, name: text }, ["id", "name"]),
-  state: decisionState, askedAt: time, until: time, answeredBy: shape({ id, name: text }, ["id", "name"]), answeredAt: time, note: text,
+  state: decisionState, askedAt: time, until: time, answeredBy: shape({ id, name: text, agent: { ...shape({ id, name: text }, ["id", "name"]), description: "The person's Workspace Agent, when it answered for them by their rules (WA4)." } }, ["id", "name"]), answeredAt: time, note: text,
 }, ["id", "run", "flow", "step", "message", "approvers", "asker", "state", "askedAt", "until"]);
 
 /** The step "Ask for approval", a function of the catalog the engine runs itself, and what people answer it with. */
@@ -160,6 +161,6 @@ export const durableEvents = {
   decisionAnswered: {
     type: "automation.decision.answered", version: 1, resource: "automation.decision",
     description: "A decision a run waited for was answered, or its time ran out: names what was decided and by whom; the run goes on.",
-    data: shape({ id, run: id, flow: id, decision: { enum: ["approved", "declined", "expired", "cancelled"] }, by: id }, ["id", "run", "flow", "decision"]),
+    data: shape({ id, run: id, flow: id, decision: { enum: ["approved", "declined", "expired", "cancelled"] }, by: id, agent: { ...id, description: "The Workspace Agent that answered for the person named by, by their rules." } }, ["id", "run", "flow", "decision"]),
   },
 } as const satisfies Record<string, EventDefinition>;

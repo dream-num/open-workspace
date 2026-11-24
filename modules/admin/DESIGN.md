@@ -51,6 +51,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
+- An export of more than 10,000 records: Google sends a large export to Sheets in the background. Here the export answers in the call; a task that writes the file to Drive would lift the limit (EN1)
 - Which roles see which pages, once organizations have administrators of their own (W4, W5)
 - Whether a deployment may give its organizations a logo. A reference is to an image kept for one organization, so `WORKSPACE_BRAND_LOGO` names nothing; a deployment sets the name, color, font, shape and links for all of its organizations, and each uploads its own marks
 - The limits of a brand image take the published numbers there are: 320 by 132 pixels, the size Google Workspace shows a custom logo at, and 10 KB, what Microsoft 365 takes for an organization's logo, since Google publishes no size. A deployment raises them (`WORKSPACE_BRAND_IMAGE_KILOBYTES`, `_WIDTH`, `_HEIGHT`); whether the defaults should be larger for screens of high density is the owner's to say

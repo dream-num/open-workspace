@@ -15,14 +15,33 @@ export const agentShapes = [
 export type AgentShape = (typeof agentShapes)[number];
 
 /**
- * The palette of eleven a body color is picked from; any other color may be given. The values are the workspace's
- * own until the package's palette is taken with the package (modules/copilot/DESIGN.md, Open).
+ * The palette of eleven a body color is picked from, Open Bot Avatar's own: the swatches of its editor, in their
+ * order (`apps/site/src/studio/look.ts` of its repository at 0.4.0). Any other color may be given. The name is the
+ * message a swatch is read by (`copilot.color.<name>`).
  */
-export const agentPalette = ["#1a73e8", "#d93025", "#f9ab00", "#188038", "#9334e6", "#e8710a", "#12b5cb", "#e52592", "#5f6368", "#795548", "#00897b"] as const;
+export const agentColors = [
+  { value: "#f4f4f4", name: "white" }, { value: "#a8693f", name: "brown" }, { value: "#f2384b", name: "red" },
+  { value: "#ff6a1a", name: "orange" }, { value: "#f8a01c", name: "amber" }, { value: "#1fbf68", name: "green" },
+  { value: "#14b3a5", name: "teal" }, { value: "#1f7cf2", name: "blue" }, { value: "#8b5cf6", name: "purple" },
+  { value: "#ec4899", name: "pink" }, { value: "#7a7a7a", name: "gray" },
+] as const;
+export const agentPalette: readonly string[] = agentColors.map((color) => color.value);
+/**
+ * The colors a first face is picked from: the palette without its quiet white and gray, as the package's editor
+ * colors a face nobody colored, so that a first face stands out on the page.
+ */
+const firstColors = agentColors.filter((color) => color.name !== "white" && color.name !== "gray").map((color) => color.value);
 /** The eyes' colors offered: dark and light. Any other may be given. */
 export const agentEyes = ["#202124", "#ffffff"] as const;
 
 export interface AgentFace { shape: AgentShape; color: string; eyes: string }
+
+/** What the agent is doing, as decision 0061 maps a run's events to the face: the package's six states. */
+export const faceStates = ["idle", "thinking", "working", "waiting", "blocked", "done"] as const;
+export type FaceState = (typeof faceStates)[number];
+/** How it feels, on top of any state: pleased when it greets its person and when what it did was accepted. */
+export const faceMoods = ["neutral", "happy"] as const;
+export type FaceMood = (typeof faceMoods)[number];
 
 /** A color as the face takes it: six hexadecimal digits after #. */
 export const AGENT_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -40,7 +59,7 @@ function hashOf(text: string): number {
 /** The first face of an agent, picked from its id: what a reset goes back to. */
 export function firstFace(seed: string): AgentFace {
   const hash = hashOf(seed);
-  return { shape: agentShapes[hash % agentShapes.length], color: agentPalette[Math.floor(hash / agentShapes.length) % agentPalette.length], eyes: agentEyes[0] };
+  return { shape: agentShapes[hash % agentShapes.length], color: firstColors[Math.floor(hash / agentShapes.length) % firstColors.length], eyes: agentEyes[0] };
 }
 
 /** A face drawn at random within the set, as the person's "draw at random" does. `random` is in [0, 1). */

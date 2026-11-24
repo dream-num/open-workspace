@@ -290,10 +290,12 @@
   .cal-side { position: fixed; top: 108px; bottom: 0; left: 0; z-index: 20; background: var(--ow-color-page, #f8fafd); box-shadow: 0 2px 6px rgba(0, 0, 0, .2); }
   .cal-panel { margin: 0 8px 8px; }
   .cal-today { min-width: 0; padding: 0 12px; margin: 0 4px; }
-  .cal-period { margin-left: 4px; font-size: 18px; }
+  /* The Calendar and Tasks switch shares this row: the period keeps a width of its own and shortens with an ellipsis. */
+  .cal-period { min-width: 72px; margin-left: 4px; font-size: 18px; }
   .cal-view { min-width: 0; padding: 0 8px; }
   .cal-event { padding: 2px 4px; }
-  .cal-switch a, .cal-switch-off { width: 44px; }
+  .cal-switch { margin-left: 4px; }
+  .cal-switch a, .cal-switch-off, .cal-switch a + a, .cal-switch a + .cal-switch-off { width: 36px; }
   .cal-tasks-side { position: static; flex-basis: auto; width: 100%; box-shadow: none; }
   .cal-tasks { flex-direction: column; overflow: auto; }
   .cal-tasks-filters { display: flex; gap: 4px; overflow-x: auto; }

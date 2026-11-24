@@ -542,6 +542,9 @@ importers:
       mediasoup-client:
         specifier: 3.26.0
         version: 3.26.0
+      open-bot-avatar:
+        specifier: 0.4.0
+        version: 0.4.0
       openid-client:
         specifier: 6.9.0
         version: 6.9.0
@@ -818,7 +821,11 @@ importers:
         specifier: workspace:*
         version: link:../../platform/server-core
 
-  interfaces/google: {}
+  interfaces/google:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../platform/client-core
 
   modules/admin/client:
     dependencies:
@@ -5294,6 +5301,9 @@ packages:
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
+
+  open-bot-avatar@0.4.0:
+    resolution: {integrity: sha512-xJk8b8Fuixditl2QPut/t3NBtdf9bBgd78REjclrkGplh8MFQZBQJes8+yssIyjcTnZS944XHr1qSPbBoDzC4w==}
 
   openai@7.59.0:
     resolution: {integrity: sha512-wPYKJkLPFEdNJ2tThSg4jE1Ptsv4X3u8g8LIvu0Qz/UIhsKeCzl73rl48PtQsDVrJL/ku0liXOsbyd2TsRsPJw==}
@@ -12427,6 +12437,8 @@ snapshots:
   once@1.4.0:
     dependencies:
       wrappy: 1.0.2
+
+  open-bot-avatar@0.4.0: {}
 
   openai@7.59.0(@aws-sdk/credential-provider-node@3.972.98)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7):
     optionalDependencies:

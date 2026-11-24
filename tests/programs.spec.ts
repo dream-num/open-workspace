@@ -71,6 +71,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_schedule_preview",
     // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).
     "automation_table_find", "automation_agent_list",
+    // What a person's agent decided about a flow that starts on its judgment (WA4).
+    "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -84,6 +86,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "todos_list_list", "todos_list_create", "todos_list_update", "todos_list_delete", "todos_list_access", "todos_list_share", "todos_list_unshare",
     "todos_item_list", "todos_item_get", "todos_item_create", "todos_item_update", "todos_item_schedule", "todos_item_unschedule",
     "todos_item_complete", "todos_item_reopen", "todos_item_confirm", "todos_item_dismiss", "todos_item_assign", "todos_item_delete",
+    // Automatic translation in Chat: whether it serves the caller, and the caller's own choice (A5).
+    "translation_status_get", "translation_automatic_set",
     // Where the organization's data lives and may go (G9); planning a move and registering regions are administration.
     "region_region_list", "region_assignment_get", "region_residency_check",
     "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",
@@ -105,7 +109,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
     "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
-    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
+    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
@@ -119,7 +123,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
-    "copilot_agent_get", "copilot_agent_update", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
+    "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
@@ -127,6 +131,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
     // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
+    // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
+    "copilot_approvals_get", "copilot_approvals_set",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

@@ -5,6 +5,7 @@ import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { startsOnTable } from "@open-workspace/automation-contracts/tables";
+import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -689,6 +690,8 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       // A flow on a table is started by its watch, which reads the record as its runner (F4; tables.ts), never by the event alone.
       if (startsOnTable(revision.definition)) continue;
+      // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
+      if (startsOnAgent(revision.definition)) continue;
       const limits = await options.limits(flow.workspace);
       const at = now();
       const run: DocumentRun = {

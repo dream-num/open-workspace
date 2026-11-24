@@ -128,15 +128,20 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
     async add(on, record, options) {
       const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
-      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(13)})${conflict}`, auditValues(record));
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(14)})${conflict}`, auditValues(record));
     },
-    async list(on, { workspace, actor, capability, outcome, before, limit }) {
+    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
-      const add = (column: string, value: unknown) => { values.push(value); where.push(`${column} = $${values.length}`); };
+      const add = (column: string, value: unknown, operator = "=") => { values.push(value); where.push(`${column} ${operator} $${values.length}`); };
       if (actor) add("actor_id", actor);
       if (capability) add("capability", capability);
       if (outcome) add("outcome", outcome);
+      // A prefix compared as text, so that `%` and `_` in it are themselves and not patterns.
+      if (kind) { values.push(kind); where.push(`left(capability, char_length($${values.length}::text)) = $${values.length}::text`); }
+      if (resource) add("resource_id", resource);
+      if (from !== undefined) add("at", from, ">=");
+      if (to !== undefined) add("at", to, "<");
       if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM audit_log WHERE id = $${values.length}), 0)`); }
       values.push(limit);
       return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);

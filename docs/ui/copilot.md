@@ -100,7 +100,7 @@ The person's Workspace Agent (WA1): its face and label above the greeting, its s
 | Rules | "What your agent may do": each rule a group with its value to choose, "As set above" first, the values a level above leaves out disabled with the reason; under it "In effect: …, set by …", the lock with its reason, and "Your choice, …, is overridden" in the error color | WSA-063, WSA-064 |
 | Memory | Each note with Remove, a field "Add a note", and "Clear all" | WSA-004; Gemini's "Saved info" is not compared |
 | Admin › Apps › Workspace Agent | A table of the organization's agents: the face 32×32 still and the label, the persona, Active or Suspended; a link to the organization's settings of Copilot, where the rules are set with their locks | WSA-041 |
-| The face | A placeholder: a rounded body in its color with two eyes, drawn still, named by the agent's label, carrying its shape and state as data. Open Bot Avatar replaces it behind `modules/copilot/client/face.tsx` | Decision 0061; the package is not a dependency yet |
+| The face | Open Bot Avatar 0.4.0 in a square box of the size above (24, 32, 40, 56, 64 or 96 px), named by the agent's label as one picture, carrying its shape, state and mood as data. The package's still SVG first; where it may move, its canvas takes the still's place once loaded, at the package's own depth (6) and flat finish, following the pointer, 30 frames a second under 128 px, stopped off screen. Still with less motion asked, for a suspended agent, in the launcher's tile and in Admin's table. Body colors are the package's eleven: White `#f4f4f4`, Brown `#a8693f`, Red `#f2384b`, Orange `#ff6a1a`, Amber `#f8a01c`, Green `#1fbf68`, Teal `#14b3a5`, Blue `#1f7cf2`, Purple `#8b5cf6`, Pink `#ec4899`, Gray `#7a7a7a`, each swatch read by its name; the eyes `#202124` or `#ffffff` | Decision 0061; the colors are the swatches of the package's editor at 0.4.0, not measured from Google. The ribbons of `working` and `done` reach a little outside the box, as the package draws them; turning the face by dragging is not built, since the package has no such option of its own |
 
 Held by `tests/workspace-agent.spec.ts`, written and not run in the batch that built it.
 
@@ -136,3 +136,12 @@ The reference is Workspace Studio's Skills page, as [flows.md](flows.md#what-stu
 | Admin › Apps › Skills | A table of the organization's published skills with their line, who published them and Unpublish, and a link to Copilot's settings, where `copilot.personalSkills` is | WSA-006 |
 
 Held by `tests/skills.spec.ts`, written and not run in the batch that built it.
+With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not measured** either:
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| A decision about a flow | An activity row as above, with the outcome chip Decided when the flow does not run now, its reasons after the source ("After a change · Not yet: …"), and "Read 2 sources" as a second 12px/16px line; Open goes to the flow in Flows | WSA-027, WAT-14 |
+| Work done in a flow's step | The source line says "In a flow" | WSA-028 |
+| Approvals your agent gives for you | Under Settings, a group headed so in 14px/20px, its line in 12px/16px, then checkboxes 14px/20px with 8 px between box and words: "Every flow", then each flow that asked the person, by name | WSA-029 |
+
+Held by `tests/agent-flows.spec.ts`, written and not run in the batch that built it.

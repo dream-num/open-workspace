@@ -101,7 +101,20 @@ export interface StoredWork {
   /** The day its spending counts on, in its person's zone, and the model calls made that day. */
   day: string;
   calls: number;
+  /** Work its person did that may repeat, by a key of what and where, each with the times seen (WA4, WSA-029). */
+  repeats?: RepeatedWork[];
   version: number;
+}
+
+/** One piece of work its person did more than once: where, when in their week, and whether a flow was proposed for it. */
+export interface RepeatedWork {
+  key: string;
+  /** The event it was seen by. */
+  type: string;
+  /** Each time, newest last: the instant, the local date and weekday (1 is Monday) and the minute of the day in the person's zone. */
+  seen: { at: number; date: string; weekDay: number; minute: number }[];
+  timeZone: string;
+  proposedAt?: number;
 }
 
 /** Something that changed for the person since the agent last looked: an event, or a task its person handed it. */

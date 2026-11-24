@@ -20,6 +20,7 @@ export default {
   "meet.home.calls": "Calls",
   "meet.home.previousWeek": "Previous week",
   "meet.home.nextWeek": "Next week",
+  "meet.home.callsOff": "Your organization has turned calls off. Meetings can still be planned and shared; nobody can start or join one until an administrator turns Calls on in Admin › Apps.",
   "meet.home.notice": "Your meetings are safe: no one outside your organization can join without being invited or let in by the host.",
   "meet.home.nothingToday": "No meetings scheduled for today",
   "meet.home.nothingTodayText": "Meetings you make, and the ones you are invited to, show here.",

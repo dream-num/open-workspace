@@ -11,6 +11,7 @@
     "./connections": "./connections.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
+    "./judgment": "./judgment.ts",
     "./tables": "./tables.ts",
     "./tree": "./tree.ts"
   },

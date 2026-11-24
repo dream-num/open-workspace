@@ -5,8 +5,8 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, DOMAIN, domainOf, joinPolicies, verificationRecord, workspaceRoles,
-  type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
+  administers, DOMAIN, domainOf, groupMembersVisibilities, joinPolicies, verificationRecord, workspaceRoles,
+  type GroupMembersVisibility, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange } from "@open-workspace/core/group-administration";
@@ -18,7 +18,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { directoryCapabilities } from "./people.ts";
+import { directoryCapabilities, groupSight } from "./people.ts";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
 
 /*
@@ -50,7 +50,10 @@ const directory = { channels: ["http", "mcp", "cli", "automation"], requires: { 
 const role: JsonSchema = { enum: [...workspaceRoles] };
 const organizationSchema: JsonSchema = {
   type: "object", required: ["id", "name", "joinPolicy", "createdAt"],
-  properties: { id: { type: "string" }, name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] }, createdAt: { type: "number" }, members: { type: "number" }, role },
+  properties: {
+    id: { type: "string" }, name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] }, createdAt: { type: "number" }, members: { type: "number" }, role,
+    groupMembers: { enum: [...groupMembersVisibilities], description: "Who sees a group's members: everyone in the organization, or only the people in the group. Its administrators always do." },
+  },
 };
 const memberSchema: JsonSchema = {
   type: "object", required: ["userId", "name", "role", "state", "source", "joinedAt"],
@@ -113,6 +116,9 @@ function rules(repository: OrganizationRepository) {
 
 /** Publishes what changed in a membership, inside the change's transaction. */
 export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed", data: Record<string, unknown>) => Promise<void>;
+
+/** Publishes that the organization's name, who may join it or who sees a group's members changed, inside the change's transaction. */
+export type OrganizationNews = (context: ExecutionContext, data: { fields: string[]; name?: string; joinPolicy?: JoinPolicy; groupMembers?: GroupMembersVisibility }) => Promise<void>;
 
 type GroupRoleNews = (context: ExecutionContext, type: typeof groupAdminEvents[keyof typeof groupAdminEvents]["type"], change: GroupAdministratorChange) => Promise<void>;
 
@@ -211,7 +217,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
 
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
 export function organizationCapabilities(repository: OrganizationRepository, options: {
-  verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews;
+  verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews; organizationNews?: OrganizationNews;
   /** The page's origin, for invitation links; without it no link is made. */
   page?: string;
   /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
@@ -219,6 +225,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
+  const sightOfGroups = groupSight(repository);
   const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
   const named = (value: unknown, what = "A name") => {
     const text = typeof value === "string" ? value.trim() : "";
@@ -251,18 +258,33 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       if (!found) throw new WorkspaceError("not_found", "This organization no longer exists.");
       return { ...found, ...(context.role ? { role: context.role } : {}) };
     }),
-    capability<{ name?: string; joinPolicy?: JoinPolicy }>({
+    capability<{ name?: string; joinPolicy?: JoinPolicy; groupMembers?: GroupMembersVisibility }>({
       ...command, ...admin, id: "organization.organization.update", idempotent: true,
-      description: "Renames the organization, or changes who may join it without an invitation: only those invited, also people with a verified address at one of its verified domains, or everyone the deployment lets sign in.",
-      input: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] } } },
+      description: "Renames the organization, changes who may join it without an invitation (only those invited, also people with a verified address at one of its verified domains, or everyone the deployment lets sign in), or who sees a group's members on its card and in organization.group.members (everyone in the organization, or only the people in the group; its administrators always do).",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] },
+          groupMembers: { enum: [...groupMembersVisibilities], description: "organization: everyone who finds a group sees its members; members: only the people in it, and its administrators." },
+        },
+      },
       output: organizationSchema,
-    }, async ({ name, joinPolicy }, context) => {
+    }, async ({ name, joinPolicy, groupMembers }, context) => {
       check.administering(context);
       // Opening an organization to everyone the deployment admits is the deployment's decision, not its own.
       if (joinPolicy === "anyone") check.deployment(context);
-      if (name !== undefined) await repository.rename(context.workspace, named(name));
-      if (joinPolicy) await repository.setJoinPolicy(context.workspace, joinPolicy);
-      return repository.organization(context.workspace);
+      const renamed = name === undefined ? undefined : named(name);
+      return repository.atomically(async (store) => {
+        const before = await store.organization(context.workspace);
+        if (!before) throw new WorkspaceError("not_found", "This organization no longer exists.");
+        const changed: { name?: string; joinPolicy?: JoinPolicy; groupMembers?: GroupMembersVisibility } = {};
+        if (renamed !== undefined && renamed !== before.name) { await store.rename(context.workspace, renamed); changed.name = renamed; }
+        if (joinPolicy && joinPolicy !== before.joinPolicy) { await store.setJoinPolicy(context.workspace, joinPolicy); changed.joinPolicy = joinPolicy; }
+        if (groupMembers && groupMembers !== (before.groupMembers ?? "organization")) { await store.setGroupMembers(context.workspace, groupMembers); changed.groupMembers = groupMembers; }
+        const fields = Object.keys(changed);
+        if (fields.length) await options.organizationNews?.(context, { fields, ...changed });
+        return store.organization(context.workspace);
+      });
     }),
     capability<Record<string, never>>({
       ...query, ...admin, id: "organization.organization.list",
@@ -496,12 +518,13 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string }>({
       ...query, ...directory, id: "organization.group.members",
-      description: "The direct members of a group, by the id organization.group.list gives: the people and the groups it holds, without the members of those groups.",
+      description: "The direct members of a group, by the id organization.group.list gives: the people and the groups it holds, without the members of those groups. Where the organization shows a group's members only to the people in it, anyone else but the organization's and the group's administrators is refused.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id }, context) => {
       check.member(context);
       await group(context, id);
+      if (!await (await sightOfGroups(context)).members(id)) throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to its administrators.");
       return repository.groupMembers(context.workspace, id);
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
@@ -544,6 +567,17 @@ export const organization: ServerModule = {
     optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION],
     events: [
       ...Object.values(groupAdminEvents),
+      {
+        type: "organization.organization.changed", version: 1, resource: "organization.organization",
+        description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
+        data: {
+          type: "object", required: ["fields"],
+          properties: {
+            fields: { type: "array", items: { enum: ["name", "joinPolicy", "groupMembers"] } }, name: { type: "string" },
+            joinPolicy: { enum: [...joinPolicies] }, groupMembers: { enum: [...groupMembersVisibilities] },
+          },
+        },
+      },
       {
         type: "organization.member.joined", version: 1, resource: "organization.member",
         description: "Someone became a member of the organization: invited, by a verified domain, as the organization's maker, or because it lets everyone in.",
@@ -593,6 +627,7 @@ export const organization: ServerModule = {
       news: (context, data) => news(context, "organization.member.changed", data),
       log: (error) => context.app.log.error(error),
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, page, mail: services.find(OUTBOUND_MAIL) }), ...directory] };
+    const organizationNews: OrganizationNews = async (context, data) => { await events?.publish(context, "organization.organization.changed", data, { subject: context.workspace }); };
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail: services.find(OUTBOUND_MAIL) }), ...directory] };
   },
 };

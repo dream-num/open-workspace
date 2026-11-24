@@ -268,14 +268,14 @@ test("WSA-029: an approval addressed to Ada is approved by her agent where her r
     actorid: "grace", actorkind: "person", requestid: "q", correlationid: "c",
   });
   await at.flows.approvals(asked("expenses"));
-  assert.deepEqual(at.executed, [], "no rule, no answer: Ada answers herself");
+  assert.equal(at.executed.length, 0, "no rule, no answer: Ada answers herself");
   const set = at.flows.capabilities.find((capability) => capability.definition.id === "copilot.approvals.set")!;
   const get = at.flows.capabilities.find((capability) => capability.definition.id === "copilot.approvals.get")!;
   const rule = await get.run({}, ada) as { flows: string[]; version: number };
   assert.deepEqual(await set.run({ flows: ["expenses"], expectedVersion: rule.version }, ada), { flows: ["expenses"], version: rule.version + 1 });
   await assert.rejects(Promise.resolve().then(() => set.run({ flows: ["*"], expectedVersion: rule.version + 1 }, { ...ada, actor: { ...ada.actor, agent: { id: at.agent.id, name: "Mochi" } } })), /does not/);
   await at.flows.approvals(asked("payroll"));
-  assert.deepEqual(at.executed, [], "a flow her rule does not name waits for her");
+  assert.equal(at.executed.length, 0, "a flow her rule does not name waits for her");
   await at.flows.approvals(asked("expenses"));
   assert.deepEqual(at.executed.map((call) => [call.id, call.input.id, call.input.approved, call.agent]), [["automation.decision.answer", "d-expenses", true, at.agent.id]]);
   assert.match(at.executed[0].input.note as string, /Approved by .* · ada's agent, by ada's rule/);

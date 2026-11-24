@@ -238,5 +238,5 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     runs: async (on, workspace, { flow: flowId, limit }) => (flowId
       ? await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 AND flow_id = $2 ORDER BY at DESC, id DESC LIMIT $3", [workspace, flowId, limit])
       : await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 ORDER BY at DESC, id DESC LIMIT $2", [workspace, limit])).rows.map(runRow),
-  });
+  }, { lock: "automation" });
 }

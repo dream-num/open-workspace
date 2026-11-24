@@ -45,7 +45,7 @@ export function postgresKnowledge(database: PostgresDatabase) {
   const sql = repositoryOf<IndexSql>(database, {
     async rows(on, source, values) { return (await on.query(source, values)).rows; },
     async write(on, source, values) { await on.query(source, values); },
-  });
+  }, { lock: "knowledge" });
   const lexical = lexicalPages();
   return knowledgeRepository(sql, async (query, store) => {
     if (!usableVector(query.vector)) return lexical(query, store);

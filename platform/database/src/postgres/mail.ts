@@ -57,5 +57,5 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       return row && signInRow(row);
     },
     expiredSignIns: async (on, before) => (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE expires_at < $1 RETURNING *", [before])).rows.map(signInRow),
-  });
+  }, { lock: "mail" });
 }

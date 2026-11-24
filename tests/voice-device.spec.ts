@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { SERVER } from "./support/workspace";
 
 /*
  * Voice input with an engine on the device (V4; VAT-11, VOI-007, VOI-032, VOI-054). The page is the one
@@ -354,4 +355,37 @@ test("a browser without a recognizer says why in an encrypted conversation and u
   // It asks as a browser always did: nothing about recognizers of its own.
   const start = sent.requests.find((request) => request.path === "/workspace-api/models/voice/sessions")!;
   expect(JSON.parse(start.body)).toEqual({ use: USE });
+});
+
+test("an administrator finds the two switches beside the other voice settings in Admin and turns one, and the next microphone follows", async ({ page }) => {
+  // The page and the server every other test of the suite uses: Admin draws a module's settings from their definitions.
+  const state = async (input: object) => {
+    const response = await fetch(`${SERVER}/workspace-api/capabilities/models.voice.get`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ use: USE, ...input }) });
+    return await response.json() as { state: string; refusal?: string; engine?: string; engines: string[] };
+  };
+  const row = (name: string) => page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const device = () => row("Voice input: recognition on the device");
+  const vendor = () => row("Voice input: the browser's or phone's vendor service");
+  await page.goto("/#/admin/models");
+  await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  await expect(row("Voice input: engines allowed")).toBeVisible();
+  await expect(device().locator(".ad-value")).toHaveText("On");
+  await expect(device().locator(".ad-source")).toContainText("A limit: here it can only be made stricter");
+  await expect(device()).toContainText("No audio and no text leaves the device");
+  await expect(vendor().locator(".ad-value")).toHaveText("Off");
+  await expect(vendor()).toContainText("sends the audio to that company");
+  expect((await state({ encrypted: true, recognizers: ["device"] })).engine).toBe("device");
+
+  await device().getByRole("button", { name: "Change" }).click();
+  await device().getByRole("checkbox").uncheck();
+  await device().getByRole("button", { name: "Save" }).click();
+  await expect(device().locator(".ad-value")).toHaveText("Off");
+  await expect(device().locator(".ad-source")).toContainText("Set for this organization");
+  const off = await state({ encrypted: true, recognizers: ["device"] });
+  expect([off.state, off.refusal, off.engines.includes("device")]).toEqual(["unavailable", "device_only", false]);
+
+  // Back to what the deployment gives, for whoever uses this server next.
+  await device().getByRole("button", { name: "Use the inherited value" }).click();
+  await expect(device().locator(".ad-value")).toHaveText("On");
+  expect((await state({ encrypted: true, recognizers: ["device"] })).engine).toBe("device");
 });

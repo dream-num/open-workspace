@@ -14,6 +14,7 @@ import { can, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
+import { composing, limited, limitedInput, NAME_LENGTH } from "../text";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -133,6 +134,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const [menusHidden, setMenusHidden] = useState(false);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if (composing(event)) return;
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyF") { event.preventDefault(); setMenusHidden((hidden) => !hidden); }
     };
     window.addEventListener("keydown", shortcut);
@@ -455,7 +457,8 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     }
   }
   function rename() {
-    const name = title.trim();
+    // A name that was still being composed when the field was left is held to the limit here.
+    const name = limited(title.trim(), NAME_LENGTH);
     if (!name) { setTitle(file.name); return; }
     if (name !== file.name) void updateFile(file.id, { name }).catch((error: unknown) => {
       setTitle(file.name);
@@ -577,8 +580,8 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         <div className="editor-titlerow">
           {/* The hidden copy of the name gives the field the width of its text. */}
           <span className="editor-name"><span aria-hidden>{title || " "}</span>
-            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} maxLength={200} readOnly={!editable} onChange={(event) => setTitle(event.target.value)}
-              onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
+            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} dir="auto" readOnly={!editable} onChange={(event) => setTitle(limitedInput(event, NAME_LENGTH))}
+              onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter" && !composing(event)) event.currentTarget.blur(); }}/>
           </span>
           <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
             aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
@@ -593,7 +596,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             void leave(() => `#${returnTo.route}`).catch(handleError);
-          }}><ArrowLeft size={18}/>{t(returnLabel(returnTo))}</a>}
+          }}><ArrowLeft size={18} className="ow-mirror"/>{t(returnLabel(returnTo))}</a>}
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>

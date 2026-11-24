@@ -46,6 +46,28 @@ test("only the composing person in the same organization restores drafts and que
   ada.outbox.failed(entry.id); // The original send failed after the timeline had confirmed it.
   assert.deepEqual(ada.outbox.all(), []);
   assert.equal(ada.drafts.get("space", "root"), undefined);
+
+  // What the microphone sends is each person's own choice, text until they choose otherwise (VOI-034).
+  assert.equal(ada.microphone.get(), "text");
+  ada.microphone.set("message");
+  assert.equal(chatStorage("acme", "ada").microphone.get(), "message");
+  assert.equal(chatStorage("acme", "grace").microphone.get(), "text");
+  assert.equal(chatStorage("studio", "ada").microphone.get(), "text");
+  ada.microphone.set("text");
+  assert.equal(chatStorage("acme", "ada").microphone.get(), "text");
+});
+
+test("speech put into a draft keeps the mentions chosen before and after it (VOI-002, CHAT-011)", async () => {
+  const { spokenInto } = await import("./mentions.ts");
+  const grace = { user: "grace", start: 0, length: 6 };
+  const bob = { user: "bob", start: 11, length: 4 };
+  const draft = { text: "@Grace and @Bob", picked: [grace, bob] };
+  // Said at the end, in the middle, and over a selection that held the second name.
+  assert.deepEqual(spokenInto(draft, "@Grace and @Bob please review"), { text: "@Grace and @Bob please review", picked: [grace, bob] });
+  assert.deepEqual(spokenInto(draft, "@Grace, as agreed, and @Bob"), { text: "@Grace, as agreed, and @Bob", picked: [grace, { ...bob, start: 23 }] });
+  assert.deepEqual(spokenInto(draft, "@Grace and everyone else"), { text: "@Grace and everyone else", picked: [grace] });
+  assert.deepEqual(spokenInto({ text: "", picked: [] }, "Ship on Friday."), { text: "Ship on Friday.", picked: [] });
+  assert.deepEqual(spokenInto(draft, draft.text), draft);
 });
 
 test("a range from before the edit decides which identical mention survives", async () => {

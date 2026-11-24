@@ -16,6 +16,8 @@
 //   POST /_matrix/client/v3/search                  room events, by words, newest first
 //   GET  /_matrix/client/v3/sync                    long polls; timelines after `since`
 //   PUT  /_matrix/client/v3/profile/{user}/displayname
+//   POST /_matrix/media/v3/upload                   the body as it is, answered with its mxc:// address
+//   GET  /_matrix/client/v1/media/download/{server}/{id}          with a token only, as Matrix 1.11 asks
 //
 // It is strict where the provider could go wrong: who may do what by power level and membership, what a member may
 // read by history visibility, the same transaction id answered with the same event. It is not for any other use.
@@ -34,10 +36,14 @@ export function createHomeserver(options = {}) {
   const dataFile = options.data;
 
   /** Everything the server keeps. Events are in one stream across rooms, numbered from 1. */
-  let state = { stream: 0, users: {}, tokens: {}, rooms: {}, transactions: {} };
+  let state = { stream: 0, users: {}, tokens: {}, rooms: {}, transactions: {}, media: {} };
   if (dataFile) {
     try { state = JSON.parse(readFileSync(dataFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
   }
+  // A state file written before the stand-in kept media.
+  state.media ??= {};
+  /** The most one upload may hold, as Tuwunel's max_request_size is unless set: 20 MiB. */
+  const MAX_UPLOAD = 20 * 1024 * 1024;
   let saving;
   function changed() {
     wake();
@@ -189,8 +195,13 @@ export function createHomeserver(options = {}) {
     return { room_id: roomId };
   }
 
+  /** Whether a value holds a number that is not an integer: canonical JSON has none, and a homeserver refuses the event. */
+  const fraction = (value) => typeof value === "number" ? !Number.isInteger(value)
+    : value !== null && typeof value === "object" ? Object.values(value).some(fraction) : false;
+
   function sendEvent(caller, roomId, type, txn, content) {
     const target = room(roomId);
+    if (fraction(content)) throw bad("Failed to convert PDU to canonical JSON: float cannot be serialized as canonical JSON");
     const remembered = `${caller.user}\u0000${caller.device}\u0000${roomId}\u0000${txn}`;
     if (state.transactions[remembered]) return { event_id: state.transactions[remembered] };
     requireJoined(target, caller.user);
@@ -448,10 +459,37 @@ export function createHomeserver(options = {}) {
     throw new MatrixError(404, "M_UNRECOGNIZED", "Unrecognized request.");
   }
 
+  /** Media: the one place where a body, or an answer, is bytes and not JSON. Answers whether the request was one. */
+  function media(request, url, bytes, response) {
+    const fail = (error) => { throw error; };
+    if (url.pathname === "/_matrix/media/v3/upload" && request.method === "POST") {
+      const caller = who(request);
+      if (!bytes.byteLength) fail(bad("An upload needs a body."));
+      if (bytes.byteLength > MAX_UPLOAD) fail(new MatrixError(413, "M_TOO_LARGE", "The upload is larger than this server takes."));
+      const mediaId = randomBytes(18).toString("base64url");
+      state.media[mediaId] = { type: String(request.headers["content-type"] ?? "application/octet-stream"), by: caller.user, data: bytes.toString("base64") };
+      changed();
+      response.writeHead(200, { "Content-Type": "application/json", Server: "matrix-stand-in" }).end(JSON.stringify({ content_uri: `mxc://${serverName}/${mediaId}` }));
+      return true;
+    }
+    const found = /^\/_matrix\/client\/v1\/media\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    if (found && request.method === "GET") {
+      who(request);
+      const kept = decodeURIComponent(found[1]) === serverName ? state.media[decodeURIComponent(found[2])] : undefined;
+      if (!kept) fail(notFound("Media not found."));
+      response.writeHead(200, { "Content-Type": kept.type, "Cache-Control": "no-store", Server: "matrix-stand-in" }).end(Buffer.from(kept.data, "base64"));
+      return true;
+    }
+    // Media without a token is no longer served (Matrix 1.11): the earlier address answers as a homeserver that froze it does.
+    if (/^\/_matrix\/media\/v3\/download\//.test(url.pathname)) fail(notFound("Media is served to signed-in clients only."));
+    return false;
+  }
+
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
-    let text = "";
-    for await (const chunk of request) text += chunk;
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
     const abort = new AbortController();
     response.on("close", () => abort.abort());
     const send = (status, body) => {
@@ -459,6 +497,8 @@ export function createHomeserver(options = {}) {
       response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Server: "matrix-stand-in" }).end(JSON.stringify(body));
     };
     try {
+      if (media(request, url, bytes, response)) return;
+      const text = bytes.toString("utf8");
       const body = text ? JSON.parse(text) : {};
       send(200, await handle(request, url, body, abort.signal));
     } catch (error) {

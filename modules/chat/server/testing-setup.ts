@@ -10,6 +10,7 @@ import { createRegistry } from "@open-workspace/server-core/capabilities";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ModelService } from "@open-workspace/server-core/models";
 import { chatCapabilities } from "./capabilities.ts";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
@@ -123,7 +124,7 @@ export function fakeEvents() {
 }
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
-export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole> } = {}) {
+export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
   const settings = chatSettingsOf({
@@ -139,7 +140,10 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const drive = fakeDrive();
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
-  const chat = createChat({ repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events, ...(options.now ? { now: options.now } : {}) });
+  const chat = createChat({
+    repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
+    ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
+  });
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const registry = createRegistry({ checkOutputs: true });
   const search = chatSearch(chat, repository, provider);

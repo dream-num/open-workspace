@@ -11,7 +11,7 @@ import type { StoredConversation, StoredMember } from "./repository.ts";
 
 export interface GuestRules { allowed: boolean; whoMayAdd: "none" | "managers" | "members"; directMessages: boolean; createSpaces: boolean }
 
-export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls = false): ConversationPermissions {
+export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls = false, voiceMessages = true): ConversationPermissions {
   const guest = role === "guest";
   const manager = member.role === "manager";
   const space = conversation.kind === "space";
@@ -48,6 +48,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
     leave: direct ? refused("direct", "A direct message can't be left.") : allowed,
     call: calls ? allowed : refused("noCalls", "Calls are not installed here."),
+    voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
   };
 }
 

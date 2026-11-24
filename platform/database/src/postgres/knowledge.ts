@@ -17,7 +17,7 @@ function lexicalPages() {
   return async (query: IndexQuery, store: IndexSql) => {
     if (query.limit > 100 || query.limit <= 0 || !query.words.length) return rankedPassages(store, query, "postgres");
     const key = createHash("sha256").update(JSON.stringify([query.workspace, query.words, query.module, query.type,
-      query.place && resourceKey(query.place), query.after?.score, query.after?.id, query.limit])).digest("hex");
+      query.place && resourceKey(query.place), query.entities ? [query.entities.type ?? null] : null, query.about, query.after?.score, query.after?.id, query.limit])).digest("hex");
     const previous = pages.get(key);
     // Check the epoch and fetch the current contents in one statement snapshot. An absent or changed
     // epoch returns a state row even if the previous ranking had no hits. Its row version also
@@ -52,5 +52,5 @@ export function postgresKnowledge(database: PostgresDatabase) {
     // The deployment owns its extensions. Plain PostgreSQL still opens and can compare the same stored vectors.
     const vector = (await store.rows("SELECT to_regtype('vector') IS NOT NULL AS available", []))[0].available;
     return rankedPassages(store, query, "postgres", vector === true);
-  });
+  }, "postgres");
 }

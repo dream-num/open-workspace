@@ -21,7 +21,7 @@ export function ConversationRow({ view, me }: { view: ConversationView; me: stri
   const name = nameOf(view, me, t);
   const unread = view.unread > 0 || view.threadUnread > 0;
   const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
-  const last = view.last ? `${view.last.sender.id === me ? t("chat.you") : view.last.sender.name.split(" ")[0]}: ${view.last.snippet || t("chat.attachment")}` : "";
+  const last = view.last ? `${view.last.sender.id === me ? t("chat.you") : view.last.sender.name.split(" ")[0]}: ${view.last.snippet || (view.last.voice ? t("chat.voice.message") : t("chat.attachment"))}` : "";
   return <li>
     <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
       {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}

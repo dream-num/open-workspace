@@ -278,6 +278,32 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 **Syntax.** Node runs the server's TypeScript as it is, so only syntax that can be erased is allowed: no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`. `tsconfig.server.json` checks this.
 
+### What a module knows for the knowledge graph
+
+A module that knows facts for certain, who wrote a message, who owns a to-do, which meeting made which minutes, declares them in its manifest, in `knowledge` ([platform/core/src/ontology.ts](../../platform/core/src/ontology.ts), KNO-011). It does not write to the graph: the knowledge module reads the declaration and the module's events.
+
+```ts
+knowledge: {
+  // Only what the core's ontology does not have. Names start with the module's id.
+  types: [{ id: "meet.Agenda", description: "What a meeting set out to cover.", kindOf: "Document" }],
+  facts: [{
+    event: "meet.minutes.published",                       // one of the module's own events
+    source: { resource: "meet.minutes", id: "minutes" },   // the resource the facts are taken from, by a field of the event's data
+    when: { field: "state", in: ["final"] },               // optional
+    relations: [
+      { type: "authorOf", from: { actor: true }, to: { type: "Document", resource: "meet.minutes", id: "minutes" } },
+      { type: "followsFrom", from: { type: "Document", resource: "meet.minutes", id: "minutes" }, to: { type: "Meeting", resource: "meet.meeting", id: "meeting" } },
+      { type: "assignedTo", from: { type: "ActionItem", resource: "meet.action", id: "action" }, to: { type: "Person", principal: "owner" } },
+    ],
+  }],
+},
+```
+
+- An end is whoever caused the event (`actor`), a member, group or agent by the id in a field (`principal`), or a resource by the id in a field. An event carries ids, never names: an entity's name is read from the passage of the resource it is, under the reader's own access.
+- The source has to be a resource type some module offers to the content index (`PASSAGE_SOURCES`), the module's own or another's, since that module answers who may read it. A fact is shown only to who may read its source and leaves the graph with it. A fact whose source nobody offers is not kept, and the server says so in its log when it starts.
+- A fact stays while its source is indexed. Declare what does not change, or what ends with its source.
+- The server does not start with a declaration that names an unknown type or relation, another module's, an event the module does not declare, a field the event's data does not have, or an end the relation does not take; `pnpm check` fails the same way.
+
 ## Capabilities
 
 A capability is what a program or a flow can ask a module to do (platform/core/src/capability.ts, platform/server-core/src/capabilities.ts). Its definition says it once: an id `<module>.<noun>.<verb>`, a version, a description written for a model and for a person, the JSON Schema of its input and of its output, the channels it is served over (`http`, `mcp`, `cli`, `automation`) and why it leaves out any other, the scopes it needs, its effect, whether running it twice does the same as once, and whether it reaches beyond the workspace. Its implementation takes the input and an `ExecutionContext`, never a current user kept somewhere. An `availability` function says when it cannot run now and why, so that nothing is offered that would fail for want of setup.

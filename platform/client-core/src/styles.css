@@ -51,8 +51,8 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover > .popover-trigger:hover { background: var(--ow-color-state-hover); }
 .popover.open { z-index: 2; }
 .popover-positioner { z-index: 10; }
-.popover-items { min-width: 169px; padding: 8px 0; border-radius: var(--ow-radius-4); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: left; }
-.popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.popover-items { min-width: 169px; padding: 8px 0; border-radius: var(--ow-radius-4); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: start; }
+.popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .popover-items button:hover:not(:disabled), .popover-items a:hover { background: var(--ow-color-state-hover); }
 .popover-items button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .popover-items .destructive { color: var(--ow-color-error); }
@@ -68,7 +68,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.apps .apps-card a:hover { background: var(--ow-color-surface-container); }
 .popover.apps .apps-card a[aria-current] { background: var(--ow-color-primary-container); }
 .popover.apps .apps-card a { position: relative; }
-.popover.apps .apps-card .apps-count { position: absolute; top: 8px; left: calc(50% + 10px); min-width: 20px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-pill);
+.popover.apps .apps-card .apps-count { position: absolute; top: 8px; inset-inline-start: calc(50% + 10px); min-width: 20px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-pill);
   background: var(--ow-color-error); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); text-align: center; }
 /* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
 .popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
@@ -82,7 +82,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account.open > .popover-trigger { background: var(--ow-color-state-active); }
 .popover.account .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-popup); }
 .account-panel { display: flex; flex-direction: column; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
-.popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin: 8px -8px 4px 0; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
+.popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin-block: 8px 4px; margin-inline: 0 -8px; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
 .account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
 .account-person > div { display: grid; gap: 2px; min-width: 0; }
 .account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-22); line-height: var(--ow-control-height-28); text-overflow: ellipsis; white-space: nowrap; }
@@ -121,7 +121,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--ow-color-error); }
 .sign-in-error svg { flex: none; margin-top: 2px; }
 /* Who signed in, as Google's password step shows the account: a chip 32px high. */
-.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding: 3px 12px 3px 3px; width: fit-content; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding-block: 3px; padding-inline: 3px 12px; width: fit-content; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .sign-in-ways h2 { margin: 0; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-16); line-height: var(--ow-control-height-24); }
 .sign-in-invitation { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); }
 .sign-in-invitation > svg { color: var(--ow-color-primary); }
@@ -132,7 +132,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-out { align-self: flex-start; }
 .sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }
-.sign-in-foot button { margin-left: -16px; padding: 8px 16px; border: 0; border-radius: var(--ow-radius-8); background: transparent; font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface); cursor: pointer; }
+.sign-in-foot button { margin-inline-start: -16px; padding: 8px 16px; border: 0; border-radius: var(--ow-radius-8); background: transparent; font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface); cursor: pointer; }
 .sign-in-foot button:hover { background: var(--ow-color-state-hover); }
 @media (max-width: 600px) {
   .sign-in { align-content: start; justify-items: stretch; padding: 0; background: var(--ow-color-surface); }
@@ -141,13 +141,13 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 }
 
 /* Snackbar */
-.toast { position: fixed; z-index: 12; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-48); padding: 0 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: var(--ow-font-size-14); box-shadow: var(--ow-elevation-menu); }
+.toast { position: fixed; z-index: 12; inset-inline-start: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-48); padding: 0 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: var(--ow-font-size-14); box-shadow: var(--ow-elevation-menu); }
 
 /*
  * Dialogs, measured on Google Drive's "New folder" dialog: 405px wide, 28px corners, 24px padding, a 24px
  * title, a 56px outlined field and text buttons over a 32% scrim.
  */
-.app-dialog.app-dialog { position: fixed; top: 50%; left: 50%; z-index: 101; translate: -50% -50%; max-height: calc(100vh - 32px); overflow: auto; width: min(405px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); box-shadow: var(--ow-elevation-dialog); }
+.app-dialog.app-dialog { position: fixed; top: 50%; left: 50%; /* physical: centred with translate */ z-index: 101; translate: -50% -50%; max-height: calc(100vh - 32px); overflow: auto; width: min(405px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); box-shadow: var(--ow-elevation-dialog); }
 .app-dialog-backdrop { position: fixed; inset: 0; z-index: 100; background: var(--ow-color-scrim); }
 .app-dialog.app-dialog * { box-sizing: border-box; }
 .app-dialog.app-dialog h2 { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; }
@@ -157,7 +157,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .app-dialog.app-dialog label { display: grid; gap: 6px; color: var(--ow-color-on-surface-variant); }
 .app-dialog.app-dialog :is(input:not([type=checkbox]), select) { display: block; width: 100%; height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); outline: 0; }
 /* A dropdown draws its own arrow, 12 px in from the edge: the browser's sits against the border and ignores padding. */
-.app-dialog.app-dialog select:not([size]) { appearance: none; padding-right: 44px; background:
+.app-dialog.app-dialog select:not([size]) { appearance: none; padding-inline-end: 44px; background:
     linear-gradient(45deg, transparent 50%, var(--ow-color-on-surface-variant) 50%) right 24px top calc(50% + .5px) / 5px 5px no-repeat,
     linear-gradient(135deg, var(--ow-color-on-surface-variant) 50%, transparent 50%) right 19px top calc(50% + .5px) / 5px 5px no-repeat,
     var(--ow-color-surface); cursor: pointer; }
@@ -169,11 +169,11 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .text-button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .text-button:focus-visible { outline: 2px solid var(--ow-color-primary); }
 .move-place { display: flex; align-items: center; gap: 4px; min-height: var(--ow-control-height-40); margin: -4px 0 4px; }
-.move-place button { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); margin-left: -10px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.move-place button { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); margin-inline-start: -10px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .move-place button:hover, .move-list button:hover { background: var(--ow-color-state-hover); }
 .move-place strong { font-weight: var(--ow-font-weight-medium); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .move-list { height: 216px; margin: 0 -8px; border-block: 1px solid var(--ow-color-divider); overflow-y: auto; }
-.move-list button { display: flex; align-items: center; gap: 16px; width: 100%; height: var(--ow-control-height-40); padding: 0 12px 0 16px; border: 0; background: transparent; font: inherit; color: var(--ow-color-on-surface); text-align: left; cursor: pointer; }
+.move-list button { display: flex; align-items: center; gap: 16px; width: 100%; height: var(--ow-control-height-40); padding-block: 0; padding-inline: 16px 12px; border: 0; background: transparent; font: inherit; color: var(--ow-color-on-surface); text-align: start; cursor: pointer; }
 .move-list button svg { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
 .move-list button span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .move-list p { padding: 32px 16px; text-align: center; }
@@ -220,14 +220,20 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .ow-panel-button { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; cursor: pointer; }
 .ow-panel-button:hover { background: var(--ow-color-state-hover-variant); }
 .ow-panel-button.open { background: var(--ow-color-state-active); }
-.ow-panel { position: fixed; z-index: 30; top: 64px; right: 8px; bottom: 8px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 16px)); border-radius: var(--ow-radius-16); background: var(--ow-color-page); box-shadow: var(--ow-elevation-menu); color: var(--ow-color-on-surface); }
-.ow-panel-head { display: flex; align-items: center; gap: 12px; padding: 12px 8px 8px 16px; }
+.ow-panel { position: fixed; z-index: 30; top: 64px; inset-inline-end: 8px; bottom: 8px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 16px)); border-radius: var(--ow-radius-16); background: var(--ow-color-page); box-shadow: var(--ow-elevation-menu); color: var(--ow-color-on-surface); }
+.ow-panel-head { display: flex; align-items: center; gap: 12px; padding-block: 12px 8px; padding-inline: 16px 8px; }
 .ow-panel-head h2 { flex: 1; margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
 .ow-panel-close { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ow-panel-close:hover { background: var(--ow-color-state-hover); }
 .ow-panel-body { flex: 1; min-height: 0; overflow: auto; }
 
-.app-dialog.phone-drawer { inset: 0 auto 0 0; z-index: 101; translate: none; width: min(320px, calc(100vw - 48px)); max-height: 100dvh; padding: 0;
-  border-radius: 0 var(--ow-radius-16) var(--ow-radius-16) 0; }
-.phone-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 20px; }
+.app-dialog.phone-drawer { inset-block: 0; inset-inline: 0 auto; z-index: 101; translate: none; width: min(320px, calc(100vw - 48px)); max-height: 100dvh; padding: 0;
+  border-start-start-radius: 0; border-start-end-radius: var(--ow-radius-16); border-end-end-radius: var(--ow-radius-16); border-end-start-radius: 0; }
+.phone-drawer-head { display: flex; align-items: center; justify-content: space-between; padding-block: 4px; padding-inline: 20px 8px; }
 .phone-drawer-head button { display: grid; place-items: center; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; }
+
+/* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself.
+   Icons are not turned, except the few that point along the reading direction: back, forward, into a folder or a submenu. */
+[dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
+/* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
+bdi { unicode-bidi: isolate; }

@@ -23,6 +23,8 @@ import { extensionText } from "@open-workspace/core/extensions";
 import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
+import { byName, nameFilter } from "@open-workspace/client-core/names";
+import { composing, UserText } from "@open-workspace/client-core/text";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
@@ -181,8 +183,9 @@ export function Drive({ route, files }: AppPageProps) {
   const parents = here ? ancestry(files, here) : [];
   const parentId = here?.id ?? null;
   const project = here ? [...parents, here].find((file) => file.kind === "project") : undefined;
-  const projects = files.filter((file) => file.kind === "project" && !isTrashed(files, file))
-    .sort((left, right) => left.name.localeCompare(right.name));
+  // One order of names for the whole page: the interface language's collation, digits by value (GLB-047).
+  const inNameOrder = byName(locale);
+  const projects = files.filter((file) => file.kind === "project" && !isTrashed(files, file)).sort(inNameOrder);
   const trash = page === "trash";
   const searching = Boolean(query.trim());
   const home = page === "" && !searching;
@@ -228,16 +231,17 @@ export function Drive({ route, files }: AppPageProps) {
 
   /* ---- what is listed ---- */
   const live = files.filter((file) => !isTrashed(files, file));
-  const needle = query.trim().toLowerCase();
-  const driveNeedle = driveName.trim().toLowerCase();
+  // A name is found by the rules of its own language, as the server finds it for programs (GLB-048).
+  const matchesQuery = nameFilter(query, locale);
+  const matchesDriveName = nameFilter(driveName, locale);
   const range = modified && dateRange(modified);
   const listed = (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
       if (type && !matchesType(file, type)) return false;
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
-      if (searching) return file.name.toLowerCase().includes(needle);
+      if (searching) return matchesQuery(file.name);
       if (trash) return true;
-      if (page === "projects") return file.kind === "project" && file.name.toLowerCase().includes(driveNeedle);
+      if (page === "projects") return file.kind === "project" && matchesDriveName(file.name);
       // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
       if (page === "shared") return Boolean(file.shared);
       if (page === "recent") return Boolean(file.openedAt) && !isContainer(file.kind);
@@ -247,14 +251,13 @@ export function Drive({ route, files }: AppPageProps) {
       // Projects have their own page, and what others shared has Shared with me; My files lists the rest at the top level.
       return file.parentId === parentId && (inside || file.kind !== "project" && !file.shared);
     });
-  const byName = (left: WorkspaceFile, right: WorkspaceFile) => left.name.localeCompare(right.name, locale, { numeric: true });
   const activity = (file: WorkspaceFile) => Math.max(file.openedAt ?? 0, file.modifiedAt);
   const fixedOrder = home ? (left: WorkspaceFile, right: WorkspaceFile) => activity(right) - activity(left)
     : page === "recent" && !searching ? (left: WorkspaceFile, right: WorkspaceFile) => (right.openedAt ?? 0) - (left.openedAt ?? 0)
       : trash ? (left: WorkspaceFile, right: WorkspaceFile) => (right.trashedAt ?? 0) - (left.trashedAt ?? 0)
         : page === "storage" && !searching ? (left: WorkspaceFile, right: WorkspaceFile) => (right.size ?? 0) - (left.size ?? 0) : undefined;
-  const chosen = sort.key === "name" ? byName
-    : (left: WorkspaceFile, right: WorkspaceFile) => (sort.key === "opened" ? (right.openedAt ?? 0) - (left.openedAt ?? 0) : right.modifiedAt - left.modifiedAt) || byName(left, right);
+  const chosen = sort.key === "name" ? inNameOrder
+    : (left: WorkspaceFile, right: WorkspaceFile) => (sort.key === "opened" ? (right.openedAt ?? 0) - (left.openedAt ?? 0) : right.modifiedAt - left.modifiedAt) || inNameOrder(left, right);
   const displayed = [...listed].sort(fixedOrder ?? ((left, right) =>
     Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || (sort.reverse ? -1 : 1) * chosen(left, right)));
   // Home shows a first screenful of suggestions and the rest on request.
@@ -508,6 +511,8 @@ export function Drive({ route, files }: AppPageProps) {
   }
   useEffect(() => {
     function keys(event: KeyboardEvent) {
+      // Keys pressed while an input method composes are the input method's: no shortcut runs on them.
+      if (composing(event)) return;
       const typing = (event.target as HTMLElement).closest?.("input, textarea, select, dialog, [contenteditable]");
       if ((event.key === "/" && !typing) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
         event.preventDefault();
@@ -550,11 +555,11 @@ export function Drive({ route, files }: AppPageProps) {
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
-    <FileMark file={file} size={24}/><strong title={file.name}>{file.name}</strong>
+    <FileMark file={file} size={24}/><strong title={file.name}><UserText>{file.name}</UserText></strong>
     {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}>{file.name}</strong>
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
       {isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
@@ -567,7 +572,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong>{file.name}</strong>
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -628,11 +633,11 @@ export function Drive({ route, files }: AppPageProps) {
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
   const missing = inside && !here;
   const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
-  const emptyText = !searching && page === "projects" && driveNeedle ? t("drive.teamDrives.noMatching") : searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+  const emptyText = !searching && page === "projects" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
-  const emptyHint = searching || type || modified || (page === "projects" && driveNeedle) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
+  const emptyHint = searching || type || modified || (page === "projects" && driveName.trim()) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
     : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
       : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
@@ -659,7 +664,7 @@ export function Drive({ route, files }: AppPageProps) {
               <div className="dr-nav-item">
                 {/* The expander sits over the left edge of the link, as the tree arrows of the reference product do. */}
                 {tree && <button type="button" className="dr-expander" aria-label={t(collapsed ? "drive.expand" : "drive.collapse")}
-                  aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14}/></button>}
+                  aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14} className="ow-mirror"/></button>}
                 <a href={`#/${target}`} aria-current={current ? "page" : undefined}
                   {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
                   <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
@@ -667,7 +672,7 @@ export function Drive({ route, files }: AppPageProps) {
               {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
                 aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
                 {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
-                <i/><FolderKanban size={20}/><span>{entry.name}</span></a>)}
+                <i/><FolderKanban size={20}/><span><UserText>{entry.name}</UserText></span></a>)}
             </Fragment>;
           })}
         </div>)}
@@ -717,7 +722,7 @@ export function Drive({ route, files }: AppPageProps) {
           <span className="dr-drive-picture"><FolderKanban size={16}/></span>
           <div className="dr-drive-title">
             <h1><button type="button" aria-haspopup="menu" onClick={event => below(event, driveTitleMenu(driveRoot), driveRoot.name)}>
-              <span>{driveRoot.name}</span><ChevronDown size={18}/></button></h1>
+              <span><UserText>{driveRoot.name}</UserText></span><ChevronDown size={18}/></button></h1>
             {rootMembers && <button type="button" className="dr-member-link" onClick={() => setManagedDrive(driveRoot)}>{rootMembers}</button>}
           </div>
           {mayManageDrive(driveRoot) && <button type="button" className="dr-manage-members" onClick={() => setManagedDrive(driveRoot)}>
@@ -725,10 +730,10 @@ export function Drive({ route, files }: AppPageProps) {
         </> : here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
           <a href={project ? "#/projects" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
             data-drop={dropOn === "crumb:root" || undefined}>{t(project ? "drive.projects" : "drive.myFiles")}</a>
-          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24}/>
-            <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}>{parent.name}</a></Fragment>)}
-          <ChevronRight size={24}/><h1>{here.name}</h1>
-        </nav> : <h1>{title}</h1>}
+          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24} className="ow-mirror"/>
+            <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}><UserText>{parent.name}</UserText></a></Fragment>)}
+          <ChevronRight size={24} className="ow-mirror"/><h1><UserText>{here.name}</UserText></h1>
+        </nav> : <h1><UserText>{title}</UserText></h1>}
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 

@@ -18,12 +18,29 @@ export interface ProviderMessage {
   meeting?: MeetingCard;
   /** The provider's event of the thread's root, for a reply. */
   root?: string;
+  /** A voice message: its recording in the provider's media store, and what a player draws of it (VOI-033). */
+  voice?: ProviderVoice;
+}
+
+/** A voice message's recording as the provider carries it. */
+export interface ProviderVoice {
+  /** The recording, as `putMedia` named it. */
+  media: string;
+  mediaType: string;
+  size: number;
+  seconds: number;
+  waveform: number[];
+  language?: string;
+  /** Where the transcript stands when the message is sent: being made, or none to come. Absent for a recording another client sent. */
+  transcript?: "pending" | "none";
 }
 
 /** Something that happened in a room, as the provider tells it. */
 export type ProviderEvent = { room: string; eventId: string; at: number; sender?: string } & (
   | { type: "message"; message: ProviderMessage }
   | { type: "edit"; target: string; message: ProviderMessage }
+  /** The transcript of a voice message, written by the workspace: the text the message has from then on. */
+  | { type: "transcript"; target: string; message: ProviderMessage; language?: string }
   | { type: "reaction"; target: string; emoji: string }
   | { type: "redaction"; target: string }
 );
@@ -49,6 +66,18 @@ export interface ChatProvider {
   settleEdit(workspace: string, room: string, sender: string, target: string, transaction: string): Promise<string>;
   /** All replacement event ids of a message, including superseded edits whose text the provider still holds. */
   edits(workspace: string, room: string, target: string): Promise<string[]>;
+  /**
+   * Keeps a recording in the provider's media store, as its sender, and answers how the provider names it. Voice
+   * messages are the only bytes Chat keeps there; every other file is a Drive file (decision 0026).
+   */
+  putMedia(workspace: string, sender: string, media: { bytes: Uint8Array; mediaType: string; name: string }): Promise<string>;
+  /** The bytes `putMedia` kept, as the workspace reads them; undefined once the provider no longer has them. */
+  media(workspace: string, media: string): Promise<{ bytes: Uint8Array; mediaType?: string } | undefined>;
+  /**
+   * Writes a voice message's transcript beside it, as the workspace: an event related to the message whose text
+   * search finds. The same `transaction` writes it once.
+   */
+  transcript(workspace: string, room: string, target: string, transcript: { id: string; text: string; language?: string }, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Removes an event for everyone: a message, an edit or a reaction. The workspace decided who may. */
   redact(workspace: string, room: string, target: string, reason?: string): Promise<void>;
   /** The messages of these events, as the room's administrator reads them; one the provider cannot give is left out. */

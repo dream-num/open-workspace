@@ -33,7 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | G1 | `LocaleTag`, `TimeZoneId`, `LocalizationPreferences`, `LocalizationContext` and the five time types with schemas; the context in `ExecutionContext` (GAT-04, GAT-13) | done. The context is optional in `ExecutionContext` until G2 resolves it |
 | K2 | The live channel's messages, their schemas and the reading of a client's message (`live.ts`), published with the other client protocols ([decision 0013](../../docs/decisions/0013-clients.md)) | done |
 | X7.1 | The standard error body, its JSON Schema and the adapter projection (AGF-019) | implemented in `src/errors.ts`, with compatibility tests in `src/errors.test.ts` |
-| V1 | Versioned speech sessions, frames and transcription routes | in progress across the workspace. The shared contract is implemented |
+| V1 | Versioned speech sessions, frames and transcription routes | done. The shared contract is implemented |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

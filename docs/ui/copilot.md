@@ -35,7 +35,7 @@ This layout applies to the Docs, Sheets and Slides desktop editors at widths of 
 
 ## Gemini in Sheets and Slides, its conversations and its settings, measured on 2026-11-24
 
-Read signed in at a viewport of 1440×803, light theme, in a new spreadsheet, a new presentation and the document above; nothing was asked.
+Read at a viewport of 1440×803, light theme, in a new spreadsheet, a new presentation and a document; nothing was asked. The account was the personal Google account signed in to the owner's Chrome that day, which has Gemini, and not the Business Plus test organization, whose session was not open there. Slides' panel agrees with the one measured in Docs in the test organization the day before. Since replicating follows the Plus edition, these measures are to be read once more in the test organization before C1 is closed.
 
 | Part | Gemini |
 | --- | --- |

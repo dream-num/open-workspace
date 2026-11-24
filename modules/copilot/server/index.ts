@@ -34,8 +34,14 @@ const ref = { type: "object", required: ["workspace", "type", "id"], properties:
 export const copilotEvents: EventDefinition[] = [
   {
     type: "copilot.run.started", version: 1, resource: SESSION,
-    description: "A person asked Copilot something: a run of their conversation started, on the resource it names as its target when there is one.",
-    data: { type: "object", required: ["run", "session"], properties: { run: { type: "string" }, session: { type: "string" }, target: { ...ref, description: "What the run works on." } } },
+    description: "A person asked Copilot something: a run of their conversation started, on the resource it names as its target when there is one. A prompt that was said, not typed, says so.",
+    data: {
+      type: "object", required: ["run", "session"],
+      properties: {
+        run: { type: "string" }, session: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
+        target: { ...ref, description: "What the run works on." },
+      },
+    },
   },
   {
     type: "copilot.run.ended", version: 1, resource: SESSION,

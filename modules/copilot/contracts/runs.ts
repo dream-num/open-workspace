@@ -78,6 +78,13 @@ export interface RunStep {
   endedAt?: number;
 }
 
+/**
+ * How a person gave a prompt (VOI-020; docs/design/voice-input.md, section 7): typed, or spoken into the composer's
+ * voice input. A spoken prompt is a prompt like any other, with the same context and the same delegation; the
+ * conversation only shows that it was said. A run keeps `voice` and leaves a typed prompt unmarked.
+ */
+export const promptInputs = ["text", "voice"] as const;
+export type PromptInput = (typeof promptInputs)[number];
 /** The use of a speech model the composer's voice input asks by; the server's manifest declares it (VOI-001). */
 export const COPILOT_VOICE_USE = "copilot.voice";
 
@@ -89,6 +96,8 @@ export interface RunView {
   session: string;
   state: RunState;
   prompt: string;
+  /** `voice` when the person said the prompt; left out for a typed one. */
+  input?: "voice";
   /** The answer as far as it is written. */
   answer: string;
   target?: RunTarget;
@@ -112,14 +121,14 @@ export interface SessionView extends SessionSummary { turns: RunView[] }
 type RunEventOf<Type extends string, Data> = { type: Type; seq: number; run: string; at: number } & Data;
 /** What a run says while it works, in order, each with its number in the run. */
 export type RunEvent =
-  | RunEventOf<"run.started", { session: string; prompt: string; target?: RunTarget }>
+  | RunEventOf<"run.started", { session: string; prompt: string; input?: "voice"; target?: RunTarget }>
   | RunEventOf<"text.delta", { message: string; delta: string }>
   | RunEventOf<"text.done", { message: string; text: string }>
   | RunEventOf<"tool.started", { call: string; capability: string; title: string; effect: RunStep["effect"]; input: unknown; target: boolean }>
   | RunEventOf<"tool.ended", { call: string; outcome: StepOutcome; reason?: string; summary?: string }>
   | RunEventOf<"ask", { ask: RunAsk }>
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
-  | RunEventOf<"steered", { text: string }>
+  | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
   | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string }>;
 export type RunEventType = RunEvent["type"];
@@ -132,6 +141,8 @@ export interface AgentSupports { streaming: boolean; tools: boolean; state: bool
 
 export interface StartRun {
   prompt: string;
+  /** How the prompt was given; `text` when left out. */
+  input?: PromptInput;
   /** The conversation to continue; one the caller does not have yet starts under this id. Left out, a new one starts. */
   session?: string;
   context?: ContextEnvelope;
@@ -150,7 +161,8 @@ export interface CopilotRuns {
   /** The events after `after` as they come, until the run ends or `signal` stops it. */
   follow(run: string, after: number, context: ExecutionContext, signal: AbortSignal): AsyncIterable<RunEvent>;
   answer(run: string, ask: string, allow: boolean, context: ExecutionContext): Promise<RunView>;
-  steer(run: string, text: string, context: ExecutionContext): Promise<RunView>;
+  /** `input` says how the person gave it, as for a prompt. */
+  steer(run: string, text: string, context: ExecutionContext, input?: PromptInput): Promise<RunView>;
   cancel(run: string, context: ExecutionContext): Promise<RunView>;
 }
 

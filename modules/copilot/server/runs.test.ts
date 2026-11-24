@@ -69,6 +69,52 @@ test("a run says what it does in numbered events, is kept, and is its person's a
   runs.close();
 });
 
+test("a spoken prompt runs as a typed one and is kept as spoken; a typed one is left unmarked; speaking during a run steers it (VOI-020, VOI-021)", async () => {
+  const repository = memoryCopilot();
+  const steered: string[] = [];
+  const tasks: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const published: { type: string; data: Record<string, unknown> }[] = [];
+  const runs = createRuns({
+    repository, registry: registry(), contexts, profiles, settings,
+    events: { publish: async (_context: ExecutionContext, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
+    provider: {
+      id: "test", supports: { streaming: true, tools: true, state: false, cancel: true, resume: false },
+      start(task): AgentRun {
+        tasks.push(task.prompt);
+        return { steer: (text) => { steered.push(text); }, abort() {}, done: held.then(() => ({ answer: "Done.", state: "done" as const })) };
+      },
+    },
+  });
+  const said = await runs.start({ prompt: "  Sum column B  ", input: "voice" }, ada);
+  assert.deepEqual([said.prompt, said.input, said.state], ["Sum column B", "voice", "running"]);
+  assert.deepEqual(tasks, ["Sum column B"], "the provider is given the words, as for a typed prompt");
+  assert.equal((await repository.run("default", said.id))?.input, "voice");
+  assert.deepEqual(published.map(({ type, data }) => [type, data.input]), [["copilot.run.started", "voice"]]);
+
+  // Speaking while it works: taken in at the next step, the run neither stopped nor started again.
+  const during = await runs.steer(said.id, " Use column C ", ada, "voice");
+  assert.deepEqual([during.id, during.state], [said.id, "running"]);
+  await runs.steer(said.id, "And round it.", ada);
+  assert.deepEqual(steered, ["Use column C", "And round it."]);
+  const events = (await runs.events(said.id, 0, ada)).events;
+  assert.deepEqual(events.map((event) => event.type === "run.started" || event.type === "steered" ? [event.type, event.input] : [event.type]),
+    [["run.started", "voice"], ["steered", "voice"], ["steered", undefined]]);
+  release();
+  for await (const _event of runs.follow(said.id, 0, ada, new AbortController().signal)) { /* until it ends */ }
+  assert.deepEqual((await runs.session(said.session, ada)).turns.map((turn) => [turn.state, turn.input]), [["done", "voice"]]);
+
+  for (const input of [undefined, "text"] as const) {
+    const typed = await runs.start({ prompt: "Typed", ...(input ? { input } : {}) }, ada);
+    assert.equal("input" in typed, false, "a typed prompt carries no mark");
+    assert.equal("input" in (await repository.run("default", typed.id))!, false);
+    assert.equal("input" in (await runs.events(typed.id, 0, ada)).events[0], false);
+    assert.equal("input" in published.at(-1)!.data, false);
+  }
+  runs.close();
+});
+
 test("a run that cannot start ends as failed with the reason; one left running by a stopped process is ended at the next start", async () => {
   const repository = memoryCopilot();
   const broken = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(async () => ({ answer: "", state: "done" }), true) });

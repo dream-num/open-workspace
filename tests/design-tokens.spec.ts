@@ -24,7 +24,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(bundled).toBe(true);
 
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await expect(heading).toHaveCSS("color", "rgb(232, 234, 237)");
+    await expect(heading).toHaveCSS("color", "rgb(227, 227, 227)");
     await expect(heading).toHaveCSS("font-family", /Google Sans Variable/);
   });
 
@@ -40,8 +40,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(frame).toHaveCSS("background-color", "rgb(233, 238, 246)");
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await expect(frame).toHaveCSS("background-color", "rgb(53, 54, 58)");
-    await expect(field).toHaveCSS("color", "rgb(232, 234, 237)");
+    await expect(field).toHaveCSS("color", "rgb(227, 227, 227)");
     await field.focus();
-    await expect(frame).toHaveCSS("background-color", "rgb(32, 33, 36)");
+    await expect(frame).toHaveCSS("background-color", "rgb(19, 19, 20)");
   });
 }

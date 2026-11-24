@@ -185,14 +185,14 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ow-color-page: #17181a;
-  --ow-color-surface: #202124;
-  --ow-color-on-surface: #e8eaed;
+  --ow-color-page: #1b1b1b;
+  --ow-color-surface: #131314;
+  --ow-color-on-surface: #e3e3e3;
   --ow-color-on-surface-variant: var(--ow-palette-neutral-300);
   --ow-color-settings-detail: var(--ow-color-on-surface-muted);
   --ow-color-on-surface-muted: #b6b9be;
   --ow-color-on-surface-disabled: rgb(232 234 237 / 0.38);
-  --ow-color-outline: #a3a6aa;
+  --ow-color-outline: #8e918f;
   --ow-color-outline-variant: #676a6e;
   --ow-color-divider: #676a6e;
   --ow-color-divider-soft: #444746;
@@ -210,7 +210,7 @@
   --ow-color-on-error-container: #ffdad6;
   --ow-color-inverse-surface: var(--ow-palette-neutral-200);
   --ow-color-on-inverse-surface: var(--ow-palette-neutral-800);
-  --ow-color-surface-tonal: #292a2d;
+  --ow-color-surface-tonal: #1e1f20;
   --ow-color-state-hover-variant: rgb(196 199 197 / 0.08);
   --ow-color-state-active: rgb(196 199 197 / 0.12);
   --ow-color-on-surface-menu-disabled: rgb(232 234 237 / 0.55);

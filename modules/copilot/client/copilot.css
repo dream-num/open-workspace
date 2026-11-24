@@ -104,9 +104,8 @@
 .cp-wide .cp-greeting { text-align: center; } .cp-wide .cp-help { text-align: center; } .cp-wide .cp-suggestions { align-items: center; }
 @media (max-width: 899px) { .cp-sources { display: none; } }
 
-/* The desktop editors. Measured on Google Docs at 1868 × 1041 and found the same on Slides at 1440 × 803; Sheets' panel is
- * wider there (576px), and the workspace keeps one width so that a conversation does not reflow between files. The phone
- * and the other apps keep the shared panel layout. */
+/* The desktop editors. Measured on Google Docs at 1868 × 1041 and found the same in Sheets and Slides at 1440 × 900 in the
+ * Plus edition. The phone and the other apps keep the shared panel layout. */
 @media (min-width: 1024px) {
   body.panel-open:has(:is(.editor-doc, .editor-sheet, .editor-slide).editor-desktop):has(.side-panel[data-panel="copilot"]) {
     --side-panel-width: 412px;

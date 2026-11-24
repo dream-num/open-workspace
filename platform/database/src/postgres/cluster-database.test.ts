@@ -14,6 +14,7 @@ import { postgresAccounts } from "./accounts.ts";
 import { compareReleases, openPostgres, type PostgresDatabase, type PostgresOptions } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresModels } from "./models.ts";
+import { postgresOrganization } from "./organization.ts";
 import { postgresAudit, postgresOutbox, postgresTasks } from "./work.ts";
 
 /*
@@ -116,6 +117,26 @@ test("postgres: a store's reads inside another store's transaction are waited fo
   held.open();
   await move;
   assert.deepEqual(await grant, []);
+});
+
+test("postgres: a change of groups asked for after a move began waits for the move, which answers by the groups it began with (W15)", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  const files = postgresFiles(database);
+  const organization = postgresOrganization(database);
+  const held = gate();
+  const begun = gate();
+  // The move has begun and not read the groups yet, as a move that waits for its connection's turn.
+  const move = files.atomically(async () => {
+    begun.open();
+    await held.opened;
+    return organization.withTransactionReads!(() => organization.groupsOf("default", "ada"));
+  });
+  await begun.opened;
+  const change = organization.atomically((store) => store.putGroup({ id: "g", workspace: "default", name: "Archives", createdAt: 1 }));
+  assert.ok(await pending(change), "the change of groups waits for the move");
+  held.open();
+  assert.deepEqual(await move, []);
+  await change;
 });
 
 test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: 15_000 }, async () => {

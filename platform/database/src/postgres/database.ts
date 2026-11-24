@@ -296,18 +296,26 @@ export async function withTransactionReads<T>(database: PostgresDatabase, work: 
 }
 
 /**
- * Begins a transaction of `store` on a connection of its own, the store's lock taken: waits through a failover for a
- * primary that may write, since nothing has been done yet. The lock statement may wait, so the reads after it see
- * what the transaction before committed.
+ * Begins a transaction of `store` on a connection of its own, the store's lock taken, and the locks of the stores
+ * its transactions read in a scope (`reads`) taken shared, all in the order of their names so that two transactions
+ * never wait for each other's: waits through a failover for a primary that may write, since nothing has been done
+ * yet. The lock statement may wait, so the reads after it see what the transaction before committed.
  */
-async function begin(database: PostgresDatabase, store: string): Promise<pg.PoolClient> {
+async function begin(database: PostgresDatabase, store: string, reads: readonly string[]): Promise<pg.PoolClient> {
   const deadline = Date.now() + database.failoverWait;
+  const names = [...new Set([store, ...reads])].sort();
+  const values: unknown[] = [TRANSACTING, STORES];
+  const locks = ["pg_advisory_xact_lock_shared($1)", ...names.map((name) => {
+    values.push(keyOf(name));
+    return `${name === store ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($2, $${values.length})`;
+  })];
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
     const client = await connectBy(database.pool, deadline);
     try {
       const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
       if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
-      await client.query("SELECT pg_advisory_xact_lock_shared($1), pg_advisory_xact_lock($2, $3)", [TRANSACTING, STORES, keyOf(store)]);
+      // A target list is evaluated in its order: the locks are taken one after the other, as listed.
+      await client.query(`SELECT ${locks.join(", ")}`, values);
       return client;
     } catch (error) {
       const lost = lostPrimary(error);
@@ -341,6 +349,9 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  *   store's lock shared, so that a transaction of that store waits for them and they for it; with `joined: "none"`
  *   they take none, for a store whose every statement is safe on its own (the queues, the outbox, the audit log).
  * - `late`: reads that may be a little late, which go to the replica when they are called outside every transaction.
+ * - `reads`: the stores this store's transactions read in a transaction read scope, such as the grants and the groups
+ *   a move checks. Their locks are taken shared when the transaction begins, so a change of grants or groups asked for
+ *   after it began waits for it: the transaction answers by the permissions held when it started, as with one lock.
  */
 export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: {
   /** The store this repository's transactions lock: one name per module's data. Without it, the one shared by all. */
@@ -353,6 +364,8 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   readJoins?: readonly Extract<keyof Statements<R>, string>[];
   /** Reads that may be a little late: search, reports, listings a person did not just change. */
   late?: readonly Extract<keyof Statements<R>, string>[];
+  /** The stores this store's transactions read in a transaction read scope, locked shared from their beginning. */
+  reads?: readonly string[];
 } = {}): R {
   const store = options.lock ?? SHARED_STORE;
   const lateReads = new Set<string>(options.late);
@@ -376,8 +389,8 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   }
 
   async function runTransaction<T>(change: (store: R) => Promise<T>): Promise<T> {
-    const client = await begin(database, store);
-    const state: Transaction = { database, open: true, client, held: new Map([[store, Promise.resolve()]]) };
+    const client = await begin(database, store, options.reads ?? []);
+    const state: Transaction = { database, open: true, client, held: new Map([store, ...options.reads ?? []].map((name) => [name, Promise.resolve()])) };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {
       ...Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => { during(); return run(name, client, input); }])),

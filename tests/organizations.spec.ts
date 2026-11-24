@@ -104,6 +104,8 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await expect(users.getByRole("combobox", { name: "Role of Hedy Lamarr" })).toHaveValue("owner");
     await adaPage.getByRole("button", { name: "Invite new user" }).click();
     await adaPage.getByRole("dialog").getByLabel("Email", { exact: true }).fill("katherine@example.com");
+    // This server also keeps accounts of its own, so a link is offered first (K7); Katherine signs in by the directory.
+    await adaPage.getByRole("dialog").getByRole("checkbox", { name: "Create a link to share instead of sending an email" }).uncheck();
     await adaPage.getByRole("dialog").getByRole("button", { name: "Send invitation" }).click();
     await expect(adaPage.getByRole("table", { name: "Invitations" }).getByRole("row", { name: /katherine@example\.com/ })).toContainText("Member");
 

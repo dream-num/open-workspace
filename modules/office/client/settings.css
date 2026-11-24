@@ -1,0 +1,8 @@
+/* File › Settings (DocumentSettingsDialog.tsx). Sizes come from the dialog of the interface pack; sides are logical. */
+.office-settings form { display: grid; gap: 16px; min-inline-size: min(480px, 100%); }
+.office-settings-field { display: grid; gap: 4px; }
+.office-settings-check { grid-template-columns: auto 1fr; align-items: center; column-gap: 8px; }
+.office-settings-check .office-settings-limit { grid-column: 1 / -1; }
+.office-settings-help, .office-settings-limit { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: 16px; }
+.office-settings output { font-variant-numeric: tabular-nums; }
+.office-settings .dialog-actions { margin-block-start: 4px; }

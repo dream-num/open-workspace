@@ -11,6 +11,7 @@ import "@univerjs-pro/exchange-client/facade";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import { exchangeEndpoints } from "@open-workspace/client-core/server";
 import { univerLocale } from "./commands";
+import { editorLocale } from "./locale";
 import { license } from "./license";
 import { editorTheme } from "./theme";
 import { registerForPhone, type PhonePlugins } from "./phone";
@@ -36,9 +37,11 @@ export function registerExchangeClient(univer: Univer) {
  */
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
   const type = univerLocale(locale);
+  const placed = editorLocale(locale);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
+    ...await placed,
     locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
     ...(collaborates ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),
   });

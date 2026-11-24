@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { LocaleType } from "@univerjs/core";
+import { directionOf, univerRegion } from "./locale.ts";
+
+/* The format region reaches Univer as the nearest `region` it has, by language and script, then region (G6). */
+test("a format region becomes the nearest Univer region, never across scripts", () => {
+  assert.equal(univerRegion("de-DE"), LocaleType.DE_DE);
+  assert.equal(univerRegion("en-GB"), LocaleType.EN_US);
+  assert.equal(univerRegion("de-AT"), LocaleType.DE_DE);
+  assert.equal(univerRegion("pt-PT"), LocaleType.PT_BR);
+  // Hong Kong writes Traditional Chinese: it is zh-HK, and Singapore's Simplified Chinese is zh-CN, never zh-TW.
+  assert.equal(univerRegion("zh-HK"), LocaleType.ZH_HK);
+  assert.equal(univerRegion("zh-SG"), LocaleType.ZH_CN);
+  assert.equal(univerRegion("sw-KE"), undefined);
+  assert.equal(univerRegion("not a tag"), undefined);
+});
+
+test("Univer's interface turns with the interface language", () => {
+  assert.equal(directionOf("ar-SA"), "rtl");
+  assert.equal(directionOf("zh-CN"), "ltr");
+});

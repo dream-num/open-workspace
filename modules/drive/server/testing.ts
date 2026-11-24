@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultTeamDriveSettings } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { FilesRepository } from "./repository.ts";
+import type { FilesRepository, StoredUpload } from "./repository.ts";
 
 /*
  * What every store of the file catalog must do, as tests. Each implementation runs them: the database layer's
@@ -187,5 +187,73 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     }), /changed my mind/);
     assert.deepEqual((await store.list(one, "ada")).map((file) => file.id), ["kept"]);
     assert.equal((await store.content(one, "kept"))?.body, "{}");
+  });
+
+  test(`${name}: a resumable upload is its caller's, held by one writer at a time, and finished once (K4)`, async () => {
+    const store = await make();
+    const now = 1_800_000_000_000;
+    const upload: StoredUpload = {
+      id: "up-1", workspace: one, owner: "ada", fileId: "new-file", size: 3_000_000_000, sha256: "a".repeat(64), received: 0,
+      entry: { kind: "upload", name: "Survey.mp4", parentId: null, mediaType: "video/mp4" },
+      pending: { key: "new-file.k1", offset: 0, store: { id: "pending-1", upload: "s3-upload" } }, createdAt: now, expiresAt: now + 1000,
+    };
+    await store.putUpload(upload);
+    await store.putUpload({ ...upload, id: "up-2", workspace: two, owner: "grace", fileId: "other-file", entry: undefined, expiresAt: now + 5000 });
+    assert.deepEqual(plain(await store.upload(one, "up-1")), plain(upload));
+    // An upload is found in its own organization only.
+    assert.equal(await store.upload(two, "up-1"), undefined);
+    assert.equal((await store.upload(two, "up-2"))?.entry, undefined);
+
+    // One writer at a time, until its time runs out; the holder renews.
+    assert.equal(await store.claimUpload(one, "up-1", "w1", now, now + 60), true);
+    assert.equal(await store.claimUpload(one, "up-1", "w2", now + 10, now + 70), false);
+    assert.equal(await store.claimUpload(two, "up-1", "w2", now + 100, now + 160), false);
+    assert.equal(await store.claimUpload(one, "up-1", "w1", now + 30, now + 90), true);
+    assert.equal(await store.claimUpload(one, "up-1", "w2", now + 80, now + 140), false);
+    assert.equal(await store.claimUpload(one, "up-1", "w2", now + 90, now + 150), true);
+    // The writer that lost it records nothing.
+    const kept = { received: 8_388_608, pending: { ...upload.pending, offset: 8_388_608 } };
+    assert.equal(await store.recordUpload(one, "up-1", "w1", kept), false);
+    assert.equal(await store.recordUpload(one, "up-1", "w2", kept), true);
+    const recorded = await store.upload(one, "up-1");
+    assert.equal(recorded?.received, 8_388_608);
+    assert.deepEqual(recorded?.pending, kept.pending);
+    assert.equal(recorded?.writer, undefined);
+    assert.equal(recorded?.writingUntil, undefined);
+
+    // Finished once, by its holder.
+    assert.equal(await store.finishUpload(one, "up-1", "w3", now + 200), false);
+    assert.equal(await store.claimUpload(one, "up-1", "w3", now + 200, now + 260), true);
+    assert.equal(await store.finishUpload(one, "up-1", "w3", now + 210), true);
+    assert.equal(await store.finishUpload(one, "up-1", "w3", now + 220), false);
+    assert.equal((await store.upload(one, "up-1"))?.finishedAt, now + 210);
+    assert.equal((await store.upload(one, "up-1"))?.received, upload.size);
+    assert.equal(await store.claimUpload(one, "up-1", "w4", now + 300, now + 360), false);
+
+    // Expired ones are found across organizations, the oldest first, and removed in their own.
+    const expired = (await store.expiredUploads(now + 10_000, 10)).filter((found) => found.id.startsWith("up-")).map((found) => found.id);
+    assert.deepEqual(expired, ["up-1", "up-2"]);
+    assert.deepEqual((await store.expiredUploads(now + 2000, 10)).filter((found) => found.id.startsWith("up-")).map((found) => found.id), ["up-1"]);
+    await store.removeUpload(one, "up-2");
+    assert.ok(await store.upload(two, "up-2"));
+    await store.removeUpload(two, "up-2");
+    await store.removeUpload(one, "up-1");
+    assert.equal(await store.upload(one, "up-1"), undefined);
+    assert.equal(await store.upload(two, "up-2"), undefined);
+  });
+
+  test(`${name}: an upload finished in a change that fails is not finished`, async () => {
+    const store = await make();
+    await store.putUpload({
+      id: "up-atomic", workspace: one, owner: "ada", fileId: "f-atomic", size: 1, sha256: "b".repeat(64), received: 0,
+      pending: { key: "f-atomic.k1", offset: 0, store: {} }, createdAt: 1, expiresAt: 2,
+    });
+    assert.equal(await store.claimUpload(one, "up-atomic", "w", 1, 100), true);
+    await assert.rejects(store.atomically(async (inside) => {
+      assert.equal(await inside.finishUpload(one, "up-atomic", "w", 5), true);
+      throw new Error("the file moved");
+    }), /the file moved/);
+    assert.equal((await store.upload(one, "up-atomic"))?.finishedAt, undefined);
+    await store.removeUpload(one, "up-atomic");
   });
 }

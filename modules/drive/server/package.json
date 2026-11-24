@@ -10,7 +10,9 @@
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts",
-    "./access": "./access.ts"
+    "./access": "./access.ts",
+    "./uploads": "./uploads.ts",
+    "./blobs": "./blobs.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

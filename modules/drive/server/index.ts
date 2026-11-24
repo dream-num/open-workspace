@@ -34,6 +34,7 @@ import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
+import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -133,12 +134,15 @@ export const files: ServerModule = {
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.
-    const sweep = () => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME })
+    const sweep = () => sweepUploads({ repository, blobs, now: Date.now() })
+      .then(() => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME }))
       .catch((error: unknown) => app.log.warn({ err: error }, "The sweep of the store of bytes did not finish."));
     const sweeping = setInterval(sweep, 60 * 60 * 1000);
     const firstSweep = setTimeout(sweep, 60 * 1000);
     sweeping.unref?.();
     firstSweep.unref?.();
+    // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
+    const uploads = uploadsOf({ repository, access, blobs, announce, largest, release });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -255,6 +259,8 @@ export const files: ServerModule = {
           : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send({ code: error.code, message: error.message }) : reply.send(error));
       // The bytes of a file arrive as a stream and go to the store of bytes without being held in memory.
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+
+      uploadRoutesOf(scope, uploads, allow, me);
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
         async (request, reply) => reply.header("Cache-Control", "no-store").send((await access.visible(me(request))).views));
@@ -651,6 +657,7 @@ export const files: ServerModule = {
         return described((await access.view(caller, made.id))!);
       }),
     ];
+    capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

@@ -46,6 +46,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    // Files sent in parts (K4): the bytes themselves go over HTTP.
+    "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",

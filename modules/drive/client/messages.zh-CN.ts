@@ -203,6 +203,8 @@ export default {
   "drive.thisYear": "今年（{year}）",
   "drive.today": "今天",
   "drive.trashIsEmpty": "回收站是空的",
+  "drive.uploadGoesOn": "连接已断开。恢复连接后，{name} 将从 {sent} 处继续上传",
+  "drive.uploading": "正在上传 {name}：已上传 {sent}，共 {total}",
   "drive.teamDrives.addMember": "添加成员",
   "drive.teamDrives.allowGuests": "允许组织访客",
   "drive.teamDrives.allowNonMembers": "允许与非成员共享",

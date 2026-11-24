@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { ArrowLeft, History as HistoryIcon, Plus, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { AgentMark } from "./AgentIntro";
+import { BackgroundWork } from "./BackgroundWork";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
@@ -31,7 +32,7 @@ export default function Panel({ close }: SidePanelProps) {
       </>}
       <button type="button" className="cp-icon" aria-label={t("copilot.close")} title={t("copilot.close")} onClick={close}><X size={20}/></button>
     </header>
-    {view === "conversation" && <Conversation onAgent={() => setView("agent")}/>}
+    {view === "conversation" && <><BackgroundWork/><Conversation onAgent={() => setView("agent")}/></>}
     {view === "history" && <div className="cp-pane"><History onOpen={() => setView("conversation")}/></div>}
     {view === "profile" && <div className="cp-pane"><Profile/></div>}
     {view === "agent" && <div className="cp-pane"><AgentSettings/></div>}

@@ -81,6 +81,32 @@ Needs: C1, W4, W5, W6, W16. Decisions [0032](../../docs/decisions/0032-workspace
 
 Left for WA2: the activity list, which will show what the gate refused with its rule (today the run's steps and the audit do), proposals that outlive a run, the stop, the budget and proactive runs, which read `copilot.agentProactive`.
 
+## WA2: Proactive runs
+
+Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-workspace-agent.md), [0033](../../docs/decisions/0033-flows-and-the-agent.md).
+
+1. The contracts: the agent's status, proposals, activity and failures, the uses `copilot.autonomous` and `copilot.triage`, the step `proposed`. Done: `contracts/proactive.ts`.
+2. The store: work, what changed, proposals, activity and failures, migration 184 on both databases, held by the contract tests. Done.
+3. The engine: wakes as tasks on `copilot.agents`, spread inside working hours asked of the calendar, bursts of events in one wake, rules before the fast model before the main one, the daily budget, failures once per cause, routines paused and resumed, the stop. Done: `server/work.ts`, `server/hours.ts`.
+4. Background runs through the same gate, with proposals for what the rules ask first and the activity list with undo. Done: `server/runs.ts`, `server/undo.ts`.
+5. Capabilities and events over HTTP, MCP, the command line and flows. Done: `server/work-capabilities.ts`.
+6. The page: the Agent entry and page, the background work above the conversation. Done, not compared with Workspace Studio (docs/ui/copilot.md).
+7. The load test of WSA-054. Written: `tests/perf/agents-load.mts`, run at 40 agents in the batch that built it, not at 1,000.
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-02 | A background run and a conversation at once, both acting; the conversation shows the background work | `server/work.test.ts`; `tests/agent.spec.ts`, written and not run |
+| WAT-10 | Stop during a send: ended within five seconds, the next part never sent, held until resumed | `server/work.test.ts`; `apps/api/src/agent-work.test.ts`; `tests/agent.spec.ts` |
+| WAT-11 | Thirty wakes with nothing new: no model call | `server/work.test.ts`; `apps/api/src/agent-work.test.ts` |
+| WAT-12 | Proposals listed and accepted over MCP with the person's token: the same list, the acceptance the person's | `apps/api/src/agent-work.test.ts`, `server/work.test.ts`; `tests/agent.spec.ts` |
+| WAT-13 | A calendar block and a to-do undone; the list shows them undone | `server/work.test.ts` (the to-do a stand-in until L2), `apps/api/src/agent-work.test.ts` (a Drive folder for the second); `tests/agent.spec.ts` |
+| WAT-18 | The load: conversations as fast, background caught up within the hour, no agent past its budget | `tests/perf/agents-load.mts`; the budget in `server/work.test.ts` |
+| WAT-19 | The Agent entry while proactive mode is on, its page, gone when off | `tests/agent.spec.ts`, written and not run; its status in `apps/api/src/agent-work.test.ts` |
+| WAT-20 | A routine losing access: one failure with a button, paused after five, resumed with access | `server/work.test.ts`, with a routine of the test's: the routines are WA3's |
+| WAT-21 | The model connection down: retried with backoff, one notice, nothing lost | `server/work.test.ts` |
+
+Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

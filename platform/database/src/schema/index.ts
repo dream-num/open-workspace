@@ -7,7 +7,7 @@ import { automationMigrations } from "./automation.ts";
 import { calendarTables, eventsMigration, timeMigration } from "./calendar.ts";
 import { chatMigrations, chatTables } from "./chat.ts";
 import { configMigrations } from "./config.ts";
-import { copilotMigrations } from "./copilot.ts";
+import { copilotMigrations, copilotWorkTables } from "./copilot.ts";
 import { driveMigrations } from "./drive.ts";
 import { embeddingMigration } from "./embedding.ts";
 import { glossaryMigration } from "./glossaries.ts";
@@ -32,6 +32,6 @@ export const workspaceTables = ["workspaces", "files", "file_contents", "users",
   "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "workspace_group_administrators", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "automation_documents", "automation_revisions", "automation_document_runs", "automation_steps", "automation_connections", "automation_approvals", "automation_callbacks", "automation_waits", "grants", "resource_settings", "file_marks",
   "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens", "service_accounts", "service_account_credentials", "sso_apps", "signing_keys",
   "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "models_features", "models_feature_arrivals", "models_feature_moves", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members",
-  "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "retained_file_blobs", "file_uploads", "embed_sessions", "copilot_sessions", "copilot_runs", "agent_accounts", "copilot_agents", "copilot_agent_notes", "notifications", "notification_preferences", "notification_devices", "notification_deliveries", "organization_glossaries",
+  "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "retained_file_blobs", "file_uploads", "embed_sessions", "copilot_sessions", "copilot_runs", "agent_accounts", "copilot_agents", "copilot_agent_notes", ...copilotWorkTables, "notifications", "notification_preferences", "notification_devices", "notification_deliveries", "organization_glossaries",
   "knowledge_epochs", "knowledge_scopes", "knowledge_resources", "knowledge_places", "knowledge_passages", ...knowledgeGraphTables, ...rtcTables, ...meetTables, ...chatTables, ...calendarTables, ...regionTables, ...officeTables, ...todoTables, ...translationTables] as const;
 export type { Migration } from "./migration.ts";

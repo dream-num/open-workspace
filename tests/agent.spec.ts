@@ -1,0 +1,139 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { turnOff, turnOnWithDefaults } from "./support/features";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the launcher under the agent's own name
+ * while proactive mode is on, and its page with state, current work, proposals, activity, outputs, budget and
+ * settings; gone when the mode is off (WAT-19). A proposal accepted and an act undone from the page (WAT-12, WAT-13),
+ * the background work shown above the conversation and stopped from there (WAT-02, WAT-10). The server side of the same
+ * scenarios is apps/api/src/agent-work.test.ts and modules/copilot/server/work.test.ts.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+let connection: string;
+const FEATURES = ["copilot.assistant", "copilot.agentWork"];
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+async function capability(request: APIRequestContext, id: string, input: object = {}) {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  return { status: response.status(), body: await response.json() };
+}
+const ok = (request: APIRequestContext) => async (id: string, input: object) => {
+  const answer = await capability(request, id, input);
+  expect(answer.status, `${id}: ${JSON.stringify(answer.body)}`).toBe(200);
+  return answer.body;
+};
+/** Sets the person's own value of one of their agent's rules, or gives it back with `null`. */
+async function ownRule(request: APIRequestContext, key: string, value: unknown) {
+  const rule = ((await capability(request, "copilot.policy.get")).body as { key: string; own?: unknown; version: number }[]).find((entry) => entry.key === key)!;
+  if (value === null && rule.own === undefined) return;
+  expect((await capability(request, "copilot.policy.update", { key, value, expectedVersion: rule.version })).status).toBe(200);
+}
+
+test.beforeAll(async ({ request }) => {
+  stub = await startModelStub();
+  const made = await capability(request, "models.connection.create", { preset: "openai-compatible", name: "Agent work stand-in", address: stub.url, key: STUB_KEY });
+  expect(made.status).toBe(200);
+  connection = made.body.id;
+  await capability(request, "models.connection.test", { id: connection });
+  expect((await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+  expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+  // The agent's work is a feature that runs by itself: turned on here, and off again after, so no other test meets it.
+  await turnOnWithDefaults(ok(request), FEATURES);
+});
+test.afterAll(async ({ request }) => {
+  await capability(request, "copilot.agent.resume");
+  await ownRule(request, "copilot.agentProactive", null);
+  await ownRule(request, "copilot.agentAutonomy", null);
+  await turnOff(ok(request), ["copilot.agentWork"]);
+  await capability(request, "models.connection.remove", { id: connection });
+  await stub.close();
+});
+test.beforeEach(async ({ request }) => {
+  await startEmpty({ request });
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+  await capability(request, "copilot.agent.resume");
+  // What an earlier run left waiting is declined, so that each test sees its own.
+  const left = (await capability(request, "copilot.proposal.list", { state: "waiting" })).body as { id: string }[];
+  for (const proposal of Array.isArray(left) ? left : []) await capability(request, "copilot.proposal.decline", { id: proposal.id });
+});
+
+async function agentOf(request: APIRequestContext) {
+  return (await capability(request, "copilot.agent.get")).body as { id: string; name: string; label: string };
+}
+async function openLauncher(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Apps").click();
+  return page.locator(".apps-card");
+}
+const agentPage = (page: Page) => page.getByRole("main", { name: "Agent" });
+
+test("with proactive mode on, the launcher has an Agent entry under the agent's name and face, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
+  const agent = await agentOf(request);
+  await ownRule(request, "copilot.agentProactive", true);
+  const launcher = await openLauncher(page);
+  const entry = launcher.getByRole("link", { name: agent.name, exact: true });
+  await expect(entry).toBeVisible();
+  await entry.click();
+  await expect(page).toHaveURL(/#\/agent$/);
+  const main = agentPage(page);
+  await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
+  for (const section of ["Now", "Waiting for you", "Activity", "Made by your agent", "Today's budget", "Settings"]) {
+    await expect(main.getByRole("heading", { level: 2, name: section })).toBeVisible();
+  }
+  await expect(main.getByRole("meter", { name: "Today's budget" })).toHaveAttribute("aria-valuemax", "250");
+  await expect(main.getByText("Proactive mode is on: your agent works on its own within its rules.")).toBeVisible();
+
+  // Turned off, the page says so and the launcher no longer has the entry.
+  await ownRule(request, "copilot.agentProactive", false);
+  await page.reload();
+  await expect(main.getByText("Proactive mode off", { exact: true })).toBeVisible();
+  const again = await openLauncher(page);
+  await expect(again.getByRole("link", { name: "Copilot", exact: true })).toBeVisible();
+  await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await ownRule(request, "copilot.agentProactive", null);
+});
+
+test("what the agent proposes waits on its page; Ada accepts it there, then undoes an act it made, and the list shows it undone (WAT-12, WAT-13)", async ({ page, request }) => {
+  await agentOf(request);
+  await ownRule(request, "copilot.agentAutonomy", null);
+  // Under For me, an event in the calendar may invite people, which speaks for Ada: proposed. A folder in her Drive is hers: done.
+  await script([
+    { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Acme notes" } }] },
+    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Acme sync", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
+    { text: "I made a folder and proposed the sync." },
+  ]);
+  expect((await capability(request, "copilot.agent.wake", { task: "Get the Acme work started." })).status).toBe(200);
+  await page.goto("/#/agent");
+  const main = agentPage(page);
+  const proposal = main.locator(".ag-proposal[data-capability='calendar.event.create']");
+  await expect(proposal).toBeVisible({ timeout: 15_000 });
+  await proposal.getByRole("button", { name: "Accept" }).click();
+  await expect(proposal).toHaveCount(0);
+  const activity = main.locator("section", { has: page.getByRole("heading", { name: "Activity" }) });
+  await expect(activity.locator("[data-outcome='done']").first()).toBeVisible();
+  const undoable = activity.locator(".ag-row").filter({ has: page.getByRole("button", { name: "Undo" }) }).first();
+  await undoable.getByRole("button", { name: "Undo" }).click();
+  await expect(activity.getByText("Undone", { exact: true }).first()).toBeVisible();
+});
+
+test("the background work is shown above the conversation while Ada talks to the same agent, and Stop there stops it (WAT-02, WAT-10)", async ({ page, request }) => {
+  const agent = await agentOf(request);
+  // A long answer keeps the background run going while the page looks.
+  await script([{ text: "Working through the brief, part by part, slowly.", delayMs: 800 }]);
+  expect((await capability(request, "copilot.agent.wake", { task: "Prepare the Acme brief." })).status).toBe(200);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+  const line = panel.getByRole("status").filter({ hasText: `${agent.name} is working on: Prepare the Acme brief.` });
+  await expect(line).toBeVisible({ timeout: 15_000 });
+  await expect(line.getByRole("link")).toHaveAttribute("href", "#/agent");
+  await line.getByRole("button", { name: "Stop" }).click();
+  await expect(line).toHaveCount(0, { timeout: 5_000 });
+  await page.goto("/#/agent");
+  await expect(agentPage(page).getByText("Stopped", { exact: true })).toBeVisible();
+  await agentPage(page).getByRole("button", { name: "Resume" }).click();
+  await expect(agentPage(page).getByRole("button", { name: "Stop" })).toBeVisible();
+});

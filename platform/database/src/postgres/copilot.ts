@@ -1,9 +1,15 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import { agentColumns, agentRow, agentValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, type AgentRow, type NoteRow, type RunRow, type SessionRow } from "../schema/copilot.ts";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "@open-workspace/copilot-server/repository";
+import {
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow,
+} from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
+  const all = <T>(rows: BodyRow[]) => rows.map((row) => bodyOf<T>(row));
+  const one = <T>(rows: BodyRow[]) => rows[0] ? bodyOf<T>(rows[0]) : undefined;
   return repositoryOf<CopilotRepository>(database, {
     async putSession(on, entry) {
       const result = await on.query(`INSERT INTO copilot_sessions (workspace_id, id, user_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)
@@ -69,5 +75,58 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
         : await on.query("DELETE FROM copilot_agent_notes WHERE workspace_id = $1 AND person_id = $2 AND id = $3", [workspace, person, id]);
       return result.rowCount ?? 0;
     },
+    work: async (on, workspace, person) => one<StoredWork>((await on.query<BodyRow>("SELECT body FROM copilot_agent_work WHERE workspace_id = $1 AND person_id = $2", [workspace, person])).rows),
+    async putWork(on, entry, expectedVersion) {
+      const result = expectedVersion === 0
+        ? await on.query("INSERT INTO copilot_agent_work (workspace_id, person_id, next_wake, version, body) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", workValues(entry))
+        : await on.query("UPDATE copilot_agent_work SET next_wake = $1, version = $2, body = $3 WHERE workspace_id = $4 AND person_id = $5 AND version = $6",
+          [entry.nextWake ?? null, entry.version, JSON.stringify(entry), entry.workspace, entry.person, expectedVersion]);
+      return Boolean(result.rowCount);
+    },
+    unplanned: async (on, before, limit) => (await on.query<{ workspace_id: string; person_id: string }>(
+      `SELECT a.workspace_id, a.person_id FROM copilot_agents a LEFT JOIN copilot_agent_work w ON w.workspace_id = a.workspace_id AND w.person_id = a.person_id
+        WHERE w.next_wake IS NULL OR w.next_wake < $1 ORDER BY a.created_at, a.id LIMIT $2`, [before, limit])).rows.map((row) => ({ workspace: row.workspace_id, person: row.person_id })),
+    async addInbox(on, entry) {
+      return Boolean((await on.query("INSERT INTO copilot_agent_inbox (workspace_id, person_id, id, at, body) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", inboxValues(entry))).rowCount);
+    },
+    inbox: async (on, workspace, person, limit) => all<StoredInboxItem>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_agent_inbox WHERE workspace_id = $1 AND person_id = $2 ORDER BY at, id LIMIT $3", [workspace, person, limit])).rows),
+    async takeInbox(on, workspace, person, ids) {
+      if (!ids.length) return 0;
+      return (await on.query("DELETE FROM copilot_agent_inbox WHERE workspace_id = $1 AND person_id = $2 AND id = ANY($3)", [workspace, person, ids])).rowCount ?? 0;
+    },
+    async putProposal(on, entry, expectedState) {
+      const result = expectedState === undefined
+        ? await on.query("INSERT INTO copilot_proposals (workspace_id, id, person_id, state, created_at, body) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING", proposalValues(entry))
+        : await on.query("UPDATE copilot_proposals SET state = $1, body = $2 WHERE workspace_id = $3 AND id = $4 AND person_id = $5 AND state = $6",
+          [entry.state, JSON.stringify(entry), entry.workspace, entry.id, entry.person, expectedState]);
+      return Boolean(result.rowCount);
+    },
+    proposal: async (on, workspace, id) => one<StoredProposal>((await on.query<BodyRow>("SELECT body FROM copilot_proposals WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
+    proposals: async (on, workspace, person, filter) => all<StoredProposal>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_proposals WHERE workspace_id = $1 AND person_id = $2 AND ($3::text IS NULL OR state = $3) ORDER BY created_at DESC, id DESC LIMIT $4",
+      [workspace, person, filter.state ?? null, filter.limit])).rows),
+    async addActivity(on, entry) {
+      await on.query("INSERT INTO copilot_activity (workspace_id, id, person_id, at, undone_at, body) VALUES ($1, $2, $3, $4, $5, $6)", activityValues(entry));
+    },
+    activity: async (on, workspace, id) => one<StoredActivity>((await on.query<BodyRow>("SELECT body FROM copilot_activity WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
+    activities: async (on, workspace, person, filter) => all<StoredActivity>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_activity WHERE workspace_id = $1 AND person_id = $2 AND ($3::bigint IS NULL OR at < $3) ORDER BY at DESC, id DESC LIMIT $4",
+      [workspace, person, filter.before ?? null, filter.limit])).rows),
+    async markUndone(on, workspace, person, id, at, by) {
+      const found = one<StoredActivity>((await on.query<BodyRow>("SELECT body FROM copilot_activity WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows);
+      if (!found || found.person !== person) return false;
+      const result = await on.query("UPDATE copilot_activity SET undone_at = $1, body = $2 WHERE workspace_id = $3 AND id = $4 AND person_id = $5 AND undone_at IS NULL",
+        [at, JSON.stringify({ ...found, undoneAt: at, undoneBy: by }), workspace, id, person]);
+      return Boolean(result.rowCount);
+    },
+    failure: async (on, workspace, person, key) => one<StoredFailure>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_failures WHERE workspace_id = $1 AND person_id = $2 AND key = $3", [workspace, person, key])).rows),
+    async putFailure(on, entry) {
+      await on.query(`INSERT INTO copilot_failures (workspace_id, person_id, key, last_at, resolved_at, body) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (workspace_id, person_id, key) DO UPDATE SET last_at = excluded.last_at, resolved_at = excluded.resolved_at, body = excluded.body`, failureValues(entry));
+    },
+    failures: async (on, workspace, person) => all<StoredFailure>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_failures WHERE workspace_id = $1 AND person_id = $2 AND resolved_at IS NULL ORDER BY last_at DESC, key DESC", [workspace, person])).rows),
   });
 }

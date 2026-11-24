@@ -10,7 +10,8 @@
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/core": "workspace:*",
-    "@open-workspace/intl": "workspace:*"
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/mail-contracts": "workspace:*"
   },
   "openWorkspace": {
     "client": [

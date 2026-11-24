@@ -738,7 +738,11 @@ importers:
 
   apps/sdk: {}
 
-  apps/server: {}
+  apps/server:
+    dependencies:
+      '@open-workspace/mail-server':
+        specifier: workspace:*
+        version: link:../../modules/mail/server
 
   apps/web:
     dependencies:
@@ -1114,12 +1118,24 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl
+      '@open-workspace/mail-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  modules/mail/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
 
   modules/mail/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/mail-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

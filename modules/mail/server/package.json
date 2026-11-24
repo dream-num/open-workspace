@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/mail-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

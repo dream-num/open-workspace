@@ -96,6 +96,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_todo_create", "flowsfixture_todo_list",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
+    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1).
+    "mail_status_get", "mail_mailbox_list",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -146,10 +148,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
+      "localization running", "mail running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "contacts", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["contacts", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

@@ -8,7 +8,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+The sketch below was the shape before E1. What E1 settled is in [contracts/index.ts](contracts/index.ts): `MailProvider` names the organization and the mailbox in each call, since whether the caller may use a mailbox is the module's to check before it asks; it declares its `abilities`; `Mailbox`, `Binding`, `OutgoingMessage` with the send's id and its Message-ID, `SendOutcome` per recipient and `DeliveryRecord` are the shapes the later steps fill. The event `mail.connection.tested` is the first of `mailEvents`.
 
 ```ts
 interface MailProvider {
@@ -23,6 +23,14 @@ interface MailProvider {
 }
 interface Binding { user: Id<"user">; provider: "stalwart" | "gmail" | "microsoft" | "imap"; address: string; secret: SecretRef }
 ```
+
+## E1 as built
+
+- **Settings** ([server/settings.ts](server/settings.ts)): `mail.selfHosted` is the deployment's (whether self-hosted mail is offered); `mail.stalwart.mode` (`off`, `test`, `connected`), `mail.stalwart.url`, `mail.stalwart.user` and the secret `mail.stalwart.secret` are each organization's, set by the deployment's `WORKSPACE_MAIL_STALWART_…` or in Admin › Apps › Mail. A test instance's address must be on the machine; a connected one on another machine must be HTTPS (MAIL-063). Connecting an instance is changing these settings through Admin's own capability, with its history and audit.
+- **Provider** ([server/providers/stalwart.ts](server/providers/stalwart.ts)): JMAP over the platform's `fetch`. Accounts and domains are Stalwart 1.x's management objects (`x:Domain`, `x:Account`, capability `urn:stalwart:jmap`), which it serves over JMAP; its REST management API of the 0.x line is gone. A person's mailbox is reached with Stalwart's master login, `<address>%<administrator>` with the administrator's secret, so the workspace keeps one credential per instance (see "Open"). The session's `apiUrl` names Stalwart's public address, of which only the path is used.
+- **Capabilities** ([server/capabilities.ts](server/capabilities.ts)): `mail.status.get` and `mail.mailbox.list` for everyone, on every channel; `mail.admin.overview.get` and `mail.admin.connection.test` for the organization's administrators, over HTTP and the command line and over MCP where the organization opens administration. In test mode the connection test sends from Alice to Bob, waits for it in Bob's inbox (MAIL-091's five seconds) and sends to `check@outside.invalid`, which must be refused.
+- **Mailboxes until E2**: no bindings are stored yet. In test mode the organization's administrators have Alice and Bob, Alice first (MAIL-011); everyone else has none. E2 stores `mail_bindings` and replaces this; migration id 195 was set aside for it in E1 and not used.
+- **The local test** ([apps/server/bin/mail.mjs](../../apps/server/bin/mail.mjs)): `open-workspace add mail --test` fetches Stalwart 1.2.0's archive for macOS ARM64 from upstream's release, checks its SHA-256, unpacks it under `<data>/mail`, writes `config.json` for SQLite, keeps the administrator's secret and Alice's and Bob's passwords in `<data>/mail/connection.json` (mode 600) before it touches the instance, then starts Stalwart once in recovery mode on `127.0.0.1:<port>` to make one HTTP listener on the loopback address (and remove any beyond it), set the RCPT stage's `allowRelaying` to `false`, and make `openworkspace.test`, Alice and Bob unless they exist. It then starts it normally, has Alice write to Bob and checks that mail to another domain is refused. `open-workspace start` runs the instance beside the server with its log in `<data>/mail/stalwart.log`, and gives the server its address and secret as the deployment's settings unless the deployment names a mail server of its own. Only HTTP listens: other mail programs (IMAP, SMTP submission) are not turned on in test mode.
 
 ## Data
 
@@ -55,6 +63,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- How a workspace account signs in to Stalwart: Stalwart signing people in through the workspace by OpenID Connect, which its Community edition supports, or the workspace keeping a credential per person. To settle in E1.
+- How a workspace account signs in to Stalwart, for the owner to settle (E1's step 6). Built in E1, as a proposal: the workspace's server never holds a credential per person; it acts in a person's mailbox with Stalwart's master login (`<address>%<administrator>`), one sealed credential per instance, and checks the person's right to the mailbox itself before it asks (MAIL-004). People's own mail programs, where an organization turns IMAP or SMTP submission on, would sign in to Stalwart by OpenID Connect against the workspace, which Stalwart's Community edition supports as an external directory; that part is not built. The alternatives were a password per person kept sealed by the workspace (more secrets, each to rotate) and OpenID Connect for the workspace's own calls too (a token per person per call). In production the master login asks for an administrator with Stalwart's impersonation permission rather than its recovery administrator.
 - Which delivery history the pinned Community release keeps.
-- Which platforms the local test supports after macOS ARM64.
+- Which platforms the local test supports after macOS ARM64. Only `darwin-arm64` is pinned; Stalwart publishes the same archive for Linux and Intel macOS, each needing its own checksum here.
+- The pinned checksum of Stalwart 1.2.0 for macOS ARM64 was computed from the archive as downloaded on 2026-11-25, not compared with a digest upstream publishes (its releases carry Sigstore bundles and build attestations, which the command does not check yet).

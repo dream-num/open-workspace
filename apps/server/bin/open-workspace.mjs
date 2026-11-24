@@ -2,6 +2,7 @@
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { loadLicense, saveLicense } from "./license.mjs";
+import { addMailTest, startMailTest } from "./mail.mjs";
 import { announceReady, manageService } from "./service.mjs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,7 +18,7 @@ if (command === "start" || command.startsWith("--")) {
     options: { data: { type: "string" }, port: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]");
   } else {
     if (!process.env.WORKSPACE_AUTH || (process.env.WORKSPACE_AUTH.trim() === "local" && values["login-link"])) {
       process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
@@ -36,6 +37,8 @@ if (command === "start" || command.startsWith("--")) {
     }
     const { secretKey } = await import("../runtime/platform/server-core/src/config/secrets.js");
     secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
+    // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
+    await startMailTest(process.env.WORKSPACE_DATA, process.env);
     await import("../runtime/apps/api/src/main.js");
     if (values.service) {
       const { realpath } = await import("node:fs/promises");
@@ -59,6 +62,10 @@ if (command === "start" || command.startsWith("--")) {
     envFile: values["env-file"] && resolve(values["env-file"]),
   });
   console.log("Open Workspace service installed.");
+} else if (command === "add" && args[1] === "mail") {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
+  if (!values.test) throw new Error("Only the local test can be added on this machine for now: open-workspace add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");
+  await addMailTest({ data: dataPath(values.data) });
 } else if (command === "upgrade") {
   parseArgs({ args: args.slice(1), options: {} });
   await manageService("upgrade", { package: "@open-workspace/server@latest" });

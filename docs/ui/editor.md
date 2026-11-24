@@ -117,3 +117,22 @@ The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu 
 | Buttons | Cancel, a text button 40px high with padding 0 12px; Translate, a filled button 109×40 with padding 0 24px, at 12% `#1f1f1f` with its label at 30% until a language is chosen; both radius 20px |
 
 The workspace's dialog has the same padding, corners, 56px fields and title. It differs in two places, each on purpose. It is 405px wide, the workspace's width for a dialog unless a dialog sets its own, measured on Google Drive's New folder dialog, where Docs' own is 448px. It is taller, 434px, because it has a third field, the organization's glossary, which Google Docs does not offer. Google Docs has no page for a phone browser, so the phone dialog follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)).
+
+## Embedded
+
+A host's page opens a file's editor in a frame at `/embed/editor` with a session it was issued (AT-02; [Drive, Embedded picker](drive.md#embedded-picker) for the picker).
+
+Google Docs opened by its address with an embedding mode, read on 2026-11-24 in the owner's Business Plus test organization at 1440×867 CSS pixels, light theme, on a test document. Nothing was changed.
+
+| Address | Google Docs |
+| --- | --- |
+| `…/edit?rm=embedded` | No title bar: no product mark, file name, star, Share or account. The menu bar stays at the top (33px), then the toolbar (40px high from 33px down), the ruler (16px) and the editor from 97px down, on `#f8fafd`. The outline at the left and Gemini's panel at the right stay |
+| `…/edit?rm=minimal` | No title bar, no menus and no toolbar: the ruler (16px) and the editor under it |
+| `…/preview` | The page alone, for reading: no ruler, menus or toolbar; the editor fills the window on `#f8fafd` |
+
+| Part | The workspace | Why it differs |
+| --- | --- | --- |
+| Head | One row 48px high above the editor: the product's icon, the file's name, the state of saving, and Save or Reload | Google's embedded mode has no row of its own and saves by itself. A session's editor saves when asked and says where it stands, a conflict included, because the host cannot show that |
+| Menus and toolbar | The editor's own, as the SDK draws them in the frame | The same as `rm=embedded` |
+| Reading | A session issued to read opens the same editor, marked read-only in the head | Google has an address of its own for it, `/preview`. A session's access decides here, not the address |
+| Title bar, sharing, account | Absent | The same: the host's page carries them |

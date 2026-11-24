@@ -67,11 +67,15 @@ test("a portal picks a scoped file and opens its editor without signing in to th
         const box = (selector: string) => Math.round(panel.querySelector(selector)!.getBoundingClientRect().height);
         const style = getComputedStyle(panel);
         return { viewport: panel.clientWidth, content: panel.scrollWidth, panelPadding: style.paddingInlineStart,
-          searchHeight: box(".emb-search"), rowHeight: box(".emb-file"), textSize: style.fontSize, lineHeight: style.lineHeight };
+          searchHeight: box(".emb-search"), rowHeight: box(".emb-file"), tabsHeight: box(".emb-tabs"), textSize: style.fontSize, lineHeight: style.lineHeight };
       });
       expect(geometry.content).toBeLessThanOrEqual(geometry.viewport + 1);
+      // Google Picker's measures (docs/ui/drive.md): the search pill, the tabs and a row are each 48px high.
+      expect(geometry).toMatchObject({ searchHeight: 48, rowHeight: 48, tabsHeight: 48 });
       await test.info().attach(`picker-${viewport.width}.json`, { body: JSON.stringify(geometry), contentType: "application/json" });
     }
+    await expect(picker.getByRole("button", { name: "Portal budget" })).toHaveCSS("font-weight", "500");
+    await expect(picker.locator(".emb-search")).toHaveCSS("border-radius", "9999px");
     await expect(picker.getByRole("button", { name: "Another budget" })).toHaveCount(0);
     await picker.getByRole("searchbox").fill("unmatched");
     await expect(picker.getByRole("status")).toHaveText("No matching files.");

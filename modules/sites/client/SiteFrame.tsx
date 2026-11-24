@@ -37,6 +37,22 @@ function save(file: BoundExport) {
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site: string; version?: number; page?: string }
 
+/**
+ * A Site's page is untrusted and may read what its visitor may read. Its own policy lets it fetch, post and connect
+ * nowhere, but a frame may still send itself to another address, and an address can carry data. Where a frame of
+ * this page may go is the page's to say: from the first Site on, only the workspace's own addresses and the origin
+ * Sites are served from. A policy given this way holds until the page is loaded again and can only be narrowed.
+ */
+const confined = new Set<string>();
+function confine(origin: string) {
+  if (confined.has(origin)) return;
+  confined.add(origin);
+  const policy = document.createElement("meta");
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = `frame-src 'self' blob: ${origin}`;
+  document.head.append(policy);
+}
+
 export function SiteFrame({ target, title, className, onOpened, reload = 0, ownNavigation = true }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
   /** false where the workspace draws the navigation itself, around the frame, as it does for the company home. */
@@ -128,6 +144,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   if (failure) return <div className={`ss-frame-message ${className ?? ""}`} role="alert"><p>{failure}</p></div>;
   if (!frame) return <div className={`ss-frame-message ${className ?? ""}`} role="status"><p>{t("sites.opening")}</p></div>;
   const root = new URL(frame.url);
+  confine(root.origin);
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
   return <div className={`ss-frame-shell ${className ?? ""}`}>
     {ownNavigation && navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>

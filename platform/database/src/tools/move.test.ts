@@ -196,6 +196,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
+    { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

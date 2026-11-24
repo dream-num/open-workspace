@@ -5,7 +5,10 @@
   "type": "module",
   "description": "Region on the server",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

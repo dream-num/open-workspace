@@ -10,6 +10,7 @@ import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
+import type { RegionRepository } from "@open-workspace/region-server/repository";
 import type { ChatRepository } from "@open-workspace/chat-server/repository";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
@@ -38,6 +39,7 @@ import { postgresConfig } from "./postgres/config.ts";
 import { postgresCopilot } from "./postgres/copilot.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresCalendar } from "./postgres/calendar.ts";
+import { postgresRegions } from "./postgres/region.ts";
 import { postgresGlossaries } from "./postgres/glossaries.ts";
 import { postgresEmbedding } from "./postgres/embedding.ts";
 import { postgresFiles } from "./postgres/files.ts";
@@ -59,6 +61,7 @@ import { sqliteConfig } from "./sqlite/config.ts";
 import { sqliteCopilot } from "./sqlite/copilot.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteCalendar } from "./sqlite/calendar.ts";
+import { sqliteRegions } from "./sqlite/region.ts";
 import { sqliteGlossaries } from "./sqlite/glossaries.ts";
 import { sqliteEmbedding } from "./sqlite/embedding.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
@@ -92,6 +95,8 @@ export interface WorkspaceDatabase {
   automation: AutomationRepository;
   /** Business calendars and their versions (G4). */
   calendar: CalendarRepository;
+  /** The regions the operator registered, each organization's region and the moves between regions (G9). */
+  region: RegionRepository;
   /** Who has been given what on each file, the files' settings, and each person's marks are the files' (W5). */
   access: AccessRepository;
   /** Connections to model providers, their models, each organization's uses and usage (A1). */
@@ -139,7 +144,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), region: postgresRegions(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -157,7 +162,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

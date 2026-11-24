@@ -22,7 +22,7 @@ import { instructions, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import type { Skills } from "./skills.ts";
 import type { Work } from "./work.ts";
-import { clarify, frameOf, readTimes, timeBlock, waitingFor } from "./time.ts";
+import { carriesTime, clarify, frameOf, readTimes, waitingFor } from "./time.ts";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import type { ITimeService } from "@open-workspace/intl/time";
 import type { Agents } from "./workspace-agent.ts";
@@ -381,8 +381,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (tool.capability === ANSWER_TOOL && live.answer) return decide(id, { allow: true });
         const refusal = await checkAction(live, tool, input);
         if (refusal) return decide(id, refusal);
-        // A time the person has not settled is never settled by a call: nothing that changes anything runs first (GLB-051).
-        const unsettled = tool.effect !== "none" && live.record.time ? waitingFor(live.record.time.mentions) : undefined;
+        // A time the person has not settled is never settled by a call: nothing that changes anything with a day or a
+        // time in it runs first (GLB-051).
+        const unsettled = tool.effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
         if (unsettled) return decide(id, { allow: false, outcome: "refused", reason: unsettled });
         const forbidden = async (ruled: Ruling) => {
           await refused(live, tool, ruled);

@@ -764,7 +764,8 @@ test("Copilot shows the time it read a request in, asks which day ambiguous word
     await page.goto("/");
     const side = await openPanel(page);
     await script([
-      { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The review." } }] },
+      // The model guesses a day: its call carries a date, and is refused until the person says which.
+      { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The review on 2026-12-05." } }] },
       { text: "Which day do you mean?" },
     ]);
     await composer(page).fill(`Summarize the plan for the review ${words}.`);

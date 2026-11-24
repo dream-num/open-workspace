@@ -106,8 +106,9 @@ copilotScenario("Copilot reads next Saturday in the person's zone and week rule,
   assert.equal((await server.capability("copilot.time.resolve", { text: "x", timeZone: "Mars/Olympus" })).status, 400);
 
   // An outside assistant starts the task over MCP. The model tries to act at once: refused, and it asks instead.
+  // The model guesses a day: its call carries the date, and is refused.
   await script([
-    { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The review." } }] },
+    { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: `The review on ${mention.candidates![0].value.date}.` } }] },
     { text: "Which do you mean?" },
   ]);
   const first = await server.tool<Run>("copilot_run_start", { prompt: `Summarize the plan for the review ${words}.` });

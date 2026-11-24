@@ -274,6 +274,8 @@ test("a run reads its prompt's times in a frame fixed at its start; an ambiguous
           const before = await hooks.before({ id: "c1", tool: invite, input: { day: "2026-11-30" } });
           outcomes.push(before.allow ? "allowed" : `${before.outcome}: ${before.reason}`);
           outcomes.push((await hooks.before({ id: "c2", tool: look, input: {} })).allow ? "read allowed" : "read refused");
+          // A change that names no day decides nothing about what the person meant.
+          outcomes.push((await hooks.before({ id: "c2b", tool: invite, input: { note: "Agenda attached" } })).allow ? "undated allowed" : "undated refused");
           await steered;
           const after = await hooks.before({ id: "c3", tool: invite, input: { day: "2026-12-07" } });
           outcomes.push(after.allow ? "allowed" : `${after.outcome}`);
@@ -295,7 +297,7 @@ test("a run reads its prompt's times in a frame fixed at its start; an ambiguous
   release();
   for await (const _event of runs.follow(run.id, 0, ny, new AbortController().signal)) { /* until it ends */ }
   assert.match(outcomes[0], /^refused: Nothing that changes anything runs until the person says what they meant by "next Monday at 10:00"/);
-  assert.deepEqual(outcomes.slice(1), ["read allowed", "allowed"]);
+  assert.deepEqual(outcomes.slice(1), ["read allowed", "undated allowed", "allowed"]);
   const kept = await repository.run("default", run.id);
   assert.deepEqual([kept?.time?.frame.today, kept?.time?.mentions[0].state, kept?.time?.mentions[0].value],
     ["2026-11-29", "clarified", { kind: "dateTime", local: "2026-12-07T10:00:00", timeZone: "America/New_York", instant: "2026-12-07T15:00:00.000Z" }]);

@@ -400,6 +400,12 @@ export function clarify(mentions: TimeMention[], said: TimeMention[]): { mention
   return { mentions: next, settled };
 }
 
+/**
+ * Whether a call's input names a day or a time as a typed value: what a guess at an ambiguous expression becomes. A
+ * call that carries only words, such as a text to summarize, does not decide what the person meant.
+ */
+export const carriesTime = (input: unknown): boolean => /\d{4}-\d{2}-\d{2}|\b\d{2}:\d{2}(:\d{2})?\b/.test(JSON.stringify(input ?? null));
+
 /** A run's mentions that still wait for the person, as the sentence a refused call gives the model. */
 export function waitingFor(mentions: TimeMention[]): string | undefined {
   const pending = mentions.filter(pendingTime);
@@ -423,6 +429,6 @@ export function timeBlock(answer: TimeAnswer): string {
     else if (entry.state === "ambiguous") lines.push(`- "${entry.text}" is ambiguous: ${entry.meaning}. ${entry.question}`);
     else lines.push(`- "${entry.text}" cannot be worked out: ${entry.meaning}. ${entry.question}`);
   }
-  if (mentions.some(pendingTime)) lines.push("Before anything that changes something, ask the person what they meant by the expressions above that are ambiguous or cannot be worked out, and wait for their answer: such calls are refused until they say.");
+  if (mentions.some(pendingTime)) lines.push("Before anything that changes something on a day or at a time, ask the person what they meant by the expressions above that are ambiguous or cannot be worked out, and wait for their answer: such calls are refused until they say.");
   return lines.join("\n");
 }

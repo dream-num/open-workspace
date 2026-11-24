@@ -13,11 +13,11 @@ The AI-07 provider runs use local HTTP stand-ins with synthetic accounts and key
 
 ## A5: automatic translation
 
-Planned, from [decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md). Each step is one pull request.
+Built in part, from [decision 0053](../../docs/decisions/0053-automatic-translation-and-dedicated-services.md). Each step is one pull request.
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| A5.1 | Contracts in `platform/core`: `translation.automatic`, `messages` on `translation.message.translate` with the language found, `translation.status.get`, the dedicated-service declaration in a manifest | planned |
+| A5.1 | Contracts in `platform/core`: `translation.automatic`, `messages` on `translation.message.translate` with the language found, `translation.status.get`, the dedicated-service declaration in a manifest | done, without the dedicated-service declaration, which goes with A5.2: the [definitions](../../platform/core/src/translation.ts) and their [test](../../platform/core/src/translation.test.ts) |
 | A5.2 | Dedicated services in `modules/models`; the machine translation presets moved; Admin › Apps › Translation (AI-09) | planned |
-| A5.3 | The setting at three levels, kept translations and their removal, on SQLite and PostgreSQL (CAT-45) | planned |
-| A5.4 | Chat's client: the switch in its settings, the translated message with its original, the action on one message kept, and both hidden where no translator is configured; compared with Google Chat at both sizes (CAT-44, CAT-46) | planned |
+| A5.3 | The setting at three levels, kept translations and their removal, on SQLite and PostgreSQL (CAT-45) | done: [server tests](server/messages.test.ts), and [over HTTP and MCP](../../apps/api/src/chat-translation.test.ts) on both databases; migration 182 |
+| A5.4 | Chat's client: the switch in its settings, the translated message with its original, the action on one message kept, and both hidden where no translator is configured; compared with Google Chat at both sizes (CAT-44, CAT-46) | built, with the [browser cases](../../tests/chat.spec.ts) written and not yet run; built from the measures in [ui/chat.md](../../docs/ui/chat.md#with-a-second-person-measured-on-2026-11-23), not compared on screen |

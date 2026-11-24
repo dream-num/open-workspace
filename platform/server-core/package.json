@@ -37,6 +37,7 @@
     "./knowledge": "./src/knowledge.ts",
     "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",
+    "./directory": "./src/directory.ts",
     "./memberships": "./src/memberships.ts",
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",

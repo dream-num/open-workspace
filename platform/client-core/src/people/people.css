@@ -1,0 +1,49 @@
+/* The people picker, the @ menu and the person card (PE1). The picker follows Google Chat's mention picker as measured
+   on 2026-11-23 (docs/ui/chat.md, "Mention picker"); the mention pill follows "A mention and reactions". The card was
+   not measured against Google's hover card: it uses the interface pack's tokens (docs/ui/README.md, "People"). */
+
+.pp-field { position: relative; display: inline-block; min-width: 280px; }
+.pp-field > input { width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px; border: 1px solid var(--ow-color-outline, #747775); border-radius: 4px;
+  background: var(--ow-color-surface, #fff); color: var(--ow-color-on-surface, #1f1f1f); font: 400 14px/20px Roboto, "DM Sans Variable", sans-serif; }
+.pp-field > input:focus { outline: none; border-color: var(--ow-color-primary, #0b57d0); box-shadow: inset 0 0 0 1px var(--ow-color-primary, #0b57d0); }
+
+.pp-popup { position: absolute; z-index: 20; inset-inline-start: 0; top: calc(100% + 4px); width: min(533px, calc(100vw - 32px)); max-height: 392px; overflow: auto;
+  box-sizing: border-box; border: 2px solid #f0f4f9; border-radius: 28px; background: var(--ow-color-surface, #fff);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); }
+.pp-popup.pp-mentions { top: auto; bottom: calc(100% + 4px); }
+.pp-list { margin: 0; padding: 8px 0; list-style: none; }
+.pp-heading { padding: 8px 12px 4px 16px; font: 500 14px/20px "Google Sans", Roboto, sans-serif; color: var(--ow-color-on-surface-variant, #444746); }
+.pp-option { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px 0 16px; cursor: pointer; }
+.pp-option[aria-selected="true"] { background: #e1e3e1; }
+.pp-who { display: grid; min-width: 0; }
+.pp-name { font: 400 14px/20px Roboto, sans-serif; color: var(--ow-color-on-surface, #1f1f1f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-detail { font: 400 12px/16px Roboto, sans-serif; color: var(--ow-color-on-surface-variant, #444746); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-end { padding: 8px 16px; font: 400 14px/20px Roboto, sans-serif; color: #747775; }
+.pp-avatar { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
+  background: var(--ow-color-secondary-container, #c2e7ff); color: var(--ow-color-on-secondary-container, #001d35); font: 500 14px/1 "Google Sans", Roboto, sans-serif; }
+.pp-avatar.group { background: var(--ow-color-surface-container, #f0f4f9); color: var(--ow-color-on-surface-variant, #444746); }
+.pp-avatar.agent { background: var(--ow-color-primary-container, #d3e3fd); color: var(--ow-color-on-primary-container, #041e49); }
+
+.pc-holder { position: relative; display: inline; }
+.pc-trigger { cursor: default; border-radius: 4px; }
+.pc-trigger:focus-visible { outline: 2px solid var(--ow-color-primary, #0b57d0); outline-offset: 1px; }
+.pc-popup { position: absolute; z-index: 30; inset-inline-start: 0; top: calc(100% + 4px); display: block; width: 320px; }
+.pc-card { box-sizing: border-box; padding: 16px; border-radius: 16px; background: var(--ow-color-surface, #fff); color: var(--ow-color-on-surface, #1f1f1f);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); font: 400 14px/20px Roboto, sans-serif; white-space: normal; text-align: start; }
+.pc-head { display: flex; gap: 16px; align-items: center; }
+.pc-head .pp-avatar { font-size: 28px; }
+.pc-names { display: grid; min-width: 0; }
+.pc-name { font: 400 22px/28px "Google Sans", Roboto, sans-serif; overflow: hidden; text-overflow: ellipsis; }
+.pc-line { color: var(--ow-color-on-surface-variant, #444746); overflow-wrap: anywhere; }
+p.pc-line { margin: 12px 0 0; }
+.pc-mark { justify-self: start; padding: 0 8px; border-radius: 8px; background: var(--ow-color-surface-container, #f0f4f9); font-size: 12px; line-height: 20px; }
+.pc-facts { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--ow-color-on-surface-variant, #444746); }
+.pc-unavailable { display: flex; gap: 6px; align-items: center; color: var(--ow-color-on-surface-disabled, rgb(31 31 31 / 38%)); }
+.pc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pc-action { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline, #747775); border-radius: 8px;
+  background: none; color: var(--ow-color-on-surface-variant, #444746); font: 500 14px/20px "Google Sans", Roboto, sans-serif; cursor: pointer; }
+.pc-action:hover { background: var(--ow-color-state-hover, rgb(68 71 70 / 8%)); }
+
+.pc-mention > .pc-trigger { display: inline-block; height: 18px; padding: 0 4px; border-radius: 9999px; background: var(--ow-color-surface, #fff);
+  color: var(--ow-color-primary, #0b57d0); font: 500 14px/18px "Google Sans", Roboto, sans-serif; vertical-align: baseline; }
+.pc-mention.me > .pc-trigger { padding: 0 4px 0 2px; background: #00639b; color: #fff; font-weight: 700; }

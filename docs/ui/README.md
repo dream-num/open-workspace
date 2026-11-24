@@ -160,6 +160,16 @@ Google's menus, dialogs and buttons now name "Google Sans Flex" first in their f
 
 Not measured in this pass: the 390×844 width, since the Chrome window cannot be narrower than a 606px viewport and Drive keeps its desktop layout there, scrolling sideways; and the dark theme, since switching it is a preference of the account; it was read on 2026-11-24 with that preference changed for the reading and set back ([drive.md](drive.md#google-drive-in-the-dark-theme)). The phone width was read on 2026-11-24 in a browser that emulates it: [what Google serves to a phone browser](references.md#what-google-serves-to-a-phone-browser).
 
+## People
+
+The shared people picker, the @ menu, the mention pill and the person card of `platform/client-core/src/people/` (PE1, [requirements-people-and-mentions.md](../requirements-people-and-mentions.md)). They were built on 2026-11-24 from measures already recorded; nothing new was measured, and the comparison side by side with Google's is still to be made.
+
+| Part | Built after | Measures |
+| --- | --- | --- |
+| Picker and @ menu | Google Chat's mention picker as measured on 2026-11-23 ([chat.md](chat.md), "Mention picker") | A panel up to 533 px wide and 392 px high, white, radius 28 px, a 2 px `#f0f4f9` border and a shadow; headings People, Groups, Agents in 500 14px/20px `#444746`; rows 44 px, padding 0 12px 0 16px, the active one `#e1e3e1`; a 32 px picture, the name 14px/20px, the address or what marks the entry (a guest, an agent's person, a group's size) 12px/16px; "No more results" 14px `#747775`. It opens under a field and above a composer |
+| Mention in a text | Google Chat's sent mention ([chat.md](chat.md), "A mention and reactions") | A pill 18 px high, radius 9999 px, 500 14px `#0b57d0` on white; a mention of the reader `#00639b` with white 700 text |
+| Person card | Not measured: Google's hover card in Docs and Chat is still to be captured | A card 320 px wide, radius 16 px, padding 16 px, the interface pack's elevation; a 64 px picture, the name 400 22px/28px, the reading, a guest's mark, the address; local time, free or busy shown as not available with its reason, the groups; the installed apps' actions and Copy email as outlined buttons 32 px high, radius 8 px |
+
 ## Size budget
 
 | Measure | Now | Budget |

@@ -42,3 +42,6 @@
 .og-field input, .og-field select, .og-field textarea { height: 40px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading, inherit); color: #1f1f1f; background: #fff; }
 .og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
 .og-dialog .text-button.destructive { color: #b3261e; }
+/* The reading under a name (PE1), in the console's secondary text. */
+.og-reading { display: block; color: #5f6368; font-size: 12px; line-height: 16px; }
+.og-inline .pp-field { min-width: 320px; }

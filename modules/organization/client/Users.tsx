@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
-import { MailPlus, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { forgetCards } from "@open-workspace/client-core/people/directory";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { MailPlus, PenLine, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { peopleCapabilities } from "@open-workspace/core/people";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 
@@ -20,6 +23,7 @@ export default function Users() {
   const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<Member>();
+  const [reading, setReading] = useState<Member>();
   const [failure, setFailure] = useState("");
   const pending = invitations.answer ?? [];
   // Owners make owners; an administrator offers the roles below it.
@@ -53,7 +57,10 @@ export default function Users() {
         const locked = !reader.owner && member.role === "owner";
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
-            <span>{member.name}{self && <em>{t("organization.you")}</em>}</span></span></td>
+            <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
+              {member.reading && <small className="og-reading">{member.reading}</small>}</span>
+            {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
+              aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
           <td>{member.email ?? "—"}</td>
           <td>{reader.administers && !locked
             ? <select className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
@@ -88,6 +95,7 @@ export default function Users() {
     </section>}
 
     {inviting && <Invite roles={offered} onClose={() => setInviting(false)} onDone={invitations.reload}/>}
+    {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {removing && <FormDialog title={t("organization.users.removeTitle", { name: removing.name })} action={t("organization.users.remove")} destructive
       onClose={() => setRemoving(undefined)} onSubmit={() => capability("organization.member.remove", { userId: removing.userId }).then(members.reload)}>
       <p>{t("organization.users.removeLead")}</p>
@@ -109,5 +117,17 @@ function Invite({ roles, onClose, onDone }: { roles: readonly WorkspaceRole[]; o
       <select value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
         {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
       </select></label>
+  </FormDialog>;
+}
+
+/** How a member's name is read: pinyin, kana or a romanization, so the directory finds them by it (PE1, PAT-09). */
+function Reading({ member, self, onClose, onDone }: { member: Member; self: boolean; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [value, setValue] = useState(member.reading ?? "");
+  return <FormDialog title={t("organization.users.readingOf", { name: member.name })} action={t("organization.save")} onClose={onClose}
+    onSubmit={() => capability(peopleCapabilities.update.id, { ...(self ? {} : { userId: member.userId }), reading: value.trim() }).then(onDone)}>
+    <p>{t("organization.users.readingLead")}</p>
+    <label className="og-field">{t("organization.users.reading")}
+      <input value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus/></label>
   </FormDialog>;
 }

@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
+import type { BrandSource } from "./brand";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
 import { translate, translateText, type Locale } from "./i18n";
@@ -167,6 +168,12 @@ export interface AppManifest {
    * first app in the launcher's order that names an address has it. It loads what it needs itself.
    */
   landing?: () => Promise<string | undefined>;
+  /**
+   * The organization's brand, when this app is where it is kept (brand.ts): its name, marks, color, font, shape and
+   * links, which the frame writes over the interface pack for every app. Asked once who is signed in is known, and
+   * again after the events it names; the first app in the launcher's order that has one is asked.
+   */
+  brand?: BrandSource;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
@@ -231,6 +238,8 @@ export async function landingAddress(off: readonly string[] | undefined): Promis
   }
   return undefined;
 }
+/** Where the organization's brand is read from: the first installed app that keeps one. */
+export const brandSource = (): BrandSource | undefined => installed.find((app) => app.brand && app.state !== "planned")?.brand;
 /** Every kind an app declares, in launcher order. */
 export const fileKinds = () => [...kinds.values()].map((entry) => entry.kind);
 export const kindById = (id: Kind) => kinds.get(id)?.kind;

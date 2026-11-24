@@ -76,14 +76,18 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 ### What the call shows of its media (R3)
 
-Nothing here was measured anew: R3 uses the values recorded above and the classes R2 made from them, and was not compared with Google Meet on a screen, since no call carries media yet.
+Nothing here was measured anew. R3 takes the values recorded above, and was not compared with Google Meet on a screen: the page's calls with real media have not run in a browser yet.
 
-| Part | Open Workspace |
-| --- | --- |
-| Microphone and camera | Two buttons at the start of the control bar, in the bar's own button shape, red when off as Google Meet's are. Without the "^" settings half, which is not built. Disabled, with the reason as their title, while the call has no media, while it is being set up, where the page has no media device, and where the call's rules do not let the person publish |
-| The state of the media | One line above the stage, only when media is not live: unavailable, being set up, reconnecting, not possible with this browser's formats, or not possible in this version of the page. Google Meet has no such line; it stands where a call here can be joined without any media |
-| Tiles | The muted badge at the top right of a tile whose person has no microphone on, from the call's own list of tracks. A camera's video fills its tile, one's own mirrored. A video this browser has no codec for says so on the tile instead of staying black |
-| A host's stop | A line says that a host turned the microphone or camera off, and that the person can turn it on again where the rules allow. Google Meet shows a snackbar; its measures are not recorded |
+| Part | Open Workspace | From the values above |
+| --- | --- | --- |
+| Page and tiles | `#131314`. A tile has a 24px radius, the name in 500 16px/24px white at the bottom left and a 28px muted badge at the top right, from the call's own list of tracks. A camera's video fills its tile, one's own as in a mirror unless it is a phone's back camera. A camera that is paused shows the person's picture, not its last frame. A video this browser has no codec for says so on the tile | The colour, the radius, the name and the badge. The tile keeps `#3c4043`, not the person's colour, and the self-view is a tile of the grid, not a floating one |
+| Control bar | Buttons 48px high with a 24px radius on `#333537` with `#e3e3e3` icons: microphone, camera, Present and Raise hand 56×48, Leave call 72×48 on `#db372d`. A button that is on, Present while presenting, turns `#a8c7fa` with `#062e6f` and a 12px radius. On a phone a round 48px button turns the camera, shown while the camera is on, and Present is left out, since a phone's browser shares no screen | The sizes, the radius and the colours. Without the "^" settings halves, reactions, captions and More options, which are not built. Microphone and camera are red (`#ea4335`) when off; Google Meet's own value for that was not recorded |
+| Disabled controls | Microphone, camera and Present are disabled, with the reason as their title, while the call has no media, while it is being set up, where this browser cannot carry it, and where the call's rules do not let the person publish that kind. What a host stopped does not disable the control: the person may turn it on again where the rules allow | Not measured |
+| Presenting | A pill at the top, 36px high on `#282a2c` with an 18px radius: "You are presenting" and "Stop presenting", 32px high on `#a8c7fa`. A shared screen fills a tile with an 8px radius at the left, one's own too, and the people stand in a column at the right, a quarter of the width. The browser's own picker chooses what is shared | The pill's height, colours and radius, the screen tile's radius, and the column. Without the presentation-audio switch, annotation, and scroll and zoom |
+| The state of the media | One line above the stage, only when media is not live: unavailable, being set up, reconnecting, not possible with this browser's formats, or not started by this browser. Further lines say that a host turned a device off, that the browser paused the camera or the microphone, that a device could not be opened and why, and that the browser holds back sound until the person allows it, with a "Turn on sound" action in `#8ab4f8` | Google Meet has no such lines; it shows snackbars, whose measures are not recorded. The action's colour is the snackbar action's |
+| Lobby | Unchanged. The microphone and camera that are on when Join is pressed are on in the call, with the devices chosen there. "Present" stays disabled: a screen is shared from the call's controls | |
+
+Still apart from Google Meet in the call: the side panels are light where Google Meet's are dark (`#1e1f20`, 358px, radius 20px), the bar has no time and code at the top left of the page, and the panels' buttons at the bottom right are text.
 
 ## Not measured
 

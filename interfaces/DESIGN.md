@@ -34,6 +34,16 @@ function unreadable(tokens: ResolvedTokens): { pair: string; ratio: number }[]; 
 - An arrangement is data. The platform checks it against the command catalog when the page starts and leaves out, with a warning, what names a command that is not there.
 - A frame is a component with named places. It is given the places filled and never the engine.
 
+## Brand
+
+Built in U4. What a brand may hold is decided once, in `platform/server-core/src/config/brand.ts`, and every pack is checked against it, so that the server never needs to know which packs are installed.
+
+- **Color.** The company's color is step 600 of the primary ramp, kept exactly. The other nine steps are its hue in Oklab at a fixed relative luminance and a fixed share of its chroma, the luminance and the shares being those of the default pack's ramp: `#0b57d0` gives the default ramp back, and any other color a ramp of the same weights. Since every step but 600 has a fixed luminance, a pair of steps a pack writes text with has the same contrast whatever the color.
+- **What is refused.** Step 600 is the one step whose luminance is the company's. The rule: text in it reads on step 100 of its ramp and white reads on it, 4.5 to 1 (WCAG 2.2, 1.4.3). A color that fails is refused when it is saved, with the ratio measured and the nearest shade of the same hue that passes; nothing is silently replaced. A pack may therefore put the primary color on step 100 or on anything lighter, and white on it; `scripts/tokens.test.mjs` runs the pack's own contrast pairs, in light and dark, over a wheel of colors at the edge of the rule.
+- **Shape and font** are modifiers of the token set beside the theme (`theme.resolver.json`), each context a token file that overrides radii or the two interface font stacks. The generated stylesheet has a block per context, `:root[data-shape="square"]`, and the page names the context in effect. A font is a stack of the device's own fonts: none is fetched.
+- **What follows the color.** A context that took a step of the ramp as a literal with an alpha, as the hover tint and a switch's track do, follows the brand's ramp through `color-mix` under `:root[data-brand-color]`, which only a branded page matches: an unbranded page keeps the generated values byte for byte.
+- **On the page.** `platform/client-core/src/brand.ts` writes the ramp as custom properties on the root element and sets `data-brand-color`, `data-shape` and `data-font`. It is given the brand ready-made by the app that keeps it (`AppManifest.brand`; Admin reads `admin.brand.get`), keeps the last one in the browser so that the next load wears it at once, and reads it again on `admin.brand.changed`. The first script holds no pack and no color arithmetic.
+
 ## Interface
 
 The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui/README.md). The second pack follows Microsoft 365. Each pack names its reference and keeps its measures in its own folder.
@@ -42,3 +52,7 @@ The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui
 
 - Whether the token file is written by hand or exported from a design tool
 - Which properties of Univer's own panels the theme does not reach; listed in U1
+- A brand's own typeface. A brand chooses among the device's fonts today. A typeface of the company's needs its files, which only a deployment can bring (`platform/client-core/src/fonts.ts` registers a deployment's sets); whether an organization may upload font files, and under which license check, is not settled
+- Whether a color that fails should rather be adjusted than refused. U4 refuses and offers the nearest readable shade, as [the design](../docs/design/interface.md#3-tokens) says a brand is refused on saving; Material's way, deriving every role from a seed and never showing the seed itself, would accept any color and show none exactly
+- An editor that is open when the brand changes keeps its theme until it is opened again: the engine's theme is read from the tokens when the editor mounts
+- The pack's own stylesheets outside the four U1 migrated, Admin's among them, still write some colors out, so they do not follow a brand; migrating them is U1's remainder

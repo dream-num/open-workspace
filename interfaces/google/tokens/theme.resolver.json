@@ -25,6 +25,38 @@
         ]
       },
       "default": "light"
+    },
+    "shape": {
+      "contexts": {
+        "default": [],
+        "soft": [
+          {
+            "$ref": "shape.soft.tokens.json"
+          }
+        ],
+        "square": [
+          {
+            "$ref": "shape.square.tokens.json"
+          }
+        ]
+      },
+      "default": "default"
+    },
+    "font": {
+      "contexts": {
+        "default": [],
+        "system": [
+          {
+            "$ref": "font.system.tokens.json"
+          }
+        ],
+        "serif": [
+          {
+            "$ref": "font.serif.tokens.json"
+          }
+        ]
+      },
+      "default": "default"
     }
   },
   "resolutionOrder": [
@@ -33,6 +65,12 @@
     },
     {
       "$ref": "#/modifiers/theme"
+    },
+    {
+      "$ref": "#/modifiers/shape"
+    },
+    {
+      "$ref": "#/modifiers/font"
     }
   ]
 }

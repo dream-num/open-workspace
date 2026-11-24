@@ -6,7 +6,8 @@
   "description": "Admin in the page: the settings of every module, as forms drawn from their definitions",
   "exports": {
     ".": "./manifest.tsx",
-    "./pages": "./pages.ts"
+    "./pages": "./pages.ts",
+    "./brand-page": "./brand-page.ts"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -26,6 +27,11 @@
         "from": "./pages",
         "many": true,
         "order": 5
+      },
+      {
+        "export": "brandPage",
+        "from": "./brand-page",
+        "order": 6
       }
     ]
   }

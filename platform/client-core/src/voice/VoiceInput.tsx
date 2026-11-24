@@ -7,11 +7,19 @@ import { deviceRecognizers, installDeviceLanguage, type DeviceRecognizers } from
 import { listen, type ListeningSession, type VoicePhase } from "./session";
 import "./voice.css";
 
+/**
+ * What was said, within the text handed to the composer: the words as they were recognized, where they stand in that
+ * text, the language they were spoken in, and whether the organization has this use's transcripts tidied before
+ * they are sent (VOI-013). A composer that tidies sends `said` alone to the tidying capability (VOICE_TIDY in the
+ * voice protocol), never what was typed around it, and puts the answer in its place.
+ */
+export interface VoiceHeard { said: string; start: number; end: number; language?: string; tidy: boolean }
+
 export interface VoiceInputProps {
   use: string;
   editor: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
   /** The composer sends or keeps the complete edited input through its ordinary path. */
-  onText(text: string, ending: VoiceEnding, cursor: number): void;
+  onText(text: string, ending: VoiceEnding, cursor: number, heard: VoiceHeard): void;
   language?: string;
   hints?: string[];
   encrypted?: boolean;
@@ -72,6 +80,9 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
     return () => { revision.current++; active.current?.cancel(); active.current = undefined; window.removeEventListener("focus", refresh); };
   }, [refresh]);
   const blocked = settings?.state !== "ready";
+  // Read when the words arrive, which is after the listening began: an administrator's change holds for them.
+  const tidies = useRef(false);
+  tidies.current = Boolean(settings?.tidy) && !encrypted;
   // The pack for this language can be fetched to the device, and the organization allows the device to listen.
   const pack = own?.pack && settings?.engines.includes("device") ? own : undefined;
   // Where only the device may listen, the missing pack is the reason, and fetching it the way out.
@@ -88,7 +99,9 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
     const from = changed ? input.selectionStart ?? input.value.length : saved.from;
     const to = changed ? input.selectionEnd ?? from : saved.to;
     const result = insertTranscript(input.value.slice(0, from), input.value.slice(to), spoken, lang ?? language);
-    resume.current(result.text, ending, result.cursor);
+    const said = spoken.trim();
+    const spokenIn = lang ?? language;
+    resume.current(result.text, ending, result.cursor, { said, start: result.cursor - said.length, end: result.cursor, ...(spokenIn ? { language: spokenIn } : {}), tidy: tidies.current });
     if (ending === "review") requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
   }
   function reset() {

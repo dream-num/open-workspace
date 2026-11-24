@@ -12,6 +12,7 @@
     "./group-administration": "./src/group-administration.ts",
     "./admin": "./src/admin.ts",
     "./apps": "./src/apps.ts",
+    "./brand": "./src/brand.ts",
     "./capabilities": "./src/capabilities.ts",
     "./covers": "./src/covers.tsx",
     "./direction": "./src/direction.ts",

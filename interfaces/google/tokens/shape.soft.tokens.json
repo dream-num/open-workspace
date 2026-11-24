@@ -1,0 +1,15 @@
+{
+  "$description": "A brand's soft shape (U4): every corner rounded a little and none fully. Radii above 8px, and the pill, become 8px; the circle of a person's picture stays.",
+  "radius": {
+    "$type": "dimension",
+    "12": {"$value": {"value": 8, "unit": "px"}},
+    "14": {"$value": {"value": 8, "unit": "px"}},
+    "16": {"$value": {"value": 8, "unit": "px"}},
+    "18": {"$value": {"value": 8, "unit": "px"}},
+    "20": {"$value": {"value": 8, "unit": "px"}},
+    "22": {"$value": {"value": 8, "unit": "px"}},
+    "24": {"$value": {"value": 8, "unit": "px"}},
+    "28": {"$value": {"value": 8, "unit": "px"}},
+    "pill": {"$value": {"value": 8, "unit": "px"}}
+  }
+}

@@ -38,6 +38,25 @@ Needs: V1 (the shared voice input in `platform/client-core/src/voice/` and the m
 
 Proves: VAT-01, VAT-02 as a person sees them (`tests/copilot.spec.ts`, "voice input in the composer"); what a program does of them over HTTP and MCP on both databases (`apps/api/src/copilot.test.ts`); the run and its store (`server/runs.test.ts`, `server/testing.ts` against memory, SQLite and PostgreSQL).
 
+## V5: Tidied transcripts and answers read aloud
+
+Needs: V1 (the shared voice input), V2 (it in the composer), A1 (the models module), and this package's steps in [the models module](../models/PLAN.md#v5-tidying-and-reading-aloud), which come first.
+
+1. The speech contracts: the use's name, a person's choice, an answer as audio, and `spokenText`, what a voice reads of an answer. Done: `contracts/speech.ts`.
+2. The server: the use `copilot.speech` and the setting `copilot.readAloud` in the manifest; `copilot.run.speak`, `copilot.speech.get` and `copilot.speech.set`. Done: `server/speech.ts`, `server/capabilities.ts`, `server/index.ts`.
+3. The composer: the words said sent to the tidying capability, the answer held as a proposal with the words as said, Undo. Done: `client/tidy.ts`, `client/Conversation.tsx`.
+4. Reading aloud in the page: the button under an answer, the person's choice in the voice input's menu, the speech model or the device's voice as the workspace says, and everything that ends a reading. Done: `client/speech.ts`, `client/store.ts`, `client/Conversation.tsx`.
+
+The package has scenarios of its own, from VOI-013 and VOI-022 of [requirements-voice-input.md](../../docs/requirements-voice-input.md) and section 7 of the [voice design](../../docs/design/voice-input.md#7-copilot). V5-01 to V5-03, V5-05 and V5-06 are the models module's and are in [its plan](../models/PLAN.md#v5-tidying-and-reading-aloud); Copilot's are:
+
+| Id | Scenario | Requirements | Held by |
+| --- | --- | --- | --- |
+| V5-04 | With tidying on, what was said waits in the composer tidied, with the words as said beside it; Undo brings them back; nothing is sent until Send, and what is sent is marked as spoken; the model saw the words said and nothing typed around them. A transcript the model left as it was, or an answer with words that were not said, goes as it would without tidying | VOI-013, VOI-002, VOI-020 | `client/tidy.test.ts`; `tests/copilot.spec.ts`, "tidied transcripts and answers read aloud (V5)", written and not run |
+| V5-07 | Only the answer's text reaches the voice, without Markdown's marks and code: no call Copilot made, nothing a call gave back, no prompt; another person's run is not found; a run still working, or without text, is refused and no model is called | VOI-022, VOI-011 | `contracts/speech.test.ts`, `server/speech.test.ts`; `apps/api/src/copilot-speech.test.ts` over HTTP and MCP on SQLite and PostgreSQL |
+| V5-08 | Reading each new answer is off until a person turns it on for themselves, over HTTP and MCP; one person's choice is theirs alone; an organization's lock holds | VOI-022, VOI-040 | `server/speech.test.ts`; `apps/api/src/copilot-speech.test.ts` on both databases |
+| V5-09 | Without a speech model the device's own voice reads an answer when its person asks: the answer's text alone, by a voice that stays on the device, with nothing sent to the server; nothing is read unasked; reading stops on the stop control, on typing, on a new prompt and on leaving. A device whose only voice is its maker's service, or an organization that turned engines on the device off, reads nothing, and the button says why | VOI-022, VOI-007, VOI-010 | `tests/copilot.spec.ts`, written and not run |
+| V5-10 | With a speech model the answer is read by it, its text alone, with the organization's voice; a person who chose to have answers read hears each new one as it arrives, until they turn that off | VOI-022, VOI-040 | `tests/copilot.spec.ts`, written and not run |
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

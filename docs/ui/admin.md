@@ -82,6 +82,27 @@ Account › Data regions and Reporting › Operations were built with G9 on 2026
 | Operations | Not there: Google runs its own servers | Reporting › Operations, for the deployment's administrators: a table of checks, each "Working", "Degraded" or "Not working" and whether it affects "Only what is shown" or "Whether work goes on"; the runtime's versions; the languages with what the page's catalogs lack; where providers keep and compute data and whether the organization's policy allows each |
 
 At 390 px the facts table's first column narrows to 120px, the forms use one column, and each table scrolls inside itself; `tests/regions.spec.ts` checks that the document is no wider than the screen, in Chinese. That test was written and not run when this was recorded.
+## Brand (U4)
+
+Admin › Account › Brand, built on 2026-11-24. **No Google screen was opened or measured for it.** What it follows is Google's published help, [Add your logo to Google Workspace](https://knowledge.workspace.google.com/admin/getting-started/add-your-logo-to-google-workspace), read that day, and the console's own rows as measured [below](#a-services-settings). The screens issue #18 names (Account › Account settings › Personalization, and a custom logo in Drive's header) remain to be captured and compared.
+
+| Part | Google Workspace, by its help | Here |
+| --- | --- | --- |
+| Where | Admin console › Account › Account settings › Personalization | Admin › Account › Brand |
+| What is set | A logo, and nothing else of the interface | The name, the logo, a small mark, one color, a font, the shape of corners and links for the apps launcher ([design/interface.md](../design/interface.md#8-how-far-a-company-can-go)) |
+| The logo | JPEG, PNG or GIF, not animated; "displayed at exactly 320 x 132 pixels"; no size in bytes is given | PNG, JPEG, GIF or WebP, told by its bytes; at most 320 by 132 pixels, Google's number, and 10 KB, the number Microsoft 365 gives for an organization's logo ([Customize the Microsoft 365 theme](https://learn.microsoft.com/en-us/microsoft-365/admin/setup/customize-your-organization-theme)), each a setting a deployment raises. SVG is refused |
+| Where it shows | "At the top of each user's window" in Gmail, Calendar, Drive and the others; not on mobile; only to the organization's own users; up to four days after saving | In every header, before the account, drawn within the 40px height of the header's controls and at most 160px wide; on a screen up to 600px wide the small mark stands there, 32px, or nothing; to people signed in to the organization; at once, and on other people's open pages when `admin.brand.changed` arrives |
+| Marks of others | The logo may not contain Google's trademarks | The workspace draws no company's mark of its own for a brand: a link in the launcher gets its initial on the primary container color |
+
+The page uses the console's rows as they are (`.ad-setting`: name and description at the start, the control at the end, measured on 2026-11-23). Its own parts, none measured against Google:
+
+- **Preview.** A card, radius 16px, with a 64px bar as the product bars have (the logo or the name before a 32px circle where the account is) and four samples drawn with the interface pack's tokens alone: a filled button 40px high with the pill radius, a selected chip with radius 8px on the primary container, a text field with radius 4px, a link. The whole page wears the draft, so the header above shows it too.
+- **Brand color.** A 40px color well beside a 128px field for `#rrggbb`. Under it the measure: "Readable: 6.13 to 1 as text on its light tint and 7.94 to 1 under white text. Text needs 4.5 to 1.", or in the error color what cannot be read, with a button "Use #…" that takes the nearest readable shade. Save is disabled while the color cannot be read.
+- **Logo and Mark.** The current picture in a bordered box (at most 320 by 132, the mark 64 by 64), then Upload or Replace and Remove. A picture is saved as it is chosen.
+- **Navigation links.** A row per link: a label, an address, Remove; "Add a link" under them, up to twelve.
+- **The launcher.** The organization's links are a second card under the apps, with the tiles' measures (96px high, three to a row), each with its initial in a 40px circle.
+
+Not compared with Google: every size and color of this page, the place of the logo in Drive's header, and the header at 390px. Admin's own stylesheet still writes its colors out (`admin.css`, not among the four U1 migrated), so the console's buttons and navigation keep Google's blue under a brand; the preview, the product bar and the launcher follow it.
 
 ## What differs
 

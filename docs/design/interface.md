@@ -156,7 +156,7 @@ There is one interface, Google's, and it is not yet a pack.
 - Components: Base UI for behavior and the project's own stylesheet for the look, which is the split this design keeps.
 - Arrangement: menus and toolbars are data (`platform/client-core/src/ui/menu.ts`), declared and arranged in one file per editor (`modules/office/client/*.menus.ts`).
 - Frames: the shell, the editor shell and the home page are components in `platform/client-core/src`, with Google's layout written into them.
-- Brand: the name and the marks are in the code. There is no configuration for them.
+- Brand (U4): an organization's name, logo, mark, color, font, corner shape and navigation links are its configuration (`workspace.brand.*`), set in Admin › Account › Brand and written over the pack's tokens while the page runs ([interfaces/DESIGN.md](../../interfaces/DESIGN.md#brand)). A color that text cannot be read in is refused on saving, with the contrast measured. Density, light or dark by default, the sign-in page and which of the workspace's own entries show are not configuration yet; the product names and marks of the apps stay the workspace's.
 
 ## 11. Order of work
 

@@ -1,5 +1,6 @@
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { fontFaceRules, fontStack, parseFontManifest, scriptOrder, scriptsIn, withFallbacks, type FontManifest, type ScriptCode } from "@open-workspace/intl/fonts";
+import { TOKENS_CHANGED } from "./brand.ts";
 
 /*
  * The fonts a page draws other scripts with (G5; GLB-043; docs/design/globalization.md, section 8).
@@ -81,6 +82,10 @@ function schedule() {
   scheduled = true;
   if (typeof queueMicrotask === "function") queueMicrotask(apply); else void Promise.resolve().then(apply);
 }
+
+// A brand may change the stacks under the families put into them (brand.ts): they are read again, from what the
+// root element has now.
+if (typeof window !== "undefined") window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
 
 /**
  * Adds a deployment's sets. `base` is where their files lie, on the page's own origin: the directory of the

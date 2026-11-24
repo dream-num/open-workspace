@@ -1,0 +1,25 @@
+{
+  "name": "@open-workspace/connector-nextcloud",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nextcloud as a source of files: a read-only DriveProvider over WebDAV and the OCS share API",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/drive-contracts": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "nextcloud",
+        "feature": "drive",
+        "display": { "name": "Nextcloud", "translations": { "zh-CN": { "name": "Nextcloud" } } },
+        "order": 32
+      }
+    ]
+  }
+}

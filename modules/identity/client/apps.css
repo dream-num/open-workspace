@@ -1,0 +1,36 @@
+/*
+ * Security › App access control: the section of service accounts under the apps people use, in the Admin console's
+ * own table, buttons and status marks (modules/admin/client/admin.css). What is here is only what that section adds:
+ * its heading row, the form of its dialogs and the box a credential is shown in once. Not measured against Google's
+ * console, which has no page of this kind; docs/ui/admin.md says so.
+ */
+.id-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1040px; }
+.id-heading h2 { margin: 0; }
+.id-scroll { max-width: 100%; overflow-x: auto; }
+.id-note { color: #5f6368; font-size: 12px; line-height: 16px; }
+.id-code { color: #5f6368; font-size: 12px; overflow-wrap: anywhere; }
+.id-link { margin: 4px 0 0; padding: 0; border: 0; background: none; color: #0b57d0; font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer; }
+.id-link:hover { text-decoration: underline; }
+.id-credentials { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.id-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.app-dialog.id-dialog { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border-radius: 8px; overflow-y: auto; }
+.app-dialog.id-dialog h2 { margin: 0 0 16px; font: 400 22px/28px var(--ph-heading); }
+.id-form { display: grid; gap: 8px; }
+.id-form > label, .id-form fieldset > label:not(.id-check), .id-form legend { margin-top: 8px; font: 500 14px/20px var(--ph-heading); color: #1f1f1f; }
+.id-form fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.id-form legend { padding: 0; }
+.id-form input:not([type]), .id-form textarea, .id-form select { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid #747775; border-radius: 4px; background: #fff; color: #1f1f1f; font: 400 14px/20px var(--ph-body, inherit); }
+.id-form textarea { resize: vertical; }
+.id-form input:not([type]):focus, .id-form textarea:focus, .id-form select:focus { outline: 2px solid #0b57d0; outline-offset: -1px; border-color: transparent; }
+.id-form .id-key { font-family: ui-monospace, "Roboto Mono", monospace; font-size: 12px; line-height: 16px; }
+.id-check { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; line-height: 20px; }
+.id-check input { flex: none; margin: 2px 0 0; width: 16px; height: 16px; }
+.id-check small { display: block; color: #5f6368; font-size: 12px; line-height: 16px; }
+.id-once { margin: 0 0 8px; padding: 10px; border: 1px solid #fcc934; border-radius: 4px; background: #fef7e0; color: #1f1f1f; font-size: 14px; line-height: 20px; }
+.id-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; margin: 12px 0; }
+.id-copy span { grid-column: 1 / -1; font: 500 12px/16px var(--ph-heading); color: #444746; }
+.id-copy code { padding: 8px 12px; border: 1px solid #dadce0; border-radius: 4px; background: #f8f9fa; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 720px) {
+  .id-heading { flex-wrap: wrap; }
+  .id-copy { grid-template-columns: 1fr; }
+}

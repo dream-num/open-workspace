@@ -14,7 +14,9 @@ import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } fr
  * The decision (docs/design/permissions.md, section 6), for every module that registers a type of resource:
  *
  *   1. the subjects: the caller, their groups, "members" unless they are a guest, and the sets of people modules keep
- *      that they are in, such as Chat's conversations (decision 0026), each with the highest role it may give them;
+ *      that they are in, such as Chat's conversations (decision 0026), each with the highest role it may give them.
+ *      A service account is only itself (decision 0056): what is shared with every member was not given to it by
+ *      name, whatever role its organization lets it hold;
  *   2. the role: manager for the owner, else the highest any subject has on the resource or a folder above it;
  *      none, and the answer is that there is no such resource;
  *   3. the line: the action's fixed role, or the strictest of the setting on the resource, on the folders above it
@@ -40,6 +42,11 @@ export interface AuthorizationOptions {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Whether someone is a member of the organization at all, for a grant that names them. */
   isMember(workspace: string, userId: string): Promise<boolean>;
+  /**
+   * Whether an id is a service account of the organization (decision 0056), which a grant may name as it names a
+   * member: a service account is nobody's member and has only what it is given by name. Absent: there are none.
+   */
+  isServiceAccount?(workspace: string, id: string): Promise<boolean>;
   policy(workspace: string): Promise<AccessPolicy>;
   /** Told after a grant or a setting changed, inside its transaction. */
   changed?(context: ExecutionContext, resource: ResourceRef, change: Record<string, unknown>): Promise<void>;
@@ -78,6 +85,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   async function subjectsWithCeilings(context: ExecutionContext, kinds?: ReadonlySet<Subject["kind"]>): Promise<{ subjects: Subject[]; ceilings: Map<string, Role> }> {
     const ceilings = new Map<string, Role>();
     if (context.actor.kind === "system") return { subjects: [], ceilings };
+    // A service account has what it was given by name and nothing else: no group, no set of people, not "members".
+    if (context.actor.kind === "service") return { subjects: [{ kind: "user", id: context.actor.id }], ceilings };
     let groups: string[] = [];
     if (!kinds || kinds.has("group")) {
       const lookup = options.groupsOf(context.workspace, context.actor.id);
@@ -281,7 +290,9 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   async function grantable(context: ExecutionContext, placement: Placement, subject: Subject) {
     if (!placement.boundary && subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
-    if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+    if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id) && !await options.isServiceAccount?.(context.workspace, subject.id)) {
+      throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+    }
     if (isModuleSubject(subject)) {
       const provider = subjectProviders.get(subject.kind);
       if (!provider || !await provider.exists(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "There is no such group of people to share with.");
@@ -422,6 +433,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         await options.changed?.(context, resource, { subject, removed: true, byAdministrator: true });
       });
       return (await administered(context, resource)).list();
+    },
+    async grantedTo(context, subject) {
+      if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see what a subject was given.");
+      // The removals of default grants are kept under a type of their own and give nothing.
+      return (await repository.grantsOf(context.workspace, subject)).filter((grant) => !grant.type.includes("/"))
+        .map((grant) => ({ type: grant.type, id: grant.resource, role: grant.role }));
     },
     async sharedWith(context, type) {
       const subjects = await subjectsOf(context);

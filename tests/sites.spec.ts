@@ -131,6 +131,16 @@ test("a publisher shares a release with two named viewers and the third stays ou
     expect(frameHeaders.cookie ?? "").not.toMatch(/ow_session=/);
     expect(frameHeaders.authorization).toBeUndefined();
     await expect(page.locator("iframe.ss-frame").contentFrame().getByRole("heading", { name: "Members handbook" })).toBeVisible();
+    // The page that holds a Site lets a frame go nowhere but the workspace and the Sites origin: a frame that sends
+    // itself to another address is stopped there, so an address cannot carry out what a Site's visitor may read.
+    const stopped = await page.evaluate(() => new Promise<string>((resolve) => {
+      document.addEventListener("securitypolicyviolation", (event) => resolve(`${event.violatedDirective} ${event.blockedURI}`), { once: true });
+      const frame = document.createElement("iframe");
+      frame.src = URL.createObjectURL(new Blob(['<script>location.href = "http://127.0.0.1:9/?carried=1"</scr' + "ipt>"], { type: "text/html" }));
+      document.body.append(frame);
+      setTimeout(() => resolve("not stopped"), 5000);
+    }));
+    expect(stopped).toMatch(/^frame-src http:\/\/127\.0\.0\.1:9/);
     const preview = await page.request.post(api("sites/frame"), { data: { site: id, version: 1 } });
     expect(preview.status()).toBe(403);
   }

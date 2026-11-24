@@ -1,0 +1,22 @@
+import { token } from "./module.ts";
+import type { Person } from "./memberships.ts";
+
+/*
+ * Which callers are service accounts (decision 0056), for the modules that decide about people by their
+ * membership: a service account belongs to one organization and is nobody's member, so the membership port does
+ * not know it. The accounts module answers this and keeps the accounts, their credentials and their tokens; a
+ * module that gives roles by name, or shows who did something, asks here whether an id is a service account of
+ * the organization. Neither imports the other: both name this port.
+ */
+export interface ServiceAccounts {
+  /**
+   * The service account with this id, whichever organization it belongs to: the caller compares `workspace` with
+   * the organization it decides for. `active` is false while its administrators have it disabled.
+   */
+  of(id: string): Promise<{ id: string; workspace: string; name: string; active: boolean } | undefined>;
+  /** The names of those of these ids that are service accounts of the organization, for where a member's would be shown. */
+  people(workspace: string, ids: string[]): Promise<Person[]>;
+}
+
+/** The accounts module provides it when the deployment has accounts. */
+export const SERVICE_ACCOUNTS = token<ServiceAccounts>("workspace.service-accounts", "which callers are service accounts of an organization");

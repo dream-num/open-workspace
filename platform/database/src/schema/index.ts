@@ -26,7 +26,7 @@ export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, .
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
   "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "workspace_group_administrators", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "automation_documents", "automation_revisions", "automation_document_runs", "automation_steps", "automation_connections", "automation_approvals", "automation_callbacks", "grants", "resource_settings", "file_marks",
-  "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens",
+  "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens", "service_accounts", "service_account_credentials",
   "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members",
   "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "retained_file_blobs", "embed_sessions", "copilot_sessions", "copilot_runs", "notifications", "notification_preferences", "notification_devices", "notification_deliveries", "organization_glossaries",
   "knowledge_epochs", "knowledge_scopes", "knowledge_resources", "knowledge_places", "knowledge_passages", ...knowledgeGraphTables, ...rtcTables, ...meetTables, ...chatTables, ...calendarTables, ...regionTables] as const;

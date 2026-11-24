@@ -193,6 +193,13 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-actions .secondary:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
 .consent-actions .primary { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .consent-actions .primary:disabled { opacity: .38; cursor: default; }
+.consent-other { margin: 8px 0 0; padding: 0 12px; min-height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }
+.consent-other:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.consent-organization { display: grid; gap: 8px; margin-bottom: 24px; }
+.consent-organization label { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); font-weight: var(--ow-font-weight-medium); }
+.consent-organization select, .consent-organization output { min-height: var(--ow-control-height-40); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: transparent; color: inherit; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.consent-organization output { display: flex; align-items: center; border-color: var(--ow-color-outline-variant); }
+.consent-organization select:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -1px; border-color: transparent; }
 .consent-code { display: grid; gap: 8px; }
 .consent-code label { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .consent-code input { height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-20)/var(--ow-font-line-24) var(--ow-font-family-display); letter-spacing: 2px; text-transform: uppercase; }

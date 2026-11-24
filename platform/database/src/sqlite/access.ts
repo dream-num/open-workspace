@@ -22,6 +22,8 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
       return (sql(`SELECT DISTINCT resource_id FROM grants WHERE workspace_id = ? AND resource_type = ? AND (${clauses}) ORDER BY resource_id`)
         .all(workspace, type, ...subjects.flatMap(subjectColumns)) as { resource_id: string }[]).map((row) => row.resource_id);
     },
+    grantsOf: (workspace, subject) => (sql("SELECT * FROM grants WHERE workspace_id = ? AND subject_kind = ? AND subject_id = ? ORDER BY resource_type, resource_id")
+      .all(workspace, ...subjectColumns(subject)) as GrantDbRow[]).map(grantRow),
     putGrant: (workspace, grant) => void putGrant.run(workspace, grant.type, grant.resource, ...subjectColumns(grant.subject), grant.role, grant.grantedBy, grant.grantedAt),
     removeGrant: (workspace, type, resource, subject) => void removeGrant.run(workspace, type, resource, ...subjectColumns(subject)),
     settings: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM resource_settings WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})

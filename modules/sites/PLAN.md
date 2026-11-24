@@ -15,21 +15,21 @@ Needs also: W9 for the command line.
 
 Proves: SAT-06, SAT-12, SAT-14 (its Copilot step once C1 is there), SAT-18 steps 1 and 2.
 
-## S2: Binding on the server
+## S2: Binding on the server (done)
 
 Needs: S1.
 
-1. `DataBinding` with stable targets; query, mutate and export as the visitor
-2. The list and the form: fields by header with types, the fields the server fills, appending through collaboration as the visitor, submissions once
-3. The validator, and publishing that names bindings to repair
+1. `DataBinding` with stable targets; query, mutate and export as the visitor. Done: `contracts/index.ts`, `server/bindings.ts`, through the office module's `office.range.*`
+2. The list and the form: fields by header with types, the fields the server fills, appending through collaboration as the visitor, submissions once. Done: `sites.binding.query`, `mutate`, `export`; the page's components in `server/bridge.ts`
+3. The validator, and publishing that names bindings to repair. Done: `sites.binding.validate`, `repair` in `sites.preview.create`, `confirmRepair` in `sites.release.publish`
 
-Proves: SAT-08, SAT-10, SAT-11, SAT-15, SAT-16, SAT-17, SAT-18 step 3.
+Proves: SAT-08, SAT-10, SAT-11, SAT-15, SAT-16, SAT-17, SAT-18 step 3, in `apps/api/src/sites-bindings.test.ts` and `tests/sites-bindings.spec.ts`.
 
 ## S3: Binding in the browser
 
 Needs: S2, W8.
 
-1. An engine joined to collaboration; live values; trying values unsaved
+1. An engine joined to collaboration; live values; trying values unsaved. It takes the place of two things S2 does by asking: the list read again after a submission, and the check every four seconds that the visitor may still see a binding (`BINDING_RECHECK_MS`). The contract, the capabilities and the page's declarations stay; `window.workspace.bindings` in `server/bridge.ts` is where a live source is put behind the same calls
 
 Proves: SAT-07, and SAT-15 step 2 with the page open.
 

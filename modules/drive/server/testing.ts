@@ -55,6 +55,23 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.list(two, "ada")), [], "the same person in another organization has none of them");
   });
 
+  test(`${name}: where a mounted file is kept is written once and no later change of the entry touches it`, async () => {
+    const store = await make();
+    const source = { provider: "nextcloud", id: "4711", path: "Reports/Q3.xlsx" };
+    await store.put(one, "ada", entry("m1", { kind: "sheet", source }));
+    await store.put(one, "ada", entry("a1", { kind: "sheet" }));
+    assert.deepEqual((await store.catalog(one)).map((file) => [file.id, file.source]).sort(), [["a1", undefined], ["m1", source]]);
+    assert.deepEqual((await store.list(one, "ada")).find((file) => file.id === "m1")?.source, source);
+    // A rename, as any change stores it, with the source left out, changed or added: the entry keeps what it had.
+    await store.put(one, "ada", entry("m1", { kind: "sheet", name: "Renamed" }));
+    await store.put(one, "ada", entry("m1", { kind: "sheet", name: "Renamed", source: { provider: "nextcloud", id: "1", path: "Someone else's.xlsx" } }));
+    await store.put(one, "ada", entry("a1", { kind: "sheet", source }));
+    const after = await store.catalog(one);
+    assert.deepEqual(after.find((file) => file.id === "m1")?.source, source);
+    assert.equal(after.find((file) => file.id === "m1")?.name, "Renamed");
+    assert.equal(after.find((file) => file.id === "a1")?.source, undefined, "a file of the workspace's own does not become a mount");
+  });
+
   test(`${name}: a file is handed to another owner within its organization alone`, async () => {
     const store = await make();
     await store.put(one, "ada", entry("a1"));

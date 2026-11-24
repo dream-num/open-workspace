@@ -1,7 +1,11 @@
-import type { HomeTheme, SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+import type { DataBinding, HomeTheme, SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
 
-/** A version's theme, navigation and logo: `null` theme is the default one. */
-export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null }
+/**
+ * A version's theme, navigation and logo: `null` theme is the default one. And its bindings to sheets (S2), absent for
+ * none: what each points at and which fields it has, never data. They are part of the version, so a release fixes them
+ * with its pages (SITE-11).
+ */
+export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null; bindings?: DataBinding[] }
 import { token } from "@open-workspace/server-core/module";
 
 /*

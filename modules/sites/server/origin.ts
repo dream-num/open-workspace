@@ -4,11 +4,12 @@ import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { defaultTheme, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type SiteFile, type SiteInfo } from "@open-workspace/sites-contracts";
-import { contextFor } from "@open-workspace/server-core/capabilities";
+import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { SiteAccessService } from "./access.ts";
 import type { SiteAssets } from "./assets.ts";
+import type { Bindings } from "./bindings.ts";
 import { bridgeScript } from "./bridge.ts";
 import type { Drafts } from "./drafts.ts";
 import { homeInfo } from "./home.ts";
@@ -81,9 +82,17 @@ export interface OriginOptions {
   memberships?: Memberships;
   /** The Site's origin the deployment set, or `undefined` while it set none. */
   origin(): Promise<string | undefined>;
+  /** The Site's bindings to sheets, and the catalog's pipeline their capabilities run through. */
+  bindings?: Bindings;
+  registry?: CapabilityRegistry;
 }
 
-export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin }: OriginOptions) {
+/** What a page's bridge may ask of a binding, and the capability that answers it: the same one a program calls. */
+const dataActions: Record<string, string> = {
+  "binding.list": "sites.binding.describe", "binding.query": "sites.binding.query", "binding.append": "sites.binding.mutate", "binding.export": "sites.binding.export",
+};
+
+export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry }: OriginOptions) {
   const { app, allow, config } = server;
 
   /** Whether a request came to the Site's origin. */
@@ -254,6 +263,59 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
       return reply.code(statusOf[error.code]).send({ code: error.code, message: error.message });
+    }
+  });
+
+  /*
+   * A page's request about a binding (S2), brought by the workspace's page around its frame under the visitor's own
+   * session. The session says who is asking; the ticket, which only that person's frame holds, says which Site and
+   * which release or draft version. Neither is taken from what the page sends: the Site and the version of the input
+   * are put there from the ticket, and the rest goes to the capability a program would call, whose schema takes a
+   * binding and fields of it and nothing else. A frame of a release that is no longer the one served is told to reload,
+   * so that a binding taken out of the Site stops with the release that took it out.
+   */
+  app.post<{ Body: { site: string; ticket: string; action: string; input?: Record<string, unknown> } }>(`${API}/sites/frame-data`, {
+    preHandler: allow("read"),
+    schema: {
+      tags: ["sites"], summary: "Answer a Site's page about one of its bindings to a sheet, as the visitor",
+      description: "For the workspace's page, which carries a request of the page in its frame: the bindings and what the visitor may do with each, a page of records, one more record, a download, or whether access still holds.",
+      body: {
+        type: "object", required: ["site", "ticket", "action"], additionalProperties: false,
+        properties: {
+          site: { type: "string", minLength: 1, maxLength: 80 }, ticket: { type: "string", minLength: 1, maxLength: 4096 },
+          action: { enum: [...Object.keys(dataActions), "binding.check"] }, input: { type: "object", description: "What the page asks: a binding and fields of it." },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const who = contextFor(request.principal!, "page", request.id);
+    const ticket = (await tickets()).read(request.body.ticket);
+    if (!ticket || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
+      return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
+    }
+    reply.header("Cache-Control", "no-store");
+    if (!bindings || !registry) return reply.code(503).send({ code: "unavailable", message: "Bound data is not available on this server." });
+    const { site: _site, version: _version, ...asked } = request.body.input ?? {};
+    const { action } = request.body;
+    try {
+      if (ticket.r && (await repository.project(who.workspace, ticket.s))?.release !== ticket.r) {
+        return reply.code(409).send({ code: "conflict", message: "This Site was published again since this page was opened. Reload the page." });
+      }
+      const shown = { site: ticket.s, ...(ticket.r ? {} : { version: ticket.v }) };
+      if (action === "binding.check") {
+        // Asked every few seconds while a page is open: an answer and never a refusal, so that it leaves nothing in the audit log.
+        const gone = { read: false, append: false, download: false, reasons: { read: "You no longer have access to this." } };
+        const binding = typeof asked.binding === "string" ? asked.binding : "";
+        return reply.send(await bindings.check(who, ticket.s, binding, shown.version).catch((error: unknown) => {
+          if (isWorkspaceError(error)) return gone;
+          throw error;
+        }));
+      }
+      const input = action === "binding.append" ? { ...asked, ...shown, operation: "append" } : action === "binding.list" ? shown : { ...asked, ...shown };
+      return reply.send(await registry.execute(dataActions[action], input, who));
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(statusOf[error.code]).send(error.toBody());
     }
   });
 

@@ -233,11 +233,15 @@ export function siteResourceAddress(resource: ResourceRef): string | undefined {
  * the release it opened there, and only the actions below, each of which the server checks again as the visitor.
  */
 export const BRIDGE = "open-workspace.sites/1";
-export const bridgeActions = ["site.info"] as const;
+/**
+ * What a page may ask: its own display information, and for each binding of the Site what the visitor may do with it,
+ * its records, one more record and a download. A request names a binding and never a file, a worksheet or a range.
+ */
+export const bridgeActions = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
 export const siteEventTypes = [
-  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided",
+  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
 ] as const;
 /** What changes about the company home: which Site it is, and how the workspace draws it and for whom. */
 export const homeEventTypes = ["sites.home.designated", "sites.home.updated"] as const;
@@ -373,3 +377,145 @@ export const homeProperties = (home: { theme: HomeTheme; logo: string | null }):
   "--ow-home-primary": home.theme.primary, ...(home.theme.surface ? { "--ow-home-surface": home.theme.surface } : {}),
   ...(home.logo ? { "--ow-home-logo": `url("${home.logo}")` } : {}),
 });
+
+/*
+ * Binding to a sheet (docs/design/sites.md, section 5; SITE-03, SITE-04, SITE-14): a declared connection between a
+ * component of a page and data in a spreadsheet. A binding keeps what stays when the sheet is edited: the workbook, the
+ * worksheet by its id, and a named range or a table by its id, never a cell address; its fields are columns named by
+ * their headers. It is part of the draft's version, so a release fixes it with the pages. It holds no data: the data
+ * is read, written and downloaded at each request as whoever is looking, with their own permission on the workbook.
+ */
+
+export const bindingFieldTypes = ["text", "number", "date", "boolean", "choice"] as const;
+export type BindingFieldType = (typeof bindingFieldTypes)[number];
+
+/** A column of the target, named by its header so that inserting or moving columns keeps it. */
+export interface BindingField {
+  header: string;
+  type: BindingFieldType;
+  /** Whether a list shows it and a download holds it. */
+  visible: boolean;
+  /** Whether a form may set it. */
+  writable: boolean;
+  /** Whether a record needs a value for it. */
+  required: boolean;
+  /** For a choice: the values it may take. */
+  choices?: string[];
+  /** Filled by the server when a record is added: who submitted it, or when. A page cannot set it. */
+  filledBy?: "submitter" | "time";
+}
+
+/** What a binding points at in the worksheet, by an id that stays through renames, inserted rows and inserted columns. */
+export type BindingTarget = { name: { id: string } } | { table: { id: string } };
+export const bindingOperations = ["list", "append"] as const;
+export type BindingOperation = (typeof bindingOperations)[number];
+
+export interface DataBinding {
+  id: string;
+  /** What a page declares its components by, such as `data-workspace-list="equipment"`: unique in the Site. */
+  name: string;
+  /** The workbook, a file of Drive. */
+  source: ResourceRef;
+  sheet: { id: string };
+  target: BindingTarget;
+  /** `readwrite` when a form adds records; a `read` binding never writes. */
+  direction: "read" | "readwrite";
+  allow: { download: boolean };
+  fields: BindingField[];
+  operations: BindingOperation[];
+}
+
+/** The name of a binding in a page's declarations: lower-case letters, digits and hyphens, starting with a letter. */
+export const BINDING_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+/** What a page sends as a submission's id, made once for a record and sent again on a retry. */
+export const SUBMISSION_ID = /^[A-Za-z0-9_-]{8,100}$/;
+
+/** A binding as someone who may only see the published site learns of it: its fields, never where the data is. */
+export interface BindingView {
+  id: string;
+  name: string;
+  operations: BindingOperation[];
+  /** The fields a list shows or a form sets, in the binding's order. */
+  fields: Pick<BindingField, "header" | "type" | "visible" | "writable" | "required" | "choices" | "filledBy">[];
+  /** What the caller may do now, by their own permission on the workbook and what the binding allows. */
+  access: BindingAccess;
+}
+
+export interface BindingAccess {
+  /** See its records. */
+  read: boolean;
+  /** Add a record. */
+  append: boolean;
+  /** Download its records. */
+  download: boolean;
+  /** Why not, in words for the person, for each of the three that is false. */
+  reasons: { read?: string; append?: string; download?: string };
+}
+
+/** What is wrong with a binding that cannot be resolved, for whoever repairs it. */
+export const bindingProblems = ["source", "sheet", "name", "table", "field", "office"] as const;
+export type BindingProblem = (typeof bindingProblems)[number];
+
+/** Where a binding stands when a draft is validated, as the person validating may know it. */
+export interface BindingState {
+  binding: string;
+  name: string;
+  /**
+   * `ready`: it resolves. `repair`: what it points at is gone, and `problem` says what. `unknown`: the caller may not
+   * read the workbook, so nothing is said of it. `unavailable`: the spreadsheets are not there to ask.
+   */
+  state: "ready" | "repair" | "unknown" | "unavailable";
+  problem?: BindingProblem;
+  /** What to do, in words. */
+  message?: string;
+}
+
+export type BoundValue = string | number | boolean | null;
+
+/** A page of a list's records: only the binding's visible fields, each record by header. */
+export interface BoundRecords {
+  binding: string;
+  fields: Pick<BindingField, "header" | "type">[];
+  records: Record<string, BoundValue>[];
+  /** How many records match the filters, on every page. */
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export const filterOperators = ["equals", "contains", "above", "below"] as const;
+export interface BoundFilter { field: string; operator: (typeof filterOperators)[number]; value: string | number | boolean }
+export interface BoundSort { field: string; direction?: "ascending" | "descending" }
+
+/** What a list asks for. It names fields of the binding and nothing of the sheet. */
+export interface BoundQuery { fields?: string[]; page?: number; pageSize?: number; sort?: BoundSort; filters?: BoundFilter[] }
+
+/** The most records a page of a list holds, and how many it holds when none is said. */
+export const MOST_PAGE_RECORDS = 200;
+export const PAGE_RECORDS = 50;
+
+/** A record a form added: where it stands once the workbook has it. */
+export interface BoundSubmission {
+  binding: string;
+  submission: string;
+  /** `saved`: the workbook's collaboration confirmed the record. A submission is not answered before that. */
+  state: "saved";
+  /** The record's visible fields as written, the server's own among them. */
+  record: Record<string, BoundValue>;
+}
+
+/** A download of a binding's records: its visible fields and nothing else of the workbook. */
+export interface BoundExport {
+  binding: string;
+  filename: string;
+  type: "text/csv";
+  /** `all`: every record the binding holds. `filtered`: the records the filters given leave. */
+  scope: "all" | "filtered";
+  records: number;
+  fields: string[];
+  /** The file's text, UTF-8. */
+  content: string;
+}
+
+/** How often an open page asks whether its visitor may still see a binding's data: access taken away shows within 5 seconds (SITE-14). */
+export const BINDING_RECHECK_MS = 4000;

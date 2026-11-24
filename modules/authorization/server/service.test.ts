@@ -332,3 +332,40 @@ test("a grant to a set of people a module keeps follows its membership, within t
   assert.equal((await refused(authorization.check(as("bob"), file("notes"), "read"))).code, "not_found");
   assert.throws(() => authorization.registerSubjects!({ kind: "chat.conversation", of: async () => [], exists: async () => false }), /Two modules/);
 });
+
+test("a service account has what it was given by name and nothing else, whatever role its organization lets it hold (K6, AGF-031)", async () => {
+  // "robot" is a service account of acme and in a group by mistake; "stranger" is nobody of the organization.
+  const authorization = createAuthorization({
+    repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "robot" ? ["finance"] : [],
+    isMember: async (_workspace, user) => !["stranger", "robot", "theirs"].includes(user), isServiceAccount: async (workspace, id) => workspace === "acme" && id === "robot",
+    policy: async () => ({ floors: {}, shareWithMembers: true }), now: () => 1000,
+  });
+  authorization.register({ type: "drive.file", resolve: async (_workspace, ids) => new Map(ids.flatMap((id) => tree.has(id) ? [[id, tree.get(id)!] as const] : [])) });
+  const robot = (role: WorkspaceRole = "guest"): ExecutionContext => ({ ...as("robot", role), actor: { id: "robot", name: "Invoices import", kind: "service" } });
+
+  // A grant names it as it names a member; a service account of another organization, or nobody's, is not there to name.
+  await authorization.grant(as("ada"), file("budget"), { kind: "user", id: "robot" }, "editor");
+  assert.equal((await refused(authorization.grant(as("ada"), file("budget"), { kind: "user", id: "theirs" }, "viewer"))).code, "invalid_input");
+  assert.equal((await refused(authorization.administerGrant(as("hedy", "admin"), file("notes"), { kind: "user", id: "stranger" }, "viewer"))).code, "invalid_input");
+  assert.equal((await authorization.check(robot(), file("budget"), "edit")).role, "editor");
+  assert.deepEqual(await refused(authorization.check(robot(), file("budget"), "manage_access")), { code: "forbidden", message: "Changing who has access needs a manager's access." });
+
+  // What every member has, and what a group has, was not given to it by name: with a guest's standing, and equally
+  // when its organization lets it administer.
+  await authorization.grant(as("ada"), file("notes"), { kind: "members" }, "editor");
+  await authorization.grant(as("ada"), file("archive"), { kind: "group", id: "finance" }, "viewer");
+  for (const role of ["guest", "member", "admin"] as const) {
+    assert.equal((await refused(authorization.check(robot(role), file("notes"), "read"))).code, "not_found", role);
+    assert.equal((await refused(authorization.check(robot(role), file("archive"), "read"))).code, "not_found", role);
+    assert.deepEqual(await authorization.sharedWith(robot(role), "drive.file"), ["budget"], role);
+    assert.deepEqual([...(await authorization.reach(robot(role), "drive.file", tree)).keys()], ["budget"], role);
+  }
+  assert.equal((await authorization.check(as("grace"), file("notes"), "read")).role, "editor", "a member still has what every member has");
+
+  // Its administrators see what it was given, by name and role; nobody else does, and the removals of default grants are not grants.
+  await authorization.administerGrant(as("hedy", "admin"), file("plans"), { kind: "user", id: "robot" }, "viewer");
+  assert.deepEqual(await authorization.grantedTo!(as("hedy", "admin"), { kind: "user", id: "robot" }),
+    [{ type: "drive.file", id: "budget", role: "editor" }, { type: "drive.file", id: "plans", role: "viewer" }]);
+  assert.equal((await refused(authorization.grantedTo!(as("ada"), { kind: "user", id: "robot" }))).code, "forbidden");
+  assert.deepEqual(await authorization.grantedTo!({ ...as("hedy", "admin"), workspace: "other" }, { kind: "user", id: "robot" }), []);
+});

@@ -3,12 +3,13 @@ import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { errorText, Modal } from "./shell";
 
-interface Granted { grant: string; app: string; name: string; uri?: string; workspace: string; scopes: string[]; grantedAt: number; usedAt?: number }
+interface Granted { grant: string; app: string; name: string; uri?: string; workspace: string; workspaceName?: string; scopes: string[]; grantedAt: number; usedAt?: number }
 
 /**
  * The apps a person gave access to their account (K1), as Google's account page lists "Third-party apps with account
  * access": each app, what it may do and when it last did something, and a way to remove its access. Removing it
- * stops its calls at once, and its tasks at their next step.
+ * stops its calls at once, and its tasks at their next step. A grant is for one organization (AGF-030): an app the
+ * person allowed in two is listed twice, each under its organization's name, and each is removed on its own.
  */
 export default function AppsWithAccess({ onClose }: { onClose: () => void }) {
   const t = useT();
@@ -27,6 +28,9 @@ export default function AppsWithAccess({ onClose }: { onClose: () => void }) {
       load();
     } catch (failure) { setError(errorText(failure)); }
   }
+  // An app allowed in several organizations has a way out of each, named apart.
+  const removal = (entry: Granted) => entry.workspaceName && apps?.some((other) => other.app === entry.app && other.grant !== entry.grant)
+    ? t("workspace.removeAccessOfIn", { app: entry.name, organization: entry.workspaceName }) : t("workspace.removeAccessOf", { app: entry.name });
   const scope = (name: string) => t(name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister");
   return <Modal className="file-dialog apps-dialog" labelledBy="apps-title" onClose={onClose}>
     <h2 id="apps-title">{t("workspace.appsWithAccess")}</h2>
@@ -36,10 +40,11 @@ export default function AppsWithAccess({ onClose }: { onClose: () => void }) {
       {apps.map((entry) => <li key={entry.grant}>
         <div>
           <strong>{entry.name}</strong>
+          {entry.workspaceName && <span>{t("workspace.consentIn", { name: entry.workspaceName })}</span>}
           <span>{entry.scopes.map(scope).join(" · ")}</span>
           <span>{t("workspace.appGrantedOn", { date: date(entry.grantedAt) })}{entry.usedAt ? ` · ${t("workspace.appLastUsed", { date: date(entry.usedAt) })}` : ""}</span>
         </div>
-        <button type="button" className="text-button" aria-label={t("workspace.removeAccessOf", { app: entry.name })} onClick={() => void remove(entry)}>
+        <button type="button" className="text-button" aria-label={removal(entry)} onClick={() => void remove(entry)}>
           {t("workspace.removeAccess")}
         </button>
       </li>)}

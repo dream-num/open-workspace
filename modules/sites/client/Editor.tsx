@@ -12,6 +12,11 @@ import {
   Table, Trash2, Type, Undo2, UserPlus, EllipsisVertical, House, Check, CalendarDays, Presentation, Video, ChartColumn,
 } from "@open-workspace/client-core/ui/icons";
 import { appById } from "@open-workspace/client-core/apps";
+import { useSession } from "@open-workspace/client-core/account";
+import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { BindingDialog, BindingsPanel } from "./Bindings";
 import { getProject, readFile, updateDraft, type Project } from "./api";
 import { DriveImageDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
@@ -29,7 +34,7 @@ import "./sites.css";
 
 type Panel = "insert" | "pages" | "themes";
 type Status = "saved" | "saving" | "conflict" | "failed";
-type Dialog = "share" | "publish" | "embed" | "image" | "page" | "settings" | "history" | "proposals" | undefined;
+type Dialog = "share" | "publish" | "embed" | "image" | "page" | "settings" | "history" | "proposals" | "bind" | "bindings" | undefined;
 
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -93,6 +98,18 @@ export default function SiteEditor({ file }: FileViewProps) {
   useLiveEvents([...siteEventTypes], (event) => {
     if ((event.data as { site?: string } | undefined)?.site === site) void load();
   }, () => void load());
+  // What is open here, for a reader such as Copilot (COP-03): the Site, the draft's version and the page, and where to
+  // read the page and the Site's bindings to sheets, each with the reader's own permission. Nothing of their content.
+  const organization = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const draftVersion = project?.version;
+  useEffect(() => draftVersion === undefined ? undefined : provideSurface(() => ({
+    moduleId: "sites", surfaceId: `site:${site}`, resources: [{ workspace: organization, type: FILE_RESOURCE, id: site }], providerId: providerId("sites", "editor"),
+    viewState: { page, draftVersion }, revision: String(draftVersion),
+    contentRefs: [
+      { resource: { workspace: organization, type: FILE_RESOURCE, id: site }, ...capability("sites.file.read", { site, path: page }, "the HTML of the page being edited") },
+      { resource: { workspace: organization, type: FILE_RESOURCE, id: site }, ...capability("sites.binding.list", { site }, "the Site's bindings to sheets") },
+    ],
+  }), "editor"), [site, page, draftVersion, organization]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 4000);
@@ -145,7 +162,7 @@ export default function SiteEditor({ file }: FileViewProps) {
     { id: "embed", icon: FileCode, open: "embed" },
     { id: "button", icon: Plus, piece: `<p><a class="button" href="index.html">${escaped(t("sites.insert.buttonLabel"))}</a></p>` },
     { id: "divider", icon: SeparatorHorizontal, piece: "<hr>" },
-    { id: "sheets", icon: Table, unavailable: "sites.insert.bindingLater" },
+    { id: "sheets", icon: Table, open: "bind" },
     { id: "docs", icon: FileText, unavailable: "sites.insert.driveLater" },
     { id: "slides", icon: Presentation, unavailable: "sites.insert.driveLater" },
     { id: "calendar", icon: CalendarDays, unavailable: "sites.insert.driveLater" },
@@ -181,6 +198,7 @@ export default function SiteEditor({ file }: FileViewProps) {
       <Popover className="ss-more" label={t("sites.moreActions")} icon={<EllipsisVertical size={24}/>}>
         <button type="button" onClick={() => setDialog("history")}><History size={20}/>{t("sites.versionHistory")}</button>
         <button type="button" onClick={() => setDialog("proposals")}><Sparkles size={20}/>{t("sites.proposals")}</button>
+        <button type="button" onClick={() => setDialog("bindings")}><Table size={20}/>{t("sites.bound.manage")}</button>
       </Popover>
       <span className="ss-publish">
         <button type="button" className="ss-publish-main" disabled={!access?.canPublish || project.version < 1}
@@ -278,5 +296,12 @@ export default function SiteEditor({ file }: FileViewProps) {
     {dialog === "settings" && <SettingsDialog project={project} onClose={() => setDialog(undefined)} onSave={async (settings) => { if (await save({ settings })) setDialog(undefined); }}/>}
     {dialog === "history" && <HistoryPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
     {dialog === "proposals" && <ProposalsPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
+    {dialog === "bind" && <BindingDialog project={project} onClose={() => setDialog(undefined)} onBound={(piece, made) => {
+      // The binding is the draft's next version; the page then declares its list and form, as one more.
+      setDialog(undefined);
+      version.current = made;
+      void insert(piece);
+    }}/>}
+    {dialog === "bindings" && <BindingsPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
   </div>;
 }

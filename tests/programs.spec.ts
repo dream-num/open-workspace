@@ -52,7 +52,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
-    "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
+    "automation_connection_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
@@ -64,7 +64,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
     "knowledge_search", "knowledge_passage_get",
-    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_preview_create",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore",

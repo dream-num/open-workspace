@@ -1,0 +1,205 @@
+import { randomUUID } from "node:crypto";
+import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Events } from "@open-workspace/server-core/events";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import type { AutomationRepository, RunActor, RunWait } from "./repository.ts";
+import { matchesFilter, WAIT_EXPIRE, type EngineStep, type EngineStepResult, type startRunner } from "./runner.ts";
+
+/*
+ * Durable runs (F3; EVT-04, FLW-030, FLW-032; decision 0034, item 4). The runner keeps each step's state and what a
+ * step waits for (`RunWait`); this part ends those waits and wakes the runs:
+ *
+ *  - a task of the queue for each wait's time (`automation.wait.expire`): a `wait` is over, a `listen` or a decision
+ *    gives up. It is kept with the queues, so a server that stops and starts again loses none;
+ *  - the events a `listen` waits for, matched as a starter's filter is, after the wait was made;
+ *  - the step "Ask for approval" (`automation.decision.ask`), which the engine runs itself because it needs to know its
+ *    run and step, and the two capabilities people and programs answer it with, `automation.decision.list` and
+ *    `automation.decision.answer`. Only someone the step names answers, once; the first answer decides;
+ *  - whom an organization's flow runs as: a service account of the organization (decision 0056, item 7), asked again
+ *    each time a run starts or goes on.
+ *
+ * Ending a wait is one conditional change, so two answers at once, or an answer and the clock, end it once.
+ */
+
+export interface DurableOptions {
+  repository: AutomationRepository;
+  tasks: Tasks;
+  events: Events;
+  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext">;
+  serviceAccounts?: ServiceAccounts;
+  /** The longest a run waits, in days (`automation.waitDays`). */
+  waitDays(workspace: string): Promise<number>;
+  now(): number;
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+const base = { version: 1, module: "automation", execution: "inline", openWorld: false } as const;
+
+export function startDurable(options: DurableOptions) {
+  const { repository, tasks, events, runner, now } = options;
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+
+  /** Ends a wait and wakes its run, unless something else ended it first. */
+  async function settle(wait: RunWait, state: "received" | "expired", context: ExecutionContext, body?: unknown, by?: { id: string; name: string }) {
+    const ended = await repository.atomically(async (store) => {
+      if (!await store.settleWait(wait.id, state, now(), body, by)) return false;
+      if (wait.kind === "decision") {
+        const decision = state === "expired" ? "expired" : (body as { approved?: boolean } | undefined)?.approved ? "approved" : "declined";
+        await events.publish(context, durableEvents.decisionAnswered.type, { id: wait.id, run: wait.run, flow: wait.flow, decision, ...(by ? { by: by.id } : {}) }, { subject: wait.id });
+      }
+      return true;
+    });
+    if (ended) await runner.wake(wait.workspace, wait.run);
+    return ended;
+  }
+
+  tasks.define({
+    kind: WAIT_EXPIRE, queue: "automation", maxAttempts: 50,
+    description: "Ends a flow step's wait when its time comes: a wait for a time is over, a wait for an event or a decision gives up; the run goes on.",
+    async run(input: { run: string; step: string }, { context }) {
+      const wait = await repository.waitOf(input.run, input.step);
+      if (!wait || wait.workspace !== context.workspace) return { skipped: "The wait is no longer kept." };
+      if (wait.state === "pending") {
+        const left = wait.until - now();
+        if (left > 0) throw new RetryLater("The wait's time has not come yet.", left);
+        await settle(wait, wait.kind === "time" ? "received" : "expired", context);
+      }
+      // A wait ended by its own run, which read the time itself, still wakes it: the run may be kept as waiting.
+      await runner.wake(wait.workspace, wait.run);
+      return { state: (await repository.waitOf(input.run, input.step))?.state ?? "expired" };
+    },
+  });
+
+  /** The pending waits an event ends: of its type, made before it happened, whose filter takes it. */
+  async function waitingFor(event: EventEnvelope) {
+    const at = Date.parse(event.time);
+    return (await repository.waits(event.workspace, { kind: "event", state: "pending", eventType: event.type, limit: 200 }))
+      .filter((wait) => (!Number.isFinite(at) || at >= wait.createdAt - 1000) && matchesFilter({ type: event.type, ...wait.filter }, event));
+  }
+  events.subscribe({
+    name: "automation.listens", types: ["*"],
+    wants: async (event) => !event.type.startsWith("automation.") && (await waitingFor(event)).length > 0,
+    async handle(event) {
+      for (const wait of await waitingFor(event)) {
+        const run = await repository.documentRun(wait.workspace, wait.run);
+        if (!run) continue;
+        await settle(wait, "received", runner.runContext(run, event.id), event);
+      }
+    },
+  });
+
+  /** A decision as the people who may answer it see it. */
+  const shown = async (wait: RunWait): Promise<FlowDecision> => {
+    const flow = await repository.documentFlow(wait.workspace, wait.flow);
+    const body = wait.body as { approved?: boolean; note?: string } | undefined;
+    const state: FlowDecision["state"] = wait.state === "pending" ? "pending" : wait.state === "expired" ? "expired" : wait.state === "cancelled" ? "cancelled" : body?.approved ? "approved" : "declined";
+    return {
+      id: wait.id, run: wait.run, flow: wait.flow, ...(flow ? { name: flow.name } : {}), step: wait.step, message: wait.message ?? "", approvers: wait.approvers ?? [],
+      asker: { id: wait.actor?.id ?? "", name: wait.actor?.name ?? "" }, state, askedAt: wait.createdAt, until: wait.until,
+      ...(wait.settledBy ? { answeredBy: wait.settledBy } : {}), ...(wait.settledAt !== undefined && wait.state === "received" ? { answeredAt: wait.settledAt } : {}),
+      ...(body?.note ? { note: body.note } : {}),
+    };
+  };
+  /** Whether a pending decision's run still waits for it: a cancelled or ended run asks nobody any more. */
+  const live = async (wait: RunWait) => wait.state !== "pending" || (await repository.documentRun(wait.workspace, wait.run))?.state === "waiting";
+
+  /** The step "Ask for approval": asks once, waits, and answers what was decided (FLW-013). */
+  const ask: EngineStep = async ({ run, key, input, context }): Promise<EngineStepResult> => {
+    const { message, approvers, timeoutSeconds } = input as { message: string; approvers?: string[]; timeoutSeconds?: number };
+    let wait = await repository.waitOf(run.id, key);
+    if (!wait) {
+      const limit = await options.waitDays(run.workspace) * DAY;
+      const asked = approvers?.length ? approvers.map((id) => id === run.actor.id ? { id, name: run.actor.name } : { id }) : [{ id: run.actor.id, name: run.actor.name }];
+      const made: RunWait = {
+        id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, kind: "decision", state: "pending", createdAt: now(),
+        until: now() + Math.min(timeoutSeconds ? timeoutSeconds * 1000 : limit, limit), approvers: asked, message, actor: run.actor,
+      };
+      await repository.atomically(async (store) => {
+        if (!await store.addWait(made)) return;
+        await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.runContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+        await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), until: made.until }, { subject: made.id });
+      });
+      wait = (await repository.waitOf(run.id, key))!;
+    }
+    if (wait.state === "pending" && now() >= wait.until) {
+      await repository.settleWait(wait.id, "expired", now());
+      wait = (await repository.waitOf(run.id, key))!;
+    }
+    if (wait.state === "pending") {
+      const names = (wait.approvers ?? []).map((entry) => entry.name ?? entry.id).join(", ");
+      const id = wait.id;
+      return { awaiting: {
+        for: "decision", decision: id, until: wait.until, approvers: wait.approvers ?? [], reason: `Waiting for ${names} to approve or decline.`,
+        came: async () => (await repository.wait(run.workspace, id))?.state !== "pending",
+      } };
+    }
+    const body = wait.body as { approved?: boolean; note?: string } | undefined;
+    if (wait.state === "expired" || wait.state === "cancelled") return { output: { decision: "expired", approved: false, at: wait.settledAt ?? wait.until } };
+    return { output: {
+      decision: body?.approved ? "approved" : "declined", approved: Boolean(body?.approved), ...(wait.settledBy ? { by: wait.settledBy } : {}),
+      ...(body?.note ? { note: body.note } : {}), at: wait.settledAt ?? now(),
+    } };
+  };
+
+  const stepOnly = {
+    http: "Asking for approval is a step of a flow: it waits inside a run. A program makes a flow with this step and runs it (automation.flow.create, automation.flow.run), and answers it with automation.decision.answer.",
+    mcp: "Asking for approval is a step of a flow: it waits inside a run. An agent makes a flow with this step and runs it (automation_flow_create, automation_flow_run), and answers it with automation_decision_answer.",
+    cli: "Asking for approval is a step of a flow: it waits inside a run. Make a flow with this step and run it (open-workspace automation flow create, run), and answer it with open-workspace automation decision answer.",
+  } as const;
+  const flowsOnly = { automation: "Not a step of flows: a decision is a person's answer, and a flow does not answer its own." } as const;
+
+  const capabilities: Capability[] = [
+    capability<Record<string, unknown>>({
+      ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
+      id: decisionSteps.ask.id, input: decisionSteps.ask.input, output: decisionSteps.ask.output,
+      description: "A flow's step that asks people to approve or decline and waits for the first answer: message says what they decide, approvers names who may answer (whom the run runs as when left out), timeoutSeconds how long to wait. Answers decision approved, declined or expired, with who answered and their note; branch on it with a Check if.",
+    }, () => { throw new WorkspaceError("unsupported", "Asking for approval runs as a step of a flow kept as a file.", { hint: "Make a flow with this step with `automation.flow.create` and run it with `automation.flow.run`.", hintCapabilities: ["automation.flow.create", "automation.flow.run"] }); }),
+    capability<{ state?: FlowDecision["state"]; limit?: number }>({
+      ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
+      id: decisionOperations.list.id, input: decisionOperations.list.input, output: decisionOperations.list.output,
+      description: "The decisions flows ask the caller for, newest first: what each asks, which flow and run, who else may answer and until when. Pending ones by default; state approved, declined, expired or cancelled lists those the caller could answer.",
+    }, async ({ state = "pending", limit = 50 }, context) => {
+      const found: FlowDecision[] = [];
+      const stored = state === "pending" ? "pending" : state === "approved" || state === "declined" ? "received" : state;
+      for (const wait of await repository.waits(context.workspace, { kind: "decision", state: stored, limit: 500 })) {
+        if (!(wait.approvers ?? []).some((entry) => entry.id === context.actor.id) || !await live(wait)) continue;
+        const decision = await shown(wait);
+        if (decision.state !== state) continue;
+        found.push(decision);
+        if (found.length >= limit) break;
+      }
+      return found;
+    }),
+    capability<{ id: string; approved: boolean; note?: string }>({
+      ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
+      id: decisionOperations.answer.id, input: decisionOperations.answer.input, output: decisionOperations.answer.output,
+      description: "Approves or declines a decision a flow's run waits for, as one of the people it names, with a note. The first answer decides and the run goes on along the path it leads to; a decision answered, expired or whose run no longer waits is refused.",
+    }, async ({ id, approved, note }, context) => {
+      const wait = await repository.wait(context.workspace, id);
+      if (!wait || wait.kind !== "decision" || !(wait.approvers ?? []).some((entry) => entry.id === context.actor.id)) throw new WorkspaceError("not_found", "There is no such decision waiting for you.");
+      if (wait.state !== "pending" || !await live(wait)) throw new WorkspaceError("conflict", "This decision was answered already, its time ran out, or its run no longer waits.");
+      if (now() >= wait.until) throw new WorkspaceError("conflict", "This decision's time ran out.");
+      const by = { id: context.actor.id, name: context.actor.name };
+      const body = { approved, ...(note?.trim() ? { note: note.trim() } : {}) };
+      if (!await settle(wait, "received", context, body, by)) throw new WorkspaceError("conflict", "Someone answered this decision first.");
+      return shown((await repository.wait(context.workspace, id))!);
+    }),
+  ];
+
+  /** Whether whom a run runs as may still run it: a service account must still be its organization's and on. */
+  async function standing(workspace: string, actor: RunActor) {
+    if (actor.kind !== "service") return undefined;
+    const account = await options.serviceAccounts?.of(actor.id);
+    if (!account || account.workspace !== workspace) return `The service account ${actor.name} this organization's flow runs as is no longer there.`;
+    if (!account.active) return `The service account ${actor.name} this organization's flow runs as is turned off.`;
+    return undefined;
+  }
+
+  return { capabilities, steps: { [decisionSteps.ask.id]: ask } as Readonly<Record<string, EngineStep>>, standing };
+}

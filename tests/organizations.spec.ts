@@ -118,7 +118,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await expect(adaPage.getByText("This group has no members yet.")).toBeVisible();
     // The shared people picker (PE1): typing narrows the directory, and picking adds at once.
     await adaPage.getByRole("combobox", { name: "Who to add" }).fill("he");
-    await adaPage.getByRole("option", { name: /Hedy Lamarr/ }).click();
+    await adaPage.getByRole("listbox").getByRole("option", { name: /Hedy Lamarr/ }).click();
     await expect(adaPage.getByRole("table", { name: "Members" }).getByRole("row", { name: /Hedy Lamarr/ })).toBeVisible();
 
     // Account › Account settings: the organization's name, and who joins; everyone who signs in is not hers to choose.

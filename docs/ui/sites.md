@@ -29,6 +29,28 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | After publishing | A snackbar "Your site has been published successfully" with "View"; Publish becomes a split button (Publish and ▾) on `#3f51b5` |
 | Preview | The site fills the window as a visitor sees it. A dark floating pill at the bottom right holds 48px round white icons: Phone, Tablet and Large screen (as tabs), a divider, Report a problem, and Exit preview (× in `#5ab3f0`). Phone shrinks the page to a frame about 360px wide on `#f1f1f1` with a shadow, where the title wraps |
 
-## Not measured
+## The rest of the editor and a published site, measured on 2026-11-24
 
-The Pages and Themes tabs of the side panel, a site's settings, the published site itself, and a narrow window around the editor.
+Read in the Plus test organization at a viewport of 1440×747, light theme, in the site published the day before; nothing was changed.
+
+| Part | Google Sites |
+| --- | --- |
+| Pages | The tab is 81×48 with padding 0 16px. "Filter pages" with an icon, 13px/24px at 54% black. A page is a row 256×45: a 24px icon, its name 13px/24px, `#3f51b5` for the page that is open, and a 24px round "Page actions" at the right. "New page" is a round button 56×56, white with a shadow and a `#3f51b5` plus, centered at the foot of the panel |
+| Themes | Two groups headed in 500 11px `#5e5e5e` capitals in rows of 44px that collapse: "Custom", with two tiles 99.5×100, radius 10px, 2px `#e9e8e8` (Create theme, Import theme), and "Created by Google", cards 215px wide, radius 10px, 1px `rgb(0 0 0 / .12)`, 122px high: the theme's name in its own type (Simple, Aristotle, Diplomat and others). The chosen card opens to 220px: a preview 213×120, five round swatches of 27px and a paint bucket for another color, and "Font style" as a select 173×46 |
+| Settings | From the gear: a dialog 707×449, white, radius 8px, a shadow, no scrim. "Settings" in 22px/24px with a line in 13px/24px `#5e5e5e` that changes with the section, and a 48px round close button. At the left a list 256px wide in rows of 48px, 500 14px at 54% black, the current one `#3f51b5` on `rgb(63 81 181 / .25)` with radius 0 24px 24px 0: Navigation, Brand images, Viewer tools, Analytics, Announcement banner. At the right, for Navigation, three rows of a label and a select 246×48: Mode (Top), Color (Transparent), Search settings (This site) |
+| Publish, once published | The button's arrow opens Publish settings…, Review changes and publish, View published site and Unpublish. Publish settings is a dialog 500×344, radius 8px: the web address, "Review changes and publish" with a checkbox "Editors must review changes before publishing", Cancel and Save |
+| A published site | At `sites.google.com/<domain>/<name>`, nothing of Google's around it. The site's name at the top left in Lato 300 20px, white over the header image; the header 340px high with the page's title in Lato 300 85px centered; the page below on white. At the lower left a 28px round "Site actions" (i) that offers Page updated, Admin and Contact; for someone who may edit, a round pencil at the lower right that opens the editor |
+
+## The workspace beside Google Sites
+
+The workspace's editor takes the measures above and of the day before: the side panel 256px wide with tabs 48px high, Insert's tiles 88×66, pages in rows of 45px with the open one in the primary color, New page as a round 56px button at the foot of the list, theme cards 215×122 with radius 10px, the settings dialog 707px wide with a list of sections 256px wide in rows of 48px, the publish dialog 500px wide. A browser test holds them.
+
+It differs in these places, each on purpose:
+
+| Difference | Why |
+| --- | --- |
+| Colors and shapes come from the workspace's tokens: its blue where Google Sites has indigo `#3f51b5`, its 28px dialog corners where Sites has 8px | Google Sites is drawn in an older style than Drive and the editors. The workspace has one interface pack, so a Site's editor does not look like another product |
+| No "Custom" themes, no font style per theme, one "Theme color" instead of five swatches | A page of a workspace Site is HTML an agent writes; a theme sets its primary color, surface, text color and font as variables the page reads, and nothing more |
+| Settings has Navigation and Brand images; Custom domains and Analytics are shown disabled with their reason; no Viewer tools and no Announcement banner | Domains belong to the deployment and analytics are not part of a workspace Site, which the two entries say; viewer tools and a banner would be markup of the page itself |
+| No "Filter pages", and a page shows its file name | A Site's pages are its HTML files, few enough to read at once |
+| On a phone the editor stacks the panel under the page | Google Sites has no editor for a phone browser; the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)) |

@@ -25,6 +25,7 @@
     "./knowledge": "./src/knowledge.ts",
     "./media-service": "./src/media-service.ts",
     "./meeting-code": "./src/meeting-code.ts",
+    "./mention": "./src/mention.ts",
     "./license": "./src/license.ts",
     "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",

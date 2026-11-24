@@ -5,11 +5,21 @@ import { token } from "@open-workspace/server-core/module";
 /** Only vectors produced by the same connection, model and dimension may be compared. */
 export interface PassageVector { connection: string; model: string; values: number[] }
 export interface IndexedPassage { passage: KnowledgePassage; words: string[]; vector?: PassageVector }
+/** An entity of the graph: a resource or a principal, with the ontology type it was stated as. */
+export interface GraphEntity { id: string; type: string; resource?: ResourceRef; principal?: string }
+/** A relation a module's event stated, with its two ends; `module` is the one that declared the fact. */
+export interface GraphFact { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string; origin: "module" }
+/** One source of a relation: the resource it was taken from, and who declared it. */
+export interface GraphSource { resource: ResourceRef; module: string; origin: "module" }
+export interface GraphRelation { id: string; type: string; from: string; to: string; sources: GraphSource[] }
+
 export interface ResourceIndex {
   module: string;
   resource: ResourceRef;
   places: ResourceRef[];
   passages: IndexedPassage[];
+  /** Facts taken from this resource, added to the ones kept: a fact stays until its source leaves the index. */
+  facts?: GraphFact[];
 }
 
 export interface CandidateCursor { score: number; id: string }
@@ -21,6 +31,10 @@ export interface IndexQuery {
   module?: string;
   type?: string;
   place?: ResourceRef;
+  /** Only passages of resources that are entities of the graph, of this type when one is named. */
+  entities?: { type?: string };
+  /** Only passages of this entity: of the resource it is, and of the sources of its relations. */
+  about?: string;
   after?: CandidateCursor;
   limit: number;
 }
@@ -33,15 +47,17 @@ export interface KnowledgeRepository {
   workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */
   begin(resource: ResourceRef): Promise<number>;
-  /** Atomically replace text, index tokens and vectors when the reservation still owns the resource.
-   * Omitting the index removes all its content. A disabled scope must reject repopulation.
+  /** Atomically replace text, index tokens and vectors when the reservation still owns the resource, and add the
+   * facts the index brings to the ones this resource is already the source of.
+   * Omitting the index removes all its content, and every fact it is the source of with the relations and entities
+   * nothing else states. A disabled scope must reject repopulation.
    */
   replace(resource: ResourceRef, generation: number, index?: ResourceIndex): Promise<boolean>;
   /** Every read is workspace-scoped. The caller checks the returned revisions and permissions before disclosure. */
   passage(workspace: string, id: string): Promise<KnowledgePassage | undefined>;
   /** Candidate scores descend, with passage ID ascending as a stable tie-break. No unfiltered count is returned. */
   search(query: IndexQuery): Promise<IndexCandidate[]>;
-  /** Disabling a scope removes its indexed passages atomically, including their vectors. */
+  /** Disabling a scope removes its indexed passages atomically, including their vectors, and the facts taken from its resources. */
   scopeState(scope: IndexScope): Promise<{ enabled: boolean; version: number }>;
   setEnabled(scope: IndexScope, enabled: boolean, options?: {
     expectedVersion: number;
@@ -50,6 +66,21 @@ export interface KnowledgeRepository {
   }): Promise<void>;
   /** Whether the module and all the places containing this resource allow indexing. */
   enabled(workspace: string, module: string, places: readonly ResourceRef[]): Promise<boolean>;
+  /*
+   * The graph. Like the passages, every read is workspace-scoped and decides nothing: the caller checks each
+   * relation's sources and ends against the reader's access before anything is disclosed.
+   */
+  /** These entities, in no particular order; an id nothing states is left out. */
+  entities(workspace: string, ids: readonly string[]): Promise<GraphEntity[]>;
+  /** The entities these resources are. */
+  entitiesOf(workspace: string, resources: readonly ResourceRef[]): Promise<GraphEntity[]>;
+  /**
+   * The relations any of these entities is an end of, by id ascending, each with all its sources. `types` keeps only
+   * relations of those types. No count is returned.
+   */
+  relationsOf(workspace: string, entities: readonly string[], options: { types?: readonly string[]; after?: string; limit: number }): Promise<GraphRelation[]>;
+  /** The passages that are these resources as a whole: a file's name, a message's text. */
+  titles(workspace: string, resources: readonly ResourceRef[]): Promise<KnowledgePassage[]>;
 }
 
 export const KNOWLEDGE_REPOSITORY = token<KnowledgeRepository>("knowledge.repository", "the workspace content index");

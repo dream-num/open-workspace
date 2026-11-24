@@ -144,6 +144,8 @@ async function seeded(context: TestContext) {
     resource, module: "drive", places: [{ ...resource, id: "folder" }],
     passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
       revision: "12", language: "en", updatedAt: now, text: "Budget" }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
+    // A fact of the graph taken from the sheet: who made it.
+    facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
   });
   await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
   // Something Ada was told, what she chose for one app, her phone, and that it was sent there.
@@ -189,6 +191,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
+    { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
@@ -207,6 +210,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.equal(await knowledge.enabled("default", "mail", []), false);
+  assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
+  assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));

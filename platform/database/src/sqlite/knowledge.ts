@@ -23,5 +23,5 @@ export function sqliteKnowledge(database: SqliteDatabase) {
   return knowledgeRepository(sql, (query, store) => {
     if (usableVector(query.vector) && !vectorsLoaded) { load(database); vectorsLoaded = true; }
     return rankedPassages(store, query, "sqlite");
-  });
+  }, "sqlite");
 }

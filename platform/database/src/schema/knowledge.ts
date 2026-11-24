@@ -42,3 +42,37 @@ export const knowledgeMigration: Migration = {
   `,
   postgres: tables("BIGINT") + `CREATE INDEX knowledge_text_search ON knowledge_passages USING GIN (to_tsvector('simple',words));`,
 };
+
+/*
+ * The graph (KG2, decision 0031): entities and relations as two tables, and the provenance of each relation, the
+ * resources it was taken from. A relation exists while one source states it, and an entity while a relation names it.
+ * `entity` is the entity's reference as JSON; `resource_key` is set for an entity that is a resource, so that its
+ * passages are found. `origin` says who stated a fact: `module` for a module's event; a model's reading comes with KG3.
+ */
+const graph = `
+  CREATE TABLE knowledge_entities (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id), id TEXT NOT NULL, type TEXT NOT NULL,
+    resource_key TEXT, entity TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
+  );
+  CREATE INDEX knowledge_entities_resource ON knowledge_entities(workspace_id,resource_key);
+  CREATE TABLE knowledge_relations (
+    workspace_id TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+    PRIMARY KEY(workspace_id,id),
+    FOREIGN KEY(workspace_id,from_id) REFERENCES knowledge_entities(workspace_id,id),
+    FOREIGN KEY(workspace_id,to_id) REFERENCES knowledge_entities(workspace_id,id)
+  );
+  CREATE INDEX knowledge_relations_from ON knowledge_relations(workspace_id,from_id,id);
+  CREATE INDEX knowledge_relations_to ON knowledge_relations(workspace_id,to_id,id);
+  CREATE TABLE knowledge_provenance (
+    workspace_id TEXT NOT NULL, relation_id TEXT NOT NULL, resource_key TEXT NOT NULL, module TEXT NOT NULL, origin TEXT NOT NULL,
+    PRIMARY KEY(workspace_id,relation_id,resource_key,module,origin),
+    FOREIGN KEY(workspace_id,relation_id) REFERENCES knowledge_relations(workspace_id,id),
+    FOREIGN KEY(workspace_id,resource_key) REFERENCES knowledge_resources(workspace_id,resource_key) ON DELETE CASCADE
+  );
+  CREATE INDEX knowledge_provenance_resource ON knowledge_provenance(workspace_id,resource_key);
+`;
+
+export const knowledgeGraphMigration: Migration = {
+  id: 167, name: "knowledge graph: entities, relations and the sources each relation was taken from", sqlite: graph, postgres: graph,
+};
+export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance"] as const;

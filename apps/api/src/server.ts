@@ -48,6 +48,10 @@ import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/e
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
+import { createClusterService } from "@open-workspace/server-core/cluster";
+import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabilities";
+import { clusterEvents } from "@open-workspace/core/cluster";
+import { handOver, joinRoster, serveJoin } from "./cluster.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
@@ -106,6 +110,8 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean }): Promise<WorkspaceServer> {
+  // The cluster's features are the modules this copy has, whatever extensions a data directory adds (N2).
+  const features = available.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
   const installations = await extensionInstallations(config.data);
   const extensions = installations.filter(entry => entry.state === "enabled").map(entry => entry.manifest);
   for (const extension of extensions) checkExtensionId(extension.id, available);
@@ -129,6 +135,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const buildable = available.filter((module) => module.manifest.state !== "planned");
   const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
+  // A machine that joined for a role without the stores runs that service's own package, not this server (N2).
+  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker"].includes(role))) {
+    throw new SettingError(`This machine joined its cluster as ${config.node.roles.join(", ")}, which the workspace server does not run: start that service with the node file in ${config.data}.`);
+  }
   const storage = openBlobStores(config.storage, config.data);
   try {
     await storage.stores.ping();
@@ -192,7 +202,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, localize, ending: (task) => announce?.(task) ?? Promise.resolve(),
+    repository: database.work.tasks, modulesOff, localize,
+    // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
+    ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
@@ -212,7 +224,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
-  events.declare("workspace", taskEvents);
+  events.declare("workspace", [...taskEvents, ...clusterEvents]);
+  // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
+  const cluster = createClusterService({
+    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version, features,
+    stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node,
+    handOver: handOver(config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
+    release: async (node, at) => await database.work.tasks.releaseHeld(`${node}/`, at),
+  });
   announce = announceEndings(events, { capabilityOf: (task) => task.kind === CAPABILITY_RUN ? (task.input as { capability?: string }).capability : undefined });
   // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
   const subscriptions = createSubscriptions({
@@ -479,7 +498,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...clusterCapabilities(cluster), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -502,6 +521,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
     const bytesReachable = await storage.stores.ping().then(() => true, () => false);
     return bytesReachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
+  });
+
+  // Machines join the cluster here, with a token (N2); this machine keeps its row in the roster when it is a member.
+  serveJoin(app, cluster);
+  let removedFromCluster = false;
+  app.addHook("onRequest", async (_request, reply) => {
+    if (removedFromCluster) return reply.code(503).header("Cache-Control", "no-store").send({ code: "unavailable", message: "This machine was removed from the cluster and serves nothing more." });
   });
 
   // The page asks this before it offers what needs the server.
@@ -564,12 +590,27 @@ export async function compose(config: Config, available: ServerModule[] = instal
       },
     });
 
+  // A machine removed while it runs stops serving and taking tasks; the others refuse it already (CL-04).
+  const member = await joinRoster(config, cluster, () => {
+    removedFromCluster = true;
+    closing = true;
+    void worker?.stop();
+    app.log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
+  }, (error) => app.log.error(error)).catch(async (error: unknown) => {
+    await live.close();
+    await worker?.stop();
+    await host.close();
+    await closeData();
+    throw new SettingError(`This machine's control listener could not start at ${config.node?.address}: ${error instanceof Error ? error.message : String(error)}`);
+  });
+
   return {
     app,
     notes: async () => [...setup?.note ? [setup.note] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
+      await member?.close();
       // Live connections end first: the server does not close while they are open.
       await live.close();
       await app.close();

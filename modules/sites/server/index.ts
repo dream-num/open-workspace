@@ -2,7 +2,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { COMPANY_HOME, COMPANY_HOME_PATH } from "@open-workspace/sites-contracts";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -12,9 +16,10 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { siteAssets } from "./assets.ts";
-import { siteAccess } from "./access.ts";
+import { siteAccess, siteRef } from "./access.ts";
 import { fromProgram, siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
+import { homeCapabilities, homeEvents } from "./home.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
 import { tickets as makeTickets } from "./tickets.ts";
@@ -43,13 +48,17 @@ const settings: ServerConfigDefinition[] = [{
   key: "sites.programsPublish", version: 1, type: "boolean", label: "Programs may publish Sites",
   description: "Whether an app acting for a person, over MCP or the command line, may publish and restore a Site's releases, for a person who may. Off, programs submit drafts and ask for previews, and people publish from the Sites page.",
   default: false, scopes: ["organization"], effect: "live",
+}, {
+  key: "sites.home.landing", version: 1, type: "boolean", label: "Start on the company home",
+  description: "Whether the people in the company home's audience start on it after signing in. Off, they start where they did before, and the company home stays in the launcher and at its address (SITE-12).",
+  default: true, scopes: ["organization"], effect: "live",
 }];
 
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS],
-    configuration: settings, events: siteEvents,
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG],
+    configuration: settings, events: [...siteEvents, ...homeEvents],
   },
   async start(context, services) {
     const repository = services.get(SITES_REPOSITORY);
@@ -86,7 +95,7 @@ export const sites: ServerModule = {
       if (authorization.withTransactionReads) await authorization.withTransactionReads(check);
       else await check();
     } });
-    serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
+    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
     const capabilities = siteCapabilities({
       repository, drafts, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       async limits(caller) {
@@ -98,9 +107,29 @@ export const sites: ServerModule = {
         };
       },
       publishing,
+      // A release of the company home is recorded as one, with who published or restored it (SITE-12): the pipeline's
+      // own record names the capability and the person, and not which Site.
+      async released(caller, site, action) {
+        const audit = services.find(AUDIT_LOG);
+        if (!audit || (await repository.home(caller.workspace))?.site !== site) return;
+        await audit.add({
+          id: randomUUID(), workspace: caller.workspace, at: Date.now(), actor: caller.actor, channel: caller.channel, capability: `sites.home.${action}`, outcome: "done",
+          requestId: caller.requestId, ...(caller.delegation ? { delegation: caller.delegation } : {}), operation: { service: "sites", resource: siteRef(caller.workspace, site) },
+        }).catch(() => undefined);
+      },
+    });
+    const home = homeCapabilities({
+      repository, access, documents, authorization, events, registry: services.find(CAPABILITIES), workspaceUrl: context.config.url,
+      landing: async (caller) => await configuration.value<boolean>("sites.home.landing", placesOf(caller.workspace)) ?? true,
+    });
+    // The company home's address is the workspace's own and stays whichever Site is designated: it leads to the page,
+    // which signs the person in first.
+    context.app.get(COMPANY_HOME_PATH, { schema: { summary: "The address of the organization's company home", tags: ["sites"] } }, async (request, reply) => {
+      if (await served.onSiteOrigin(request)) return reply.code(404).send({ message: "Not found." });
+      return reply.redirect(`/${COMPANY_HOME}`, 302);
     });
     return {
-      capabilities,
+      capabilities: [...capabilities, ...home],
       status: () => ({ origin: origin ?? null }),
       notes: () => origin ? [] : ["Sites: set WORKSPACE_SITES_ORIGIN to an origin apart from the workspace's, pointed at this server, to preview and publish Sites."],
     };

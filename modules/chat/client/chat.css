@@ -166,6 +166,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface); }
 .ch-card-open { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ch-card-open.disabled { color: var(--ow-color-on-surface-disabled); }
+/* A call's card stands in the timeline by itself, where a notice would: not under anyone's name. */
+.ch-card.call { flex-direction: row; align-items: center; gap: 12px; margin: 8px 24px 8px 72px; padding: 12px 16px; color: var(--ow-color-on-surface-variant); }
+.ch-card.call .ch-card-name { display: grid; white-space: normal; }
+.ch-card.call .ch-card-name strong { font-weight: var(--ow-font-weight-medium); }
+.ch-card.call .ch-card-name small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-call-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
+.ch-card.call.open .ch-call-icon { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
+.ch-card.call.missed .ch-call-icon, .ch-card.call.missed strong { color: var(--ow-color-error); }
+.ch-card.call .ch-card-open { display: inline-grid; place-items: center; min-height: 40px; padding: 0 16px; border-radius: var(--ow-radius-pill); text-decoration: none; }
+.ch-card.call .ch-card-open:not(.disabled) { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ch-preview img { display: block; width: 100%; max-height: 240px; object-fit: cover; background: var(--ow-color-surface-tonal); }
 
 /* Composer */

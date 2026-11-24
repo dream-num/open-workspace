@@ -1,9 +1,9 @@
-import { chatRoute, describeHistory, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { File, Globe, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { File, Globe, Link as LinkIcon, Lock, Pencil, Phone, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useState, type ReactNode } from "react";
 import { EmojiPicker } from "./Emoji";
@@ -51,6 +51,24 @@ export function Card({ card, message }: { card: FileCard; message: ChatMessage }
   </div>;
 }
 
+/**
+ * A call started from the conversation (RTC-014): what it says depends on the call's state and on who reads it. While
+ * the call rings or runs it offers to join, in Meet's call page, which is where a call is held.
+ */
+export function CallCardView({ id, notice, me, caller, time, ready }: { id: string; notice: CallNotice; me: string; caller: string; time: string; ready: boolean }) {
+  const t = useT();
+  const state = callCardState(notice, me);
+  const open = notice.endedAt === undefined;
+  const minutes = notice.startedAt !== undefined && notice.endedAt !== undefined ? Math.round((notice.endedAt - notice.startedAt) / 60_000) : undefined;
+  return <div className={`ch-card call ${open ? "open" : ""} ${state === "missed" ? "missed" : ""}`} role="group" id={id} aria-label={t("chat.call.card")} data-state={state}>
+    <span className="ch-call-icon" aria-hidden><Phone size={20}/></span>
+    <span className="ch-card-name"><strong>{t(`chat.call.${state}`, { name: caller })}</strong>
+      <small>{minutes !== undefined ? t("chat.call.lasted", { minutes, time }) : time}</small></span>
+    {open && (ready ? <a className="ch-card-open" href={`#/meet/call/${encodeURIComponent(notice.call)}`}>{t(state === "calling" ? "chat.call.return" : "chat.join")}</a>
+      : <span className="ch-card-open disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>)}
+  </div>;
+}
+
 export function MeetingCardView({ meeting, ready }: { meeting: NonNullable<ChatMessage["meeting"]>; ready: boolean }) {
   const t = useT();
   return <div className="ch-card meeting" role="group" aria-label={t("chat.meeting")}>
@@ -69,6 +87,7 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
     case "renamed": return t("chat.notice.renamed", { by: names([notice.by]), name: notice.name });
     case "space": return t("chat.notice.space", { by: names([notice.by]), name: notice.name });
     case "guests_off": return t("chat.notice.guestsOff", { by: names([notice.by]) });
+    case "call": return t("chat.notice.call", { name: names([notice.by]) });
   }
 }
 export { describeHistory };
@@ -110,6 +129,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
+  if (message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={names([message.notice.by])} time={time} ready={meetReady}/>;
   if (message.notice) {
     return <div className="ch-notice" role="note" id={`message-${message.id}`}>{noticeText(message.notice, names, t)}</div>;
   }

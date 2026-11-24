@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeGraphCapabilities,
-  type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeSearchInput,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeGraphCapabilities,
+  type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -15,6 +15,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { INDEXING_CONTROLS, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
+import { knowledgeAnswers } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
@@ -31,7 +32,10 @@ export const knowledge: ServerModule = {
     } }],
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
-    models: [{ privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" }],
+    models: [
+      { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" },
+      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on." },
+    ],
   },
   start(host, services) {
     const { port, types } = passageSources();
@@ -48,6 +52,7 @@ export const knowledge: ServerModule = {
     const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
       (id, context) => graph.require(id, context));
     const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off });
+    const answers = knowledgeAnswers(index.search, services.find(MODELS));
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
@@ -154,6 +159,10 @@ export const knowledge: ServerModule = {
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: graph.get };
     const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: graph.search };
     const related: Capability<EntityRelatedInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.related, run: graph.related };
-    return { capabilities: [search, get, describe, entity, entities, related] as Capability[] };
+    // Offered only where a model serves the use: an organization that chose none, or turned it off, is not shown it (AI-03).
+    const answer: Capability<KnowledgeAnswerInput & Record<string, unknown>> = {
+      definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
+    };
+    return { capabilities: [search, get, describe, entity, entities, related, answer] as Capability[] };
   },
 };

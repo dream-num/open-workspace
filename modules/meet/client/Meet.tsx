@@ -11,7 +11,7 @@ import { ChevronLeft, ChevronRight, Keyboard, Link, Phone, Plus, Search, Users, 
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { CallView, InvitationView } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { Avatar, CALL_ORIGIN, MEET_EVENTS, type MeetingView } from "./common";
+import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
 import "./meet.css";
 
 /*
@@ -52,6 +52,8 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
   const locale = useLocale();
   const [code, setCode] = useState("");
   const [problem, setProblem] = useState<string>();
+  // Where the organization turned calls off, meetings are still planned and nothing that holds one is offered (RAT-01).
+  const off = Boolean(useSession()?.servicesOff?.includes(CALLS_SERVICE));
   const valid = meetingCodeOf(code);
   const join = (event: FormEvent) => {
     event.preventDefault();
@@ -66,27 +68,28 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
           <Keyboard size={20}/>
           <input value={code} onChange={(event) => { setCode(event.target.value); setProblem(undefined); }} placeholder={t("meet.home.codePlaceholder")} aria-label={t("meet.home.codePlaceholder")}/>
         </label>
-        <button type="submit" className="mh-join" disabled={!code.trim()}>{t("meet.home.join")}</button>
+        <button type="submit" className="mh-join" disabled={off || !code.trim()} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </form>
-      <NewMeeting/>
+      <NewMeeting off={off}/>
       <div className="mh-bar-end">
         <AppsLauncher current={app.id}/>
         <AccountMenu/>
       </div>
     </header>
+    {off && <p className="mh-problem" role="status">{t("meet.home.callsOff")}</p>}
     {problem && <p className="mh-problem" role="alert">{problem}</p>}
     <div className="mh-body">
       <nav className="mh-rail" aria-label={t("meet.home.rail")}>
         <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}><Video size={24}/><span>{t("meet.home.meetings")}</span></a>
         <a href="#/meet/calls" className={tab === "calls" ? "current" : ""} aria-current={tab === "calls" ? "page" : undefined}><Phone size={24}/><span>{t("meet.home.calls")}</span></a>
       </nav>
-      <main className="mh-main">{tab === "calls" ? <Calls/> : <Meetings locale={locale} phone={phone}/>}</main>
+      <main className="mh-main">{tab === "calls" ? <Calls off={off}/> : <Meetings locale={locale} phone={phone} off={off}/>}</main>
     </div>
   </div>;
 }
 
 /** New meeting: for later, now, or scheduled; scheduling in Calendar waits for the calendar module (L1). */
-function NewMeeting({ compact = false }: { compact?: boolean }) {
+function NewMeeting({ compact = false, off = false }: { compact?: boolean; off?: boolean }) {
   const title = useId();
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -116,7 +119,7 @@ function NewMeeting({ compact = false }: { compact?: boolean }) {
     <button type="button" ref={trigger} className="mh-pill mh-pill-new" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{compact ? <Plus size={20}/> : <VideoCall size={20}/>} {compact ? t("meet.home.new") : t("meet.home.newMeeting")}</button>
     {open && <div className="mh-menu" role="menu">
       <button type="button" role="menuitem" onClick={later}><Link size={20}/>{t("meet.home.forLater")}</button>
-      <button type="button" role="menuitem" onClick={now}><Plus size={20}/>{t("meet.home.instant")}</button>
+      <button type="button" role="menuitem" onClick={now} disabled={off} title={off ? t("meet.home.callsOff") : undefined}><Plus size={20}/>{t("meet.home.instant")}</button>
       <button type="button" role="menuitem" disabled title={t("meet.home.scheduleWhy")}><Video size={20}/>{t("meet.home.schedule")}</button>
     </div>}
     {link && <div className="mh-dialog" role="dialog" aria-labelledby={title}>
@@ -126,7 +129,7 @@ function NewMeeting({ compact = false }: { compact?: boolean }) {
         <button type="button" onClick={() => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#/meet/${link.code}`)}>{t("meet.home.copy")}</button></div>
       <div className="mh-dialog-actions">
         <button type="button" onClick={() => setLink(undefined)}>{t("meet.close")}</button>
-        <button type="button" className="mh-primary" onClick={() => go(link.code)}>{t("meet.home.joinNow")}</button>
+        <button type="button" className="mh-primary" onClick={() => go(link.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.joinNow")}</button>
       </div>
     </div>}
     {problem && <p className="mh-problem" role="alert">{problem}</p>}
@@ -135,7 +138,7 @@ function NewMeeting({ compact = false }: { compact?: boolean }) {
 
 const dayStart = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 
-function Meetings({ locale, phone }: { locale: string; phone: boolean }) {
+function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off: boolean }) {
   const t = useT();
   const [meetings, setMeetings] = useState<MeetingView[]>();
   const [problem, setProblem] = useState<string>();
@@ -171,13 +174,13 @@ function Meetings({ locale, phone }: { locale: string; phone: boolean }) {
       <div className="mh-illustration" aria-hidden="true"><Video size={64}/></div>
       <h2>{t("meet.home.nothingToday")}</h2>
       <p>{t("meet.home.nothingTodayText")}</p>
-      <NewMeeting compact/>
+      <NewMeeting compact off={off}/>
     </div>}
     {onDay.length > 0 && <ul className="mh-list">
       {onDay.map((meeting) => <li key={meeting.id}>
         <div className="mh-list-time">{meeting.start !== undefined ? time.format(meeting.start) : meeting.call ? t("meet.home.now") : t("meet.home.anytime")}</div>
         <div className="mh-list-what"><strong>{meeting.title || t("meet.home.untitled")}</strong><span>{meeting.code}{meeting.call ? ` · ${t("meet.home.inProgress")}` : ""}</span></div>
-        <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)}>{t("meet.home.join")}</button>
+        <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </li>)}
     </ul>}
   </section>;
@@ -186,7 +189,7 @@ function Meetings({ locale, phone }: { locale: string; phone: boolean }) {
 interface Member { userId: string; name: string; email?: string; picture?: string; role: string; state: string }
 
 /** Calls: ring people of the organization directly, as Google Meet's Calls does, and the calls one had. */
-function Calls() {
+function Calls({ off }: { off: boolean }) {
   const t = useT();
   const locale = useLocale();
   const me = useSession()?.principal?.user.id;
@@ -210,7 +213,7 @@ function Calls() {
   return <section className="mh-calls" aria-label={t("meet.home.calls")}>
     <div className="mh-calls-search">
       <label className="mh-code-field"><Search size={20}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("meet.calls.search")} aria-label={t("meet.calls.search")}/></label>
-      <button type="button" className="mh-pill mh-pill-new" disabled={!chosen.length} onClick={ring}><Phone size={20}/>{chosen.length > 1 ? t("meet.calls.callGroup", { count: chosen.length }) : t("meet.calls.call")}</button>
+      <button type="button" className="mh-pill mh-pill-new" disabled={off || !chosen.length} title={off ? t("meet.home.callsOff") : undefined} onClick={ring}><Phone size={20}/>{chosen.length > 1 ? t("meet.calls.callGroup", { count: chosen.length }) : t("meet.calls.call")}</button>
     </div>
     {problem && <p className="mh-problem" role="alert">{problem}</p>}
     <h2 className="mh-calls-heading"><Users size={20}/>{t("meet.calls.people")}</h2>
@@ -230,7 +233,7 @@ function Calls() {
         <Phone size={20}/>
         <span><strong>{call.createdBy === me ? t("meet.calls.outgoing") : t("meet.calls.incoming", { name: name(call.createdBy) })}</strong>
           <small>{when.format(call.createdAt)} · {t(`meet.calls.state.${call.state === "ended" || call.state === "failed" ? "ended" : "live"}`)}</small></span>
-        {call.state !== "ended" && call.state !== "failed" && <button type="button" className="mh-pill mh-pill-join" onClick={() => go(`call/${call.id}`)}>{t("meet.home.join")}</button>}
+        {call.state !== "ended" && call.state !== "failed" && <button type="button" className="mh-pill mh-pill-join" disabled={off} title={off ? t("meet.home.callsOff") : undefined} onClick={() => go(`call/${call.id}`)}>{t("meet.home.join")}</button>}
       </li>)}
     </ul>
   </section>;

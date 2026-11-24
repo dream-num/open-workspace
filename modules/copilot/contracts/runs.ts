@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { UsedSkill } from "@open-workspace/core/skills";
 import type { ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
 
 /*
@@ -113,6 +114,8 @@ export interface RunView {
   error?: string;
   steps: RunStep[];
   ask?: RunAsk;
+  /** The person's skills the run was given (WA6): named with @ or given, then those whose line fitted. */
+  skills?: UsedSkill[];
 }
 
 export interface SessionSummary { id: string; title: string; createdAt: number; updatedAt: number; runs: number }
@@ -121,7 +124,7 @@ export interface SessionView extends SessionSummary { turns: RunView[] }
 type RunEventOf<Type extends string, Data> = { type: Type; seq: number; run: string; at: number } & Data;
 /** What a run says while it works, in order, each with its number in the run. */
 export type RunEvent =
-  | RunEventOf<"run.started", { session: string; prompt: string; input?: "voice"; target?: RunTarget }>
+  | RunEventOf<"run.started", { session: string; prompt: string; input?: "voice"; target?: RunTarget; skills?: UsedSkill[] }>
   | RunEventOf<"text.delta", { message: string; delta: string }>
   | RunEventOf<"text.done", { message: string; text: string }>
   | RunEventOf<"tool.started", { call: string; capability: string; title: string; effect: RunStep["effect"]; input: unknown; target: boolean }>
@@ -146,6 +149,8 @@ export interface StartRun {
   /** The conversation to continue; one the caller does not have yet starts under this id. Left out, a new one starts. */
   session?: string;
   context?: ContextEnvelope;
+  /** Skills of the caller's to apply, by id, as the composer's @ chose them (WA6); `@name` in the prompt names them too. */
+  skills?: string[];
 }
 
 /**

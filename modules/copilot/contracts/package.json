@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Copilot's contracts: profiles and agent.md, sessions, runs and their events, the runs port for interaction adapters",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./shapes": "./shapes.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

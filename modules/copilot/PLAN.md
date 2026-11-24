@@ -65,12 +65,12 @@ Needs: C1, W4, W5, W6, W16. Decisions [0032](../../docs/decisions/0032-workspace
 2. The account: the principal kind `agent` bound to its member, in `modules/identity` (`server/agents.ts`); the store of agents and their notes, migration 179 on both databases. Done.
 3. The access: the authorization service decides the agent's calls as its person's and cuts them to its app rules (`modules/authorization`). Done.
 4. The agent and its rules: `server/workspace-agent.ts`, `server/policy.ts`, `server/agent-capabilities.ts`; the gate of `server/runs.ts` reads the rules before every call. Done.
-5. The page: the agent in the panel and on the page, its settings, rules and memory, Admin › Apps › Workspace Agent. Done, with the face drawn by a placeholder behind `client/face.tsx`.
-6. The face by `open-bot-avatar` 0.4.0 (MIT, on the public registry): the lead adds the dependency to the root `package.json` with its license in `docs/licenses.md`, replaces the body of `AgentFaceView` with the package's living face and its still twin (loaded apart from the first script), draws the still SVG on the server, runs `validateAvatar` on every definition before it is kept, copies the gallery's sixteen shapes with the license's notice, and takes the package's eleven colors into `agentPalette`. Not done in WA1: this package may not add a dependency.
+5. The page: the agent in the panel and on the page, its settings, rules and memory, Admin › Apps › Workspace Agent. Done.
+6. The face by `open-bot-avatar` 0.4.0 (MIT, on the public registry): the dependency in the root `package.json`, pinned, with its license in `docs/licenses.md`, by the owner's leave; the body of `AgentFaceView` is the package's living face and its still twin, loaded apart from the first script (`client/face.tsx`, `client/face-still.ts`, `client/face-live.ts`); the still SVG drawn on the server (`server/face.ts`, `copilot.agent.face`); `validateAvatar` run on every definition before a face is kept or drawn (`contracts/shapes.ts`); the gallery's sixteen shapes with the license's notice (`contracts/gallery.ts`, from the repository at commit 323ce6a, the release of 0.4.0); the package's eleven colors in `agentPalette`; kept stills of every shape and state (`server/face-stills.json`). Done.
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
-| WAT-01 | An agent offered with a name, a persona and a face; renamed Mochi, another shape, color and eyes' color, a draw at random and a reset, no upload; Copilot answers as Mochi; the face's state follows the run; still with reduced motion; Bob's agent has a face of its own | `apps/api/src/workspace-agent.test.ts`; `tests/workspace-agent.spec.ts`, written and not run. The face moves only once the package draws it |
+| WAT-01 | An agent offered with a name, a persona and a face; renamed Mochi, another shape, color and eyes' color, a draw at random and a reset, no upload; Copilot answers as Mochi; the face's state follows the run; still with reduced motion; Bob's agent has a face of its own | `apps/api/src/workspace-agent.test.ts` (with the still SVG over HTTP and MCP), `server/face.test.ts`; `tests/workspace-agent.spec.ts`, written and not run, which looks for the living face's canvas and the still SVG with less motion |
 | WAT-05 | The organization fixed at Suggest: the person's choice overridden with the reason, every change proposed | `apps/api/src/workspace-agent.test.ts`, `server/policy.test.ts`; `tests/workspace-agent.spec.ts` |
 | WAT-09 | The person removed: the agent suspended at once, its questions lapse | `apps/api/src/workspace-agent.test.ts`; `modules/authorization/server/service.test.ts` |
 | WAT-22, WAT-25 | Deployment, organization and groups, the strictest winning, each rule with its level and lock; a group's administrator within the organization's locks | `apps/api/src/workspace-agent.test.ts`, `server/policy.test.ts`, and `apps/api/src/group-policy.test.ts` (W16) |
@@ -106,6 +106,39 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 | WAT-21 | The model connection down: retried with backoff, one notice, nothing lost | `server/work.test.ts` |
 
 Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
+
+## WA4: The agent and flows
+
+Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md). With `modules/automation` (its PLAN.md, WA4).
+
+1. The contracts: the step `copilot.agent.step`, the approval rule, the routine of repeated work, the outcome `decided`, an activity's sources, a flow as a source. Done: `contracts/proactive.ts`
+2. Background runs narrowed to tools, asked for an answer of a shape, with a turn and a time limit. Done: `server/runs.ts`
+3. `FLOW_AGENTS` (deciding when a flow runs), the agent step, proposing flows for repeated work, approvals by rule, `copilot.approvals.get` and `.set`. Done: `server/flows.ts`, `server/flows.test.ts`
+4. The page: decisions with their sources and the flow, work in a flow, the approval rule on the Agent page. Done, not compared with Workspace Studio (docs/ui/copilot.md)
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-14 | A flow on the agent's judgment: asked only when the contract or its thread changes; once both hold, proposed under For me; reasons and sources in the activity list | `server/flows.test.ts`, `modules/automation/server/judgment.test.ts`, `apps/api/src/agent-flows.test.ts`; `tests/agent-flows.spec.ts`, written and not run |
+| WAT-15 | A step's title and three points reach the next step; only the tools the step named | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts`; `tests/agent-flows.spec.ts` for the step in the editor |
+| WAT-16 | The same post three Fridays running: a flow proposed, saved off, nothing run | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts` |
+
+## WA6: Skills a person writes
+
+Needs: WA1, F2. Requirements: WSA-006; FLW-016 where it names skills; AGF-018 for the form.
+
+1. The contracts: the skill, its SKILL.md form, the capabilities' and events' names, how a prompt names a skill with @ (`platform/core/src/skills.ts`); the port a flow's step applies skills by (`SKILLS`, `platform/server-core/src/skills.ts`). Done.
+2. The design: where a skill is kept, how a run chooses skills and how many. Done: DESIGN.md, "Skills" and Open.
+3. The store: skills, each person's state, a run's skills; migration 192 on both databases, held by the repository contract. Done.
+4. The server: `server/skills.ts`, `server/skill-templates.ts`, `server/skill-capabilities.ts`; skills loaded in a conversation's run (`server/runs.ts`, `server/prompt.ts`); the Ask step in `modules/automation/server/ai.ts`. Done.
+5. The page: the Skills tab, @ in the composer, the skills under an answer, a skill opened from Drive, Admin › Apps › Skills, and the skills of an Ask step in the Flows editor. Done, not compared with Workspace Studio (docs/ui/copilot.md, "Skills").
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-29 | A skill described to the agent, drafted, named and made off; turned on, @ and its name applies it and the answer names it; turned off, @ no longer offers it | `apps/api/src/skills.test.ts` over HTTP and MCP on both databases; `tests/skills.spec.ts`, written and not run |
+| WAT-30 | Shared with Bob, who has a copy that is off; "Brand voice" published and offered to everyone; a skill that says to send outside the company: the agent's rules hold as without it and the refusal names the rule; people's own skills switched off | `apps/api/src/skills.test.ts`; `tests/skills.spec.ts` for publishing and unpublishing, written and not run. Mail is not built: the rule is held on the fixture's capability that leaves the workspace (`copilot.agentExternalActions`), and `copilot.policy.explain` for `mail.message.send` |
+| FAT-14 | A skill chosen in an Ask step; the run's answer follows it and names it; off, the checks before turning on name the step | `apps/api/src/skills.test.ts`, `modules/automation/server/ai.test.ts`; `tests/skills.spec.ts`, written and not run |
+
+Left: skills in the agent's work on its own (WA2's background runs); a fast model choosing which skills fit; an administrator switching off one person's skill. All under Open in the design.
 
 ## Every step
 

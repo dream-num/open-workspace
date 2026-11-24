@@ -38,7 +38,8 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     ...await placed,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),
-    plugins: [...phone ? pluginsForPhone(phone, sheetPlugins) : sheetPlugins, ...joined?.plugins ?? []],
+    // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
+    plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
   });
 

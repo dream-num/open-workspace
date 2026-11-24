@@ -90,7 +90,9 @@ export interface FlowDocument {
   schedule?: { cron: string; on?: never } | {
     cron?: never;
     on: { one: { with: { type: string } & Record<string, unknown> } };
-  } | { every: FlowDuration; cron?: never; on?: never } | { after: FlowDuration; cron?: never; on?: never };
+  } | { every: FlowDuration; cron?: never; on?: never } | { after: FlowDuration; cron?: never; on?: never }
+    // The events an agent starter watches (WA4): any of them makes its owner's agent look.
+    | { cron?: never; on: { one?: never; any: { with: { type: string } & Record<string, unknown> }[] } };
   do: FlowTasks;
 }
 

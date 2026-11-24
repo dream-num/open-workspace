@@ -1,0 +1,142 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { turnOff, turnOnWithDefaults } from "./support/features";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * The Workspace Agent and flows as a person sees them (WA4): in the editor a flow starts "When my agent decides", with
+ * a condition, what the agent watches and the hours it may run within; once something it watches changes and both
+ * hold, the run waits under For me as a proposal on the Agent page, and the flow's page says what the agent decided
+ * and why (WAT-14); the step "Ask my agent" is named as one and takes the shape of its answer (WAT-15); a person
+ * chooses which flows' approvals their agent gives for them. The scenarios through HTTP and MCP on both databases
+ * are apps/api/src/agent-flows.test.ts; WAT-16 is held there, since the proposal it makes is shown as any other.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+let connection: string;
+const FEATURES = ["copilot.assistant", "copilot.agentWork"];
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+async function capability<T = any>(request: APIRequestContext, id: string, input: object = {}): Promise<{ status: number; body: T }> {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  return { status: response.status(), body: await response.json() as T };
+}
+const ok = (request: APIRequestContext) => async (id: string, input: object) => {
+  const answer = await capability(request, id, input);
+  expect(answer.status, `${id}: ${JSON.stringify(answer.body)}`).toBe(200);
+  return answer.body;
+};
+const head = (name: string, title: string, metadata?: Record<string, unknown>) => ({ dsl: "1.0.0", namespace: "default", name, version: "1.0.0", title, ...(metadata ? { metadata } : {}) });
+
+test.describe("The Workspace Agent and flows", () => {
+  test.beforeAll(async ({ request }) => {
+    stub = await startModelStub();
+    const made = await capability(request, "models.connection.create", { preset: "openai-compatible", name: "Agent flows stand-in", address: stub.url, key: STUB_KEY });
+    expect(made.status).toBe(200);
+    connection = made.body.id;
+    await capability(request, "models.connection.test", { id: connection });
+    expect((await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+    expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), FEATURES);
+  });
+  test.afterAll(async ({ request }) => {
+    await turnOff(ok(request), ["copilot.agentWork"]);
+    await capability(request, "models.connection.remove", { id: connection });
+    await stub.close();
+  });
+  test.beforeEach(async ({ request }) => {
+    await startEmpty({ request });
+    await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+    await capability(request, "copilot.agent.get");
+    const left = (await capability<{ id: string }[]>(request, "copilot.proposal.list", { state: "waiting" })).body;
+    for (const proposal of Array.isArray(left) ? left : []) await capability(request, "copilot.proposal.decline", { id: proposal.id });
+  });
+  test.afterEach(async ({ request }) => {
+    for (const flow of (await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })).body) await capability(request, "automation.flow.delete", { id: flow.id });
+  });
+
+  test("WAT-14: a flow starts when the agent decides; once both hold, under For me the run waits as a proposal, and the flow's page and the Agent page give the reasons and sources", async ({ page, request }) => {
+    const contract = (await capability<{ id: string }>(request, "office.document.create", { kind: "doc", name: "Acme contract" })).body.id;
+    const made = await capability<{ id: string; draftRevision: number }>(request, "automation.flow.create", { definition: {
+      document: head("send-signed-contract", "Send the signed contract to finance", { agentStarter: { condition: "When the customer has signed and legal has approved.", window: { hours: 24 } } }),
+      schedule: { on: { any: [{ with: { type: "files.file.changed", subject: contract } }] } },
+      do: [{ tell: { call: "flowsfixture.chat.message.send:1@default", with: { space: "finance", text: "The signed Acme contract is ready." } } }],
+    } });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await capability(request, "automation.flow.turnon", { id: made.body.id, revision: made.body.draftRevision })).status).toBe(200);
+
+    // Something it watches changes, and both hold: sending to the space reaches others, so Ada is asked.
+    await script([
+      { toolCalls: [{ name: "give_answer", arguments: { holds: true, reasons: "The customer signed and legal approved.", sources: [{ type: "drive.file", id: contract }] } }] },
+      { text: "Proposed." },
+    ]);
+    expect((await request.patch(`${SERVER}/workspace-api/files/${contract}`, { data: { name: "Acme contract (signed)" } })).ok()).toBe(true);
+    await expect.poll(async () => (await capability<{ decision: string }[]>(request, "automation.judgment.list", { flow: made.body.id })).body.map((entry) => entry.decision), { timeout: 30_000 })
+      .toEqual(["proposed"]);
+
+    // The flow's page: the starter says the condition, and what the agent decided with its reasons.
+    await page.goto(`/#/flows/f/${made.body.id}`);
+    await expect(page.locator(".fl-starter")).toContainText("When my agent decides");
+    await expect(page.locator(".fl-starter")).toContainText("When the customer has signed and legal has approved.");
+    await page.locator('[data-pointer="starter"]').click();
+    const decisions = page.getByRole("region", { name: "What your agent decided" });
+    await expect(decisions.getByText("Proposed it to you")).toBeVisible();
+    await expect(decisions.getByText("The customer signed and legal approved.")).toBeVisible();
+    await expect(decisions.getByText("Read 1 sources")).toBeVisible();
+
+    // The Agent page: the run waits for Ada, and the activity gives the reason and the sources; nothing ran.
+    await page.goto("/#/agent");
+    const main = page.getByRole("main", { name: "Agent" });
+    const waiting = main.locator("li").filter({ hasText: "Run Send the signed contract to finance" }).first();
+    await expect(waiting).toBeVisible();
+    await expect(waiting.getByText("Read 1 sources").or(main.getByText("Read 1 sources")).first()).toBeVisible();
+    expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
+    // Her yes starts the run as hers.
+    await waiting.getByRole("button", { name: "Accept" }).click();
+    await expect.poll(async () => (await capability<{ state: string }[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body.map((run) => run.state), { timeout: 30_000 })
+      .toEqual(["done"]);
+  });
+
+  test("a person makes a flow start when their agent decides, from the editor", async ({ page, request }) => {
+    const made = (await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("ask", "Tell finance"), do: [{ note: { set: { ok: true } } }] } })).body;
+    await page.goto(`/#/flows/f/${made.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await panel.getByRole("combobox", { name: "Starts" }).selectOption({ label: "When my agent decides" });
+    await panel.getByLabel("Condition").fill("When the customer has signed and legal has approved");
+    await panel.getByRole("button", { name: "Watch something" }).click();
+    await panel.getByRole("combobox", { name: "Event" }).selectOption("files.file.changed");
+    await panel.getByLabel("Run within (hours)").fill("24");
+    await expect(page.locator(".fl-starter")).toContainText("When the customer has signed and legal has approved");
+    await expect.poll(async () => JSON.stringify((await capability<{ definition: unknown }>(request, "automation.flow.get", { id: made.id })).body.definition))
+      .toContain("\"agentStarter\":{\"condition\":\"When the customer has signed and legal has approved\",\"window\":{\"hours\":24}}");
+  });
+
+  test("WAT-15: the step \"Ask my agent\" is named as one and takes the shape of its answer", async ({ page, request }) => {
+    const output = { type: "object", required: ["title", "points"], properties: { title: { type: "string" }, points: { type: "array", items: { type: "string" } } } };
+    const made = (await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: head("weekly", "Weekly summary"),
+      do: [{ summarize: { call: "copilot.agent.step:1@default", with: { task: "Draft the weekly summary as a title and three points.", tools: ["drive.file.list"], output } } }],
+    } })).body;
+    await page.goto(`/#/flows/f/${made.id}`);
+    await expect(page.locator('[data-pointer="/do/0/summarize"]')).toContainText("Ask my agent");
+    await page.locator('[data-pointer="/do/0/summarize"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await expect(panel.getByRole("heading", { name: "Ask my agent" })).toBeVisible();
+    await expect(panel.getByLabel("Shape of the answer")).toHaveValue(/"title"/);
+  });
+
+  test("a person chooses which flows' approvals their agent gives for them, on the Agent page", async ({ page, request }) => {
+    await page.goto("/#/agent");
+    const main = page.getByRole("main", { name: "Agent" });
+    const every = main.getByRole("checkbox", { name: "Every flow" });
+    await expect(every).not.toBeChecked();
+    // The box shows the state the server answers, so it is clicked rather than checked.
+    await every.click();
+    await expect(every).toBeChecked();
+    await expect.poll(async () => (await capability<{ flows: string[] }>(request, "copilot.approvals.get")).body.flows).toEqual(["*"]);
+    await every.click();
+    await expect(every).not.toBeChecked();
+    await expect.poll(async () => (await capability<{ flows: string[] }>(request, "copilot.approvals.get")).body.flows).toEqual([]);
+  });
+});

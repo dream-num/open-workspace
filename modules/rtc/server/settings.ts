@@ -1,13 +1,29 @@
 import { SIGNALING_LIMITS } from "@open-workspace/core/call-signaling";
+import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { rtcProviders } from "./providers.ts";
 
 const deployment = { scopes: [], version: 1, effect: "live" as const };
+const organization = { scopes: ["organization"] as ConfigScope[], version: 1, effect: "live" as const };
+/** Who may share a screen, from the strictest to the most permissive. */
+export const screenSharing = ["hosts", "everyone"] as const;
 
 export const rtcSettings: ServerConfigDefinition[] = [
+  { ...deployment, key: "rtc.provider", type: "enum", options: rtcProviders.map((provider) => provider.id), default: "mediasoup", effect: "restart", label: "Media provider",
+    description: "The registered implementation that carries calls' media, reached at the media service's address over the workspace's media protocol." },
   { ...deployment, key: "rtc.mediaUrl", type: "url", label: "Media service address",
     description: "Private HTTP or HTTPS address of the workspace's optional media service." },
   { ...deployment, key: "rtc.mediaSecret", type: "secret", label: "Media service secret",
     description: "Shared secret for requests between the workspace and its media service." },
+  { ...deployment, key: "rtc.mediaRegion", type: "string", label: "Media service region",
+    description: "The region the media service runs in, as Admin › Account › Data regions names it. Left empty, an organization whose policy limits where its data is processed has calls without audio or video.",
+    // A region's id as the region module writes it, so that it is never a host name or a vendor's string taken as it is.
+    normalize(value) {
+      const region = String(value).trim().toLowerCase();
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(region)) throw new WorkspaceError("invalid_input", "rtc.mediaRegion is a region's id: lower-case letters, digits and hyphens.");
+      return region;
+    } },
   { ...deployment, key: "rtc.mediaTimeoutSeconds", type: "integer", default: 5, minimum: 1, maximum: 60, label: "Media service time limit",
     description: "How long the workspace waits for the media service to answer, in seconds, before it asks what became of the request." },
   { ...deployment, key: "rtc.signalingBurst", type: "integer", default: SIGNALING_LIMITS.burst, minimum: 20, maximum: 2000, label: "Signaling requests at once",
@@ -22,4 +38,6 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "Signing key shared by workspace instances that issue or verify join grants." },
   { ...deployment, key: "rtc.joinGrantSeconds", type: "integer", default: 60, minimum: 10, maximum: 600, label: "Join grant lifetime",
     description: "How long a join grant remains valid, in seconds." },
+  { ...organization, key: "rtc.screenSharing", type: "enum", options: [...screenSharing], default: "everyone", label: "Screen sharing in new calls",
+    description: "Who may share a screen in a call that starts: everyone in it, Google Meet's default, or only its hosts. A call's hosts change it for their call." },
 ];

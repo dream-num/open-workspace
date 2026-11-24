@@ -49,7 +49,11 @@ Proves: AT-10, AT-47.
 
 ## MW2: Mobile Office plugins
 
-A PDF opens in the SDK’s page overview on a phone. Tapping a page opens its editor; the preview button returns to the overview. The app registers the read-only viewer where the file cannot be edited and the print plugin where printing is permitted. The remaining phone features and their upstream package exports are tracked in [#64](https://github.com/dream-num/open-workspace/issues/64).
+A PDF opens in the SDK’s page overview on a phone. Tapping a page opens its editor; the preview button returns to the overview. The app registers the read-only viewer where the file cannot be edited and the print plugin where printing is permitted. Sheets opens its version history in the SDK's mobile part, paired in `client/phone.sheet.ts` with the desktop plugin it replaces because its name differs; the collaboration client's plugins go through the phone swap in every editor, so a history without a mobile part (Docs, Slides, Smart tables, Whiteboards) is left out. The remaining phone features and their upstream package exports are tracked in [#64](https://github.com/dream-num/open-workspace/issues/64).
+
+1. PDF page overview, editing and printing on a phone (done: `tests/mobile.spec.ts`)
+2. Sheets' version history on a phone (done: `client/phone.test.ts`, `tests/mobile.spec.ts`)
+3. Notes, pivot charts, slicers, references, the table of contents, structured fields, Smart tables' comments, ink, LaTeX on a whiteboard and the other products' version history: on the Univer release that brings their mobile parts. Checked against 1.6.0 and 1.6.1 on 2026-11-25: none has one. `client/phone.test.ts` fails on the upgrade that brings one.
 
 ## G6: Office and exchange in every locale (in progress)
 

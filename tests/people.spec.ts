@@ -1,12 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { PeopleSearchResult } from "../platform/core/src/people";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { menuItem } from "./support/workspace";
 
 /*
  * The directory, the people picker and the person card (PE1; PEO-001 to PEO-003, PEO-008). The first page that uses
  * the shared picker is a group's page in Admin, which picks people where there is no text; names there and on the Users
  * page show the shared card. Chat, to-dos, comments and Mail's compose take the same components in their own packages.
  * Who may find whom is proved over HTTP and MCP on both databases in apps/api/src/people.test.ts; here it is the page's.
+ * The group card (PE2, PAT-11) is shown where a group is named today: the Share dialog's people with access, and a
+ * person's card; who may see a group's members is proved over HTTP and MCP in apps/api/src/group-card.test.ts.
  */
 
 const groups = "#/admin/p/organization.groups";
@@ -98,6 +101,123 @@ test("a guest is offered only the people of the places they share (PAT-02)", asy
     expect(await call(katherine, "organization.people.get", { ids: [id("Hedy Lamarr")] })).toEqual(await call(katherine, "organization.people.get", { ids: ["nobody"] }));
   } finally {
     await call(hedy, "organization.member.update", { userId: id("Katherine Johnson"), role: "member" }).catch(() => undefined);
+    await closeAccounts(pages);
+  }
+});
+
+/** Opens the Share dialog of a file in the folder the page shows, once who has access has arrived. */
+async function shareDialog(page: Page, name: string) {
+  // In the grid the cards sit in a row that takes their name too: the card is the last of the two.
+  await page.getByRole("gridcell", { name, exact: true }).or(page.getByRole("row", { name, exact: true })).last().click({ button: "right" });
+  await menuItem(page, "Share").hover();
+  await page.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Share \u201c${name}\u201d` });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Owner", { exact: true })).toBeVisible();
+  return dialog;
+}
+
+test("a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11)", async ({ browser }) => {
+  test.setTimeout(240_000);
+  // Katherine stands for the scenario's Bob: she is in Sales. Grace administers Sales without being in it; Hedy, the
+  // organization's owner, is in East, which Sales holds. Ada is in neither.
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
+  const [hedy, ada, grace] = pages;
+  const stamp = Date.now();
+  const salesName = `Sales ${stamp}`;
+  const groups: string[] = [];
+  const files: string[] = [];
+  try {
+    const people = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
+    const id = (name: string) => people.find((person) => person.name === name)!.userId;
+    const sales = await call<{ id: string }>(hedy, "organization.group.save", { name: salesName, description: "Closes deals" });
+    const east = await call<{ id: string }>(hedy, "organization.group.save", { name: `East ${stamp}` });
+    groups.push(sales.id, east.id);
+    await call(hedy, "organization.group.add", { id: sales.id, kind: "user", member: id("Katherine Johnson") });
+    await call(hedy, "organization.group.add", { id: east.id, kind: "user", member: id("Hedy Lamarr") });
+    await call(hedy, "organization.group.add", { id: sales.id, kind: "group", member: east.id });
+    await call(hedy, "organization.group.admin.add", { groupId: sales.id, userId: id("Grace Hopper") });
+
+    // Ada's plan, shared with Sales, with Katherine and, to edit, with Grace.
+    const folder = await make(ada, "folder", `Deals ${stamp}`);
+    const plan = `Plan ${stamp}`;
+    const file = await make(ada, "doc", plan, folder);
+    files.push(file, folder);
+    for (const [subject, role] of [[{ kind: "group", id: sales.id }, "viewer"], [{ kind: "user", id: id("Katherine Johnson") }, "viewer"], [{ kind: "user", id: id("Grace Hopper") }, "editor"]] as const) {
+      await call(ada, "drive.access.grant", { id: file, subject, role });
+    }
+
+    // In the Share dialog: hovering Sales shows its card, with the description, the count, the members, East's under it,
+    // and who administers it. Ada administers nothing, and nothing on the card changes the group.
+    await visit(ada, `#/folder/${folder}`);
+    let dialog = await shareDialog(ada, plan);
+    await dialog.getByText(salesName, { exact: true }).hover();
+    const card = ada.getByRole("dialog", { name: salesName });
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("Closes deals");
+    await expect(card).toContainText("2 members");
+    const members = card.getByRole("list", { name: "Members", exact: true });
+    await expect(members).toContainText("Katherine Johnson");
+    await expect(members.getByRole("list", { name: `Members of East ${stamp}` })).toContainText("Hedy Lamarr");
+    await expect(card).toContainText("Administered by Grace Hopper");
+    await expect(card.getByRole("link")).toHaveCount(0);
+    await expect(card.getByRole("button")).toHaveCount(0);
+    await ada.mouse.move(1, 1);
+    await expect(card).toBeHidden();
+
+    // On Katherine's card, Sales is named, and focusing it shows the same card.
+    await dialog.getByText("Katherine Johnson", { exact: true }).hover();
+    const katherine = ada.getByRole("dialog", { name: "Katherine Johnson" });
+    await expect(katherine).toBeVisible();
+    await katherine.getByText(salesName, { exact: true }).focus();
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
+    await ada.mouse.move(1, 1);
+    await expect(katherine).toBeHidden();
+    await expect(card).toBeHidden();
+
+    // The organization keeps a group's members to the people in it, in Account settings.
+    await visit(hedy, "#/admin/p/organization.account");
+    await hedy.getByRole("radio", { name: /^Only the group's members/ }).check();
+    await hedy.getByRole("button", { name: "Save" }).click();
+    await expect(hedy.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+    expect((await call<{ groupMembers?: string }>(hedy, "organization.organization.get")).groupMembers).toBe("members");
+
+    // Ada, who is not in Sales, sees its description and count, and no names: not on its card, nor on Katherine's.
+    await visit(ada, `#/folder/${folder}`);
+    dialog = await shareDialog(ada, plan);
+    await dialog.getByText(salesName, { exact: true }).hover();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("Closes deals");
+    await expect(card).toContainText("2 members");
+    await expect(card).toContainText("Only the people in this group see who is in it.");
+    await expect(card).not.toContainText("Katherine Johnson");
+    await expect(card).not.toContainText("Hedy Lamarr");
+    await expect(card).not.toContainText("Grace Hopper");
+    await ada.mouse.move(1, 1);
+    await expect(card).toBeHidden();
+    await dialog.getByText("Katherine Johnson", { exact: true }).hover();
+    await expect(katherine).toBeVisible();
+    await expect(katherine).not.toContainText(salesName);
+    await ada.mouse.move(1, 1);
+
+    // Grace administers Sales: she sees its members, and her card links to the group's page in Admin.
+    await visit(grace, "#/shared");
+    await grace.getByRole("radio", { name: "List layout" }).click();
+    const graces = await shareDialog(grace, plan);
+    await graces.getByText(salesName, { exact: true }).hover();
+    const graceCard = grace.getByRole("dialog", { name: salesName });
+    await expect(graceCard.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
+    const manage = graceCard.getByRole("link", { name: "Manage in Admin" });
+    await expect(manage).toHaveAttribute("href", `#/admin/p/organization.groups/${encodeURIComponent(sales.id)}`);
+    await expect(graceCard.getByRole("button")).toHaveCount(0);
+    await manage.click();
+    await expect(grace.getByRole("heading", { name: salesName })).toBeVisible();
+    await expect(grace.getByRole("table", { name: "Group administrators" })).toContainText("Grace Hopper");
+  } finally {
+    await call(hedy, "organization.organization.update", { groupMembers: "organization" }).catch(() => undefined);
+    if (files.length) await remove(ada, ...files).catch(() => undefined);
+    for (const group of groups) await call(hedy, "organization.group.delete", { id: group }).catch(() => undefined);
     await closeAccounts(pages);
   }
 });

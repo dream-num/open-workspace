@@ -40,7 +40,7 @@ Needs: F1.
 4. Discover's box to describe a flow and its templates, the AI steps in the picker by name, a Decide step's answer in a run. Done; the browser test `tests/flows-ai.spec.ts` is written
 5. Running from Copilot with @: through `automation.flow.list` and `automation.flow.run`, which are tools of Copilot as of any agent. Done for the capabilities; a list of flows under @ in Copilot's composer is Copilot's to add ([DESIGN.md](DESIGN.md#open))
 
-Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts`, on both databases; FAT-10 passed with F1. FAT-14 waits for skills (WA6).
+Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts`, on both databases; FAT-10 passed with F1. FAT-14 came with skills (WA6): `apps/api/src/skills.test.ts` on both databases, `server/ai.test.ts`, and `tests/skills.spec.ts`, written and not run.
 
 ## F3: Durable
 
@@ -64,6 +64,17 @@ Needs: F3, X1 (and X6 for connections).
 5. The table chosen by name in the starter and in Find records, the choice to offer a flow to agents, the steps' names. Done; the browser test `tests/flows-tables-agents.spec.ts` is written
 
 Proves: F4's scenarios, and AGT-10 and AGT-11 for a step to an outside agent, in `apps/api/src/flows-tables-agents.test.ts`, on both databases, over HTTP and MCP; AGT-10 and AGT-11 passed with X6 in `apps/api/src/connections.test.ts`.
+
+## WA4: The Workspace Agent and flows
+
+Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md). With `modules/copilot` (its PLAN.md, WA4).
+
+1. The port `FLOW_AGENTS` in the server core; the contracts in `contracts/judgment.ts`, the typed answer of the agent step, the agent on an answered decision, `schedule.on.any` in the definition's type, by addition. Done
+2. What a flow on its agent's judgment watches and decided, on both databases (migration 186, `automation_agent_watches`), with the repository's contract tests. Done
+3. The checks, the watch armed and disarmed, the question at the end of a burst, the run started, planned or left, `automation.judgment.list` and `automation.flow.judged`. Done: `server/judgment.ts`, `server/judgment.test.ts`
+4. The starter "When my agent decides" and the step "Ask my agent" in the editor, what the agent decided on the flow's page. Done; the browser test `tests/agent-flows.spec.ts` is written
+
+Proves: WAT-14 to WAT-16 and an approval by rule in `apps/api/src/agent-flows.test.ts`, on both databases, over HTTP and MCP.
 
 ## G4: Schedules in a named time zone
 

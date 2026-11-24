@@ -1,4 +1,4 @@
-# Embed the workspace in a portal
+# Embed the workspace in a portal or an app
 
 A portal can show a file picker and open an Office editor without sending a person through the workspace home page. The picker lists only the resource IDs the portal requested and the signed-in person can still read. The editor opens one of those resources with read or edit access. Picking a file returns its reference. A separate editor grant authorizes opening it.
 
@@ -73,4 +73,39 @@ Every frame request rechecks the organization's portal policy, the person's memb
 
 Collaborated documents submit changes to the same Office changeset service as the workspace editor. Installations without collaboration save through Drive using the revision the editor opened. A stale save reports a conflict, and the current revision can be read again. When an acknowledgement is lost, the frame retries the same change ID, base and payload. The server returns the original revision, including when another workspace server handles the retry.
 
-The browser acceptance case in `tests/embed.spec.ts` starts a portal on a separate origin. The API cases in `apps/api/src/embedding.test.ts` exercise SQLite and PostgreSQL. The public client can be built and packed locally as described in [its guide](../../packages/client/README.md).
+## In a native app's WebView
+
+An iOS or Android app opens a file on the page's mobile editor in a WebView (K5, [decision 0013](../decisions/0013-clients.md)). It needs no portal origin and no setting: the app signs in for its person with OAuth ([accounts](accounts.md)) and asks for a session for one file with its own token.
+
+```http
+POST /workspace-api/capabilities/identity.embed.session.create
+Authorization: Bearer <the app's access token>
+
+{ "fileId": "report" }
+```
+
+The answer is `{ token, expiresAt, entry: "editor", audience: "app:<client id>", access, page }`. `access` is `edit` where the person may edit the file and the app holds `write`, and `read` otherwise; send `"access": "read"` to open it for viewing only. A session lasts at most ten minutes, opens that file and nothing else, lists nothing, is not taken by any other route, and stops working once the person or an administrator takes the app's access away. The capability is served over HTTP and the command line; it is left out of MCP and flows, since its answer is a credential.
+
+Load `page`, `/embed/editor?host=app`, at the workspace's address as the WebView's top page, with the bridge installed before the page loads:
+
+| Platform | The page sends a message with | The app sends a message by evaluating |
+| --- | --- | --- |
+| iOS, `WKWebView` | `window.webkit.messageHandlers.openWorkspace.postMessage(message)`: add a `WKScriptMessageHandler` named `openWorkspace` | `window.postMessage(message, location.origin)` |
+| Android, `WebView` | `window.OpenWorkspace.postMessage(JSON.stringify(message))`: add a JavaScript interface, or a channel, named `OpenWorkspace` | `window.postMessage(message, location.origin)` |
+
+Every message carries `protocol: "open-workspace.embed.v1"`. The page listens only to its own window at its own origin, so nothing the document holds can speak for the app.
+
+| From | Message | Means |
+| --- | --- | --- |
+| Page | `{ type: "ready", entry: "editor" }` | Send `open` now |
+| App | `{ type: "open", token, audience }` | Open the session's file. Sent again with a new session for the same app before `expiresAt`, it renews the credential without reopening the file |
+| Page | `{ type: "saved", resource, revision }` | An edit was saved at that revision |
+| Page | `{ type: "error", code }` | `unavailable`: the session no longer opens the file (expired, or access taken away); create a new one or close. `conflict`: the file changed under an edit; `save_failed`: a save failed and may be tried again |
+| App | `{ type: "close" }` | Save what is pending and answer `closed`; send it when the person leaves by the app's own back gesture |
+| Page | `{ type: "closed", resource, revision, saved }` | The person tapped Back, or the app asked: dismiss the WebView. `saved: false` means an edit could not be saved |
+
+Keep the token in memory; never put it in the page's address, a cookie or a log. A portal's frame gets the same `error` and `closed` messages and may send `close` too.
+
+## Tests
+
+The browser acceptance case in `tests/embed.spec.ts` starts a portal on a separate origin, and opens a document in a phone-sized window with an app's bridge and no workspace cookie (K5). The API cases in `apps/api/src/embedding.test.ts` (portals) and `apps/api/src/embedding-app.test.ts` (apps) exercise SQLite and PostgreSQL. The public client can be built and packed locally as described in [its guide](../../packages/client/README.md).

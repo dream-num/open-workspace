@@ -1,9 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, workValues,
-  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -27,11 +27,11 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       return Boolean(result.rowCount);
     },
     async putRun(on, entry) {
-      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
         FROM copilot_sessions WHERE workspace_id = $1 AND id = $3 AND user_id = $4
         ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, prompt = excluded.prompt, answer = excluded.answer, target = excluded.target,
           context = excluded.context, profile_version = excluded.profile_version, provider = excluded.provider, use_id = excluded.use_id, started_at = excluded.started_at,
-          ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts, input = excluded.input
+          ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts, input = excluded.input, skills = excluded.skills
         WHERE copilot_runs.user_id = excluded.user_id AND copilot_runs.session_id = excluded.session_id`, runValues(entry));
       if (!result.rowCount) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
     },
@@ -128,5 +128,22 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
     },
     failures: async (on, workspace, person) => all<StoredFailure>((await on.query<BodyRow>(
       "SELECT body FROM copilot_failures WHERE workspace_id = $1 AND person_id = $2 AND resolved_at IS NULL ORDER BY last_at DESC, key DESC", [workspace, person])).rows),
+    skill: async (on, workspace, id) => one<StoredSkill>((await on.query<BodyRow>("SELECT body FROM copilot_skills WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
+    skills: async (on, workspace, scope) => all<StoredSkill>((await on.query<BodyRow>(
+      "SELECT body FROM copilot_skills WHERE workspace_id = $1 AND ($2::text IS NULL OR scope = $2) ORDER BY created_at, id", [workspace, scope ?? null])).rows),
+    async putSkill(on, entry) {
+      await on.query(`INSERT INTO copilot_skills (workspace_id, id, scope, owner_id, created_at, updated_at, body) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET scope = excluded.scope, owner_id = excluded.owner_id, updated_at = excluded.updated_at, body = excluded.body`, skillValues(entry));
+    },
+    async removeSkill(on, workspace, id) {
+      await on.query("DELETE FROM copilot_skill_states WHERE workspace_id = $1 AND skill_id = $2", [workspace, id]);
+      return Boolean((await on.query("DELETE FROM copilot_skills WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount);
+    },
+    skillStates: async (on, workspace, person) => (await on.query<SkillStateRow>(
+      "SELECT * FROM copilot_skill_states WHERE workspace_id = $1 AND person_id = $2 ORDER BY skill_id", [workspace, person])).rows.map(skillStateRow),
+    async putSkillState(on, entry) {
+      await on.query(`INSERT INTO copilot_skill_states (workspace_id, person_id, skill_id, state, at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (workspace_id, person_id, skill_id) DO UPDATE SET state = excluded.state, at = excluded.at`, [entry.workspace, entry.person, entry.skill, entry.state, entry.at]);
+    },
   });
 }

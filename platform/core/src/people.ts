@@ -44,14 +44,56 @@ export interface DirectoryEntry {
   rank?: DirectoryRank;
 }
 
-/** What the person card shows (PEO-002), under the same rule as the directory. */
+/**
+ * A member of a group as the group card shows it (PEO-009): a person, or a group it holds, with that group's own
+ * members under it, so that someone who is in a group through another one is shown under that one.
+ */
+export interface GroupCardMember {
+  kind: "person" | "group";
+  id: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  /** A person who is a guest of the organization. */
+  guest?: true;
+  /** For a group it holds: how many members that group has directly. */
+  memberCount?: number;
+  /** For a group it holds: its members, shown the same way. */
+  members?: GroupCardMember[];
+}
+
+/** Someone a group card names as administering the group: an administrator given to it (W16). */
+export interface GroupCardAdministrator {
+  id: string;
+  name: string;
+  email?: string;
+}
+
+/** What the person card shows (PEO-002) and the group card (PEO-009), under the same rule as the directory. */
 export interface DirectoryCard extends DirectoryEntry {
-  /** For a person: the groups they are in, directly or through other groups, as far as the reader may see groups. */
+  /**
+   * For a person: the groups they are in, directly or through other groups, as far as the reader may see groups and
+   * those groups' members: a group whose members the organization shows only to its members is left out for others.
+   */
   groups?: { id: string; name: string }[];
   /** For a person: their time zone, for their local time. */
   timeZone?: string;
   /** For a group: what it is for. */
   description?: string;
+  /**
+   * For a group: whether the reader may see who is in it and who administers it. The organization decides whether
+   * everyone who finds the group does, or only its members (`Organization.groupMembers`); the organization's
+   * administrators and the group's own always do. A reader who may not sees its name, description and size only.
+   */
+  membersVisible?: boolean;
+  /** For a group whose members the reader may see: the people and groups in it, at most `GROUP_CARD_MEMBERS` in all. */
+  members?: GroupCardMember[];
+  /** Whether the group has more members, at any depth, than `members` shows. */
+  membersMore?: boolean;
+  /** For a group whose members the reader may see: the people given its administration. */
+  administrators?: GroupCardAdministrator[];
+  /** For a group: whether the reader administers it, as the organization's administrators and the group's own do; its card then links to its page in Admin. */
+  administers?: boolean;
 }
 
 export interface PeopleSearchInput {
@@ -84,6 +126,8 @@ export const READING_LIMIT = 200;
 export const SEARCH_LIMIT = 50;
 /** The most ids one `get` reads. */
 export const GET_LIMIT = 100;
+/** The most members, people and groups at every depth together, one group card lists. */
+export const GROUP_CARD_MEMBERS = 50;
 
 const text = { type: "string" } as const;
 export const directoryEntrySchema: JsonSchema = {
@@ -100,6 +144,16 @@ export const directoryEntrySchema: JsonSchema = {
     rank: { enum: ["place", "recent", "directory"], description: "Why it stands where it does: in the place, recent, or from the directory." },
   },
 };
+const groupCardMemberSchema: JsonSchema = {
+  type: "object", required: ["kind", "id", "name"],
+  properties: {
+    kind: { enum: ["person", "group"], description: "A person, or a group the group holds." },
+    id: text, name: text, email: text, picture: text,
+    guest: { type: "boolean", description: "A person who is a guest of the organization." },
+    memberCount: { type: "number", description: "For a held group: how many members it has directly." },
+    members: { type: "array", items: { type: "object" }, description: "For a held group: its members, in the same shape." },
+  },
+};
 export const directoryCardSchema: JsonSchema = {
   ...directoryEntrySchema,
   properties: {
@@ -107,6 +161,14 @@ export const directoryCardSchema: JsonSchema = {
     groups: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, description: "The person's groups." },
     timeZone: { type: "string", description: "The person's time zone, as an IANA name, for their local time." },
     description: { type: "string", description: "For a group: what it is for." },
+    membersVisible: { type: "boolean", description: "For a group: whether the caller may see who is in it and who administers it, by the organization's rule." },
+    members: { type: "array", items: groupCardMemberSchema, description: `For a group whose members the caller may see: the people and the groups in it, each held group with its own members under it; at most ${GROUP_CARD_MEMBERS} in all.` },
+    membersMore: { type: "boolean", description: "For a group: whether it has more members than members lists." },
+    administrators: {
+      type: "array", description: "For a group whose members the caller may see: the people given its administration.",
+      items: { type: "object", required: ["id", "name"], properties: { id: text, name: text, email: text } },
+    },
+    administers: { type: "boolean", description: "For a group: whether the caller administers it, and may open its page in Admin." },
   },
 };
 
@@ -132,7 +194,7 @@ export const peopleCapabilities = {
   },
   get: {
     ...base, id: "organization.people.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    description: "The cards of people, groups or members' agents by id, as a mention names them: name, address, picture, reading, a person's groups and time zone, a group's description and size, an agent's person. Ids the caller may not find are left out exactly as ids that do not exist, so a name is drawn from an id only for whom the caller may find.",
+    description: "The cards of people, groups or members' agents by id, as a mention names them: name, address, picture, reading, a person's groups and time zone, a group's description and size, an agent's person. A group's card also says whether the caller administers it and, where the organization lets the caller see them, its members, groups it holds with their members under them, and its administrators. Ids the caller may not find are left out exactly as ids that do not exist, so a name is drawn from an id only for whom the caller may find.",
     input: { type: "object", required: ["ids"], additionalProperties: false, properties: { ids: { ...ids("The ids to read.", GET_LIMIT), minItems: 1 } } },
     output: { type: "object", required: ["people"], properties: { people: { type: "array", items: directoryCardSchema } } },
   },

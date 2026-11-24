@@ -88,6 +88,8 @@ Someone who may only view sees a "View only" pill after the move button, 28px hi
 
 The PDF editor uses the SDK’s own phone workbench. It opens an editable file in the page overview. Tapping a page opens continuous editing; the preview button returns to the thumbnails. A reader opens the SDK’s read-only viewer. The zoom menu offers printing when the file permits it. The [reference guide](references.md) explains why the SDK provides the visual reference for PDF.
 
+The other editors keep one row above the SDK's mobile interface, and the shell's version history button is not drawn there. A spreadsheet opens its edit history from the SDK's own mobile controls; Docs, Slides, Smart tables and Whiteboards have no mobile part for it in Univer 1.6.0 and offer none on a phone ([design/clients.md](../design/clients.md#1-form-factors-in-the-page)). Not measured: the SDK's mobile history panel was not captured at 390×844 for this step.
+
 Chromium measured a synthetic blank PDF in the light theme on 2026-11-23. Dimensions and positions below are CSS pixels from the Open Workspace production build.
 
 | Viewport | Element | Position and dimensions |
@@ -153,6 +155,12 @@ Google Docs opened by its address with an embedding mode, read on 2026-11-24 in 
 | Menus and toolbar | The editor's own, as the SDK draws them in the frame | The same as `rm=embedded` |
 | Reading | A session issued to read opens the same editor, marked read-only in the head | Google has an address of its own for it, `/preview`. A session's access decides here, not the address |
 | Title bar, sharing, account | Absent | The same: the host's page carries them |
+
+### In an app's WebView
+
+A native app opens a file at `/embed/editor?host=app` in a WebView (K5). The page is the same embedded editor, on the mobile editor wherever the screen is a phone's, with one difference in its head: a Back button first, 44×44 with 6px corners and a 24px arrow in `--ow-color-on-surface-variant`, the measures of the phone editor's Back above ([On a phone](#on-a-phone)). Back saves what is pending and tells the app to close. On a 390px window the head keeps 8px padding, so Back sits at x=8, as in the phone editor; `tests/embed.spec.ts` checks that and attaches a screenshot.
+
+Not compared yet: Google Docs opened from Google Drive's app on a phone was not captured for this step (no access to Google's apps or account). Its head, its saving state and its way back are to be read at 390×844 as [references.md](references.md) says and written here beside the workspace's.
 
 ## Scripts
 

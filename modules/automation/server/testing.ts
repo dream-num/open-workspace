@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -280,5 +280,34 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     await store.removeTableWatch("default", "f1");
     assert.equal(await store.tableWatch("default", "f1"), undefined);
     assert.deepEqual((await store.tableWatches("default", "sheet1")).map((entry) => entry.flow), ["f2"]);
+  });
+
+  test(`${name}: a flow on its agent's judgment keeps what it watches, what waits and what was decided, changed once per version (WA4)`, async () => {
+    const store = await make();
+    const watch = (flow: string, change: Partial<AgentWatch> = {}): AgentWatch => ({
+      workspace: "default", flow, revision: 3, armed: true, starter: { condition: "When the customer has signed.", window: { hours: 24 } },
+      filters: [{ type: "files.file.saved", subject: "contract" }], armedAt: 100, pending: [], judgments: [], version: 1, ...change,
+    });
+    const event = { specversion: "1.0", id: "e1", source: "/workspaces/default/modules/files", type: "files.file.saved", subject: "contract", time: "2026-11-25T10:00:00.000Z",
+      datacontenttype: "application/json", data: { id: "contract" }, typeversion: 1, workspace: "default", module: "files", actorid: "grace", actorkind: "person", requestid: "q1", correlationid: "c1" } as const;
+    assert.equal(await store.putAgentWatch(watch("f2")), true);
+    assert.equal(await store.putAgentWatch(watch("f1")), true);
+    assert.equal(await store.putAgentWatch(watch("f3", { armed: false })), true);
+    assert.equal(await store.putAgentWatch(watch("f1", { workspace: "other" })), true);
+    assert.deepEqual((await store.agentWatches("default")).map((entry) => entry.flow), ["f1", "f2"], "the armed ones, by flow");
+    const waiting = watch("f1", { pending: [event], version: 2 });
+    assert.equal(await store.putAgentWatch(waiting, 1), true);
+    assert.equal(await store.putAgentWatch(watch("f1", { version: 2 }), 1), false, "a change read at another version is refused");
+    assert.deepEqual(await store.agentWatch("default", "f1"), waiting);
+    const decided = watch("f1", {
+      version: 3, askedAt: 300, planned: { judgment: "j1", at: 900, input: [event] },
+      judgments: [{ id: "j1", flow: "f1", revision: 3, at: 300, decision: "at", startAt: 900, reasons: "Both hold.", sources: [{ workspace: "default", type: "drive.file", id: "contract" }], changes: 1, agent: { id: "agent-ada", name: "Mochi · Ada's agent" } }],
+    });
+    assert.equal(await store.putAgentWatch(decided, 2), true);
+    assert.deepEqual(await store.agentWatch("default", "f1"), decided);
+    assert.equal((await store.agentWatch("other", "f1"))?.version, 1);
+    await store.removeAgentWatch("default", "f1");
+    assert.equal(await store.agentWatch("default", "f1"), undefined);
+    assert.deepEqual((await store.agentWatches("default")).map((entry) => entry.flow), ["f2"]);
   });
 }

@@ -43,6 +43,10 @@
 .og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
 .og-dialog .text-button.destructive { color: #b3261e; }
 .og-check { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 14px; line-height: 20px; }
+/* Removing a member: the "Transfer data" step of Google's Delete user dialog (ENT-014). */
+.og-transfer { margin: 8px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid #c4c7c5; }
+.og-transfer legend { padding: 0; margin-bottom: 12px; color: #1f1f1f; font: 500 14px/20px var(--ph-heading, inherit); }
+.og-hint { margin: 0 0 8px; color: #444746; font-size: 12px; line-height: 16px; }
 /* The reading under a name (PE1), in the console's secondary text. */
 .og-reading { display: block; color: #5f6368; font-size: 12px; line-height: 16px; }
 .og-inline .pp-field { min-width: 320px; }

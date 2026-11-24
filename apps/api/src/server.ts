@@ -476,10 +476,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const embed = serveEmbedding(app, {
       sessions: database.embedding, receipts: database.work.idempotency, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
       editorInstalled: host.started.some(({ module }) => module.manifest.id === "office" || module.manifest.id === "exchange"),
-      delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff,
+      delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {

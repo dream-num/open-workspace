@@ -4,11 +4,11 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`interfaces/<pack>/`, one package each: `tokens/` (the token set, in the Design Tokens format), `skin/` (stylesheets over the components' class names), `arrange/` (arrangements per kind of file, and the navigation), `frames/` (shell, editor, home), `index.ts` (the `InterfacePack`). `interfaces/tools/` builds custom properties and engine themes from a token set and checks contrast.
+`interfaces/<pack>/`, one package each: `tokens/` (the token set, in the Design Tokens format), `skin/` (stylesheets over the components' class names), `arrange/` (arrangements per kind of file, and the navigation), `frames/` (shell, editor, home), `index.ts` (the `InterfacePack`). `interfaces/tools/` builds custom properties and engine themes from a token set and checks contrast. Today (U2) `google/` holds `tokens/`, the generated `tokens.css` and `index.ts`; it has no `skin/`, `arrange/` or `frames/`, because the platform's own are Google's.
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts. `InterfacePack` itself is defined in `platform/client-core`, which is what a pack is built against.
+`InterfacePack` is defined in `platform/client-core/src/interface.ts` (U2), which is what a pack is built against: its id, name and version, the `INTERFACE_CONTRACT` it was built for, its reference, its token stylesheet and contexts, and optionally its skin's stylesheets, its frames (`bar`, `editor`, `home`, with the places of `frames/places.ts`) and its arrangement of each editor's commands (`arrange.editor`). The token functions below are still a sketch of the shape, not a published interface.
 
 ```ts
 // A token set after its contexts are resolved: what the page and the engines read.
@@ -31,8 +31,10 @@ function unreadable(tokens: ResolvedTokens): { pair: string; ratio: number }[]; 
 - A page has one pack and, over it, at most one brand. The pack's tokens become custom properties on the root; the brand's values are written over them while the page runs.
 - Light, dark and compact are contexts of one token set. Switching one changes custom properties and hands the engine its new theme; nothing is mounted again.
 - A component's class names and data attributes are listed in `platform/client-core`. A skin that styles a name that is not in the list fails the check, so a skin cannot come to depend on how a component happens to be built.
-- An arrangement is data. The platform checks it against the command catalog when the page starts and leaves out, with a warning, what names a command that is not there.
-- A frame is a component with named places. It is given the places filled and never the engine.
+- An arrangement is data (`EditorArrangement`: menus of placements, toolbar and actions by command id). When an editor opens, the platform reads its declared menus and tools into a catalog, asks the pack's `arrange.editor(kind, catalog, own)` and leaves out, with a warning in the console, what names a command that is not there. Without an answer the editor's own arrangement stands untouched. The search of the menus finds every declared command whatever the arrangement.
+- A pack is installed by the application before the first page (`installPack`); one built for another contract is refused with the reason, and the platform's own frames stay.
+- A frame is a component with named places (`ShellBarFrameProps`, `EditorFrameProps`, `HomeFrameProps`). It is given the places filled and never the engine; the editor's node is a place already made.
+- The skin's contract is `skinClasses` and `skinAttributes` in `platform/client-core/src/skin.ts`; `skin.test.ts` refuses a stylesheet of the client core or of a pack's `skin/` that styles another name, and a listed name nothing styles.
 
 ## Brand
 
@@ -49,6 +51,11 @@ Built in U4. What a brand may hold is decided once, in `platform/server-core/src
 The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui/README.md). The second pack follows Microsoft 365. Each pack names its reference and keeps its measures in its own folder.
 
 ## Open
+
+- Where Google's frames and stylesheets stand (U2). They are the platform's own, in `platform/client-core/src/frames/` and beside the components, and `google` names none. Moving them into `google/frames` and `google/skin` changes which script and which stylesheet carries them, and the order the stylesheets apply in, which only the browser suite can show unchanged; and a pack's frames in the first script would grow it. A pack's frames may need to be loaded with `import()`, which the contract does not offer yet. Settle before U3
+- A pack that arranges commands into a menu of its own (a ribbon's tab) needs that menu's name, and a pack brings no texts (docs/design/interface.md, section 2). Today a new menu's label is shown in English unless the editor's namespace has a message for its id
+- The navigation (`arrange.navigation` in the design's sketch) is not arranged by a pack yet: the drawer of the product homes and Drive's navigation are drawn by their pages
+- An editor registers some commands only once it has grown; a pack's arrangement checked before that warns about a command that comes a moment later
 
 - Whether the token file is written by hand or exported from a design tool
 - Which properties of Univer's own panels the theme does not reach; listed in U1

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
+import { toolName, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -17,8 +17,9 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from 
 import type { Contexts } from "./context.ts";
 import { levelWords, type Policy } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
-import { instructions, situation } from "./prompt.ts";
+import { instructions, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+import type { Skills } from "./skills.ts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -51,6 +52,26 @@ const MAX_TOOLS = 128;
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
 const HISTORY = 20;
+/**
+ * What a background run is asked for beyond a prompt (WA4): the tools it may use, the shape of the answer it must
+ * give, how many model calls it may make and how long it may take. The answer is given by calling a tool of its own,
+ * whose input is that shape, so that the model's arguments are checked against it before anything reads them.
+ */
+export interface BackgroundTask {
+  prompt: string;
+  source: WorkSource;
+  /** Only the capabilities this keeps are offered as tools; left out, every one the agent may use. */
+  tools?: (entry: CatalogEntry) => boolean;
+  /** The JSON Schema of the answer the run must give; left out, its text is its answer. */
+  answer?: JsonSchema;
+  maxTurns?: number;
+  timeoutMs?: number;
+  /** Whether it waits for no other background run of the agent: work that only reads, or a flow's step, runs beside a wake. */
+  beside?: boolean;
+}
+/** The tool a background run gives its answer with, when it is asked for one of a shape. */
+export const ANSWER_TOOL = "give_answer";
+
 /** The conversation that holds a person's agent's own work: one per person, kept out of their list of conversations. */
 export const workSession = (person: string) => `agent-work:${person}`;
 const isWorkSession = (id: string) => id.startsWith("agent-work:");
@@ -76,6 +97,8 @@ interface Live {
   self?: AgentActor;
   /** A run of the agent on its own, with what woke it (WA2). */
   background?: { source: WorkSource };
+  /** The answer a run asked for one gave (WA4). */
+  answer?: { given: boolean; value?: unknown };
 }
 
 export interface RunsOptions {
@@ -97,6 +120,8 @@ export interface RunsOptions {
   work?: Pick<Work, "halted" | "propose" | "record">;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
   backgroundProvider?: AgentProvider;
+  /** The person's skills, chosen for each run of a conversation (WA6). */
+  skills?: Pick<Skills, "forRun">;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
   now?: () => number;
@@ -126,7 +151,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   recover(): Promise<number>;
   lapse(workspace: string, person: string): number;
   /** Runs the agent on its own, as its person, and answers once the run has ended (WA2). */
-  background(input: { prompt: string; source: WorkSource }, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string }>;
+  background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string; answer?: unknown; answered?: boolean; called: string[] }>;
   /** Stops every run of a person's agent at once (WSA-032). */
   halt(workspace: string, person: string, reason: string): number;
   /** What the agent is doing on its own now. */
@@ -187,9 +212,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
-  async function toolsFor(live: Live, module: string | undefined): Promise<AgentTool[]> {
+  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
     const catalog = await registry.catalog({ ...acting(live) });
-    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot");
+    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && keep(entry));
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
     // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
@@ -221,6 +246,18 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
       },
     }));
+  }
+
+  /** The tool a run gives its answer with: its input is the shape asked for, checked by the provider before it is taken. */
+  function answerTool(live: Live, shape: JsonSchema): AgentTool {
+    return {
+      name: ANSWER_TOOL, capability: ANSWER_TOOL, effect: "none", input: shape,
+      description: "Gives your answer, in the shape asked for. Call it once, when you have it; then end with one short sentence.",
+      async execute(_call, input) {
+        live.answer = { given: true, value: input };
+        return { text: "Your answer was taken. End now with one short sentence.", isError: false };
+      },
+    };
   }
 
   function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal, because?: string): Promise<boolean> {
@@ -320,6 +357,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
     return {
       async before({ id, tool, input }, signal) {
+        // The answer a run gives of the shape it was asked for is no capability: it reaches nothing (WA4).
+        if (tool.capability === ANSWER_TOOL && live.answer) return decide(id, { allow: true });
         const refusal = await checkAction(live, tool, input);
         if (refusal) return decide(id, refusal);
         const forbidden = async (ruled: Ruling) => {
@@ -440,9 +479,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
+      // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
+      const chosen = await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      const used = chosen?.used.length ? { skills: chosen.used } : {};
       const record: StoredRun = {
         id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
-        ...(target ? { target } : {}),
+        ...(target ? { target } : {}), ...used,
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
@@ -455,7 +497,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
-        await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
+        await events?.publish(context, "copilot.run.started", {
+          run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}),
+          ...(chosen?.used.length ? { skills: chosen.used.map(({ id, name }) => ({ id, name })) } : {}),
+        }, { subject: session.id });
         return turns.filter((turn) => turn.answer);
       });
       const live: Live = {
@@ -465,12 +510,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const self = await options.agents?.acting(context).catch(() => undefined);
       if (self) live.self = self;
       lives.set(record.id, live);
-      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}) });
+      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: await options.agents.remembered(context) } : undefined;
-        const system = `${instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes })}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        const system = [
+          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }),
+          situation(resolved, target, new Date(at), context.localization?.timeZone),
+          skillsBlock(chosen?.applied ?? [], context.actor.name),
+        ].filter(Boolean).join("\n\n");
         if (live.stopping || !(await repository.run(record.workspace, record.id))) {
           await finish(live, { answer: "", state: "cancelled" });
           return view(record, live);
@@ -597,7 +646,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return ended;
     },
 
-    async background(input: { prompt: string; source: WorkSource }, context: ExecutionContext, signal: AbortSignal) {
+    async background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal) {
       await requireEnabled(context.workspace);
       const at = now();
       const sessionId = workSession(context.actor.id);
@@ -613,14 +662,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const found = await store.session(context.workspace, sessionId);
         if (found && found.user !== context.actor.id) throw new WorkspaceError("conflict", "The agent's work belongs to its person alone.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
-        if (turns.some((run) => !endedStates.includes(run.state) && lives.has(run.id))) throw new WorkspaceError("conflict", "The agent is already working on its own; this waits for that to end.");
+        if (!input.beside && turns.some((run) => !endedStates.includes(run.state) && lives.get(run.id)?.background && !lives.get(run.id)?.answer)) {
+          throw new WorkspaceError("conflict", "The agent is already working on its own; this waits for that to end.");
+        }
         await store.putSession({ ...(found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: "Work on its own", createdAt: at }), updatedAt: at });
         await store.putRun(record);
         await events?.publish(context, "copilot.run.started", { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
-        stopping: false, ended: false, background: { source: input.source },
+        stopping: false, ended: false, background: { source: input.source }, ...(input.answer ? { answer: { given: false } } : {}),
       };
       const self = await options.agents?.acting(context).catch(() => undefined);
       if (self) live.self = self;
@@ -628,9 +679,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       emit(live, { type: "run.started", session: sessionId, prompt: shown });
       const abort = () => stop(live);
       signal.addEventListener("abort", abort, { once: true });
+      // A run given a time limit stops when it is over, as a stop does, and says so.
+      const timer = input.timeoutMs ? setTimeout(() => { if (!live.record.error) live.record.error = `It took longer than the ${Math.round(input.timeoutMs! / 1000)} seconds it was given.`; stop(live); }, input.timeoutMs) : undefined;
+      timer?.unref?.();
       try {
-        const { maxTurns } = await options.settings(context);
-        const tools = await toolsFor(live, undefined);
+        const settings = await options.settings(context);
+        const maxTurns = Math.min(settings.maxTurns, input.maxTurns ?? settings.maxTurns);
+        const tools = await toolsFor(live, undefined, input.tools);
+        if (input.answer) tools.push(answerTool(live, input.answer));
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: await options.agents.remembered(context) } : undefined;
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }),
@@ -648,8 +704,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (!live.ended) await finish(live, { answer: "", state: "failed", error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
       } finally {
         signal.removeEventListener("abort", abort);
+        if (timer) clearTimeout(timer);
       }
-      return { id: record.id, state: record.state, ...(record.error ? { error: record.error } : {}) };
+      const called = [...new Set(record.steps.filter((step) => step.capability !== ANSWER_TOOL && step.outcome === "done").map((step) => step.capability))];
+      return {
+        id: record.id, state: record.state, ...(record.error ? { error: record.error } : {}), called,
+        ...(live.answer ? { answered: live.answer.given, ...(live.answer.given ? { answer: live.answer.value } : {}) } : {}),
+      };
     },
 
     halt(workspace: string, person: string, reason: string) {

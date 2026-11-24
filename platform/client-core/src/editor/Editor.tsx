@@ -19,7 +19,9 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
-import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
+import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
+import { arrangeEditor } from "./arrangement";
+import { editorFrame } from "../frames/EditorFrame";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import "../ui/ui.css";
@@ -433,11 +435,18 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   }, [attempt, kind]);
 
   // Built per session and again each time the editor has grown: availability depends on what it has loaded by then.
-  const view = useMemo(() => loaded && {
-    menus: loaded.product.menus(loaded.session).map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) })),
-    tools: loaded.product.toolbar(loaded.session).map((entry) => restrictTool(entry, file)),
-    actions: loaded.product.actions?.(loaded.session).map((entry) => restrictTool(entry, file)) ?? [],
-  }, [loaded, stage, file]);
+  // The interface pack may arrange the commands otherwise; the menus' search still finds every one of them (arrange.ts).
+  const view = useMemo(() => {
+    if (!loaded) return undefined;
+    const placed = arrangeEditor(kind, loaded.product.menus(loaded.session), loaded.product.toolbar(loaded.session), loaded.product.actions?.(loaded.session) ?? []);
+    const restricted = (groups: MenuGroup<EditorContext>[]) => groups.map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) }));
+    const menus = restricted(placed.menus);
+    return {
+      menus, searchable: placed.searchable === placed.menus ? menus : restricted(placed.searchable),
+      tools: placed.toolbar.map((entry) => restrictTool(entry, file)),
+      actions: placed.actions.map((entry) => restrictTool(entry, file)),
+    };
+  }, [loaded, stage, file, kind]);
 
   function handleError(error: unknown) {
     // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
@@ -549,7 +558,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   };
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
-  const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
+  const comments = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "view.comments") : undefined;
   const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
     : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
   const home = `#/${kind}`;
@@ -558,108 +567,103 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const homeLabel = translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
   // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).
   useEffect(() => {
-    if (context && view) declareMessages([...menuTexts(messages, view.menus, context), ...toolTexts(messages, [...view.tools, ...view.actions])]);
+    if (context && view) declareMessages([...menuTexts(messages, view.searchable, context), ...(view.searchable === view.menus ? [] : menuTexts(messages, view.menus, context)), ...toolTexts(messages, [...view.tools, ...view.actions])]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
   // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
   const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
-  const phoneActions = phoneFrame && view ? view.menus.flatMap(group => group.entries.filter(
+  const phoneActions = phoneFrame && view ? view.searchable.flatMap(group => group.entries.filter(
     (entry): entry is MenuAction<EditorContext> => entry !== "separator" && Boolean(entry.phone))) : [];
-  return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}
-    data-print-restricted={!canPrint || lost || undefined}>
-    <header className="editor-header">
-      {/* As in the Google editors, the product icon leads to that product's home page. */}
-      <a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        void leave(() => home).catch(handleError);
-      }}><ProductIcon kind={kind} size={36}/></a>
-      {/* As in the Google editors: the title row and the menu bar stack to the right of the product icon. */}
-      <div className="editor-titleblock">
-        <div className="editor-titlerow">
-          {/* The hidden copy of the name gives the field the width of its text. */}
-          <span className="editor-name"><span aria-hidden>{title || " "}</span>
-            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} dir="auto" readOnly={!editable} onChange={(event) => setTitle(limitedInput(event, NAME_LENGTH))}
-              onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter" && !composing(event)) event.currentTarget.blur(); }}/>
-          </span>
-          <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
-            aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
-            onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
-          <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
-            disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
-          {!editable && (can(file, "canComment")
-            ? <span className="editor-view-only" title={t("workspace.commentOnlyMeans")}><MessageSquareText size={18}/>{t("workspace.commentOnly")}</span>
-            : <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>)}
-          {/* Opened from a Chat thread or another app's page: the way back, which saves first (CHAT-043). */}
-          {returnTo && <a className="editor-return" href={`#${returnTo.route}`} onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            void leave(() => `#${returnTo.route}`).catch(handleError);
-          }}><ArrowLeft size={18} className="ow-mirror"/>{t(returnLabel(returnTo))}</a>}
-          {loaded && <span className="save-status" role="status" title={status}>
-            {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
-              : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
-              : saveState === "connecting" ? <><CloudUpload size={18}/>{t("workspace.connecting")}</>
-                : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("workspace.retrySave")}</button>}
-          </span>}
-        </div>
-        {/* While a menu is open the editor leaves the keyboard alone: one that is still settling after it opened
-            would otherwise take the focus for its canvas, which closes the submenu someone has just opened. An
-            editor that can hold back is asked to. One that cannot is made inert, which is cruder: a claim on
-            the keyboard made against `inert` fails, and the Univer editors never made theirs again. */}
-        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("workspace.menuBar")} messages={messages}
-          onActive={(active) => {
-            if (loaded?.session.holdFocus) loaded.session.holdFocus(active);
-            else if (host.current) host.current.inert = active;
-          }}/>}
-      </div>
-      <div className="editor-header-actions">
-        {context && phoneActions.length > 0 && <Popover label={t("workspace.editorActions")} icon={<EllipsisVertical size={20}/>}>
-          {phoneActions.map(entry => <button key={entry.id} type="button" disabled={!isAvailable(entry, context)}
-            title={!isAvailable(entry, context) ? reasonText(entry, locale, context) : undefined}
-            onClick={() => run(() => entry.run!(context))}>{entryLabel(messages, entry, locale, context)}</button>)}
-        </Popover>}
-        {(() => {
-          // Versions are the collaboration service's: there to open for someone who may see them.
-          const history = loaded?.session.collaboration?.history;
-          const why = !history ? t("workspace.availableOnceTheServerIsConnected") : can(file, "canReadHistory") ? "" : t("workspace.askForAccess");
-          return <button type="button" className="editor-round" disabled={Boolean(why)} aria-label={t("workspace.versionHistory")}
-            title={why ? `${t("workspace.versionHistory")}: ${why}` : t("workspace.versionHistory")} onClick={() => run(() => history!())}><History size={20}/></button>;
-        })()}
-        {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
-        {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
-          <button key={action.id} className="secondary" disabled={!action.run}
-            title={!action.run && action.reason ? reasonText(action, locale, context) : undefined} onClick={() => run(() => action.run!(context))}>
-            <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
-          </button>)}
-        <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
-          <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
-          <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
-            onClick={() => run(async () => setPanel({ type: "share", files: await listFiles() }))}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
-          <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
-        </Popover>
-        <AppPanels current={owner?.id ?? kind}/>
-        <PanelButtons/>
-        <AccountMenu/>
-      </div>
-    </header>
-    {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
-    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
+  const Frame = editorFrame();
+  return <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
+    // As in the Google editors, the product icon leads to that product's home page.
+    home={<a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void leave(() => home).catch(handleError);
+    }}><ProductIcon kind={kind} size={36}/></a>}
+    // The hidden copy of the name gives the field the width of its text.
+    name={<span className="editor-name"><span aria-hidden>{title || " "}</span>
+      <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} dir="auto" readOnly={!editable} onChange={(event) => setTitle(limitedInput(event, NAME_LENGTH))}
+        onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter" && !composing(event)) event.currentTarget.blur(); }}/>
+    </span>}
+    fileActions={<>
+      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
+        aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
+        onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
+      <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
+        disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
+    </>}
+    access={!editable && (can(file, "canComment")
+      ? <span className="editor-view-only" title={t("workspace.commentOnlyMeans")}><MessageSquareText size={18}/>{t("workspace.commentOnly")}</span>
+      : <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>)}
+    // Opened from a Chat thread or another app's page: the way back, which saves first (CHAT-043).
+    back={returnTo && <a className="editor-return" href={`#${returnTo.route}`} onClick={(event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void leave(() => `#${returnTo.route}`).catch(handleError);
+    }}><ArrowLeft size={18} className="ow-mirror"/>{t(returnLabel(returnTo))}</a>}
+    saveState={loaded && <span className="save-status" role="status" title={status}>
+      {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
+        : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
+        : saveState === "connecting" ? <><CloudUpload size={18}/>{t("workspace.connecting")}</>
+          : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("workspace.retrySave")}</button>}
+    </span>}
+    // While a menu is open the editor leaves the keyboard alone: one that is still settling after it opened would
+    // otherwise take the focus for its canvas, which closes the submenu someone has just opened. An editor that can hold
+    // back is asked to. One that cannot is made inert, which is cruder: a claim on the keyboard made against `inert`
+    // fails, and the Univer editors never made theirs again.
+    menus={context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("workspace.menuBar")} messages={messages}
+      onActive={(active) => {
+        if (loaded?.session.holdFocus) loaded.session.holdFocus(active);
+        else if (host.current) host.current.inert = active;
+      }}/>}
+    actions={<>
+      {context && phoneActions.length > 0 && <Popover label={t("workspace.editorActions")} icon={<EllipsisVertical size={20}/>}>
+        {phoneActions.map(entry => <button key={entry.id} type="button" disabled={!isAvailable(entry, context)}
+          title={!isAvailable(entry, context) ? reasonText(entry, locale, context) : undefined}
+          onClick={() => run(() => entry.run!(context))}>{entryLabel(messages, entry, locale, context)}</button>)}
+      </Popover>}
+      {(() => {
+        // Versions are the collaboration service's: there to open for someone who may see them.
+        const history = loaded?.session.collaboration?.history;
+        const why = !history ? t("workspace.availableOnceTheServerIsConnected") : can(file, "canReadHistory") ? "" : t("workspace.askForAccess");
+        return <button type="button" className="editor-round" disabled={Boolean(why)} aria-label={t("workspace.versionHistory")}
+          title={why ? `${t("workspace.versionHistory")}: ${why}` : t("workspace.versionHistory")} onClick={() => run(() => history!())}><History size={20}/></button>;
+      })()}
+      {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
+      {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
+        <button key={action.id} className="secondary" disabled={!action.run}
+          title={!action.run && action.reason ? reasonText(action, locale, context) : undefined} onClick={() => run(() => action.run!(context))}>
+          <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
+        </button>)}
+      <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
+        <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
+        <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
+          onClick={() => run(async () => setPanel({ type: "share", files: await listFiles() }))}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
+        <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
+      </Popover>
+    </>}
+    panels={<><AppPanels current={owner?.id ?? kind}/><PanelButtons/></>}
+    account={<AccountMenu/>}
+    // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
+    toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
-    {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
-    {initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
+    error={actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
+    status={initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
-    <div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>
-    {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
-      <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
-    {note && <div className="editor-toast" role="note">{t(note)}</div>}
-    {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
-    {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
-      onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
-    {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
-    {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
-  </main>;
+    canvas={<div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>}
+    overlays={<>
+      {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
+        <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
+      {note && <div className="editor-toast" role="note">{t(note)}</div>}
+      {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
+      {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
+        onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
+      {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
+      {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
+    </>}/>;
 }

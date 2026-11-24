@@ -32,6 +32,17 @@ The portal entries use a short-lived session for the selected files. The picker 
 
 Acceptance: AT-02 in `tests/embed.spec.ts`. The visual reference comparison is tracked in [the picker measurements](../../docs/ui/drive.md#embedded-picker).
 
+## U2: What a pack is built against
+
+Needs: U1, W1.
+
+1. `ui/arrange.ts`: the catalog of an editor's commands, its own arrangement, and placing by another with the problems found. `editor/arrangement.ts` asks the pack when an editor opens. Done
+2. `frames/`: the places of the bar, the editor and the home, and Google's layout as the platform's frames, filled by `home/ProductBar.tsx`, `editor/Editor.tsx` and `home/ProductHome.tsx`. Done; Drive's bar is drawn by Drive
+3. `skin.ts`: the components' class names and data attributes, with `skin.test.ts`. Done
+4. `interface.ts`: `InterfacePack`, `INTERFACE_CONTRACT`, `installPack`, `currentPack`. Done
+
+`ui/arrange.test.ts`, `interface.test.ts` and `skin.test.ts` run in Node. The end-to-end suite, which must pass unchanged, and the size budget were not run in the batch that built this: CI runs them.
+
 ## V1 shared voice input
 
 A composer passes its transcription use ID, editor reference and `onText` callback to `VoiceInput` from `@open-workspace/client-core/voice`. The callback receives the complete edited input, the ending (`send` or `review`) and the cursor. Copilot and Chat can attach their usual send paths in V2 and V3.

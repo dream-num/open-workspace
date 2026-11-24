@@ -98,6 +98,23 @@ export const workMigrations: Migration[] = [{
   name: "worker-owned task recovery checkpoints",
   sqlite: "ALTER TABLE tasks ADD COLUMN checkpoint TEXT;",
   postgres: "ALTER TABLE tasks ADD COLUMN checkpoint TEXT;",
+}, {
+  // ENT-015: an administrator asks the audit about one file and a period. The file a record is about is kept in a
+  // column of its own, taken from the records already there, so that asking needs no reading of every record's JSON.
+  id: 185,
+  name: "the audit asked by file and by period",
+  sqlite: `
+    ALTER TABLE audit_log ADD COLUMN resource_id TEXT;
+    UPDATE audit_log SET resource_id = json_extract(operation, '$.resource.id') WHERE operation IS NOT NULL;
+    CREATE INDEX audit_log_resource ON audit_log (workspace_id, resource_id, seq);
+    CREATE INDEX audit_log_at ON audit_log (workspace_id, at);
+  `,
+  postgres: `
+    ALTER TABLE audit_log ADD COLUMN resource_id TEXT;
+    UPDATE audit_log SET resource_id = (operation::json -> 'resource' ->> 'id') WHERE operation IS NOT NULL;
+    CREATE INDEX audit_log_resource ON audit_log (workspace_id, resource_id, seq);
+    CREATE INDEX audit_log_at ON audit_log (workspace_id, at);
+  `,
 }];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -140,9 +157,9 @@ export interface AuditRow {
   id: string; workspace_id: string; at: number; actor: string; channel: string; capability: string; outcome: string; request_id: string;
   correlation_id: string | null; task_id: string | null; delegation?: string | null; operation: string | null;
 }
-export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation";
+export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id";
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
-  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation)];
+  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null];
 export const auditRow = (row: AuditRow): AuditRecord => ({
   id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
   capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,

@@ -26,6 +26,8 @@ Needs: U1, W1.
 
 Proves: The end-to-end tests without a change to any of them; the first script within its budget.
 
+In progress. Step 1: `platform/client-core/src/ui/arrange.ts` (catalog, arrangement, placing with its problems) and `editor/arrangement.ts` (the pack asked when an editor opens, problems warned once), tested in `ui/arrange.test.ts`. Step 2: `frames/places.ts` and the frames `ShellBarFrame`, `EditorFrame`, `HomeFrame`, filled by the product bar, the editor shell and the product home; Drive's own bar is Drive's and was not moved. Step 3: `skin.ts` with `skin.test.ts`. Step 4: `interface.ts` (`InterfacePack`, `INTERFACE_CONTRACT`, `installPack`) with `interface.test.ts`, `google/index.ts`, installed by `apps/web/src/main.tsx` and `embed.tsx`. The end-to-end suite and the size budget were not run in the batch that built it. Google's frames and stylesheets did not move into the pack ([DESIGN.md](DESIGN.md#open)).
+
 ## U3: A second pack
 
 Needs: U2. It waits until the default suite is complete.

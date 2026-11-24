@@ -33,7 +33,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     const found = state.organizations.get(id);
     if (!found) return undefined;
     const { createdBy: _by, ...rest } = found;
-    return structuredClone(rest);
+    return structuredClone({ ...rest, groupMembers: rest.groupMembers ?? "organization" });
   };
   const holding = (workspace: string, kind: GroupMember["kind"], id: string) => {
     const found = new Set<string>();
@@ -60,6 +60,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       .map((entry) => ({ ...organization(entry.id)!, members: [...state.members.values()].filter((one) => one.workspace === entry.id && one.state === "active").length })),
     putOrganization: async (entry) => { state.organizations.set(entry.id, structuredClone(entry)); },
     setJoinPolicy: async (id, policy) => { const found = state.organizations.get(id); if (found) found.joinPolicy = policy; },
+    setGroupMembers: async (id, visibility) => { const found = state.organizations.get(id); if (found) found.groupMembers = visibility; },
     rename: async (id, name) => { const found = state.organizations.get(id); if (found) found.name = name; },
     openOrganizations: async () => [...state.organizations.values()].filter((entry) => entry.joinPolicy === "anyone").map((entry) => entry.id),
     membershipsOf: async (userId) => [...state.members.values()].filter((entry) => entry.userId === userId)

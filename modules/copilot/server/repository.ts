@@ -2,6 +2,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type {
   ActivityView, AgentFace, AgentPersona, FailureView, ProposalState, ProposalView, RunState, RunStep, RunTarget, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
+import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -34,7 +35,33 @@ export interface StoredRun {
   steps: RunStep[];
   /** What the run made: the files a call answered with. */
   artifacts: ResourceRef[];
+  /** The skills it was given (WA6). */
+  skills?: UsedSkill[];
 }
+
+/*
+ * The skills a person writes (WA6, migration 192). A person's skill is a Drive file, whose text Drive keeps; Copilot
+ * keeps who owns it and where it came from. An organization's skill is published by its administrators and kept here
+ * whole. Who turned which skill on is a state per person.
+ */
+export interface StoredSkill {
+  workspace: string;
+  id: string;
+  scope: SkillScope;
+  /** A person's skill: its owner. The organization's: who published it. */
+  owner: { id: string; name: string };
+  createdAt: number;
+  updatedAt: number;
+  /** The workspace's template it was made from, or the skill it was copied from. */
+  template?: string;
+  copiedFrom?: string;
+  /** The organization's skill: its text, and the person's skill it was published from. */
+  text?: SkillText;
+  publishedFrom?: string;
+}
+
+/** A person's choice for one skill. */
+export interface StoredSkillState { workspace: string; person: string; skill: string; state: SkillState; at: number }
 
 /**
  * A person's Workspace Agent as Copilot keeps it (WA1): its name, persona and face. `id` is its account's, which the
@@ -74,7 +101,20 @@ export interface StoredWork {
   /** The day its spending counts on, in its person's zone, and the model calls made that day. */
   day: string;
   calls: number;
+  /** Work its person did that may repeat, by a key of what and where, each with the times seen (WA4, WSA-029). */
+  repeats?: RepeatedWork[];
   version: number;
+}
+
+/** One piece of work its person did more than once: where, when in their week, and whether a flow was proposed for it. */
+export interface RepeatedWork {
+  key: string;
+  /** The event it was seen by. */
+  type: string;
+  /** Each time, newest last: the instant, the local date and weekday (1 is Monday) and the minute of the day in the person's zone. */
+  seen: { at: number; date: string; weekDay: number; minute: number }[];
+  timeZone: string;
+  proposedAt?: number;
 }
 
 /** Something that changed for the person since the agent last looked: an event, or a task its person handed it. */
@@ -160,6 +200,17 @@ export interface CopilotRepository {
   putFailure(failure: StoredFailure): Promise<void>;
   /** A person's failures not resolved, the latest first. */
   failures(workspace: string, person: string): Promise<StoredFailure[]>;
+  skill(workspace: string, id: string): Promise<StoredSkill | undefined>;
+  /** An organization's skills, of one scope or both, the first made first. */
+  skills(workspace: string, scope?: SkillScope): Promise<StoredSkill[]>;
+  /** Keeps a skill, new or changed. */
+  putSkill(skill: StoredSkill): Promise<void>;
+  /** Removes a skill with every person's state of it. Answers whether there was one. */
+  removeSkill(workspace: string, id: string): Promise<boolean>;
+  /** A person's states of skills. */
+  skillStates(workspace: string, person: string): Promise<StoredSkillState[]>;
+  /** Keeps a person's state of a skill, replacing the one before. */
+  putSkillState(state: StoredSkillState): Promise<void>;
   atomically<T>(change: (store: CopilotRepository) => Promise<T>): Promise<T>;
 }
 

@@ -5,6 +5,7 @@ import type {
 import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
 import type { FlowDecision } from "@open-workspace/automation-contracts/durable";
+import type { FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -36,6 +37,8 @@ export const api = {
   run: (input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }) => callCapability<RunHandle>("automation.flow.run", input),
   runs: (filter: { flow?: string; state?: string; after?: number; limit?: number } = {}) => callCapability<FlowRunSummary[]>("automation.run.list", { format: "document", ...filter }),
   getRun: (id: string) => callCapability<FlowRunView>("automation.run.get", { id }),
+  /** What the owner's agent decided about a flow that starts on its judgment (WA4). */
+  judgments: (flow: string) => callCapability<FlowJudgmentView[]>("automation.judgment.list", { flow }),
   resume: (id: string, confirmedTasks?: string[]) => callCapability<RunHandle>("automation.run.resume", { id, ...(confirmedTasks ? { confirmedTasks } : {}) }),
   cancel: (id: string) => callCapability<RunHandle>("automation.run.cancel", { id }),
   // Flows from words and from templates (F2): a draft is a proposal the page saves as a flow that is off.

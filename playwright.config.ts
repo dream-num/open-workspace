@@ -35,7 +35,8 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
     },
     // tests/accounts.spec.ts: a stand-in for a company directory, a second workspace server that signs people
-    // in with it and keeps its data apart, and the page in front of that server.
+    // in with it and keeps its data apart, and the page in front of that server. That server also keeps accounts
+    // of its own beside the directory (tests/own-accounts.spec.ts, K7).
     {
       command: "node tests/support/oidc-provider.mjs",
       env: { PORT: "3011", CLIENT_ID: "workspace", CLIENT_SECRET: "only-for-tests" },
@@ -57,7 +58,7 @@ export default defineConfig({
         ? "pnpm --silent admin:first hedy@example.com > NUL 2>&1 & pnpm serve"
         : "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
-        PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "accounts", WORKSPACE_URL: "http://127.0.0.1:4383",
         WORKSPACE_SITES_ORIGIN: "http://localhost:3012",
         ...accountsDatabase,
         ...(process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET ? { WORKSPACE_S3_BUCKET: process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET } : {}),

@@ -59,7 +59,7 @@ test.describe.serial("accounts of the workspace's own", () => {
     const hedy = await users(browser);
     await hedy.getByRole("button", { name: "Invite new user" }).click();
     const dialog = hedy.getByRole("dialog");
-    await dialog.getByLabel("Email").fill(address);
+    await dialog.getByLabel("Email", { exact: true }).fill(address);
     await expect(dialog.getByRole("checkbox", { name: "Create a link to share instead of sending an email" })).toBeChecked();
     await dialog.getByRole("button", { name: "Create link" }).click();
     const shown = hedy.getByRole("dialog", { name: "Share this invitation link" });

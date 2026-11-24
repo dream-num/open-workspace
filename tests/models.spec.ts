@@ -202,10 +202,12 @@ test("the organization's policy: a person's own model falls back when no longer 
   const allowBig = page.getByRole("switch", { name: "Allow gpt-4.1 of Stand-in" });
   await expect(allowBig).toBeChecked();
   await expect(allowBig).toBeDisabled();
-  await allowAll.check();
+  // Each switch saves as it is pressed, and shows the saved state once the save is answered.
+  await allowAll.click();
+  await expect(allowAll).toBeChecked();
   await expect(allowBig).toBeEnabled();
   // The organization removes gpt-4.1 from the models it allows (AI-06).
-  await allowBig.uncheck();
+  await allowBig.click();
   await expect(allowBig).not.toBeChecked();
   await expect(page.getByRole("switch", { name: "Allow gpt-4.1-mini of Stand-in" })).toBeChecked();
   const fallen = (await summarize(request)).body;
@@ -215,7 +217,7 @@ test("the organization's policy: a person's own model falls back when no longer 
   await expect(page.getByRole("checkbox", { name: "People choose their own model" })).toBeChecked();
 
   // Documents stay on the company's own servers: the only connection is outside, so the call fails with the reason (AI-04).
-  await page.getByRole("checkbox", { name: "Documents" }).check();
+  await page.getByRole("checkbox", { name: "Documents" }).click();
   await expect(page.getByRole("checkbox", { name: "Documents" })).toBeChecked();
   const kept = await capability(request, "modelsfixture.document.summarize", { text: "The quarterly report." });
   expect(kept.status).toBe(403);

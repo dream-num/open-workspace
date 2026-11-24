@@ -96,7 +96,7 @@ test.describe("Durable runs in Flows", () => {
     await chart.getByRole("region", { name: "If a step fails" }).getByRole("button", { name: "Add a step here" }).first().click();
     add = page.getByRole("dialog", { name: "Add a step" });
     await expect(add.getByRole("region", { name: "Logic" }).getByRole("button", { name: /^Ask for approval/ })).toBeVisible();
-    await add.getByRole("button", { name: "Close" }).click();
+    await add.getByRole("button", { name: "Close", exact: true }).click();
 
     // What was made is kept: reading the flow again shows the same cards.
     await page.reload();

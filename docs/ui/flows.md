@@ -185,3 +185,19 @@ Built with X6 on 2026-11-24: Admin › Apps › Connections for flows, the conne
 | A waiting run | The reason under the state in Activity and in the run's header in 12 px; on the step, a tonal box with the reason, what happens next and, for an administrator, Approve and Decline | The step panel's box for a test run that waits for confirmation |
 
 What differs from Studio and why: Studio's connectors are chosen from a fixed list and their approvals are Google's; here an administrator describes any HTTP service, so the page has a form Studio has no counterpart for. People and groups are chosen from checklists of the organization's members and groups, not by search as Google's pickers do, which will not do for a large organization. On a phone the tables scroll sideways inside the page, as the console's other tables do.
+
+## Durable runs
+
+Built with F3 on 2026-11-24: what a run waits for, the decisions waiting for the reader, and the steps Ask for approval, Wait, Wait for an event and If a step fails. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's Approvals page was read above only while empty, and its wait and failure steps were not captured; the agent that built this had no browser access to Google's products. What is built takes measures already recorded here, and the comparison is left to whoever reviews it with access.
+
+| Part | Built as | From |
+| --- | --- | --- |
+| Waiting for your approval | A section above Activity's filters, heading 500 16/24 px; each decision a row with 1 px outline and 8 px corners, 12 px padding: the question in 14 px, the flow as a link with who asked and until when in 12 px, then Approve filled and Decline outlined. Absent when nothing waits | Studio's Approvals as a list with an action per row; Activity's table and the connections' approvals above |
+| A step that waits | On its card the state pill "Waiting"; in the step's panel the tonal box the connections' waits use, with what it waits for and until when, and for someone a decision names, Approve and Decline | The step panel's box for a test run that waits for confirmation |
+| Ask for approval, Wait, Wait for an event | Cards as every step's: the icon set's Hand, Clock3 and Bell in the icon place, the title, and one line: the question, "For 2 days", the event's description | The step cards measured above |
+| If a step fails | A frame drawn as a loop's (2 px dashed outline, 16 px corners) with its card, a "Try" label over its steps and, below a dashed rule, an "If a step fails" label in the error container's colors over the steps taken when one fails | The loop's frame and the Check if's path labels above |
+| A wait's length | A number and a unit (minutes, hours, days) side by side, as the condition's fields are, with the length in words under them | The step panel's fields above |
+| The starter | "Every 15 minutes" or "1 hour after the last run ends", with the zone, where a cron starter shows its rule | The schedule starter as built for G4 |
+
+What differs from Studio and why: Studio waits are steps of its own catalog; here they are the Open Workflow tasks `wait`, `listen` and `try` (decision 0036), so a failure path is drawn as a frame around the steps it guards. There is no control on the page to turn a flow on as a service account yet; programs and the command line do it.
+

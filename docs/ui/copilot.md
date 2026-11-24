@@ -87,3 +87,19 @@ Voice input in Copilot's composer (V2). There is no screen of Google's to measur
 Held by `tests/copilot.spec.ts`, "voice input in the composer" and "tidied transcripts and answers read aloud (V5)"; the second was written and not run in the batch that built it. Not compared on a screen with any Google product: Gemini's own "Listen" on an answer, in the Gemini web app, was not read.
 
 What differs on purpose: Copilot shows every call it makes with how it ended, and asks before one that leaves the workspace or cannot be undone, where Gemini shows less; the person's agent.md is in the panel, where Gemini has Gems elsewhere.
+
+## The agent
+
+The person's Workspace Agent (WA1): its face and label above the greeting, its settings, its rules and its memory, and Admin › Apps › Workspace Agent. **Not measured.** The brief asks for the Gemini app's settings ("Saved info", Gems) and the Admin console's Gemini settings, captured at 1440x900 and 390x844; the batch that built WA1 had no browser and no access to Google's products, so nothing below is a measure of Google's. Every value is the interface pack's token or one already measured above; a reviewer with access compares and records the measures here, with the date and the window width.
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| Above the greeting | The face 64×64, then the label "Mochi · Ada's agent" 16px/24px/500, a line 16px/24px/500 in the variant color, and the text button "Name and face" | The greeting's type above; the label always says whose agent it is (WSA-001) |
+| The panel's header | The face 24×24 in place of the robot mark, its state following the run the conversation is in: thinking while the model is asked, working while it calls or writes, waiting on a question, blocked on a failure, done once it ends | Decision 0061, point 4 |
+| Settings | The tab "Your agent" beside the conversations and agent.md on the page, and in the panel from "Name and face": the face 96×96 with the label; Name; Persona; a fieldset Face with Shape, the eleven colors as round swatches 28×28 with "Other color", the eyes dark or light with "Other eyes' color", "Draw at random", "Reset", and the line that no picture can be uploaded; Save | Decision 0060, point 3; Gemini's Gems name and instructions are not compared |
+| Rules | "What your agent may do": each rule a group with its value to choose, "As set above" first, the values a level above leaves out disabled with the reason; under it "In effect: …, set by …", the lock with its reason, and "Your choice, …, is overridden" in the error color | WSA-063, WSA-064 |
+| Memory | Each note with Remove, a field "Add a note", and "Clear all" | WSA-004; Gemini's "Saved info" is not compared |
+| Admin › Apps › Workspace Agent | A table of the organization's agents: the face 32×32 still and the label, the persona, Active or Suspended; a link to the organization's settings of Copilot, where the rules are set with their locks | WSA-041 |
+| The face | A placeholder: a rounded body in its color with two eyes, drawn still, named by the agent's label, carrying its shape and state as data. Open Bot Avatar replaces it behind `modules/copilot/client/face.tsx` | Decision 0061; the package is not a dependency yet |
+
+Held by `tests/workspace-agent.spec.ts`, written and not run in the batch that built it.

@@ -39,6 +39,14 @@ Proves: AGT-24, AGT-25, AGT-26.
 
 Left for others: a service account as a member of a shared drive (`modules/drive`), its name in the editors' version history (`modules/office`), the organization's name in MCP's server information (`protocols/mcp`).
 
+## WA1: The principal kind agent
+
+Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).
+
+1. The port `AGENT_ACCOUNTS` in `platform/server-core`; the account in `server/agents.ts`, kept in `agent_accounts` (migration 179) on both databases, held together by `server/testing.ts`. Done.
+
+Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`apps/api/src/workspace-agent.test.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

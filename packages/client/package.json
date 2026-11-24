@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Typed access to Open Workspace capabilities over HTTP",
   "type": "module",
+  "repository": { "type": "git", "url": "git+https://github.com/dream-num/open-workspace.git", "directory": "packages/client" },
   "files": ["DESIGN.md", "PLAN.md", "dist/index.js", "dist/index.d.ts", "dist/schema.d.ts", "dist/openapi.json"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },

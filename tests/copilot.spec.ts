@@ -99,6 +99,28 @@ test("desktop Docs uses the measured Gemini panel and a narrow window keeps the 
   await expect(side).toHaveCount(0);
 });
 
+test("desktop Sheets and Slides use the same measured panel as Docs", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await budget(request, page);
+  const inSheet = await openPanel(page);
+  await expect(inSheet).toHaveCSS("width", "412px");
+  await expect(inSheet).toHaveCSS("border-radius", "16px");
+  await expect(inSheet).toHaveCSS("right", "8px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "420px");
+  await expect(inSheet.locator(".cp-composer")).toHaveCSS("width", "378px");
+  await expect(inSheet.locator(".cp-composer")).toHaveCSS("height", "94px");
+  await inSheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(inSheet).toHaveCount(0);
+
+  const deck = await tool(request, "office_document_create", { kind: "slide", name: "Quarterly review" });
+  await page.goto(`/#/file/${deck.id}`);
+  const inSlides = await openPanel(page);
+  await expect(inSlides).toHaveCSS("width", "412px");
+  await expect(inSlides).toHaveCSS("border-radius", "16px");
+  await expect(inSlides.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
+  await expect(inSlides.locator(".cp-composer")).toHaveCSS("width", "378px");
+});
+
 test("from an app without a context provider the panel says Copilot does not see the app, and still answers (SAT-04)", async ({ page }) => {
   await page.goto("/");
   const side = await openPanel(page);

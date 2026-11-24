@@ -1,0 +1,39 @@
+name: Release assets
+# When a release is published, the API description and the typed client built from this source are attached to
+# it, and the client goes to the public registry where the repository holds an npm token (X3).
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:client
+      # The same acceptance CI runs: a standalone consumer of the packed client against a running server (AGT-09).
+      - run: pnpm test:client
+      - run: pnpm --dir packages/client pack --pack-destination dist
+      - name: Attach the API description and the client to the release
+        run: gh release upload "$TAG" packages/client/dist/openapi.json packages/client/dist/*.tgz --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+      - name: Publish the client to the public registry
+        if: env.NPM_TOKEN != ''
+        # Provenance needs a public repository; a private one publishes without it.
+        run: npm publish packages/client/dist/*.tgz --access public ${{ github.event.repository.private == false && '--provenance' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

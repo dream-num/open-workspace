@@ -450,4 +450,11 @@ export default {
   "workspace.people.copyEmail": "复制电子邮件地址",
   "workspace.people.copied": "已复制",
   "workspace.people.unknown": "未知用户",
+  "workspace.people.groupMembers": "成员",
+  "workspace.people.membersOf": "{name} 的成员",
+  "workspace.people.membersHidden": "只有此群组中的成员才能看到群组里有谁。",
+  "workspace.people.noMembers": "暂无成员",
+  "workspace.people.moreMembers": "还有更多成员",
+  "workspace.people.administeredBy": "管理员：{names}",
+  "workspace.people.manageInAdmin": "在管理控制台中管理",
 } satisfies Record<string, string>;

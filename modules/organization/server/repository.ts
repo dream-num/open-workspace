@@ -1,6 +1,6 @@
 import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core/group-administration";
 import type {
-  Group, GroupMember, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
+  Group, GroupMember, GroupMembersVisibility, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -26,6 +26,8 @@ export interface OrganizationRepository {
   organizations(): Promise<(Organization & { members: number })[]>;
   putOrganization(organization: Organization & { createdBy: string }): Promise<void>;
   setJoinPolicy(id: string, policy: JoinPolicy): Promise<void>;
+  /** Sets who sees a group's members (PE2). */
+  setGroupMembers(id: string, visibility: GroupMembersVisibility): Promise<void>;
   rename(id: string, name: string): Promise<void>;
   /** The organizations that let in everyone the deployment lets sign in. */
   openOrganizations(): Promise<string[]>;

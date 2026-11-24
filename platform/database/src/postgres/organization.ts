@@ -30,10 +30,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       FROM workspaces ORDER BY created_at, id
     `)).rows.map((row) => ({ ...organizationRow(row), members: row.members })),
     async putOrganization(on, entry) {
-      await on.query("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ($1, $2, $3, $4, $5)",
-        [entry.id, entry.name, entry.joinPolicy, entry.createdAt, entry.createdBy]);
+      await on.query("INSERT INTO workspaces (id, name, join_policy, created_at, created_by, group_members) VALUES ($1, $2, $3, $4, $5, $6)",
+        [entry.id, entry.name, entry.joinPolicy, entry.createdAt, entry.createdBy, entry.groupMembers ?? "organization"]);
     },
     async setJoinPolicy(on, id, policy) { await on.query("UPDATE workspaces SET join_policy = $1 WHERE id = $2", [policy, id]); },
+    async setGroupMembers(on, id, visibility) { await on.query("UPDATE workspaces SET group_members = $1 WHERE id = $2", [visibility, id]); },
     async rename(on, id, name) { await on.query("UPDATE workspaces SET name = $1 WHERE id = $2", [name, id]); },
     openOrganizations: async (on) => (await on.query<{ id: string }>("SELECT id FROM workspaces WHERE join_policy = 'anyone' ORDER BY created_at, id")).rows.map((row) => row.id),
     membershipsOf: async (on, userId) => (await on.query<MembershipOf>(`

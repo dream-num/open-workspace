@@ -12,8 +12,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT workspaces.*, (SELECT COUNT(*) FROM memberships WHERE workspace_id = workspaces.id AND state = 'active') AS members
     FROM workspaces ORDER BY created_at, id
   `);
-  const putOrganization = sql("INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES (?, ?, ?, ?, ?)");
+  const putOrganization = sql("INSERT INTO workspaces (id, name, join_policy, created_at, created_by, group_members) VALUES (?, ?, ?, ?, ?, ?)");
   const setJoinPolicy = sql("UPDATE workspaces SET join_policy = ? WHERE id = ?");
+  const setGroupMembers = sql("UPDATE workspaces SET group_members = ? WHERE id = ?");
   const rename = sql("UPDATE workspaces SET name = ? WHERE id = ?");
   const open = sql("SELECT id FROM workspaces WHERE join_policy = 'anyone' ORDER BY created_at, id");
   const membershipsOf = sql(`
@@ -117,8 +118,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return row && organizationRow(row);
     },
     organizations: () => (organizations.all() as (OrganizationRow & { members: number })[]).map((row) => ({ ...organizationRow(row), members: row.members })),
-    putOrganization: (entry: Organization & { createdBy: string }) => void putOrganization.run(entry.id, entry.name, entry.joinPolicy, entry.createdAt, entry.createdBy),
+    putOrganization: (entry: Organization & { createdBy: string }) => void putOrganization.run(entry.id, entry.name, entry.joinPolicy, entry.createdAt, entry.createdBy, entry.groupMembers ?? "organization"),
     setJoinPolicy: (id, policy: JoinPolicy) => void setJoinPolicy.run(policy, id),
+    setGroupMembers: (id, visibility) => void setGroupMembers.run(visibility, id),
     rename: (id, name) => void rename.run(name, id),
     openOrganizations: () => (open.all() as { id: string }[]).map((row) => row.id),
     membershipsOf: (userId) => membershipsOf.all(userId) as MembershipOf[],

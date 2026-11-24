@@ -34,6 +34,17 @@ Needs: W4.2.
 
 Organization owners and administrators grant and revoke individual assignments with `organization.group.admin.add` and `.remove`. The delegated administrator lists their groups through `.groups` and reads a roster through `.list`. Group administration does not imply group membership. Suspension and revocation take effect on the next call. The repository contracts run on memory, SQLite and PostgreSQL.
 
+## PE2: the group card
+
+Needs: PE1, W16.
+
+1. The contracts: what a reader may see of a group on `DirectoryCard`, and `Organization.groupMembers` (platform/core)
+2. Who sees a group's members, kept per organization (migration 191), set by `organization.organization.update` and on Account settings, told as `organization.organization.changed`
+3. `organization.people.get` answers a group's card by that rule; a person's card and `organization.group.members` follow it
+4. `GroupCard` in the client core, shown by `PersonName` wherever a group is named
+
+Proves: PAT-11 (`apps/api/src/group-card.test.ts` over HTTP and MCP on SQLite and PostgreSQL; `tests/people.spec.ts` in the browser).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

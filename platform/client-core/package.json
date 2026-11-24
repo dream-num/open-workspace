@@ -38,6 +38,7 @@
     "./people/mentions": "./src/people/mentions.ts",
     "./people/PeoplePicker": "./src/people/PeoplePicker.tsx",
     "./people/PersonCard": "./src/people/PersonCard.tsx",
+    "./people/GroupCard": "./src/people/GroupCard.tsx",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",
     "./storage": "./src/storage.ts",

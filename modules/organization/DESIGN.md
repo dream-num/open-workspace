@@ -27,7 +27,7 @@ The store is `OrganizationRepository` (`server/repository.ts`), answered by both
 
 In the workspace database, in both of its forms ([platform/database](../../platform/database/README.md), steps 5 to 7):
 
-- `workspaces` (id, name, join policy, made when and by whom); the first, `default`, made by the step itself
+- `workspaces` (id, name, join policy, who sees a group's members (migration 191, PE2), made when and by whom); the first, `default`, made by the step itself
 - `memberships` (organization, user, role, state, how they joined, when)
 - `invitations` (one per organization and address, with its role and expiry, and the SHA-256 of its link's token when it has one: migration 175, K7)
 - `workspace_domains` (one organization per domain, its verification token, when it was verified)
@@ -58,6 +58,17 @@ Readings are data, not derived: a member gives their own and an administrator an
 
 The card's time zone is the person's effective one from `LOCALIZATION`. Free and busy wait for a port of the calendar (PEO-051), and the card says so.
 
+## The group card (PE2)
+
+A group's card is `organization.people.get` for the group's id (PEO-009; the client core draws it as `GroupCard`). Everyone who finds the group, that is every member but a guest, sees its name, address, description and how many members it has directly, and whether they administer it: the organization's administrators do, and those given the group (W16), whose card then links to its page in Admin. The card changes nothing.
+
+Who sees the members is the organization's choice, `Organization.groupMembers`, kept on `workspaces` like who may join, changed by `organization.organization.update` and on Account settings, and told as `organization.organization.changed`:
+
+- `organization` (the default, and how every organization was before): everyone who finds the group sees its members.
+- `members`: only the people in the group, directly or through a group it holds; and always the organization's administrators and the group's own.
+
+A reader who may see them gets the active members the directory lets them find, people first, then each held group with its own members under it, at most `GROUP_CARD_MEMBERS` (50) entries in all with `membersMore` beyond, and the administrators given the group. A reader who may not sees no names at all, administrators included, as PAT-11 asks ("the count and no names"). The rule is asked for each group by itself, the held ones too, so a reader in Sales but not in East sees East's members on Sales' card, since they are Sales' members, but not on East's own card. The same rule leaves a group off a person's card for whoever may not see its members, and refuses `organization.group.members` to them, so that no other way tells who is in it.
+
 ## Open
 
 - **A dictionary for readings.** Readings are given by hand today. Whether to add a dictionary (and which, under decision 0019) is the owner's choice; it would fill readings and initials for names nobody gave one.
@@ -65,6 +76,8 @@ The card's time zone is the person's effective one from `LOCALIZATION`. Free and
 - **Readings of groups.** Groups are found by name and address only.
 - **Telling the author before sending (PEO-005, PAT-04).** The module that keeps the text asks the authorization service whether each person named can read the place, and publishes `readable` in `MentionCreated`; the organization cannot, as said above. A shared helper in server-core for it is not built.
 - **A former member in an old mention** reads as an unknown person, since nobody finds them.
+- **Who sees a group's members, by default and per group.** The default is `organization`, which keeps what PE1 showed; Google Groups sets "Who can view members" per group, with the organization's default under Directory settings. Whether `members` should be the default, and whether a group may set its own, is the owner's choice; a per-group setting would be a column of `workspace_groups` answered by the same `groupSight`.
+- **The card's member limit.** 50 entries is the directory's own page size (`SEARCH_LIMIT`), not a measured Google value; Google's group hover card was not read.
 
 ## Interface
 

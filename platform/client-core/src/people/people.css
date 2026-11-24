@@ -47,3 +47,16 @@ p.pc-line { margin: 12px 0 0; }
 .pc-mention > .pc-trigger { display: inline-block; height: 18px; padding: 0 4px; border-radius: 9999px; background: var(--ow-color-surface, #fff);
   color: var(--ow-color-primary, #0b57d0); font: 500 14px/18px "Google Sans", Roboto, sans-serif; vertical-align: baseline; }
 .pc-mention.me > .pc-trigger { padding-block: 0; padding-inline: 2px 4px; background: #00639b; color: #fff; font-weight: 700; }
+
+/* The group card (PE2), on the person card's measures: members as a list, a held group's members indented under it. */
+.gc-description { white-space: pre-line; }
+.gc-members { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.gc-members .gc-members { margin: 4px 0 0; padding-inline-start: 32px; max-height: none; overflow: visible; }
+.gc-member { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.gc-member .pp-avatar { font-size: 12px; }
+.gc-name { min-width: 0; overflow-wrap: anywhere; }
+.gc-count { color: var(--ow-color-on-surface-variant, #444746); font-size: 12px; line-height: 16px; }
+.gc-hidden { font-style: normal; }
+a.pc-action { text-decoration: none; }
+/* Placed under its name by PersonName once measured, above whatever scrolls or clips around the name. */
+.pc-popup.placed { position: fixed; inset: auto; }

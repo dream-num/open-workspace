@@ -3,8 +3,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { administers, type Group, type Member } from "@open-workspace/core/organization";
 import {
-  GET_LIMIT, peopleCapabilities, SEARCH_LIMIT, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryRank,
-  type PeopleSearchInput, type PeopleSearchResult,
+  GET_LIMIT, GROUP_CARD_MEMBERS, peopleCapabilities, SEARCH_LIMIT, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryRank,
+  type GroupCardMember, type PeopleSearchInput, type PeopleSearchResult,
 } from "@open-workspace/core/people";
 import { contentLanguage, indexText, searchQuery, type IndexedText } from "@open-workspace/intl/search";
 import { intlTextProvider } from "@open-workspace/intl/text";
@@ -30,6 +30,13 @@ import type { OrganizationRepository } from "./repository.ts";
  *    intersected with what rule 2 or 3 lets them find, so naming an id there reveals nothing.
  * 5. `get` answers only for the ids the caller may find and leaves out the rest, so someone hidden and someone who does
  *    not exist are answered the same way. Its card shows a person's groups only to a member, who may see groups.
+ *
+ * 6. A group's card (PE2, PEO-009) shows everyone who finds the group its name, description and size, and whether they
+ *    administer it. Its members, the members of the groups it holds under those groups, and its administrators are
+ *    shown as the organization decides (`Organization.groupMembers`): to everyone who finds it, or only to the people in
+ *    it, directly or through a group it holds; the organization's administrators and the group's own always see them.
+ *    The same rule leaves a group out of a person's card, and refuses organization.group.members, for whoever may not
+ *    see its members, so that no other way tells who is in it.
  *
  * Matching follows PEO-003 and G5: from the second character typed at the latest, a person is found by the start of
  * their name and of each word of it, of the reading given for it and its initials, and of their address before the @
@@ -63,7 +70,31 @@ export interface DirectorySources {
   log?(error: unknown): void;
 }
 
+/** What one caller may see of the organization's groups (PEO-009), decided once per call and asked group by group. */
+export interface GroupSight {
+  /** Whether the caller administers the group: the organization's administrators, and those given the group (W16). */
+  administers(group: string): Promise<boolean>;
+  /** Whether the caller may see who is in the group and who administers it. */
+  members(group: string): Promise<boolean>;
+}
+
+export function groupSight(repository: OrganizationRepository) {
+  return async (context: ExecutionContext): Promise<GroupSight> => {
+    const organizationAdministrator = administers(context.role) || context.scopes.includes("admin");
+    const rule = organizationAdministrator ? "organization" : (await repository.organization(context.workspace))?.groupMembers ?? "organization";
+    let inside: Promise<Set<string>> | undefined;
+    let given: Promise<Set<string>> | undefined;
+    const delegated = () => given ??= repository.administeredGroups(context.workspace, context.actor.id).then((groups) => new Set(groups.map(({ id }) => id)));
+    const own = () => inside ??= repository.groupsOf(context.workspace, context.actor.id).then((groups) => new Set(groups));
+    return {
+      administers: async (group) => organizationAdministrator || (await delegated()).has(group),
+      members: async (group) => rule === "organization" || organizationAdministrator || (await own()).has(group) || (await delegated()).has(group),
+    };
+  };
+}
+
 export function peopleDirectory(repository: OrganizationRepository, sources: DirectorySources) {
+  const sightOfGroups = groupSight(repository);
   const findsOrganization = (context: ExecutionContext) =>
     context.role !== undefined && context.role !== "guest" && context.actor.kind !== "system";
 
@@ -168,6 +199,51 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     return { results: scored.slice(0, limit).map(({ entry }) => entry), more: scored.length > limit };
   }
 
+  /**
+   * A group's card for one caller: what everyone who finds it sees, and its members and administrators where the
+   * caller may see them. People are the active members the caller finds; a group it holds is listed with its own
+   * members under it, at most `GROUP_CARD_MEMBERS` entries in all, people before groups at each level.
+   */
+  async function groupCard(group: Group, context: ExecutionContext, sees: GroupSight, active: Map<string, Member>, groups: Map<string, Group>): Promise<DirectoryCard> {
+    const card: DirectoryCard = {
+      ...groupEntry(group), ...(group.description ? { description: group.description } : {}),
+      administers: await sees.administers(group.id), membersVisible: await sees.members(group.id),
+    };
+    if (!card.membersVisible) return card;
+    let room = GROUP_CARD_MEMBERS;
+    let more = false;
+    const walk = async (id: string, above: Set<string>): Promise<GroupCardMember[]> => {
+      const shown: GroupCardMember[] = [];
+      for (const member of await repository.groupMembers(context.workspace, id)) {
+        const person = member.kind === "user" ? active.get(member.id) : undefined;
+        const held = member.kind === "group" ? groups.get(member.id) : undefined;
+        if (!person && !held) continue;
+        if (room === 0) { more = true; break; }
+        room -= 1;
+        if (person) {
+          shown.push({
+            kind: "person", id: person.userId, name: person.name, ...(person.email ? { email: person.email } : {}),
+            ...(person.picture ? { picture: person.picture } : {}), ...(person.role === "guest" ? { guest: true as const } : {}),
+          });
+          continue;
+        }
+        const entry: GroupCardMember = { kind: "group", id: held!.id, name: held!.name, ...(held!.email ? { email: held!.email } : {}), memberCount: held!.memberCount };
+        // A group never holds itself; the path is kept anyway, so that a store that let one through cannot loop here.
+        if (!above.has(held!.id)) {
+          const inner = await walk(held!.id, new Set([...above, held!.id]));
+          if (inner.length) entry.members = inner;
+        }
+        shown.push(entry);
+      }
+      return shown;
+    };
+    card.members = await walk(group.id, new Set([group.id]));
+    if (more) card.membersMore = true;
+    card.administrators = (await repository.groupAdministrators(context.workspace, group.id)).filter(({ userId }) => active.has(userId))
+      .map(({ userId, name, email }) => ({ id: userId, name, ...(email ? { email } : {}) }));
+    return card;
+  }
+
   async function get({ ids }: { ids: string[] }, context: ExecutionContext): Promise<{ people: DirectoryCard[] }> {
     const asked = [...new Set(ids)].slice(0, GET_LIMIT);
     const seen = await sight(context);
@@ -175,21 +251,26 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const members = await people(context, seen, asked);
     const groups = seen.organization ? await repository.groups(context.workspace) : [];
     const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    // Groups are the directory's: a guest sees none of them (decision 0020), and nobody asks what they may see of them.
+    const sees = seen.organization ? await sightOfGroups(context) : undefined;
     for (const member of members) {
       const card: DirectoryCard = personEntry(member);
-      // Groups are the directory's: a guest sees none of them (decision 0020).
-      if (seen.organization) {
-        const of = await repository.groupsOf(context.workspace, member.userId);
-        card.groups = of.filter((id) => groupNames.has(id)).map((id) => ({ id, name: groupNames.get(id)! }))
-          .sort((left, right) => left.name.localeCompare(right.name));
+      if (sees) {
+        const of = (await repository.groupsOf(context.workspace, member.userId)).filter((id) => groupNames.has(id));
+        // A group whose members the reader may not see does not say on someone's card that they are in it.
+        const shown: string[] = [];
+        for (const id of of) if (await sees.members(id)) shown.push(id);
+        card.groups = shown.map((id) => ({ id, name: groupNames.get(id)! })).sort((left, right) => left.name.localeCompare(right.name));
       }
       const zone = await sources.timeZone?.(context.workspace, member.userId).catch(() => undefined);
       if (zone) card.timeZone = zone;
       found.set(member.userId, card);
     }
-    for (const group of groups) {
-      if (!asked.includes(group.id) || found.has(group.id)) continue;
-      found.set(group.id, { ...groupEntry(group), ...(group.description ? { description: group.description } : {}) });
+    const cards = groups.filter((group) => asked.includes(group.id) && !found.has(group.id));
+    if (cards.length && sees) {
+      const active = new Map((await people(context, seen)).map((member) => [member.userId, member]));
+      const byId = new Map(groups.map((group) => [group.id, group]));
+      for (const group of cards) found.set(group.id, await groupCard(group, context, sees, active, byId));
     }
     const missing = asked.filter((id) => !found.has(id));
     if (missing.length && seen.organization) {

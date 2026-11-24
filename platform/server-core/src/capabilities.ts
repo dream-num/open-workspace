@@ -173,7 +173,7 @@ export function contextFor(principal: RequestPrincipal, channel: ExecutionContex
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
   return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}), ...(browser && !via && channel !== "mcp" ? { browser } : {}) };
+    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */

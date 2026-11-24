@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { kindOfSource, trackSources, type TrackSource } from "@open-workspace/core/call";
 import {
-  MEDIA_RPC, mediaRpcMethods,
+  MEDIA_LEASE_LIMIT, MEDIA_RPC, mediaRpcMethods,
   type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
 } from "@open-workspace/core/media-service";
 import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
@@ -20,6 +20,10 @@ import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoo
  *   consumers, an endpoint all of its own, a room everything. Nothing is left without an owner when a request fails
  *   halfway, because an object enters the registry only once the engine made it, and leaves it before the engine
  *   closes it.
+ * - A room made with a lease (R4; RTC-025) holds an endpoint's objects only while its lease runs: from its first
+ *   transport, then as long as `lease.renew` names it. When it runs out, everything of the endpoint is closed and
+ *   each of its transports reported closed with `lease_expired`, whether or not the workspace is there to say so:
+ *   a revocation that never arrived, or a workspace that went away, stops the media within the lease.
  */
 
 type Subject = NonNullable<MediaRpcErrorBody["error"]["subject"]>;
@@ -38,7 +42,13 @@ type Entry =
   | { kind: "transport"; handle: string; endpointId: string; direction: "send" | "recv"; connected: boolean; engine: EngineTransport }
   | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer }
   | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer };
-interface Room { callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry> }
+interface Room {
+  callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry>;
+  /** How long an endpoint's media goes on without a renewal, where the room was made with a lease. */
+  leaseMs?: number;
+  /** By endpoint: until when its media may go on. */
+  leases: Map<string, number>;
+}
 interface Operation { method: MediaRpcMethod; fingerprint: string; state: "running" | "done" | "failed"; at: number; running?: Promise<unknown>; response?: unknown; error?: MediaRpcErrorBody["error"] }
 
 export interface MediaServiceOptions {
@@ -51,11 +61,13 @@ export interface MediaServiceOptions {
    */
   consumersPerWorker?: number;
   now?: () => number;
+  /** How often leases are looked at, in milliseconds; 0 for a test that calls `expire` itself. */
+  leaseCheckMs?: number;
 }
 
 const KEPT_OPERATIONS = 4096, KEPT_EVENTS = 2048, OPERATION_MS = 10 * 60_000;
 
-export function createMediaService({ engine, nodeId, consumersPerWorker = 500, now = Date.now }: MediaServiceOptions) {
+export function createMediaService({ engine, nodeId, consumersPerWorker = 500, now = Date.now, leaseCheckMs = 1000 }: MediaServiceOptions) {
   const bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const operations = new Map<string, Operation>();
@@ -155,10 +167,12 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
     async "node.describe"() {
       const consumers = Array.from({ length: engine.workers }, (_, worker) => consumersOn(worker)).reduce((sum, count) => sum + count, 0);
       return { protocol: MEDIA_RPC.version, nodeId, bootId, engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
-        capacity: { workers: engine.workers, consumersPerWorker } };
+        capacity: { workers: engine.workers, consumersPerWorker }, leases: true, ...(engine.network ? { network: engine.network } : {}) };
     },
     "room.create"(request) {
       const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch"), workspace = text(request.workspace, "workspace");
+      const leaseSeconds = request.leaseSeconds === undefined ? undefined : whole(request.leaseSeconds, "leaseSeconds");
+      if (leaseSeconds !== undefined && (leaseSeconds < 1 || leaseSeconds > MEDIA_LEASE_LIMIT)) throw invalid(`leaseSeconds is from 1 to ${MEDIA_LEASE_LIMIT}.`);
       return once(text(request.operationId, "operationId"), "room.create", JSON.stringify([callId, epoch, workspace]), async () => {
         const current = rooms.get(callId);
         if (current && epoch < current.epoch) throw new MediaRpcError("stale_epoch", "This call's room is at a newer epoch.");
@@ -171,7 +185,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
         const loads = Array.from({ length: engine.workers }, (_, worker) => consumersOn(worker));
         const worker = loads.indexOf(Math.min(...loads));
         if (worker < 0 || loads[worker] >= consumersPerWorker) throw new MediaRpcError("capacity", "Every media worker is full.");
-        const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, objects: new Map(), engine: undefined as unknown as EngineRoom };
+        const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, objects: new Map(), engine: undefined as unknown as EngineRoom,
+          leases: new Map(), ...(leaseSeconds ? { leaseMs: leaseSeconds * 1000 } : {}) };
         room.engine = await ofEngine(() => engine.createRoom(worker, (reason) => {
           if (rooms.get(callId) !== room) return;
           dropRoom(room);
@@ -228,6 +243,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
           throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already has that transport.");
         }
         room.objects.set(entry.handle, entry);
+        // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking.
+        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
         return { transportHandle: entry.handle, iceParameters: entry.engine.iceParameters, iceCandidates: entry.engine.iceCandidates, dtlsParameters: entry.engine.dtlsParameters };
       });
     },
@@ -319,7 +336,26 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
       const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
       let count = 0;
       for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) count += drop(room, entry);
+      room.leases.delete(endpointId);
       return { closed: count };
+    },
+    async "lease.renew"(request) {
+      const seconds = whole(request.seconds, "seconds");
+      if (seconds < 1 || seconds > MEDIA_LEASE_LIMIT) throw invalid(`seconds is from 1 to ${MEDIA_LEASE_LIMIT}.`);
+      if (!Array.isArray(request.rooms) || request.rooms.length > 10_000) throw invalid("rooms is a list of at most 10000 rooms.");
+      const until = now() + seconds * 1000;
+      let renewed = 0;
+      const missingRooms: { callId: string; epoch: number }[] = [];
+      for (const value of request.rooms) {
+        const lease = record(value, "A room's lease");
+        const callId = text(lease.callId, "callId"), epoch = whole(lease.epoch, "epoch");
+        if (!Array.isArray(lease.endpoints)) throw invalid("endpoints is a list.");
+        const room = rooms.get(callId);
+        if (!room || room.epoch !== epoch) { missingRooms.push({ callId, epoch }); continue; }
+        if (!room.leaseMs) continue;
+        for (const endpoint of lease.endpoints) { room.leases.set(text(endpoint, "endpoint"), until); renewed++; }
+      }
+      return { renewed, missing: missingRooms };
     },
     async "events.read"(request) {
       const after = request.bootId !== undefined && request.bootId !== bootId ? 0 : Math.min(whole(request.after, "after"), sequence);
@@ -334,6 +370,31 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
       return { bootId, events: events.filter((event) => event.sequence > after) };
     },
   };
+
+  /**
+   * Ends the media of every endpoint whose lease ran out (RTC-025): its objects close, and each of its transports is
+   * reported, so that the workspace, when it is there, tells the device. Answers how many endpoints that was.
+   */
+  function expire() {
+    let ended = 0;
+    const at = now();
+    for (const room of [...rooms.values()]) {
+      if (!room.leaseMs) continue;
+      for (const [endpointId, until] of [...room.leases]) {
+        if (until > at) continue;
+        room.leases.delete(endpointId);
+        ended++;
+        const transports = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "transport");
+        for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) drop(room, entry);
+        for (const entry of transports) {
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: "transport", handle: entry.handle, reason: "lease_expired" });
+        }
+      }
+    }
+    return ended;
+  }
+  const leaseTimer = leaseCheckMs > 0 ? setInterval(expire, leaseCheckMs) : undefined;
+  leaseTimer?.unref();
 
   /** Closes an endpoint's own object. One that is gone, or another's, is answered the same: nothing closed. */
   function closeOwn(request: Record<string, unknown>, field: string, kind: Entry["kind"]) {
@@ -350,11 +411,13 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
       if (closed) throw new MediaRpcError("unavailable", "The media service is stopping.");
       return handlers[method](record(request, "The request"));
     },
+    expire,
     /** What the registry holds, for the service's own tests and its status: nothing leaves the process through it. */
-    inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker,
+    inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker, leases: Object.fromEntries(room.leases),
       objects: [...room.objects.values()].map(({ kind, handle, endpointId }) => ({ kind, handle, endpointId })) })),
     async close() {
       closed = true;
+      if (leaseTimer) clearInterval(leaseTimer);
       for (const wake of [...waiting]) wake();
       for (const room of [...rooms.values()]) dropRoom(room);
       await engine.close();

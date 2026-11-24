@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
@@ -123,6 +123,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     allowed: (source) => rules.current?.includes(actionOfSource(source)),
   }));
   const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
+  // The devices to choose from in the call, again whenever one is plugged in or out (RTC-010).
+  const devices = useDevices(!!joined && !ended);
   useEffect(() => { local.attach(media.session); }, [local, media.session]);
   useEffect(() => { if (ended) local.stop(); }, [local, ended]);
   // Leaving the page ends capture: the room's own leaving, and the tab's.
@@ -172,6 +174,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
    */
   const whyNot = (action: CallAction) => notice ? t(notice) : !may(action) ? t("meet.call.publishNotAllowed") : undefined;
   const control = (source: "microphone" | "camera") => {
+    const button = toggleButton(source);
+    // On a phone the camera turns instead, and a phone's browser offers no choice of speaker: no settings half there.
+    if (phone) return button;
+    return <DeviceGroup source={source} devices={devices} chosen={own.chosen} disabled={!!notice} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
+  };
+  const toggleButton = (source: "microphone" | "camera") => {
     const on = own[source] === "on";
     const why = whyNot(source === "microphone" ? "media.publishAudio" : "media.publishVideo");
     const label = t(source === "microphone" ? (on ? "meet.control.micOff" : "meet.control.micOn") : (on ? "meet.control.cameraOff" : "meet.control.cameraOn"));
@@ -193,6 +201,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   ];
   const tiles = people.map((person) => {
     const mine = person.id === snapshot.you.participant;
+    // A device that lost its connection keeps its place for a while, and is shown as reconnecting, not as gone (RTC-034).
+    const away = person.endpoints.length > 0 && person.endpoints.every((endpoint) => endpoint.state === "reconnecting");
     const camera = mine ? undefined : cameraOf(person.id);
     // A camera that is paused sends nothing: the person's picture stands for it, not its last frame.
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
@@ -200,6 +210,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16}/></span>}
+      {away && <span className="mc-reconnecting" role="status">{t("meet.call.personReconnecting")}</span>}
       <span className="mc-name">{person.user.name}{mine ? ` · ${t("meet.call.you")}` : ""}</span>
       {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20}/></span>}
     </div>;
@@ -214,7 +225,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <button type="button" className="mc-sound" onClick={() => { setSilenced(false); setHeard((count) => count + 1); }}>{t("meet.call.soundOn")}</button></div>}
     {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
       <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
-    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} onBlocked={() => setSilenced(true)}/>)}
+    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{screens.length ? <div className="mc-presenting">
       {screens.map((screen) => <div key={screen.key} className="mc-tile mc-screen" data-participant={screen.name} data-testid="screen">
         {screen.track && <Track kind="video" track={screen.track}/>}
@@ -283,7 +294,7 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
 }
 
 /** A track on the page: a video in its tile, or audio that is only heard. */
-function Track({ track, kind, mirror, attempt, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; onBlocked?(): void }) {
+function Track({ track, kind, mirror, attempt, sink, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; onBlocked?(): void }) {
   const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const blocked = useRef(onBlocked);
   blocked.current = onBlocked;
@@ -293,12 +304,75 @@ function Track({ track, kind, mirror, attempt, onBlocked }: { track: MediaStream
     current.srcObject = new MediaStream([track]);
     return () => { current.srcObject = null; };
   }, [track]);
+  // The speaker the person chose, where the browser lets a page choose one (RTC-010).
+  useEffect(() => {
+    const current = element.current as (HTMLAudioElement & { setSinkId?(id: string): Promise<void> }) | null;
+    if (kind === "audio" && sink && current?.setSinkId) void current.setSinkId(sink).catch(() => undefined);
+  }, [kind, sink, track]);
   // Sound needs the person to have acted on the page first; a call opened by reloading its page has not had that yet.
   useEffect(() => {
     if (kind !== "audio") return;
     void element.current?.play()?.catch((error: unknown) => { if ((error as Error)?.name === "NotAllowedError") blocked.current?.(); });
   }, [kind, track, attempt]);
   return kind === "video" ? <video ref={element} autoPlay playsInline muted className={mirror ? "mirror" : undefined}/> : <audio ref={element} autoPlay/>;
+}
+
+/** The browser's microphones, cameras and speakers while `active`, listed again when one is plugged in or out. */
+function useDevices(active: boolean) {
+  const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    const refresh = () => { void listDevices().then((next) => { if (live) setDevices(next); }); };
+    refresh();
+    const stop = watchDevices(refresh);
+    return () => { live = false; stop(); };
+  }, [active]);
+  return devices;
+}
+
+/** Whether this browser lets a page choose the speaker it plays through. */
+const canChooseSpeaker = () => typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+
+/**
+ * The microphone or the camera with its settings half: a menu of the devices to switch to in the call, and, beside the
+ * microphone, the speakers (docs/ui/meet.md, Control bar). Choosing one is the person's own act (RTC-010).
+ */
+function DeviceGroup({ source, devices, chosen, disabled, onChoose, children }: {
+  source: "microphone" | "camera"; devices: Devices; chosen: LocalMediaState["chosen"]; disabled: boolean;
+  onChoose(kind: "microphone" | "camera" | "speaker", id: string): void; children: ReactNode;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const group = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !group.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  const label = t(source === "microphone" ? "meet.control.audioSettings" : "meet.control.videoSettings");
+  const list = (kind: "microphone" | "camera" | "speaker", found: MediaDeviceInfo[]) => {
+    const current = chosen[kind] ?? found[0]?.deviceId;
+    return <div role="group" aria-label={t(`meet.devices.${kind}`)}>
+      <h3>{t(`meet.devices.${kind}`)}</h3>
+      {found.length ? found.map((device, index) => <button key={device.deviceId || index} type="button" role="menuitemradio" aria-checked={device.deviceId === current}
+        onClick={() => { setOpen(false); onChoose(kind, device.deviceId); }}>
+        <span>{device.label || t("meet.devices.unnamed", { number: index + 1 })}</span>{device.deviceId === current && <Check size={18}/>}
+      </button>) : <p>{t("meet.devices.none")}</p>}
+    </div>;
+  };
+  return <div className="mc-group" ref={group}>
+    <button type="button" className="mc-settings" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><ChevronUp size={20}/></button>
+    {children}
+    {open && <div className="mc-menu" role="menu" aria-label={label}>
+      {source === "microphone" ? list("microphone", devices.microphones) : list("camera", devices.cameras)}
+      {source === "microphone" && canChooseSpeaker() && list("speaker", devices.speakers)}
+    </div>}
+  </div>;
 }
 
 function usePreviewDevice(constraints?: MediaStreamConstraints) {

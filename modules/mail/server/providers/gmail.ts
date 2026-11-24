@@ -94,7 +94,8 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
         id: found.id, threadId: found.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
         receivedAt: Number(found.internalDate ?? 0), preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), text: parsed.text,
-        attachments: parsed.attachments.map((file) => ({ blobId: `${found.id}/${file.part}`, name: file.name, type: file.type, size: file.size })),
+        attachments: parsed.attachments.map((file) => ({ blobId: `${found.id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
+        ...(parsed.html ? { html: parsed.html } : {}),
         hasAttachment: parsed.attachments.length > 0, inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")),
         draft: labels.includes("DRAFT"), folders: [...folders, "all"],
       },
@@ -174,6 +175,8 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     },
     createShared: unsupported, setSharedMember: unsupported, removeShared: unsupported,
     async hasMailbox() { return false; },
+    /** The message as Gmail keeps it, in its raw format (MAIL-040). */
+    async original(workspace, access, id) { return new Uint8Array((await full(workspace, access, id)).raw); },
   };
   return provider;
 }

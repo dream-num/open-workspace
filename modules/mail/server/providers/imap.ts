@@ -111,7 +111,8 @@ export function imapProvider(credentials: MailCredentials) {
         id, threadId: id, ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
         receivedAt: Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0, preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), text: parsed.text,
-        attachments: parsed.attachments.map((file) => ({ blobId: `${id}/${file.part}`, name: file.name, type: file.type, size: file.size })), hasAttachment: parsed.attachments.length > 0,
+        attachments: parsed.attachments.map((file) => ({ blobId: `${id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
+        ...(parsed.html ? { html: parsed.html } : {}), hasAttachment: parsed.attachments.length > 0,
         inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")), draft: flags.includes("\\draft"),
         folders: [...role && role !== "all" ? [role] : [], "all"],
       },
@@ -238,6 +239,14 @@ export function imapProvider(credentials: MailCredentials) {
     },
     createShared: unsupported, setSharedMember: unsupported, removeShared: unsupported,
     async hasMailbox() { return false; },
+    /** The message as the server keeps it, BODY[] (MAIL-040). */
+    async original(workspace, access, id) {
+      return within(workspace, access, async (session) => {
+        const found = await read(session, placeOf(id), rolesOf(await session.list()));
+        if (!found) throw new WorkspaceError("not_found", "The mailbox has no such message.");
+        return new Uint8Array(found.raw);
+      });
+    },
     /** Signs in to both servers with the password, as a mailbox is added: nothing is kept when either refuses. */
     async check(server, password) {
       const session = await imapSession(server.imap, server.user, password);

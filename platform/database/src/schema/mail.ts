@@ -1,4 +1,4 @@
-import type { MailBindingRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "@open-workspace/mail-server/repository";
+import type { MailBindingRecord, MailDeliveryRecord, MailDeliverySearch, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "@open-workspace/mail-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -87,7 +87,33 @@ const connected = (big: string) => `
 /** E3's step: mailboxes people connect themselves, and the sign-ins they start at Google and Microsoft. */
 export const mailConnectedMigration: Migration = { id: 205, name: "mailboxes people connect at Gmail, Microsoft 365 or by IMAP, and their sign-ins", sqlite: connected("INTEGER"), postgres: connected("BIGINT") };
 
-export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins"] as const;
+/*
+ * E4: what became of each recipient of a send, as the mail server reported it (MAIL-030, MAIL-031): its state, the
+ * server's answer for a failure, how many answers were seen, when. Nothing of the message. Found with its send by
+ * sender, recipient, time or Message-ID; forgotten with it once older than the organization's administrators set.
+ */
+const delivery = (big: string) => `
+  CREATE TABLE mail_delivery (
+    workspace_id TEXT NOT NULL,
+    send_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT,
+    attempts INTEGER NOT NULL,
+    first_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, send_id, recipient),
+    FOREIGN KEY (workspace_id, send_id) REFERENCES mail_sends (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX mail_delivery_recipient ON mail_delivery (workspace_id, recipient);
+  CREATE INDEX mail_sends_created ON mail_sends (workspace_id, created_at);
+  CREATE INDEX mail_sends_message ON mail_sends (workspace_id, message_id);
+`;
+
+/** E4's step: each recipient's delivery of a send. */
+export const mailDeliveryMigration: Migration = { id: 208, name: "each recipient's delivery of a sent message, without its content", sqlite: delivery("INTEGER"), postgres: delivery("BIGINT") };
+
+export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {
@@ -132,3 +158,32 @@ export const sendRow = (row: MailSendRow): MailSendRecord => ({
   workspace: row.workspace_id, id: row.id, user: row.user_id, mailbox: row.mailbox, from: row.from_address, messageId: row.message_id, kind: row.kind as MailSendRecord["kind"],
   fingerprint: row.fingerprint, state: row.state as MailSendRecord["state"], ...(row.outcome !== null ? { outcome: JSON.parse(row.outcome) } : {}), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
 });
+
+export interface MailDeliveryRow { workspace_id: string; send_id: string; recipient: string; status: string; reason: string | null; attempts: Big; first_at: Big; updated_at: Big }
+export const deliveryValues = (record: MailDeliveryRecord) => [record.workspace, record.send, record.recipient, record.status, record.reason ?? null, record.attempts, record.firstAt, record.updatedAt];
+export const deliveryRow = (row: MailDeliveryRow): MailDeliveryRecord => ({
+  workspace: row.workspace_id, send: row.send_id, recipient: row.recipient, status: row.status as MailDeliveryRecord["status"], ...(row.reason !== null ? { reason: row.reason } : {}),
+  attempts: Number(row.attempts), firstAt: Number(row.first_at), updatedAt: Number(row.updated_at),
+});
+
+/** A delivery search's conditions as SQL, with `?` for each value: each database numbers them its own way. */
+export function deliverySearchSql(workspace: string, search: MailDeliverySearch) {
+  const like = (value: string) => `%${value.toLowerCase().replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+  const where = ["s.workspace_id = ?"];
+  const values: unknown[] = [workspace];
+  if (search.from) { where.push("s.mailbox LIKE ? ESCAPE '\\'"); values.push(like(search.from)); }
+  if (search.messageId) { where.push("s.message_id = ?"); values.push(search.messageId); }
+  if (search.mailboxes) {
+    if (!search.mailboxes.length) where.push("1 = 0");
+    else { where.push(`s.mailbox IN (${search.mailboxes.map(() => "?").join(", ")})`); values.push(...search.mailboxes); }
+  }
+  if (search.after !== undefined) { where.push("s.created_at >= ?"); values.push(search.after); }
+  if (search.before !== undefined) { where.push("s.created_at < ?"); values.push(search.before); }
+  const recipient = search.recipient ? " AND d.recipient LIKE ? ESCAPE '\\'" : "";
+  if (search.recipient) values.push(like(search.recipient));
+  values.push(search.limit);
+  return {
+    sql: `SELECT s.* FROM mail_sends s WHERE ${where.join(" AND ")} AND EXISTS (SELECT 1 FROM mail_delivery d WHERE d.workspace_id = s.workspace_id AND d.send_id = s.id${recipient}) ORDER BY s.created_at DESC, s.id LIMIT ?`,
+    values,
+  };
+}

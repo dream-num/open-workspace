@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailBindingRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  bindingRow, bindingValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailBindingRow, type MailDeliveryRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -57,5 +57,23 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       return row && signInRow(row);
     },
     expiredSignIns: async (on, before) => (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE expires_at < $1 RETURNING *", [before])).rows.map(signInRow),
+    async sendByMessageId(on, workspace, mailbox, messageId) {
+      const row = (await on.query<MailSendRow>("SELECT * FROM mail_sends WHERE workspace_id = $1 AND mailbox = $2 AND message_id = $3 ORDER BY created_at DESC LIMIT 1", [workspace, mailbox, messageId])).rows[0];
+      return row && sendRow(row);
+    },
+    deliveries: async (on, workspace, send) => (await on.query<MailDeliveryRow>("SELECT * FROM mail_delivery WHERE workspace_id = $1 AND send_id = $2 ORDER BY recipient", [workspace, send])).rows.map(deliveryRow),
+    async putDelivery(on, record) {
+      await on.query(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at`, deliveryValues(record));
+    },
+    async searchDeliveries(on, workspace, search) {
+      const { sql, values } = deliverySearchSql(workspace, search);
+      let index = 0;
+      return (await on.query<MailSendRow>(sql.replace(/\?/g, () => `$${++index}`), values)).rows.map(sendRow);
+    },
+    async pruneSends(on, workspace, before) {
+      await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2)", [workspace, before]);
+      return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2", [workspace, before])).rowCount ?? 0;
+    },
   });
 }

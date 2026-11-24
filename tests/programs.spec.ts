@@ -61,7 +61,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_workingday_add", "calendar_workinghours_save",
     // Where the organization's data lives and may go (G9); planning a move and registering regions are administration.
     "region_region_list", "region_assignment_get", "region_residency_check",
-    "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_transport_get",
+    "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     // Chat without a message server offers only the tool that says so (AT-20).

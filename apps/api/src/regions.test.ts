@@ -222,6 +222,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(trail.map((record) => [record.outcome, record.operation?.ending, record.taskId, record.actor.id]),
       [["done", "cutover", queued.task, "olga"], ["done", "completed", queued.task, "olga"], ["done", "completed", queued.task, "olga"]]);
     assert.deepEqual((await audit("region.migration.execute")).map((record) => [record.outcome, record.actor.id]).reverse(), [["forbidden", "hedy"], ["forbidden", "hedy"], ["conflict", "olga"], ["done", "olga"]]);
+    // The stand-in second region brings the organization back, as a move asked there would: the tests in the browser
+    // use it to leave the organization where they found it.
+    assert.deepEqual(await http("regiontarget.organization.return", {}, hedy), { region: "eu-central", version: 2 });
+    assert.equal((await app.capability("regionfixture.data.handle", { service: "search", action: "store" }, grace)).status, 200);
     // The locale is what it was: neither moved the other.
     const still = (await http<{ context: { uiLocale: string; formatLocale: string; timeZone: string } }>("localization.preferences.get", {}, grace)).context;
     assert.deepEqual([still.uiLocale, still.formatLocale, still.timeZone], ["zh-CN", "de-DE", "Asia/Tokyo"]);

@@ -2,6 +2,8 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY, residencyActions, type ResidencyAction } from "@open-workspace/server-core/region";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { REGION_REPOSITORY } from "./repository.ts";
 import { REGION_TRANSPORT, type RegionMove, type RegionTransport } from "./transport.ts";
 
 /*
@@ -72,8 +74,10 @@ const PER_PART = { database: 10, objects: 4 };
 interface Held { workspace: string; target: string; parts: number; final: boolean; mark?: string; discarded: boolean; oldCopies: "none" | "kept" | "removed" }
 
 export const regionTargetFixture: ServerModule = {
-  manifest: { id: "regiontarget", version: "0.0.0", platform: PLATFORM_API, testing: true, provides: [REGION_TRANSPORT] },
+  manifest: { id: "regiontarget", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [REGION_REPOSITORY, CONFIGURATION], provides: [REGION_TRANSPORT] },
   start(_context, services) {
+    const repository = services.get(REGION_REPOSITORY);
+    const configuration = services.get(CONFIGURATION);
     const held = new Map<string, Held>();
     const calls: string[] = [];
     const faults = { copies: 0, verify: false, unreachable: false, delayMs: 0 };
@@ -166,6 +170,23 @@ export const regionTargetFixture: ServerModule = {
           if (unreachable !== undefined) faults.unreachable = unreachable;
           if (delayMs !== undefined) faults.delayMs = delayMs;
           return { set: true };
+        },
+      }, {
+        // A move back is asked of the region that holds the data, and a deployment under test has no second one to
+        // ask. The stand-in answers as that region would once it had carried the move out: the organization is here again.
+        definition: definition("regiontarget.organization.return", {
+          kind: "command", effect: "write", idempotent: true,
+          description: "Brings the caller's organization back to the region this deployment runs in, as the second region would report once it had moved it back, so that a test which moved the organization away can leave it where it found it. A fixture of the tests.",
+          input: { type: "object", additionalProperties: false, properties: {} },
+          output: { type: "object", additionalProperties: false, required: ["region", "version"], properties: { region: { type: "string" }, version: { type: "integer" } } },
+        }),
+        async run(_input, context) {
+          const home = await configuration.value<string>("region.id") ?? "local-primary";
+          const current = await repository.assignment(context.workspace);
+          if (!current || current.region === home) return { region: home, version: current?.version ?? 0 };
+          const version = current.version + 1;
+          await repository.putAssignment({ workspace: context.workspace, region: home, version, assignedAt: Date.now(), assignedBy: { id: context.actor.id, name: context.actor.name } });
+          return { region: home, version };
         },
       }, {
         definition: definition("regiontarget.transport.get", {

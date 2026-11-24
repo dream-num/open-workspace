@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isWorkspaceError } from "@open-workspace/core/errors";
-import { baseDirection, byCodeUnit, createTextService, hasDirectionControls, intlTextProvider, isolate, text, withoutDirectionControls, type TextProvider } from "./text.ts";
+import { baseDirection, byCodeUnit, createTextService, hasDirectionControls, hasRightToLeft, intlTextProvider, isolate, text, withoutDirectionControls, type TextProvider } from "./text.ts";
 
 /*
  * Text as people see it (G5; GLB-044, GLB-045, GLB-047): graphemes, words, direction and collation in Chinese,
@@ -147,6 +147,7 @@ test("GAT-23: a name put into other text is isolated, and cannot turn what follo
   // A stray closing character would end the wrapper early, and is left out.
   assert.equal(isolate("a\u2069b\u202Cc"), "\u2068abc\u2069");
   assert.equal(isolate(""), "\u2068\u2069");
+  assert.ok(hasRightToLeft("Report تقرير.xlsx") && !hasRightToLeft("Report 2026 季度.xlsx"));
   assert.ok(hasDirectionControls(spoof));
   assert.ok(!hasDirectionControls(arabic));
   assert.equal(withoutDirectionControls(spoof), "invoicetxt.exe");

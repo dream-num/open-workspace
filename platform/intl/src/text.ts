@@ -186,6 +186,9 @@ export function baseDirection(value: string): Direction | undefined {
   return undefined;
 }
 
+/** Whether a text has a letter of a right-to-left script anywhere in it. */
+export const hasRightToLeft = (value: string) => strongRtl.test(value);
+
 /** Whether a text carries characters that change the direction of what follows them. */
 export const hasDirectionControls = (value: string) => value.search(formatting) >= 0;
 

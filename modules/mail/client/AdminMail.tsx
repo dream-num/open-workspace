@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import type { MailConnectionTest, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
+import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
+import { mailApi } from "./api";
 
 /*
  * Admin › Apps › Mail (MAIL-010, MAT-01): how the organization's mail stands, as rows of the console's settings.
@@ -136,6 +137,59 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
   </>;
 }
 
+/**
+ * Delivery (E4; MAIL-030, MAT-03): the organization's sent mail found by sender, recipient, Message-ID and dates
+ * together, with each recipient's state, the server's answer and the times. The search is audited; nothing of a
+ * message is shown, since the records hold none.
+ */
+function DeliverySearch() {
+  const t = useT();
+  const locale = useLocale();
+  const [form, setForm] = useState({ from: "", recipient: "", messageId: "", after: "", before: "" });
+  const [found, setFound] = useState<{ sends: MailDelivery[]; keptDays: number }>();
+  const [error, setError] = useState("");
+  const [searching, setSearching] = useState(false);
+  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  async function search() {
+    setSearching(true);
+    setError("");
+    const day = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
+    try {
+      setFound(await mailApi.deliverySearch({
+        ...(form.from.trim() ? { from: form.from.trim() } : {}), ...(form.recipient.trim() ? { recipient: form.recipient.trim() } : {}), ...(form.messageId.trim() ? { messageId: form.messageId.trim() } : {}),
+        ...(day(form.after) !== undefined ? { after: day(form.after) } : {}), ...(day(form.before) !== undefined ? { before: day(form.before)! + 24 * 60 * 60 * 1000 } : {}),
+      }));
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setSearching(false);
+    }
+  }
+  const field = (key: keyof typeof form, label: string, type = "text") => <label className="ad-field">{label}
+    <input className="ad-input" type={type} value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })}/></label>;
+  const rows = found?.sends.flatMap((send) => send.recipients.map((record) => ({ send, record }))) ?? [];
+  return <>
+    <form className="ad-filters ad-audit-filters" role="search" aria-label={t("mail.admin.delivery.search")} onSubmit={(event) => { event.preventDefault(); void search(); }}>
+      {field("from", t("mail.admin.delivery.from"))}
+      {field("recipient", t("mail.admin.delivery.recipient"))}
+      {field("messageId", t("mail.admin.delivery.messageId"))}
+      {field("after", t("mail.admin.delivery.after"), "date")}
+      {field("before", t("mail.admin.delivery.before"), "date")}
+      <button type="submit" className="ad-button" disabled={searching}>{t("mail.admin.delivery.find")}</button>
+    </form>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {found && (rows.length ? <table className="ad-table" aria-label={t("mail.admin.delivery.results")}>
+      <thead><tr><th>{t("mail.admin.delivery.sent")}</th><th>{t("mail.admin.delivery.from")}</th><th>{t("mail.admin.delivery.recipient")}</th><th>{t("mail.admin.state")}</th><th>{t("mail.admin.delivery.reason")}</th><th>{t("mail.admin.delivery.updated")}</th></tr></thead>
+      <tbody>{rows.map(({ send, record }) => <tr key={`${send.send} ${record.recipient}`}>
+        <td title={send.messageId}>{when(send.sentAt)}</td><td>{send.mailbox}</td><td>{record.recipient}</td>
+        <td><span className={`ad-status${record.status === "bounced" ? " refused" : record.status === "retrying" || record.status === "queued" ? " not_loaded" : ""}`}>{t(`mail.delivery.${record.status}`)}</span></td>
+        <td>{record.reason ?? ""}</td><td>{when(record.at)}{record.attempts > 1 ? ` · ${t("mail.read.answers", { count: record.attempts })}` : ""}</td>
+      </tr>)}</tbody>
+    </table> : <div className="ad-value">{t("mail.admin.delivery.nothing")}</div>)}
+    {found && <p className="ad-hint">{t("mail.admin.delivery.kept", { days: found.keptDays })}</p>}
+  </>;
+}
+
 function Row({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   return <section className="ad-setting" aria-labelledby={`mail-admin-${id}`}>
     <div className="ad-setting-head"><h3 id={`mail-admin-${id}`}>{title}</h3><p>{hint}</p></div>
@@ -228,6 +282,9 @@ export default function AdminMail() {
           </Row>
           <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
             <SharedMailboxes overview={overview} members={members}/>
+          </Row>
+          <Row id="delivery" title={t("mail.admin.delivery.title")} hint={t("mail.admin.delivery.hint")}>
+            <DeliverySearch/>
           </Row>
         </>}
       </>}

@@ -37,6 +37,22 @@ Needs: A1, W4, W5, G9.
 
 Proves: AI-04 to AI-06.
 
+## A6: AI features an administrator turns on
+
+Needs: A1. [Decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.md).
+
+1. The manifest's `aiFeatures`, by addition in `platform/server-core/src/models.ts` and checked in `manifest.ts`; each module that declares uses declares its features, in a commit of its own. Done
+2. The features' state and the move on both databases: migration 178, the repository's features, arrivals and organizations to move, and calls counted by use. Done
+3. A call served only while its feature is on, with the model confirmed for its use; `models.feature.list`, `.enable`, `.disable`, `.acknowledge` and `models.setup.confirm`, the event `models.feature.changed`, the setting `models.features.withheld`, and the introduction at start. Done: `server/features.ts`
+4. Admin › Apps › AI models › Features in place of Uses, the quick set-up and the notice of new features. Done: `client/Models.tsx`
+5. Tests that relied on a default making a use work turn the feature on first. Done
+
+| Id | Held by |
+| --- | --- |
+| AI-01 | `apps/api/src/ai-features.test.ts` on SQLite and PostgreSQL, the set-up confirmed over MCP and the feature called over HTTP and MCP; `tests/models.spec.ts` on the page |
+| AI-03 | `apps/api/src/ai-features.test.ts` on both databases, turned off over MCP and on over HTTP and MCP, and withheld by the deployment; `server/features.test.ts`; `tests/models.spec.ts` |
+| AI-10 | `apps/api/src/ai-features.test.ts` on both databases: a deployment taken back before migration 178 and started again, then a module installed, then a default changed; `server/features.test.ts` for the move's rules |
+
 ## A4: Private models
 
 Needs: A1, N0.

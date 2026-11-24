@@ -21,11 +21,12 @@ let batch: { ids: Set<string>; done: Promise<Map<string, DirectoryCard>> } | und
 
 /** Reads the ids asked in the same moment together, in one call. */
 function readSoon(id: string): Promise<DirectoryCard | undefined> {
-  if (!batch) {
+  // One call reads at most 100 ids (GET_LIMIT); a longer list is read in several.
+  if (!batch || batch.ids.size >= 100) {
     const ids = new Set<string>();
     const done = new Promise<Map<string, DirectoryCard>>((resolve) => setTimeout(() => {
-      batch = undefined;
-      callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: [...ids].slice(0, 100) })
+      if (batch?.ids === ids) batch = undefined;
+      callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: [...ids] })
         .then(({ people }) => resolve(new Map(people.map((card) => [card.id, card]))), () => resolve(new Map()));
     }, 0));
     batch = { ids, done };

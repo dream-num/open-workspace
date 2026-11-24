@@ -39,21 +39,24 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
   resume.current = onText;
 
   const spoken = useRef<string | undefined>(undefined);
+  // The recognizers last found, for a session started right after a refresh, before the component has drawn again.
+  const found = useRef<DeviceRecognizers["recognizers"]>([]);
   const refresh = useCallback(async () => {
     const version = ++revision.current;
     // The server's engine needs nothing of the browser; an engine on the device needs the browser to have one for
     // the language, so the state is asked with what this browser has. A browser with none asks as it always did.
     const ask = async (speaking: string) => {
-      const found = { ...await deviceRecognizers(speaking), language: speaking };
-      const state = await callCapability<VoiceState>("models.voice.get", { use, encrypted, ...(found.recognizers.length ? { recognizers: found.recognizers } : {}) }).catch(() => undefined);
-      return { found, state };
+      const has = { ...await deviceRecognizers(speaking), language: speaking };
+      const state = await callCapability<VoiceState>("models.voice.get", { use, encrypted, ...(has.recognizers.length ? { recognizers: has.recognizers } : {}) }).catch(() => undefined);
+      return { found: has, state };
     };
-    let { found, state: next } = await ask(language ?? spoken.current ?? navigator.language);
+    let { found: here, state: next } = await ask(language ?? spoken.current ?? navigator.language);
     // The person's own language for voice input is the server's to say; the pack is checked again for it.
-    if (!language && next?.language && next.language !== found.language) ({ found, state: next } = await ask(next.language));
+    if (!language && next?.language && next.language !== here.language) ({ found: here, state: next } = await ask(next.language));
     if (version === revision.current) {
       spoken.current = next?.language ?? spoken.current;
-      setOwn(found);
+      found.current = here.recognizers;
+      setOwn(here);
       setSettings(next);
     }
     return next;
@@ -115,7 +118,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
     selected.current = { value: input.value, from, to: input.selectionEnd ?? from };
     setStatus("");
     engine.current = undefined;
-    active.current = listen({ use, encrypted, language, hints, ...(own?.recognizers.length ? { recognizers: own.recognizers } : {}) }, {
+    active.current = listen({ use, encrypted, language, hints, ...(found.current.length ? { recognizers: found.current } : {}) }, {
       engine(value) { engine.current = value; },
       phase(value) {
         setPhase(value);

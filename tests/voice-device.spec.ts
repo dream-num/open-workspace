@@ -171,9 +171,8 @@ test("an encrypted conversation: disabled with the reason while only the server'
   await setting("models.voice.onDevice", true);
   const field = page.getByRole("textbox", { name: "Message" });
   await field.fill("Agenda: ");
-  await mic.focus();
-  await expect(mic).toHaveAttribute("aria-disabled", "false");
-  await mic.click();
+  // Pressed while it still shows the old reason, it asks again and listens at once.
+  await mic.click({ force: true });
   await expect(status(page)).toHaveText("Listening on this device");
   await say(page, "remind the team");
   await expect(page.locator(".ow-voice-words")).toHaveText("remind the team");

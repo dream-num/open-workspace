@@ -12,6 +12,8 @@ import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
+import { postgresLanguagePacks } from "../postgres/language-packs.ts";
+import { sqliteLanguagePacks } from "../sqlite/language-packs.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
@@ -142,6 +144,10 @@ async function seeded(context: TestContext) {
   await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   // A conversation with Copilot, with one turn that read the sheet.
   await sqliteGlossaries(database).put("default", { id: "terms", from: "en", to: "fr", version: 3, terms: [{ source: "Workshop", target: "Atelier" }] });
+  await sqliteLanguagePacks(database).add("default", {
+    version: { locale: "en-US", version: 1, kind: "override", hash: "a".repeat(64), entries: 1, reviewed: 1, publishedBy: "ada", publishedAt: "2026-11-25T08:00:00.000Z" },
+    entries: { "drive.moveToTrash": { source: "Move to trash", text: "Move to bin", reviewed: true } },
+  });
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
@@ -222,6 +228,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
     { table: "translation_messages", rows: 0 },
+    { table: "language_packs", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -236,6 +243,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
+  assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));

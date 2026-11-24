@@ -6,7 +6,7 @@ The project is growing from this suite into a platform that other clients, stora
 
 ## Run locally
 
-Requires Node.js 22.12 or later and pnpm 10.33.4.
+Requires Node.js 24 or later and pnpm 10.33.4.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -8,6 +8,6 @@ The official headless factory has a type-only dependency on the optional cover r
 
 ## Acceptance
 
-- Build a tarball from a source archive, then install it into a fresh prefix using Node 22 and npm. Run from an unrelated directory. Request the page, its referenced scripts and the readiness endpoint. Restart with the same data directory and verify stored application data and its secret key.
+- Build a tarball from a source archive, then install it into a fresh prefix using Node 24 and npm. Run from an unrelated directory. Request the page, its referenced scripts and the readiness endpoint. Restart with the same data directory and verify stored application data and its secret key.
 - Run the same installed program with a PostgreSQL configuration and verify normal Drive persistence over HTTP.
 - Exercise a one-use first-administrator link, including the second attempt and a restarted process. Check generated service definitions with isolated deployment paths and a service-manager fixture. CL-13 additionally needs N1 and N2.

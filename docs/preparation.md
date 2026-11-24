@@ -50,7 +50,7 @@ The verification for Chat (M1.0) needs none of these: it runs Tuwunel and `matri
 
 | Where | What it needs |
 | --- | --- |
-| A developer's machine | Node 22.12 or later and pnpm 10.33.4 (`corepack enable` picks it from package.json); Google Chrome for the end-to-end tests; 8 GB of memory for the production build. PostgreSQL is optional: the tests start their own, and `pnpm postgres` starts one for development. No Docker is needed |
+| A developer's machine | Node 24 or later and pnpm 10.33.4 (`corepack enable` picks it from package.json); Google Chrome for the end-to-end tests; 8 GB of memory for the production build. PostgreSQL is optional: the tests start their own, and `pnpm postgres` starts one for development. No Docker is needed |
 | CI | GitHub Actions on `ubuntu-latest`, as [ci.yml](../.github/workflows/ci.yml) says: a PostgreSQL 15 service for `check` and `e2e`, Docker with the Actions cache for `image` |
 | A deployment | The container image (`Dockerfile`, with `compose.yaml` for PostgreSQL beside it), or Node with the built page and `WORKSPACE_WEB_ROOT`; a volume for the data directory; a proxy with TLS in front; backups of the database, the data directory and the secret key together. Its health is at `/workspace-api/health/live` and `/health/ready` ([installation](guides/installation.md#health-and-request-ids)) |
 

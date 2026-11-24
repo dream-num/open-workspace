@@ -11,6 +11,7 @@
     "./icalendar": "./src/icalendar.ts",
     "./messages": "./src/messages.ts",
     "./negotiate": "./src/negotiate.ts",
+    "./paging": "./src/paging.ts",
     "./recurrence": "./src/recurrence.ts",
     "./search": "./src/search.ts",
     "./text": "./src/text.ts",

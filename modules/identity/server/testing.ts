@@ -13,6 +13,93 @@ const ada: User = { id: "u-ada", name: "Ada", email: "ada@example.com" };
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? null));
 
 export function accountsRepositoryContract(name: string, make: () => AccountsRepository | Promise<AccountsRepository>) {
+  test(`${name}: an account of the workspace's own has one address, a password hash, passkeys and a second step (K7)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    await store.putUser({ id: "u-eve", name: "Eve" }, 1);
+    assert.equal(await store.createOwnAccount("Ada@Example.com", ada.id, 2), true);
+    assert.equal(await store.createOwnAccount("ada@example.com", "u-eve", 3), false, "an address is one account's");
+    assert.deepEqual(await store.ownAccount("ADA@example.com"), { userId: ada.id, email: "ada@example.com" });
+    assert.equal(await store.ownAccountOf(ada.id), "ada@example.com");
+    assert.equal(await store.ownAccount("eve@example.com"), undefined);
+
+    assert.equal(await store.password(ada.id), undefined);
+    await store.putPassword(ada.id, "scrypt:1:a:b", 5);
+    await store.putPassword(ada.id, "scrypt:1:c:d", 6);
+    assert.deepEqual(await store.password(ada.id), { hash: "scrypt:1:c:d", changedAt: 6 });
+    await store.removePassword(ada.id);
+    assert.equal(await store.password(ada.id), undefined);
+
+    const key = { id: "cred-1", userId: ada.id, name: "Phone", publicKey: "{\"kty\":\"EC\"}", algorithm: -7, signCount: 0, transports: ["internal"], createdAt: 7 };
+    await store.putPasskey(key);
+    await store.putPasskey({ ...key, id: "cred-2", name: "Key", createdAt: 8 });
+    assert.deepEqual(plain(await store.passkey("cred-1")), key);
+    assert.equal(await store.renamePasskey("u-eve", "cred-1", "Mine"), false, "only its own person renames a passkey");
+    assert.equal(await store.renamePasskey(ada.id, "cred-1", "Ada's phone"), true);
+    await store.usePasskey("cred-1", 4, 9);
+    assert.deepEqual(plain((await store.passkeys(ada.id)).map(({ id, name, signCount, usedAt }) => ({ id, name, signCount, usedAt }))),
+      [{ id: "cred-1", name: "Ada's phone", signCount: 4, usedAt: 9 }, { id: "cred-2", name: "Key", signCount: 0 }]);
+    assert.equal(await store.removePasskey("u-eve", "cred-2"), false);
+    assert.equal(await store.removePasskey(ada.id, "cred-2"), true);
+    assert.equal((await store.passkeys(ada.id)).length, 1);
+
+    await store.putSecondStep(ada.id, "secret:00000000-0000-0000-0000-000000000000", undefined);
+    assert.deepEqual(plain(await store.secondStep(ada.id)), { secret: "secret:00000000-0000-0000-0000-000000000000", lastStep: 0 });
+    await store.putSecondStep(ada.id, "secret:00000000-0000-0000-0000-000000000000", 10);
+    assert.equal(await store.takeStep(ada.id, 100), true);
+    const [again, older] = await Promise.all([store.takeStep(ada.id, 100), store.takeStep(ada.id, 99)]);
+    assert.deepEqual([again, older], [false, false], "a code's step is taken once, and an older one never");
+    assert.equal((await store.secondStep(ada.id))?.confirmedAt, 10);
+    await store.putRecoveryCodes(ada.id, ["h1", "h2", "h2"]);
+    assert.equal(await store.recoveryCodesLeft(ada.id), 2);
+    const [first, second] = await Promise.all([store.useRecoveryCode(ada.id, "h1", 11), store.useRecoveryCode(ada.id, "h1", 11)]);
+    assert.deepEqual([first, second].sort(), [false, true]);
+    assert.equal(await store.useRecoveryCode("u-eve", "h2", 11), false);
+    assert.equal(await store.recoveryCodesLeft(ada.id), 1);
+    await store.removeSecondStep(ada.id);
+    assert.equal(await store.secondStep(ada.id), undefined);
+    assert.equal(await store.recoveryCodesLeft(ada.id), 0);
+
+    // Removing a user takes everything that hangs on them.
+    await store.putPasskey({ ...key, id: "cred-3", userId: "u-eve" });
+    await store.removeUser("u-eve");
+    assert.equal(await store.passkey("cred-3"), undefined);
+    assert.equal(await store.hasUser("u-eve"), false);
+  });
+
+  test(`${name}: a link is taken once, before it ends, and old ones are swept (K7)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    const recovery = { id: "h-recovery", kind: "recovery" as const, userId: ada.id, issuedBy: "u-admin", createdAt: 10, expiresAt: 100 };
+    const setup = { id: "h-setup", kind: "setup" as const, email: "Grace@Example.com", issuedBy: "machine", createdAt: 10, expiresAt: 100 };
+    await store.putAccountLink(recovery);
+    await store.putAccountLink(setup);
+    assert.deepEqual(plain(await store.accountLink("h-recovery", 50)), recovery);
+    assert.equal(await store.accountLink("h-recovery", 100), undefined, "a link has ended at its end");
+    assert.deepEqual(plain(await store.openAccountLinks("setup", { email: "grace@example.com" }, 50)), [{ ...setup, email: "grace@example.com" }]);
+    assert.deepEqual(plain(await store.openAccountLinks("recovery", { userId: ada.id }, 50)).map((entry: { id: string }) => entry.id), ["h-recovery"]);
+    const taken = await Promise.all([store.takeAccountLink("h-recovery", 50), store.takeAccountLink("h-recovery", 50)]);
+    assert.deepEqual(taken.filter(Boolean).map((entry) => plain(entry)), [{ ...recovery, usedAt: 50 }]);
+    assert.equal(await store.accountLink("h-recovery", 50), undefined);
+    assert.deepEqual(await store.openAccountLinks("recovery", { userId: ada.id }, 50), []);
+    assert.equal(await store.takeAccountLink("h-setup", 100), undefined, "an ended link is not taken");
+    await store.sweep(200, 0);
+    assert.equal(await store.takeAccountLink("h-setup", 0), undefined);
+  });
+
+  test(`${name}: sessions of a user end together but one, and the identities bound to them are listed`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    await store.link("https://issuer", "ada", ada.id);
+    assert.deepEqual(plain(await store.identitiesOf(ada.id)), [{ issuer: "https://issuer", subject: "ada" }]);
+    for (const id of ["s1", "s2", "s3"]) await store.putSession(id, ada.id, 1, 100);
+    await store.removeSessionsOf(ada.id, "s2");
+    assert.deepEqual([await store.session("s1", 5), await store.session("s3", 5)], [undefined, undefined]);
+    assert.equal((await store.session("s2", 5))?.user.id, ada.id);
+    await store.removeSessionsOf(ada.id);
+    assert.equal(await store.session("s2", 5), undefined);
+  });
+
   test(`${name}: an identity names its user once linked, and a user's details can change`, async () => {
     const store = await make();
     assert.equal(await store.countSignedIn(), 0);

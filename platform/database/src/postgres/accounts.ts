@@ -1,5 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
+import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -8,6 +9,85 @@ const person = (row: UserRow | undefined): User | undefined =>
 
 export function postgresAccounts(database: PostgresDatabase): AccountsRepository {
   return repositoryOf<AccountsRepository>(database, {
+    // Accounts of the workspace's own (K7).
+    async ownAccount(on, email) {
+      const [row] = (await on.query<{ user_id: string; email: string }>("SELECT user_id, email FROM account_logins WHERE email = $1", [email.trim().toLowerCase()])).rows;
+      return row && { userId: row.user_id, email: row.email };
+    },
+    ownAccountOf: async (on, userId) => (await on.query<{ email: string }>("SELECT email FROM account_logins WHERE user_id = $1", [userId])).rows[0]?.email,
+    createOwnAccount: async (on, email, userId, now) => (await on.query(
+      "INSERT INTO account_logins (email, user_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [email.trim().toLowerCase(), userId, now])).rowCount! > 0,
+    identitiesOf: async (on, userId) => (await on.query<{ issuer: string; subject: string }>(
+      "SELECT issuer, subject FROM user_identities WHERE user_id = $1 ORDER BY issuer, subject", [userId])).rows.map((row) => ({ issuer: row.issuer, subject: row.subject })),
+    async removeUser(on, id) { await on.query("DELETE FROM users WHERE id = $1", [id]); },
+    async removeSessionsOf(on, userId, except = "") { await on.query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", [userId, except]); },
+    async password(on, userId) {
+      const [row] = (await on.query<{ hash: string; changed_at: number }>("SELECT hash, changed_at FROM account_passwords WHERE user_id = $1", [userId])).rows;
+      return row && { hash: row.hash, changedAt: row.changed_at };
+    },
+    async putPassword(on, userId, hash, now) {
+      await on.query(`
+        INSERT INTO account_passwords (user_id, hash, changed_at) VALUES ($1, $2, $3)
+        ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, changed_at = excluded.changed_at
+      `, [userId, hash, now]);
+    },
+    async removePassword(on, userId) { await on.query("DELETE FROM account_passwords WHERE user_id = $1", [userId]); },
+    passkeys: async (on, userId) => (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE user_id = $1 ORDER BY created_at, id", [userId])).rows.map(passkeyOf),
+    async passkey(on, id) {
+      const [row] = (await on.query<Parameters<typeof passkeyOf>[0]>("SELECT * FROM account_passkeys WHERE id = $1", [id])).rows;
+      return row && passkeyOf(row);
+    },
+    async putPasskey(on, entry) {
+      await on.query(`
+        INSERT INTO account_passkeys (id, user_id, name, public_key, algorithm, sign_count, transports, created_at, used_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `, [entry.id, entry.userId, entry.name, entry.publicKey, entry.algorithm, entry.signCount, JSON.stringify(entry.transports), entry.createdAt, entry.usedAt ?? null]);
+    },
+    renamePasskey: async (on, userId, id, name) => (await on.query("UPDATE account_passkeys SET name = $1 WHERE user_id = $2 AND id = $3", [name, userId, id])).rowCount! > 0,
+    removePasskey: async (on, userId, id) => (await on.query("DELETE FROM account_passkeys WHERE user_id = $1 AND id = $2", [userId, id])).rowCount! > 0,
+    async usePasskey(on, id, signCount, now) { await on.query("UPDATE account_passkeys SET sign_count = $1, used_at = $2 WHERE id = $3", [signCount, now, id]); },
+    async secondStep(on, userId) {
+      const [row] = (await on.query<{ secret: string; confirmed_at: number | null; last_step: number }>(
+        "SELECT secret, confirmed_at, last_step FROM account_second_steps WHERE user_id = $1", [userId])).rows;
+      return row && { secret: row.secret, lastStep: row.last_step, ...(row.confirmed_at === null ? {} : { confirmedAt: row.confirmed_at }) };
+    },
+    async putSecondStep(on, userId, secret, confirmedAt) {
+      await on.query(`
+        INSERT INTO account_second_steps (user_id, secret, confirmed_at, last_step) VALUES ($1, $2, $3, 0)
+        ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, confirmed_at = excluded.confirmed_at
+      `, [userId, secret, confirmedAt ?? null]);
+    },
+    // One statement: two requests with the same code cannot both take its step.
+    takeStep: async (on, userId, step) => (await on.query("UPDATE account_second_steps SET last_step = $1 WHERE user_id = $2 AND last_step < $1", [step, userId])).rowCount! > 0,
+    async removeSecondStep(on, userId) {
+      await on.query("DELETE FROM account_second_steps WHERE user_id = $1", [userId]);
+      await on.query("DELETE FROM account_recovery_codes WHERE user_id = $1", [userId]);
+    },
+    async putRecoveryCodes(on, userId, hashes) {
+      await on.query("DELETE FROM account_recovery_codes WHERE user_id = $1", [userId]);
+      for (const hash of new Set(hashes)) await on.query("INSERT INTO account_recovery_codes (user_id, hash) VALUES ($1, $2)", [userId, hash]);
+    },
+    useRecoveryCode: async (on, userId, hash, now) => (await on.query(
+      "UPDATE account_recovery_codes SET used_at = $1 WHERE user_id = $2 AND hash = $3 AND used_at IS NULL", [now, userId, hash])).rowCount! > 0,
+    recoveryCodesLeft: async (on, userId) => (await on.query<{ remaining: number }>(
+      "SELECT COUNT(*)::integer AS remaining FROM account_recovery_codes WHERE user_id = $1 AND used_at IS NULL", [userId])).rows[0].remaining,
+    async putAccountLink(on, entry) {
+      await on.query("INSERT INTO account_links (id, kind, user_id, email, issued_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [entry.id, entry.kind, entry.userId ?? null, entry.email?.toLowerCase() ?? null, entry.issuedBy, entry.createdAt, entry.expiresAt]);
+    },
+    async accountLink(on, id, now) {
+      const [row] = (await on.query<Parameters<typeof linkOf>[0]>("SELECT * FROM account_links WHERE id = $1 AND used_at IS NULL AND expires_at > $2", [id, now])).rows;
+      return row && linkOf(row);
+    },
+    // Marked used in the statement that reads it, so a link cannot be taken twice.
+    async takeAccountLink(on, id, now) {
+      const [row] = (await on.query<Parameters<typeof linkOf>[0]>(
+        "UPDATE account_links SET used_at = $2 WHERE id = $1 AND used_at IS NULL AND expires_at > $2 RETURNING *", [id, now])).rows;
+      return row && linkOf(row);
+    },
+    openAccountLinks: async (on, kind, who, now) => (await on.query<Parameters<typeof linkOf>[0]>(
+      "SELECT * FROM account_links WHERE kind = $1 AND used_at IS NULL AND expires_at > $2 AND (user_id = $3 OR email = $4) ORDER BY created_at",
+      [kind, now, who.userId ?? null, who.email?.toLowerCase() ?? null])).rows.map(linkOf),
+
     hasUser: async (on, id) => (await on.query("SELECT 1 FROM users WHERE id = $1", [id])).rowCount! > 0,
     countSignedIn: async (on) => (await on.query<{ users: number }>("SELECT COUNT(DISTINCT user_id)::integer AS users FROM user_identities")).rows[0].users,
     userOf: async (on, issuer, subject) => person((await on.query<UserRow>(`
@@ -58,6 +138,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async sweep(on, now, attemptsBefore) {
       await on.query("DELETE FROM sessions WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
+      await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
   });
 }

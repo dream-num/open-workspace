@@ -173,12 +173,19 @@ function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
 
 /**
  * `directory` is the data directory, where SQLite keeps its files; `url` names the PostgreSQL. The steps of the
- * schema that have not run yet run now.
+ * schema that have not run yet run now. For PostgreSQL in a cluster (N6): `replicaUrl` a read replica for the reads
+ * that may be late, `pool` the connections this process keeps at most, `failoverWait` how long, in milliseconds, a
+ * call waits for the primary while it fails over, and `self` this machine's id in the cluster's roster.
  */
-export async function openWorkspaceDatabase(kind: DatabaseKind, options: { directory: string; url?: string }): Promise<WorkspaceDatabase> {
+export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
+  directory: string; url?: string; replicaUrl?: string; pool?: number; failoverWait?: number; self?: string;
+}): Promise<WorkspaceDatabase> {
   if (kind === "postgres") {
     if (!options.url) throw new Error("PostgreSQL needs the address of its database.");
-    const database = await openPostgres(options.url, workspaceMigrations);
+    const database = await openPostgres(options.url, workspaceMigrations, {
+      ...(options.pool ? { max: options.pool } : {}), ...(options.replicaUrl ? { replica: options.replicaUrl } : {}),
+      ...(options.failoverWait !== undefined ? { failoverWait: options.failoverWait } : {}), ...(options.self ? { self: options.self } : {}),
+    });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
       kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),

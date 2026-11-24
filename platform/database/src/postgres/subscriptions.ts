@@ -64,5 +64,5 @@ export function postgresSubscriptions(database: PostgresDatabase): SubscriptionR
       await on.query("DELETE FROM subscription_deliveries WHERE at < $1", [before]);
       await on.query("DELETE FROM subscriptions WHERE kind = 'callback' AND state = 'ended' AND updated_at < $1", [before]);
     },
-  }, { joins: true });
+  }, { lock: "subscriptions", joins: true });
 }

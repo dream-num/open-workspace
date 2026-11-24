@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AdminFlow, FlowDocument, FlowFinding, FlowFunction, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowStarter, FlowView,
 } from "@open-workspace/automation-contracts";
+import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -34,6 +35,16 @@ export const api = {
   events: (type: string) => callCapability<EventPage>("workspace.event.list", { types: [type], limit: 100 }),
   adminFlows: () => callCapability<AdminFlow[]>("automation.admin.flow.list", {}),
   pause: (id: string, reason?: string) => callCapability<AdminFlow>("automation.admin.flow.pause", { id, ...(reason ? { reason } : {}) }),
+  // Outside connections (X6): what a step may name, and what the organization's administrators manage.
+  usableConnections: () => callCapability<UsableConnection[]>("automation.connection.list", {}),
+  connections: () => callCapability<ConnectionView[]>("automation.admin.connection.list", {}),
+  createConnection: (input: object) => callCapability<ConnectionWithSecret>("automation.admin.connection.create", input),
+  updateConnection: (input: object) => callCapability<ConnectionView>("automation.admin.connection.update", input),
+  removeConnection: (id: string) => callCapability<{ removed: string }>("automation.admin.connection.remove", { id }),
+  testConnection: (id: string) => callCapability<{ ok: boolean; status?: number; message?: string; connection: ConnectionView }>("automation.admin.connection.test", { id }),
+  rotateConnection: (id: string) => callCapability<ConnectionWithSecret>("automation.admin.connection.rotate", { id }),
+  approvals: (state?: "pending" | "approved" | "declined") => callCapability<ApprovalView[]>("automation.admin.approval.list", state ? { state } : {}),
+  decide: (id: string, decision: "approve" | "decline", note?: string) => callCapability<ApprovalView>("automation.admin.approval.decide", { id, decision, ...(note ? { note } : {}) }),
 };
 
 /** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */

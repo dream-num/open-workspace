@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
+import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
@@ -52,6 +57,10 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Pause after failed runs in a row", description: "A flow whose live runs fail this many times in a row is paused with the reason. 0 leaves it to the days below." },
   { key: "automation.pauseAfterFailingDays", version: 1, type: "integer", default: 14, minimum: 0, maximum: 365, scopes: ["organization"], effect: "live",
     label: "Pause after days of failing", description: "A flow whose live runs have failed for this many days without one that succeeded is paused, as Power Automate turns off a flow that fails for 14 days. 0 never pauses by time." },
+  { key: "automation.callbackSeconds", version: 1, type: "integer", default: 86_400, minimum: 60, maximum: 2_592_000, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Longest wait for a callback", description: "The most seconds a flow's step waits for an outside service to call back before it takes its timeout branch. 86,400 is the 24 hours the requirements give (AGF-014); a step may ask for less." },
+  { key: "automation.connectionsPrivateOnly", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+    label: "Flows call only the company's own services", description: "Keeps flows to outside connections marked as running on the company's own machines, so that what a flow sends does not leave the company. A step through any other connection stops and names this setting." },
 ];
 
 export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
@@ -169,10 +178,10 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.2.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION],
-    events: Object.values(flowEvents), configuration: automationSettings,
+    id: "automation", version: "0.3.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents)], configuration: automationSettings,
   },
-  start(_context, services) {
+  async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
     const tasks = services.get(TASKS);
     const events = services.get(EVENTS);
@@ -191,8 +200,40 @@ export const automation: ServerModule = {
       blocked: (workspace) => value<string[]>("automation.blockedModules", workspace),
     };
     const engine = startEngine({ repository, events, tasks, registry, blocked: settings.blocked, migrated: (event) => runner.starting(event, true) });
-    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings });
+    // Outside connections (X6) need the sealed secrets for their proofs and flows kept as files for their steps.
+    const secrets = services.find(SECRETS);
+    const connections: Connections | undefined = secrets && documents ? startConnections({
+      repository, secrets, events, tasks, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS),
+      settings: {
+        callbackSeconds: (workspace) => value<number>("automation.callbackSeconds", workspace),
+        privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
+      },
+      runner: { wake: (workspace, run) => runner.wake(workspace, run), runContext: (run, causation) => runner.runContext(run, causation) },
+      // Where the server may make a request for someone else is one rule, the deployment's, for deliveries and for flows.
+      rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
+      origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
+      on: (workspace) => context.isOn(workspace),
+    }) : undefined;
+    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, ...(connections ? { steps: connections.steps } : {}) });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, ...(connections ? { stepVerifiers: Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) } : {}) });
+
+    // Where an outside service calls a waiting step back (AGF-014). No session and no token can be asked of it: who
+    // calls is asked by the address, which only the service was given, and by the connection's signature over the
+    // body, which is why the body is taken as the bytes it came as.
+    if (connections) await context.app.register(async (scope) => {
+      scope.removeAllContentTypeParsers();
+      scope.addContentTypeParser("*", { parseAs: "string", bodyLimit: CALLBACK_BODY_LIMIT }, (_request, body, done) => done(null, body));
+      scope.post(`${CALLBACK_ROUTE}/:token`, {
+        schema: {
+          summary: "Call a waiting flow step back", tags: ["automation"],
+          description: "For the outside service a flow's step called through a connection and waits for: posts the JSON the step waits for to the address the call carried, signed with the connection's signing secret by the Standard Webhooks scheme (webhook-id, webhook-timestamp, webhook-signature). Valid once, until the address expires. 202 when the run goes on; 401 for a wrong signature, 409 for a second call, 410 for a late one, 400 for a body that does not match.",
+          params: { type: "object", required: ["token"], properties: { token: { type: "string", minLength: 16, maxLength: 128 } } },
+        },
+      }, async (request, reply) => {
+        const answer = await connections.receive((request.params as { token: string }).token, request.headers, typeof request.body === "string" ? request.body : "");
+        return reply.code(answer.status).send(answer.body);
+      });
+    });
 
     // Events start the runs of the flows kept as files whose active revision they match.
     events.subscribe({
@@ -244,6 +285,7 @@ export const automation: ServerModule = {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
+        ...(connections?.capabilities ?? []),
       ],
     };
   },

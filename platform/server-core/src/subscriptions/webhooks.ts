@@ -193,6 +193,29 @@ export function retryAfter(value: string | undefined, now = Date.now()): number 
 }
 
 /**
+ * A host name's lookup for Node's client that refuses a name any of whose addresses may not be reached, so that the
+ * connection goes to an address that was checked. Whoever makes a request for someone else to an address they chose
+ * uses it: deliveries here, and the calls a flow makes through an outside connection (modules/automation, X6).
+ */
+export function guardedLookup(rules: AddressRules) {
+  return ((name: string, options: { all?: boolean }, callback: (...answer: unknown[]) => void) => {
+    lookup(name, { all: true, verbatim: true }, (error, found) => {
+      if (error) return callback(error);
+      const refused = found.find((entry) => !may(addressKind(entry.address), rules));
+      if (refused) return callback(Object.assign(new Error(`${name} resolves to ${why(addressKind(refused.address))}, which deliveries do not go to.`), { code: "EREFUSEDADDRESS" }));
+      if (options.all) return callback(null, found);
+      callback(null, found[0].address, found[0].family);
+    });
+  }) as never;
+}
+
+/** Why a literal IP address may not be reached under the rules, or `undefined` when it may. */
+export function refusedAddress(address: string, rules: AddressRules): string | undefined {
+  const kind = addressKind(address);
+  return may(kind, rules) ? undefined : `${address} is ${why(kind)}, which deliveries do not go to.`;
+}
+
+/**
  * Sends a delivery with Node's own client: one POST, no redirect followed, the answer's body read and dropped, the
  * host resolved through a lookup that refuses what may not be reached, so the connection goes where was checked.
  */
@@ -211,17 +234,8 @@ export const send: Transport = (outgoing) => new Promise((resolve) => {
     ended({ error: `${host} is ${why(addressKind(host))}, which deliveries do not go to.` });
     return;
   }
-  const guarded = ((name: string, options: { all?: boolean }, callback: (...answer: unknown[]) => void) => {
-    lookup(name, { all: true, verbatim: true }, (error, found) => {
-      if (error) return callback(error);
-      const refused = found.find((entry) => !may(addressKind(entry.address), outgoing.rules));
-      if (refused) return callback(Object.assign(new Error(`${name} resolves to ${why(addressKind(refused.address))}, which deliveries do not go to.`), { code: "EREFUSEDADDRESS" }));
-      if (options.all) return callback(null, found);
-      callback(null, found[0].address, found[0].family);
-    });
-  }) as never;
   const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
-    method: "POST", lookup: guarded, timeout: outgoing.timeoutMs,
+    method: "POST", lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs,
     headers: { ...outgoing.headers, "content-length": String(Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
   }, (response: IncomingMessage) => {
     // The status is the answer. What the body holds is not read: a little of it is let through, and an address that

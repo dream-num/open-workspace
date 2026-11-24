@@ -145,8 +145,16 @@ export interface FlowRunStep {
   confirm?: true;
   /** For a Check if: the path it took. */
   path?: string;
+  /**
+   * A step that calls through an outside connection and waits: for an administrator to approve the flow's use of the
+   * connection (AGF-015), or for the service to call back before `until` (AGF-014). `reason` says it in words.
+   */
+  waiting?: FlowStepWait;
   error?: FlowRunError;
 }
+
+/** What a step that calls through an outside connection waits for. */
+export interface FlowStepWait { for: "approval" | "callback"; connection: string; reason: string; until?: number; approval?: string }
 
 export interface FlowRunView extends FlowRunSummary { steps: FlowRunStep[] }
 
@@ -214,6 +222,7 @@ const runStep = shape({
   durationMs: { type: "number", minimum: 0 }, input: resource, output: resource,
   inputValue: { description: "What went in, for whom the run ran as." }, outputValue: { description: "What came out, for whom the run ran as." },
   preview: { const: true }, confirm: { const: true }, path: text, error,
+  waiting: shape({ for: { enum: ["approval", "callback"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
 }, ["pointer", "state", "attempt"]);
 const summaryFields = { id, flow: id, name: text, actor: person, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };
 const summaryRequired = ["id", "flow", "revision", "mode", "state", "at"];
@@ -380,6 +389,11 @@ export const flowEvents = {
   completed: runEvent("completed", "A run of a flow finished successfully."),
   failed: runEvent("failed", "A flow run ended with a failure recorded in its history."),
   cancelled: runEvent("cancelled", "A run of a flow was cancelled."),
+  waiting: {
+    type: "automation.run.waiting", version: 1, resource: "automation.run",
+    description: "A run stopped at a step that calls through an outside connection: it waits for an administrator's approval, or for the service to call back.",
+    data: shape({ id, flow: id, revision, for: { enum: ["approval", "callback"] }, connection: id }, ["id", "flow", "revision", "for", "connection"]),
+  } satisfies EventDefinition,
   failing: {
     type: "automation.flow.failing", version: 1, resource: "automation.flow",
     description: "A flow's live runs began to fail. Told once per failing flow, not once per run, so its owner can fix it (FLW-032).",

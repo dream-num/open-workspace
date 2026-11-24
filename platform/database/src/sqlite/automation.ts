@@ -1,8 +1,9 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
+  approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
-  type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
 } from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -43,7 +44,47 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
       duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`);
   const steps = sql("SELECT * FROM automation_steps WHERE run_id = ? ORDER BY position, step_key");
+  const places = (columns: string) => columns.split(", ").map(() => "?").join(", ");
+  const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
+  const connections = sql("SELECT * FROM automation_connections WHERE workspace_id = ? ORDER BY name, id");
+  const connection = sql("SELECT * FROM automation_connections WHERE workspace_id = ? AND id = ?");
+  const putConnection = sql(`INSERT INTO automation_connections (${connectionColumns}) VALUES (${places(connectionColumns)})
+    ON CONFLICT (id) DO UPDATE SET ${updates(connectionColumns, ["id", "workspace_id", "created_at"])}`);
+  const removeConnection = sql("DELETE FROM automation_connections WHERE workspace_id = ? AND id = ?");
+  const removeApprovals = sql("DELETE FROM automation_approvals WHERE workspace_id = ? AND connection_id = ?");
+  const approval = sql("SELECT * FROM automation_approvals WHERE workspace_id = ? AND id = ?");
+  const approvalFor = sql("SELECT * FROM automation_approvals WHERE workspace_id = ? AND connection_id = ? AND flow_id = ? AND scope = ?");
+  const addApproval = sql(`INSERT INTO automation_approvals (${approvalColumns}) VALUES (${places(approvalColumns)}) ON CONFLICT DO NOTHING`);
+  const putApproval = sql(`INSERT INTO automation_approvals (${approvalColumns}) VALUES (${places(approvalColumns)})
+    ON CONFLICT (id) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at, decided_by = excluded.decided_by, note = excluded.note, kinds = excluded.kinds`);
+  const callbackByToken = sql("SELECT * FROM automation_callbacks WHERE token_hash = ?");
+  const callbackOf = sql("SELECT * FROM automation_callbacks WHERE run_id = ? AND step_key = ?");
+  const putCallback = sql(`INSERT INTO automation_callbacks (${callbackColumns}) VALUES (${places(callbackColumns)})
+    ON CONFLICT (id) DO UPDATE SET state = excluded.state, expires_at = excluded.expires_at, settled_at = excluded.settled_at, status = excluded.status, schema = excluded.schema, body = excluded.body`);
+  const settleCallback = sql("UPDATE automation_callbacks SET state = ?, settled_at = ?, body = ? WHERE id = ? AND state = 'pending'");
   return repositoryOf<AutomationRepository>(database, {
+    connections: (workspace) => (connections.all(workspace) as ConnectionRow[]).map(connectionRow),
+    connection: (workspace, id) => { const row = connection.get(workspace, id) as ConnectionRow | undefined; return row && connectionRow(row); },
+    putConnection: (entry) => void putConnection.run(...connectionValues(entry)),
+    removeConnection: (workspace, id) => { removeApprovals.run(workspace, id); removeConnection.run(workspace, id); },
+    approvals: (workspace, filter = {}) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (filter.state) { where.push("state = ?"); values.push(filter.state); }
+      if (filter.connection) { where.push("connection_id = ?"); values.push(filter.connection); }
+      if (filter.flow) { where.push("flow_id = ?"); values.push(filter.flow); }
+      return (database.prepare(`SELECT * FROM automation_approvals WHERE ${where.join(" AND ")} ORDER BY requested_at DESC, id DESC`).all(...values as never[]) as ApprovalRow[]).map(approvalRow);
+    },
+    approval: (workspace, id) => { const row = approval.get(workspace, id) as ApprovalRow | undefined; return row && approvalRow(row); },
+    approvalFor: (workspace, connectionId, flowId, scope) => { const row = approvalFor.get(workspace, connectionId, flowId, scope) as ApprovalRow | undefined; return row && approvalRow(row); },
+    addApproval: (entry) => addApproval.run(...approvalValues(entry)).changes > 0,
+    putApproval: (entry) => void putApproval.run(...approvalValues(entry)),
+    callbackByToken: (hash) => { const row = callbackByToken.get(hash) as CallbackRow | undefined; return row && callbackRow(row); },
+    callbackOf: (run, step) => { const row = callbackOf.get(run, step) as CallbackRow | undefined; return row && callbackRow(row); },
+    putCallback: (wait) => void putCallback.run(...callbackValues(wait)),
+    settleCallback: (id, state, at, body) => settleCallback.run(state, at, body === undefined ? null : JSON.stringify(body), id).changes > 0,
+
+
     documentFlows: (workspace) => (documentFlows.all(workspace) as DocumentFlowRow[]).map(documentFlowRow),
     documentFlow: (workspace, id) => { const row = documentFlow.get(workspace, id) as DocumentFlowRow | undefined; return row && documentFlowRow(row); },
     startingDocuments: (workspace, event) => (startingDocuments.all(workspace, event) as DocumentFlowRow[]).map(documentFlowRow),

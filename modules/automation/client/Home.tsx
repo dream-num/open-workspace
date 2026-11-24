@@ -148,7 +148,8 @@ export function Activity({ compact }: { compact?: boolean }) {
   const names = useMemo(() => new Map((flows.value ?? []).map((entry) => [entry.id, entry.name])), [flows.value]);
   const row = (run: FlowRunSummary) => <tr key={run.id}>
     <td><a href={`#/flows/r/${run.id}`}>{run.name ?? names.get(run.flow) ?? t("flows.activity.deleted")}</a>{run.mode === "test" && <span className="fl-shared">{t("flows.run.test")}</span>}</td>
-    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{run.error.message}</span>}</td>
+    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{run.error.message}</span>}
+      {run.state === "waiting" && run.reason && !compact && <span className="fl-run-note">{run.reason}</span>}</td>
     {!compact && <td>{run.actor?.name ?? ""}</td>}
     <td>{formatWhen(run.at, locale)}</td>
   </tr>;

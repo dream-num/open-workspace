@@ -28,7 +28,17 @@ export interface VerifyOptions {
   limits: Limits;
   /** Modules whose starters and steps the organization keeps from flows. */
   blocked?: readonly string[];
+  /** The flow whose definition this is, when it is kept: an approval is a flow's. */
+  flow?: string;
+  /**
+   * What the steps the engine runs itself find, by their capability's id: a call through an outside connection is
+   * checked against the connection as it is now, with the definition around it (X6).
+   */
+  steps?: Readonly<Record<string, StepVerifier>>;
 }
+/** A finding of a step's own check; `path` is a JSON Pointer into the step's `with`. */
+export type StepFinding = Omit<FlowFinding, "pointer"> & { path?: string };
+export type StepVerifier = (context: ExecutionContext, definition: FlowDocument, pointer: string, task: FlowTask, flow?: string) => Promise<StepFinding[]>;
 
 /** A function's name parsed: `office.document.create:1@default`. */
 export function parseFunction(name: string): { id: string; version: number } | undefined {
@@ -290,6 +300,10 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
         else error(`step_${refusal.code}`, refusal.message, fix, `${pointer}/with`);
       }
       for (const finding of found) error(finding.code, finding.message, finding.fix, `${pointer}/with${finding.path ?? ""}`);
+    }));
+    const own = options.steps?.[entry.id];
+    if (own) checks.push(own(context, definition, pointer, node.task, options.flow).then((found) => {
+      for (const finding of found) (finding.severity === "error" ? error : warning)(finding.code, finding.message, finding.fix, `${pointer}${finding.path ? `/with${finding.path}` : ""}`);
     }));
     if (entry.effect === "external") warning("acts_outside", `${titleOf(entry)} reaches outside the workspace.`, "A test run asks before it acts for real.", pointer);
     if (entry.effect === "destructive") warning("cannot_undo", `${titleOf(entry)} cannot be undone.`, "A test run asks before it acts for real.", pointer);

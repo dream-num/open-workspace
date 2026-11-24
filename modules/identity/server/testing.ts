@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { User } from "@open-workspace/core/api";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository } from "./repository.ts";
+import type { BrowsersRepository, StoredApproval, StoredBrowserKey } from "./browsers-repository.ts";
 
 /*
  * What every store of accounts and sessions must do, as tests. Each database's implementation runs them
@@ -448,5 +449,78 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     assert.deepEqual((await apps.signingKeys()).map((entry) => entry.kid), ["k-3"]);
     assert.deepEqual(await apps.dropSigningKeys(0), ["secret:k-2"]);
     assert.deepEqual((await apps.signingKeys()).map((entry) => entry.kid), ["k-3"]);
+  });
+}
+
+/** What every store of approved browsers must do (EN2): run on both databases in platform/database. */
+export function browsersRepositoryContract(name: string, make: () => Promise<{ accounts: AccountsRepository; browsers: BrowsersRepository }> | { accounts: AccountsRepository; browsers: BrowsersRepository }) {
+  const key = (change: Partial<StoredBrowserKey> = {}): StoredBrowserKey => ({
+    id: "thumb-1", user: ada.id, jwk: "{\"kty\":\"EC\"}", hardware: false, name: "Chrome", system: "Windows", createdAt: 10, verifiedAt: 10, ...change,
+  });
+  test(`${name}: a browser's key is its person's, renewed by WebAuthn and proofs, and revoked for good with its approvals (EN2)`, async () => {
+    const { accounts, browsers } = await make();
+    await accounts.putUser(ada, 1);
+    await accounts.putUser({ id: "u-eve", name: "Eve" }, 1);
+    assert.equal(await browsers.putKey(key()), true);
+    assert.equal(await browsers.putKey(key({ user: "u-eve", name: "Stolen" })), false, "a key is its first person's");
+    assert.equal(await browsers.putKey(key({ name: "Chrome 140", verifiedAt: 20 })), true);
+    assert.deepEqual(plain(await browsers.key("thumb-1")), key({ name: "Chrome 140", verifiedAt: 20 }));
+    await browsers.verified("thumb-1", 30);
+    await browsers.proved("thumb-1", 40_000);
+    await browsers.proved("thumb-1", 41_000);
+    assert.deepEqual(plain(await browsers.key("thumb-1")), key({ name: "Chrome 140", verifiedAt: 30, provedAt: 40_000 }), "a proof within seconds of the last is not written");
+    await browsers.putKey(key({ id: "thumb-2", hardware: true, createdAt: 11 }));
+    assert.deepEqual((await browsers.keysOf(ada.id)).map((entry) => [entry.id, entry.hardware]), [["thumb-1", false], ["thumb-2", true]]);
+
+    const approval = (change: Partial<StoredApproval> = {}): StoredApproval => ({
+      id: "a1", workspace: "default", user: ada.id, key: "thumb-1", place: { type: "drive.file", id: "finance" }, state: "pending", requestedAt: 50, ...change,
+    });
+    await browsers.putApproval(approval());
+    await browsers.putApproval(approval({ id: "a2", place: { type: "drive.file", id: "legal" }, requestedAt: 51 }));
+    await browsers.putApproval(approval({ id: "a3", key: "thumb-2", requestedAt: 52 }));
+    await browsers.putApproval(approval({ id: "a1-again", state: "approved", decidedBy: "hedy", decidedAt: 60, expiresAt: 1000 }));
+    assert.deepEqual(plain(await browsers.approvals({ key: "thumb-1" })), [
+      approval({ state: "approved", decidedBy: "hedy", decidedAt: 60, expiresAt: 1000 }), approval({ id: "a2", place: { type: "drive.file", id: "legal" }, requestedAt: 51 }),
+    ], "one approval per organization, key and place, changed in place");
+    assert.equal((await browsers.approvals({ user: ada.id })).length, 3);
+    assert.equal((await browsers.approvals({ workspace: "default" })).length, 3);
+    assert.deepEqual(await browsers.approvals({}), [], "an approval is found by something");
+
+    await browsers.forgetPlace("default", "drive.file", "legal", "hedy", 70);
+    assert.deepEqual((await browsers.approvals({ key: "thumb-1" })).map((entry) => [entry.place.id, entry.state]), [["finance", "approved"], ["legal", "revoked"]]);
+
+    assert.equal(await browsers.claim("cred", "dbsc-credential", 500, 100, "thumb-1"), true);
+    assert.equal(await browsers.revokeKey("thumb-1", ada.id, 80), true);
+    assert.equal(await browsers.revokeKey("thumb-1", ada.id, 81), false);
+    assert.deepEqual(plain(await browsers.key("thumb-1")), key({ name: "Chrome 140", verifiedAt: 30, provedAt: 40_000, revokedAt: 80, revokedBy: ada.id }));
+    assert.deepEqual((await browsers.approvals({ key: "thumb-1" })).map((entry) => entry.state), ["revoked", "revoked"]);
+    assert.equal(await browsers.find("cred", "dbsc-credential", 100), undefined, "its bound credentials end with it");
+    assert.equal(await browsers.putKey(key({ verifiedAt: 90 })), false, "a revoked key is not taken back");
+    await browsers.verified("thumb-1", 95);
+    assert.equal((await browsers.key("thumb-1"))!.verifiedAt, 30);
+    assert.deepEqual((await browsers.approvals({ key: "thumb-2" })).map((entry) => entry.state), ["pending"], "another key keeps its own");
+  });
+
+  test(`${name}: once-only values are taken once until they expire, and authenticators keep their counters (EN2)`, async () => {
+    const { accounts, browsers } = await make();
+    await accounts.putUser(ada, 1);
+    assert.equal(await browsers.claim("jti-1", "proof", 200, 100), true);
+    assert.equal(await browsers.claim("jti-1", "proof", 300, 150), false, "a proof seen before");
+    assert.equal(await browsers.claim("jti-1", "proof", 400, 200), true, "an id is free again once its time is over");
+    assert.equal(await browsers.claim("nonce-1", "nonce", 500, 100), true);
+    assert.deepEqual(plain(await browsers.find("nonce-1", "nonce", 499)), { expiresAt: 500 });
+    assert.equal(await browsers.find("nonce-1", "nonce", 500), undefined);
+    assert.equal(await browsers.find("nonce-1", "proof", 100), undefined, "of its own kind only");
+    await browsers.claim("challenge", "dbsc-challenge", 500, 100, "thumb-9");
+    assert.deepEqual(plain(await browsers.take("challenge", "dbsc-challenge", 200)), { key: "thumb-9" });
+    assert.equal(await browsers.take("challenge", "dbsc-challenge", 200), undefined, "taken once");
+    await browsers.sweep(1000);
+    assert.equal(await browsers.claim("jti-1", "proof", 2000, 1000), true);
+
+    const authenticator = { id: "cred-1", user: ada.id, publicKey: "{}", algorithm: -7, signCount: 0, createdAt: 5 };
+    await browsers.putAuthenticator(authenticator);
+    await browsers.useAuthenticator("cred-1", 3, 9);
+    assert.deepEqual(plain(await browsers.authenticators(ada.id)), [{ ...authenticator, signCount: 3, usedAt: 9 }]);
+    assert.deepEqual(await browsers.authenticators("u-eve"), []);
   });
 }

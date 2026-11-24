@@ -20,6 +20,12 @@
 // Email/copy and Blob/copy between accounts; identities a member makes for a group's address. JMAP_SLOW_SUBMISSION_MS
 // holds back the answer to the first request that submits mail by that many milliseconds, after the mail is sent, as
 // a submission that times out at the workspace does.
+//
+// For delivery tracking, originals and HTML (E4) it keeps each submission with its delivery status for
+// EmailSubmission/get and /query; a local recipient whose name starts with "defer" (defer@openworkspace.test) is
+// refused for now with a temporary failure and stays queued, as a server that is tried again later; a message keeps an
+// HTML body and inline pictures given by htmlBody and a part's cid; and each message's whole RFC 5322 form is served
+// as its blobId, as Stalwart serves it, written here from the record.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -54,6 +60,7 @@ function addAccount(name, domainId, secret, type = "User", description) {
 }
 const typeOf = (account) => account.type ?? "User";
 state.blobs ??= {};
+state.submissions ??= [];
 state.identities ??= [];
 if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
@@ -133,6 +140,10 @@ function deliver(from, email, recipients) {
   const { bcc: _bcc, mailboxIds: _mailboxIds, keywords: _keywords, id: _id, threadId: _threadId, ...copy } = email;
   for (const rcpt of recipients) {
     const local = state.domains.some((domain) => domain.name === domainOf(rcpt));
+    if (local && rcpt.split("@")[0].startsWith("defer")) {
+      status[rcpt] = { smtpReply: "451 4.3.0 Mailbox temporarily unavailable, will try again", delivered: "queued", displayed: "unknown" };
+      continue;
+    }
     if (local) {
       const target = accountByAddress(rcpt);
       if (!target) { status[rcpt] = { smtpReply: "550 5.1.2 Mailbox does not exist.", delivered: "no", displayed: "unknown" }; continue; }
@@ -192,14 +203,18 @@ function matches(email, filter) {
 /** An email as Email/get answers it, with the body values when they were asked for. */
 function shown(email, args) {
   const text = email.text ?? "";
-  const parts = email.html ? [{ partId: "html", type: "text/html" }] : [{ partId: "text", type: "text/plain" }];
+  const html = email.html ? [{ partId: "html", type: "text/html" }] : undefined;
+  const plain = email.html && !email.text ? html : [{ partId: "text", type: "text/plain" }];
+  const parts = html ?? plain;
+  const values = { ...(html ? { html: { value: email.html, isEncodingProblem: false, isTruncated: false } } : {}), ...(plain !== html ? { text: { value: text, isEncodingProblem: false, isTruncated: false } } : {}) };
   return {
+    blobId: `raw-${email.id}`,
     id: email.id, threadId: email.threadId, mailboxIds: email.mailboxIds, keywords: email.keywords, messageId: email.messageId,
     inReplyTo: email.inReplyTo ?? null, references: email.references ?? null, from: email.from, to: email.to, cc: email.cc ?? [], bcc: email.bcc ?? [], replyTo: email.replyTo ?? null,
     subject: email.subject, receivedAt: email.receivedAt, sentAt: email.receivedAt, preview: email.preview, size: text.length,
-    hasAttachment: Boolean(email.attachments?.length), attachments: (email.attachments ?? []).map((file) => ({ ...file, disposition: "attachment" })),
-    textBody: parts, htmlBody: parts,
-    ...(args.fetchTextBodyValues || args.fetchAllBodyValues ? { bodyValues: { [parts[0].partId]: { value: email.html ?? text, isEncodingProblem: false, isTruncated: false } } } : {}),
+    hasAttachment: Boolean(email.attachments?.some((file) => !file.cid || file.disposition !== "inline")), attachments: (email.attachments ?? []).map((file) => ({ ...file, disposition: file.disposition ?? "attachment" })),
+    textBody: plain, htmlBody: parts,
+    ...(args.fetchTextBodyValues || args.fetchHTMLBodyValues || args.fetchAllBodyValues ? { bodyValues: values } : {}),
   };
 }
 
@@ -316,12 +331,14 @@ function run(name, args, who, responses, created) {
     case "Email/set": {
       const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {}, destroyed: [], notDestroyed: {} };
       for (const [key, value] of Object.entries(args.create ?? {})) {
-        const text = Object.values(value.bodyValues ?? {}).map((part) => part.value).join("\n");
+        const htmlPart = (value.htmlBody ?? []).find((part) => part.type === "text/html")?.partId;
+        const text = Object.entries(value.bodyValues ?? {}).filter(([partId]) => partId !== htmlPart).map(([, part]) => part.value).join("\n");
         const files = [];
         for (const file of value.attachments ?? []) {
           const blob = state.blobs[file.blobId];
           if (!blob || !blob.accounts.includes(account.id)) { files.length = 0; out.notCreated[key] = { type: "blobNotFound", notFound: [file.blobId] }; break; }
-          files.push({ blobId: file.blobId, name: file.name ?? null, type: file.type ?? blob.type, size: Buffer.from(blob.data, "base64").length });
+          files.push({ blobId: file.blobId, name: file.name ?? null, type: file.type ?? blob.type, size: Buffer.from(blob.data, "base64").length,
+            ...(file.cid ? { cid: file.cid } : {}), ...(file.disposition ? { disposition: file.disposition } : {}) });
         }
         if (out.notCreated[key]) continue;
         const email = keep(account, {
@@ -329,6 +346,7 @@ function run(name, args, who, responses, created) {
           inReplyTo: value.inReplyTo ?? undefined, references: value.references ?? undefined,
           from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], subject: value.subject ?? "", text, preview: text.slice(0, 256),
           attachments: files, receivedAt: value.receivedAt ? new Date(value.receivedAt).toISOString() : new Date().toISOString(),
+          ...(htmlPart ? { html: value.bodyValues?.[htmlPart]?.value ?? "" } : {}),
         });
         out.created[key] = { id: email.id, threadId: email.threadId, blobId: `blob-${email.id}` };
         created[`#${key}`] = email.id;
@@ -404,6 +422,7 @@ function run(name, args, who, responses, created) {
         const accepted = Object.values(deliveryStatus).some((status) => status.smtpReply.startsWith("2"));
         const submission = id("s");
         out.created[key] = { id: submission, undoStatus: accepted ? "pending" : "final", deliveryStatus, sendAt: new Date().toISOString() };
+        state.submissions.push({ id: submission, accountId: account.id, emailId: email.id, identityId: value.identityId, deliveryStatus, sendAt: out.created[key].sendAt, undoStatus: "final" });
         const onSuccess = args.onSuccessUpdateEmail?.[`#${key}`];
         if (onSuccess) {
           for (const [path, flag] of Object.entries(onSuccess)) {
@@ -417,8 +436,36 @@ function run(name, args, who, responses, created) {
       save();
       return [out, ...extra];
     }
+    case "EmailSubmission/get": {
+      const mine = state.submissions.filter((entry) => entry.accountId === account.id);
+      const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids ?? mine.map((entry) => entry.id);
+      const list = ids.map((wanted) => mine.find((entry) => entry.id === wanted)).filter(Boolean).map(({ accountId: _accountId, ...entry }) => entry);
+      return { accountId: account.id, list, notFound: ids.filter((wanted) => !mine.some((entry) => entry.id === wanted)), state: "1" };
+    }
+    case "EmailSubmission/query": {
+      const wanted = args.filter?.emailIds;
+      const found = state.submissions.filter((entry) => entry.accountId === account.id && (!wanted || wanted.includes(entry.emailId)));
+      return { accountId: account.id, ids: found.slice(0, args.limit ?? 50).map((entry) => entry.id), position: 0, total: found.length, queryState: "1", canCalculateChanges: false };
+    }
     default: return ["error", { type: "unknownMethod" }];
   }
+}
+
+/** A message's whole RFC 5322 form, written from the stand-in's record, as Stalwart serves a message's blob. */
+function rawOf(email) {
+  const CRLF = "\r\n";
+  const list = (people) => (people ?? []).map((entry) => entry.name ? `"${entry.name}" <${entry.email}>` : entry.email).join(", ");
+  const head = [`From: ${list(email.from)}`, `To: ${list(email.to)}`, ...(email.cc?.length ? [`Cc: ${list(email.cc)}`] : []),
+    `Subject: =?UTF-8?B?${Buffer.from(email.subject ?? "", "utf8").toString("base64")}?=`, `Date: ${new Date(email.receivedAt).toUTCString()}`,
+    ...(email.messageId?.length ? [`Message-ID: <${bare(email.messageId[0])}>`] : []), ...(email.inReplyTo?.length ? [`In-Reply-To: <${bare(email.inReplyTo[0])}>`] : []), "MIME-Version: 1.0"];
+  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(email.text ?? "", "utf8").toString("base64")].join(CRLF);
+  const htmlPart = email.html ? ["Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(email.html, "utf8").toString("base64")].join(CRLF) : undefined;
+  const files = (email.attachments ?? []).map((file) => [`Content-Type: ${file.type ?? "application/octet-stream"}`, "Content-Transfer-Encoding: base64",
+    ...(file.cid ? [`Content-ID: <${file.cid}>`] : []), `Content-Disposition: ${file.disposition === "inline" ? "inline" : "attachment"}${file.name ? `; filename="${file.name}"` : ""}`, "",
+    state.blobs[file.blobId]?.data ?? ""].join(CRLF));
+  const body = htmlPart ? `Content-Type: multipart/alternative; boundary="alt"${CRLF}${CRLF}--alt${CRLF}${textPart}${CRLF}--alt${CRLF}${htmlPart}${CRLF}--alt--` : textPart;
+  if (!files.length) return Buffer.from([...head, body, ""].join(CRLF));
+  return Buffer.from([...head, `Content-Type: multipart/mixed; boundary="mixed"`, "", "--mixed", body, ...files.map((file) => `--mixed${CRLF}${file}`), "--mixed--", ""].join(CRLF));
 }
 
 /** The first request that submits mail is answered this much later, once, as a submission that times out. */
@@ -454,6 +501,14 @@ const server = createServer((request, response) => {
   const download = /^\/jmap\/download\/([^/]+)\/([^/]+)\/([^/]*)$/.exec(path);
   if (request.method === "GET" && download) {
     const account = who.account && target(who, decodeURIComponent(download[1]));
+    const raw = /^raw-(.+)$/.exec(decodeURIComponent(download[2]));
+    if (raw) {
+      const email = account?.emails.find((entry) => entry.id === raw[1]);
+      if (!email) { send(404, { type: "about:blank", status: 404 }); return; }
+      response.writeHead(200, { "content-type": "message/rfc822" });
+      response.end(rawOf(email));
+      return;
+    }
     const blob = state.blobs[decodeURIComponent(download[2])];
     if (!account || !blob || !blob.accounts.includes(account.id)) { send(404, { type: "about:blank", status: 404 }); return; }
     response.writeHead(200, { "content-type": new URL(request.url, "http://stand-in").searchParams.get("accept") || blob.type });

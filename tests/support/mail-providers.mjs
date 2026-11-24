@@ -91,6 +91,7 @@ const outlook = new Map(); // address -> messages
 const outlookBox = (address) => { if (!outlook.has(address)) outlook.set(address, []); return outlook.get(address); };
 const folderId = (address, folder) => `${address}:${folder}`;
 const who = (address) => ({ emailAddress: { address, name: address.split("@")[0] } });
+const addressOf = (entry) => String(entry?.emailAddress?.address ?? "").toLowerCase();
 function outlookPut(address, fields, folder = "inbox") {
   const message = {
     id: newId("m"), conversationId: newId("c"), internetMessageId: `<${randomUUID()}@outlook.stand-in.test>`, toRecipients: [], ccRecipients: [], bccRecipients: [], replyTo: [],
@@ -268,7 +269,7 @@ async function graphApi(request, response, path, url) {
     }, "drafts");
     return json(response, 201, shown(draft));
   }
-  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments)(?:\/([^/]+))?)?$/.exec(rest);
+  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments|\$value)(?:\/([^/]+))?)?$/.exec(rest);
   const message = action && box.find((entry) => entry.id === action[1]);
   if (!action || !message) return json(response, 404, { error: { code: "ErrorItemNotFound", message: "The specified object was not found in the store." } });
   if (!action[2]) {
@@ -281,6 +282,13 @@ async function graphApi(request, response, path, url) {
       if (body.body) message.body = { contentType: body.body.contentType.toLowerCase(), content: body.body.content };
       return json(response, 200, shown(message));
     }
+  }
+  if (action[2] === "$value" && request.method === "GET") {
+    // The message in its MIME form (E4), written from the record.
+    const raw = rawMessage({ from: addressOf(message.from), to: (message.toRecipients ?? []).map(addressOf), subject: message.subject ?? "", text: message.body?.content ?? "",
+      messageId: (message.internetMessageId ?? `${message.id}@stand-in.test`).replace(/^<|>$/g, ""), date: new Date(message.receivedDateTime ?? Date.now()) });
+    response.writeHead(200, { "content-type": "message/rfc822" });
+    return response.end(raw);
   }
   if (action[2] === "createReply" && request.method === "POST") {
     const draft = outlookPut(mailbox, { from: who(mailbox), toRecipients: [message.from], subject: `RE: ${message.subject}`, conversationId: message.conversationId }, "drafts");

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { OWN_ACCOUNTS } from "@open-workspace/core/accounts";
+import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { MailPlus, UserMinus } from "@open-workspace/client-core/ui/icons";
@@ -21,6 +23,15 @@ export default function Users() {
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<Member>();
   const [failure, setFailure] = useState("");
+  // A link shown once: an invitation's, or a recovery link for a member who lost their way in (K7).
+  const [shown, setShown] = useState<{ title: string; lead: string; link: string }>();
+  const own = Boolean(useSession()?.methods.some((method) => method.id === OWN_ACCOUNTS));
+  const recover = (member: Member) => {
+    setFailure("");
+    capability<{ link: string }>("identity.account.recoverylink", { userId: member.userId })
+      .then(({ link }) => setShown({ title: t("organization.users.recoveryTitle", { name: member.name }), lead: t("organization.users.recoveryLead"), link }))
+      .catch((error: unknown) => setFailure(refusal(error)));
+  };
   const pending = invitations.answer ?? [];
   // Owners make owners; an administrator offers the roles below it.
   const offered = workspaceRoles.filter((role) => reader.owner || role !== "owner");
@@ -66,6 +77,7 @@ export default function Users() {
           {reader.administers && <td className="og-row-actions">{!locked && !self && <>
             <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
+            {own && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
           </>}</td>}
@@ -87,7 +99,16 @@ export default function Users() {
         </table>}
     </section>}
 
-    {inviting && <Invite roles={offered} onClose={() => setInviting(false)} onDone={invitations.reload}/>}
+    {inviting && <Invite roles={offered} own={own} onClose={() => setInviting(false)} onDone={(link) => {
+      invitations.reload();
+      if (link) setShown({ title: t("organization.users.inviteLinkTitle"), lead: t("organization.users.inviteLinkLead"), link });
+    }}/>}
+    {shown && <FormDialog title={shown.title} action={t("organization.users.done")} onClose={() => setShown(undefined)} onSubmit={async () => undefined}>
+      <p>{shown.lead}</p>
+      <label className="og-field">{t("organization.users.link")}
+        <input readOnly value={shown.link} onFocus={(event) => event.target.select()}/></label>
+      <button type="button" className="text-button" onClick={() => void navigator.clipboard?.writeText(shown.link)}>{t("organization.users.copyLink")}</button>
+    </FormDialog>}
     {removing && <FormDialog title={t("organization.users.removeTitle", { name: removing.name })} action={t("organization.users.remove")} destructive
       onClose={() => setRemoving(undefined)} onSubmit={() => capability("organization.member.remove", { userId: removing.userId }).then(members.reload)}>
       <p>{t("organization.users.removeLead")}</p>
@@ -95,13 +116,15 @@ export default function Users() {
   </>;
 }
 
-function Invite({ roles, onClose, onDone }: { roles: readonly WorkspaceRole[]; onClose: () => void; onDone: () => void }) {
+function Invite({ roles, own, onClose, onDone }: { roles: readonly WorkspaceRole[]; own: boolean; onClose: () => void; onDone: (link?: string) => void }) {
   const t = useT();
   const roleName = useRoleName();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("member");
-  return <FormDialog title={t("organization.users.invite")} action={t("organization.users.send")} disabled={!email.trim()} onClose={onClose}
-    onSubmit={() => capability("organization.invitation.create", { email: email.trim(), role }).then(onDone)}>
+  // With accounts of the workspace's own the invited person makes their account from a link; without mail, it is shared by hand.
+  const [link, setLink] = useState(own);
+  return <FormDialog title={t("organization.users.invite")} action={link ? t("organization.users.createLink") : t("organization.users.send")} disabled={!email.trim()} onClose={onClose}
+    onSubmit={() => capability<{ link?: string }>("organization.invitation.create", { email: email.trim(), role, ...(link ? { link: true } : {}) }).then((answer) => onDone(answer.link))}>
     <p>{t("organization.users.inviteLead")}</p>
     <label className="og-field">{t("organization.email")}
       <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus required/></label>
@@ -109,5 +132,6 @@ function Invite({ roles, onClose, onDone }: { roles: readonly WorkspaceRole[]; o
       <select value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
         {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
       </select></label>
+    {own && <label className="og-check"><input type="checkbox" checked={link} onChange={(event) => setLink(event.target.checked)}/>{t("organization.users.inviteByLink")}</label>}
   </FormDialog>;
 }

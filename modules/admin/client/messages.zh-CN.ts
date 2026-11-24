@@ -632,4 +632,12 @@ export default {
   "admin.module.nextcloud": "Nextcloud",
   "admin.setting.nextcloud.address.label": "Nextcloud 地址",
   "admin.setting.nextcloud.address.description": "贵组织的 Nextcloud 的访问地址，例如 https://cloud.example.com。成员在那里连接各自的账号，并将其中的文件以只读方式挂载到云端硬盘。位于专用网络的 Nextcloud 还需要设置 WORKSPACE_WEBHOOKS_PRIVATE_ADDRESSES。",
+  "admin.setting.identity.ownSignIn.label": "成员可使用工作区密码或通行密钥登录",
+  "admin.setting.identity.ownSignIn.description": "关闭后，账号已关联到公司登录服务的成员只能在该服务登录：工作区密码或通行密钥会被拒绝并说明原因。未关联的账号不受影响。",
+  "admin.setting.identity.providerBinding.label": "将账号关联到公司的登录服务",
+  "admin.setting.identity.providerBinding.description": "address：首次通过公司服务登录时，经验证的地址与某成员的工作区账号相同的身份会成为该账号，保留其文件和成员身份。off：不进行关联，该服务中的人会成为新账号。",
+  "admin.setting.identity.recoveryLinkMinutes.label": "邮件中的恢复链接的有效时间",
+  "admin.setting.identity.recoveryLinkMinutes.description": "通过邮件发送的、用于重新进入账号的链接的有效分钟数。链接只能使用一次。",
+  "admin.setting.identity.administratorLinkHours.label": "管理员签发的恢复链接的有效时间",
+  "admin.setting.identity.administratorLinkHours.description": "管理员签发的恢复链接的有效小时数。链接只能使用一次。",
 } satisfies Record<string, string>;

@@ -42,3 +42,4 @@
 .og-field input, .og-field select, .og-field textarea { height: 40px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading, inherit); color: #1f1f1f; background: #fff; }
 .og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
 .og-dialog .text-button.destructive { color: #b3261e; }
+.og-check { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 14px; line-height: 20px; }

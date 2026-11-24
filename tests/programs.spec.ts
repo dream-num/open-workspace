@@ -97,6 +97,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
+    // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
+    "copilot_agent_get", "copilot_agent_update", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
+    "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

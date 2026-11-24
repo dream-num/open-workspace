@@ -183,7 +183,7 @@ From [design/cluster.md](design/cluster.md) and [decision 0017](decisions/0017-s
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | N0 | One machine, one command: the server published to npm with the built page inside; `npx @open-workspace/server` and `open-workspace start` with SQLite and a data directory, the secret key made, a link usable once for the first administrator; `service install` for systemd and launchd; `add media`, `recorder`, `speech`, `chat`; `upgrade`; `license set`; the container image published; later `cluster enable`, with N1 and N2 | apps, a new command-line package, the release workflow | The npm scope | CL-11; CL-13 with N1 and N2 | partly built. CL-11 works from a local npm registry on Node 24 with SQLite and PostgreSQL. Optional service packages, public releases and CL-13 remain open in [#51](https://github.com/dream-num/open-workspace/issues/51). |
-| N1 | Shared storage: `BlobStorage` with the data directory and an S3-compatible store, SeaweedFS and one cloud store tested; Drive's bytes and the Univer SDK's files and sheet blocks on it (`collaboration-file-blob-s3`, `collaboration-database-postgres-s3`). W11's storage part, brought forward | drive, connectors/storage, office | W3 | AT-14; uploads, conversions and editing the same on both stores | in progress. Directory and S3 storage, Drive and Office integration and the migration are on main, qualified on a directory and on SeaweedFS (AT-14). One run is left, on a cloud bucket: the workflow Cloud store qualification, started by hand once the repository holds the bucket's secrets ([#6](https://github.com/dream-num/open-workspace/issues/6)). |
+| N1 | Shared storage: `BlobStorage` with the data directory and an S3-compatible store, SeaweedFS and one cloud store tested; Drive's bytes and the Univer SDK's files and sheet blocks on it (`collaboration-file-blob-s3`, `collaboration-database-postgres-s3`). W11's storage part, brought forward | drive, connectors/storage, office | W3 | AT-14; uploads, conversions and editing the same on both stores | done, without the run on a cloud store. Directory and S3 storage, Drive and Office integration and the migration are on main, qualified on a directory and on SeaweedFS (AT-14). The run on a cloud bucket, the workflow Cloud store qualification, is left to [the second phase](#the-second-phase) ([decision 0065](decisions/0065-the-second-phase-has-one-list.md)). |
 | N2 | The cluster and joining: the roster of nodes, with their roles, addresses, load and heartbeats; the control connections of the optional services; `open-workspace init`, `token create`, `join`, `leave`, `node remove`, `status`, `service install`; the cluster's certificate authority and mutual TLS; the configuration each role needs and nothing more; the cluster's secret key, version and features in the database; Admin › Cluster | server-core, admin, the command-line package | W6, N0, N1 | CL-02, CL-03, CL-04, CL-08, CL-12 | planned |
 | N3 | The bus on the Redis protocol through the `redis` client: one interface in server-core; invalidation of cached settings and permissions; presence; the live channel's fan-out; tested on Valkey, standalone and in cluster mode | server-core | N2 | CL-06 | planned |
 | N4 | Collaboration on several nodes: the Univer SDK's pub/sub and session tickets from `@univerjs-pro/collaboration-cluster-redis`, consistent hashing on the unit id, background submissions published, the Univer license for several nodes | office, `apps/collab` | N3, W8 | CL-01, CL-06 | planned |
@@ -306,6 +306,25 @@ From [the requirements on the Workspace Agent](requirements-workspace-agent.md) 
 | WA5 | The organization's own agent (WSA-005): a service account with a name, a face and a persona its administrators set; in shared spaces, Chat channels and the company home; only the grants its administrators give it; rules from the deployment and the organization | `modules/copilot`, `modules/identity`, admin | WA2, M1, S4 | WAT-28 | later |
 | WA6 | Skills a person writes (WSA-006): a skill as a file in the form of the workspace's own skills; written, from a template or drafted by the agent; off until turned on; used by @ and when it fits, and named in the answer; chosen in a flow's Ask step; shared by copy; published and switched off by the organization | `modules/copilot`, `modules/automation`, admin | WA1, F2 | WAT-29, WAT-30, FAT-14 | planned |
 
+## The second phase
+
+What the first phase leaves, by the owner's decisions, in one list ([decision 0065](decisions/0065-the-second-phase-has-one-list.md)). Each item is built or measured as far as the first phase goes; what it needs is named, and it becomes a package of its own when the second phase is ordered. An item is added here by the decision that defers it.
+
+| Item | Left by | Where it stands | What it needs | Decision |
+| --- | --- | --- | --- | --- |
+| Chat at its load figures (CAT-27; CHAT-120 to CHAT-122) | M1 | Measured on a runner of 2 vCPUs with everything on one machine: a conversation of 100,000 messages pages at 56 to 68 ms at the 95th percentile; at 100 sends a second the open page shows messages at 39 to 43 seconds against 1 second. Nothing is lost. The first release says so ([measurements](../tests/perf/chat-deployment.md)) | A reference deployment named for CHAT-122, with the homeserver, the database and the workspace server each on a machine of its own; the locks per resource of N6; then the load test of `tests/perf` again, with its report | [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) |
+| Knowledge at ten million passages (KNO-050) | KG1 | 29.1 seconds at the 95th percentile against 1 second, on 2 vCPUs with PostgreSQL 15; about 0.2 seconds at 300,000 passages ([measurements](../modules/knowledge/PLAN.md)) | The reference deployment and its sizes; a ranking path that does not read every matching passage, or an outside search service behind the same capabilities (KNO-052); then the reference load again | [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) |
+| Shared storage on a cloud store | N1 | AT-14 passes on a directory and on SeaweedFS. The run on a cloud store is ready as the workflow Cloud store qualification and has not been made | A bucket kept for tests and a key pair, as the repository secrets `CLOUD_S3_ENDPOINT`, `CLOUD_S3_BUCKET`, `CLOUD_S3_ACCESS_KEY_ID` and `CLOUD_S3_SECRET_ACCESS_KEY`; then one start of the workflow by hand | [0065](decisions/0065-the-second-phase-has-one-list.md) |
+
+Not in this list, because another package of the first phase carries it:
+
+| What | Left by | Carried by |
+| --- | --- | --- |
+| With real media: the forged unmute of RAT-07, the running call of RAT-33, the cameras and background of RAT-34 | R2 | R3 |
+| The mail of KAT-01 and KAT-02, as a source of the content index | KG1 | E2 |
+| The other sources of the content index, filters by people and time, a page of results in the client | KG1 | Each module's own package and KG2 ([plan](../modules/knowledge/PLAN.md)) |
+| A reading of a listening state and of the Gemini web app's prompt box, which may inform the voice input | V1 | Nobody: optional by [decision 0063](decisions/0063-voice-listening-states-follow-the-design-standard.md) |
+
 ## Phase P1: connecting a company
 
 Not ordered yet. Each becomes a package when a customer need fixes its scope.
@@ -322,8 +341,6 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Collaboration across several instances (DOC-06); upgrades without loss (NFR-08).
 - Image editor and video editor as modules: a resource type, an opener and an editor in the editor shell; a media module on the worker for transcoding and export.
 - MCP resources and prompts (MCP-07).
-- Chat at its load figures (CAT-27; CHAT-120 to CHAT-122): a reference deployment named for CHAT-122 with the homeserver, the database and the workspace server each on a machine of its own, the locks per resource of N6, then the load test of `tests/perf` again ([decision 0064](decisions/0064-load-figures-wait-for-the-second-phase.md)).
-- Knowledge at ten million passages (KNO-050): the reference deployment and its sizes, a ranking path that does not read every matching passage or an outside search service behind the same capabilities (KNO-052), then the reference load again ([decision 0064](decisions/0064-load-figures-wait-for-the-second-phase.md)).
 
 ## Phase P2: on demand
 

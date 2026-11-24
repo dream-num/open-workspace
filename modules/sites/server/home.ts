@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  COMPANY_HOME, defaultTheme, HOME_LOGO_BYTES, homeLogoTypes, type CompanyHome, type CompanyHomeSettings, type HomeSubject, type HomeTheme, type SiteNavigationItem,
+  COMPANY_HOME, defaultTheme, homeLogoTypes, type CompanyHome, type CompanyHomeSettings, type HomeSubject, type HomeTheme, type SiteNavigationItem,
 } from "@open-workspace/sites-contracts";
 import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -62,13 +62,14 @@ const homeSchema: JsonSchema = {
 };
 const settingsSchema: JsonSchema = {
   type: "object",
-  required: ["site", "siteName", "available", "drive", "name", "logo", "theme", "navigation", "audience", "publishers", "landing", "release", "version", "designatedAt", "designatedBy", "updatedAt", "updatedBy", "url"],
+  required: ["site", "siteName", "available", "drive", "name", "logo", "theme", "navigation", "audience", "publishers", "landing", "logoBytes", "release", "version", "designatedAt", "designatedBy", "updatedAt", "updatedBy", "url"],
   properties: {
     site: { type: "string" }, siteName: { type: "string" }, available: { type: "boolean", description: "false when the Site is in Trash or gone: designate another." },
     drive: { anyOf: [{ type: "null" }, { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } }], description: "The shared drive that holds the Site for the organization." },
     name: { type: "string" }, logo: { type: ["string", "null"] }, theme: themeSchema, navigation: navigationSchema,
     audience: { ...subjectsSchema, description: "Who sees the published company home." }, publishers: { ...subjectsSchema, description: "Who publishes and restores its releases." },
-    landing: { type: "boolean" }, release: { anyOf: [{ type: "null" }, { type: "object" }], description: "The release its address serves." },
+    landing: { type: "boolean" }, logoBytes: { type: "integer", description: "The largest logo the organization takes, in bytes." },
+    release: { anyOf: [{ type: "null" }, { type: "object" }], description: "The release its address serves." },
     version: { type: "integer", description: "What sites.home.update and sites.home.navigation.set take as expectedVersion." },
     designatedAt: { type: "number" }, designatedBy: person, updatedAt: { type: "number" }, updatedBy: person, url: { type: "string" },
   },
@@ -86,6 +87,8 @@ export interface HomeOptions {
   workspaceUrl?: string;
   /** Whether the organization lets people land on the company home (`sites.home.landing`). */
   landing(context: ExecutionContext): Promise<boolean>;
+  /** The largest logo the organization takes, in bytes (`sites.home.logoKilobytes`). */
+  logoBytes(context: ExecutionContext): Promise<number>;
   now?(): number;
 }
 
@@ -104,9 +107,25 @@ export async function homeInfo(repository: SitesRepository, workspace: string, s
   return home?.site === site ? { home: { name: home.name, theme: home.theme, logo: await logoAddress(repository, home) } } : {};
 }
 
+/** The contrast of two colors, 1 to 21, as WCAG 2 works it out from their relative luminance. */
+function contrast(left: string, right: string) {
+  const luminance = (color: string) => {
+    const [red, green, blue] = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16) / 255).map((part) => part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [light, dark] = [luminance(left), luminance(right)].sort((one, other) => other - one);
+  return (light + 0.05) / (dark + 0.05);
+}
+/** The color of the workspace's text in its header, which the company home's background has to carry. */
+const HEADER_TEXT = "#1f1f1f";
+
 function checkedTheme(theme: { primary?: unknown; surface?: unknown }): HomeTheme {
   const valid = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
   if (!valid(theme.primary) || (theme.surface !== undefined && !valid(theme.surface))) throw new WorkspaceError("invalid_input", "A color is written as #rrggbb.");
+  // The header keeps the workspace's own controls, the launcher and the account, drawn in its text color (WCAG 2.2, 1.4.3).
+  if (valid(theme.surface) && contrast(theme.surface, HEADER_TEXT) < 4.5) {
+    throw new WorkspaceError("invalid_input", `The header's background ${theme.surface} is too dark for the workspace's text on it: choose a lighter one, with a contrast of at least 4.5 to 1 against ${HEADER_TEXT}.`);
+  }
   return { primary: theme.primary.toLowerCase(), ...(valid(theme.surface) ? { surface: theme.surface.toLowerCase() } : {}) };
 }
 
@@ -162,7 +181,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
       name: home.name, logo: await logoAddress(repository, home), theme: home.theme, navigation: home.navigation,
       audience: grants.filter((grant) => !publishes(grant.role)).map((grant) => shown(grant.subject)),
       publishers: grants.filter((grant) => publishes(grant.role)).map((grant) => shown(grant.subject)),
-      landing: await options.landing(context), release: release ? releaseOf(release) : null, version: home.version,
+      landing: await options.landing(context), logoBytes: await options.logoBytes(context), release: release ? releaseOf(release) : null, version: home.version,
       designatedAt: home.designatedAt, designatedBy: home.designatedBy, updatedAt: home.updatedAt, updatedBy: home.updatedBy, url,
     };
   }
@@ -218,11 +237,12 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
   }
 
   return [
-    capability<Record<string, never>>({
+    capability<{ logo?: boolean }>({
       ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, id: "sites.home.get",
       description: "The organization's company home as the caller sees it: the Site whose published release is its page, its name, logo and colors, the navigation items the caller can open, the release shown and whether people start there after signing in. For the people in its audience; someone outside it is refused, and an organization without one answers not_found. The page itself is at the workspace's address /company.",
-      input: { type: "object", properties: {}, additionalProperties: false }, output: homeSchema,
-    }, async (_input, context): Promise<CompanyHome> => {
+      input: { type: "object", additionalProperties: false, properties: { logo: { type: "boolean", description: "false leaves the logo's bytes out, for a caller that only asks whether there is a company home to open. Left out, true." } } },
+      output: homeSchema,
+    }, async ({ logo }, context): Promise<CompanyHome> => {
       const home = await designated(context);
       const refused = () => new WorkspaceError("forbidden", "The company home is for its audience, which you are not part of. Your organization's administrators set who sees it in Admin › Sites.");
       if (!await access.entryOf(context.workspace, home.site)) throw new WorkspaceError("not_found", "The company home's Site is not available. Your organization's administrators designate one in Admin › Sites.");
@@ -233,7 +253,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
       const project = await repository.project(context.workspace, home.site);
       const release = project?.release ? await repository.release(context.workspace, project.release) : undefined;
       return {
-        site: home.site, name: home.name, logo: await logoAddress(repository, home), theme: home.theme, navigation: await access.navigation(context, home.navigation),
+        site: home.site, name: home.name, logo: logo === false ? null : await logoAddress(repository, home), theme: home.theme, navigation: await access.navigation(context, home.navigation),
         release: release?.number ?? null, landing: await options.landing(context), url,
       };
     }),
@@ -285,7 +305,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ name?: string; logo?: { type?: string; content: string } | null; theme?: { primary?: string; surface?: string }; expectedVersion?: number }>({
       ...change, id: "sites.home.update",
-      description: `Changes how the workspace draws the company home's header: its name, its logo (a PNG, JPEG, WebP or GIF image of at most ${HOME_LOGO_BYTES / 1024} KB in base64, or null for none) and its colors. Nothing of the Site's HTML changes, and its pages are handed the colors and the logo to match. Give only what should change. For the organization's administrators.`,
+      description: `Changes how the workspace draws the company home's header: its name, its logo (a PNG, JPEG, WebP or GIF image in base64, no larger than the organization's setting sites.home.logoKilobytes, or null for none) and its colors. Nothing of the Site's HTML changes, and its pages are handed the colors and the logo to match. Give only what should change. For the organization's administrators.`,
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -312,7 +332,8 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
         const bytes = Buffer.from(logo.content, "base64");
         const type = imageType(bytes);
         if (!type) throw new WorkspaceError("invalid_input", "A logo is a PNG, JPEG, WebP or GIF image.");
-        if (bytes.length > HOME_LOGO_BYTES) throw new WorkspaceError("invalid_input", `A logo is at most ${HOME_LOGO_BYTES / 1024} KB.`);
+        const most = await options.logoBytes(context);
+        if (bytes.length > most) throw new WorkspaceError("invalid_input", `A logo is at most ${Math.floor(most / 1024)} KB here, and this one is ${Math.ceil(bytes.length / 1024)} KB. Your organization's administrators set the limit in Admin › Apps › Sites.`);
         image = { hash: createHash("sha256").update(bytes).digest("hex"), type, size: bytes.length, body: bytes.toString("base64") };
       }
       const colors = theme && checkedTheme(theme);

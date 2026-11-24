@@ -241,6 +241,8 @@ export const siteEventTypes = [
 ] as const;
 /** What changes about the company home: which Site it is, and how the workspace draws it and for whom. */
 export const homeEventTypes = ["sites.home.designated", "sites.home.updated"] as const;
+/** What changes what the company home's page shows: the company home itself, and a release of its Site. */
+export const companyHomeEvents = [...homeEventTypes, "sites.release.published", "sites.release.restored"] as const;
 
 export interface BridgeRequest {
   /** Encrypted launch ticket bound to this opaque frame and its viewer. */
@@ -334,6 +336,8 @@ export interface CompanyHomeSettings {
   audience: HomeSubject[];
   publishers: HomeSubject[];
   landing: boolean;
+  /** The largest logo the organization takes, in bytes (`sites.home.logoKilobytes`). */
+  logoBytes: number;
   release: SiteRelease | null;
   /** One more for each change of the name, logo, theme or navigation; a change names the one it read. */
   version: number;
@@ -344,8 +348,11 @@ export interface CompanyHomeSettings {
   url: string;
 }
 
-/** The largest logo, in bytes, and the kinds of image it may be. Vector images are left out: they can carry script. */
-export const HOME_LOGO_BYTES = 256 * 1024;
+/**
+ * The largest logo unless the organization's administrators set another (`sites.home.logoKilobytes`), in kilobytes, and
+ * the kinds of image it may be. Vector images are left out: they can carry script.
+ */
+export const HOME_LOGO_KILOBYTES = 256;
 export const homeLogoTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
 /** The company home's colors and logo as the CSS custom properties its pages read. */

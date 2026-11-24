@@ -3,7 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { COMPANY_HOME, COMPANY_HOME_PATH } from "@open-workspace/sites-contracts";
+import { COMPANY_HOME, COMPANY_HOME_PATH, HOME_LOGO_KILOBYTES } from "@open-workspace/sites-contracts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -52,6 +52,10 @@ const settings: ServerConfigDefinition[] = [{
   key: "sites.home.landing", version: 1, type: "boolean", label: "Start on the company home",
   description: "Whether the people in the company home's audience start on it after signing in. Off, they start where they did before, and the company home stays in the launcher and at its address (SITE-12).",
   default: true, scopes: ["organization"], effect: "live",
+}, {
+  key: "sites.home.logoKilobytes", version: 1, type: "integer", label: "Largest company home logo",
+  description: "The largest image the company home's logo may be, in kilobytes. It is sent with the header to everyone who opens the company home. 256 KB by default, the module's own number: Google publishes none for a Sites logo.",
+  default: HOME_LOGO_KILOBYTES, minimum: 1, maximum: 2048, scopes: ["organization"], narrows: true, effect: "live",
 }];
 
 export const sites: ServerModule = {
@@ -121,6 +125,7 @@ export const sites: ServerModule = {
     const home = homeCapabilities({
       repository, access, documents, authorization, events, registry: services.find(CAPABILITIES), workspaceUrl: context.config.url,
       landing: async (caller) => await configuration.value<boolean>("sites.home.landing", placesOf(caller.workspace)) ?? true,
+      logoBytes: async (caller) => (await configuration.value<number>("sites.home.logoKilobytes", placesOf(caller.workspace)) ?? HOME_LOGO_KILOBYTES) * 1024,
     });
     // The company home's address is the workspace's own and stays whichever Site is designated: it leads to the page,
     // which signs the person in first.

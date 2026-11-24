@@ -70,7 +70,7 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   assert.equal((await capability("sites.home.designate", { site: "nowhere" }, hedy)).status, 404);
   const designated = await ok("sites.home.designate", { site }, hedy);
   assert.deepEqual([designated.site, designated.name, designated.siteName, designated.available, designated.version], [site, "Company Home", "Company Home", true, 1]);
-  assert.deepEqual([designated.audience, designated.publishers, designated.navigation, designated.release, designated.landing], [[], [], [], null, true]);
+  assert.deepEqual([designated.audience, designated.publishers, designated.navigation, designated.release, designated.landing, designated.logoBytes], [[], [], [], null, true, 256 * 1024]);
   assert.equal(designated.designatedBy.id, "hedy");
   // The Site now belongs to the organization: it is in a shared drive, and the employee who made it has nothing on it.
   const drive = designated.drive.id as string;
@@ -83,6 +83,14 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   assert.equal((await capability("sites.home.update", { name: "Acme" }, grace)).status, 403);
   assert.equal((await capability("sites.home.update", { logo: { content: Buffer.from("<svg onload=alert(1)>").toString("base64") } }, hedy)).status, 400);
   assert.equal((await capability("sites.home.update", { theme: { primary: "red" } }, hedy)).status, 400);
+  // A logo is no larger than the organization's own limit, 256 KB unless its administrators set another.
+  const large = Buffer.concat([Buffer.from(PIXEL, "base64"), Buffer.alloc(300 * 1024)]).toString("base64");
+  const tooLarge = await capability("sites.home.update", { logo: { content: large } }, hedy);
+  assert.equal(tooLarge.status, 400);
+  assert.match(tooLarge.body.message, /at most 256 KB/);
+  const dark = await capability("sites.home.update", { theme: { primary: "#0b8043", surface: "#202124" } }, hedy);
+  assert.equal(dark.status, 400);
+  assert.match(dark.body.message, /too dark/);
   const branded = await ok("sites.home.update", { name: "Acme", logo: { content: PIXEL }, theme: { primary: "#0B8043", surface: "#f8f9fa" }, expectedVersion: 1 }, hedy);
   assert.deepEqual([branded.name, branded.logo, branded.theme, branded.version], ["Acme", `data:image/png;base64,${PIXEL}`, { primary: "#0b8043", surface: "#f8f9fa" }, 2]);
   const stale = await capability("sites.home.navigation.set", { items: [], expectedVersion: 1 }, hedy);
@@ -121,6 +129,7 @@ test(`${database}: SAT-13 an administrator designates, configures and a publishe
   const seen = await ok("sites.home.get", {}, eve);
   assert.deepEqual([seen.site, seen.name, seen.logo, seen.theme, seen.release, seen.landing], [site, "Acme", `data:image/png;base64,${PIXEL}`, { primary: "#0b8043", surface: "#f8f9fa" }, 1, true]);
   assert.match(seen.url, /\/#\/company$/);
+  assert.equal((await ok("sites.home.get", { logo: false }, eve)).logo, null);
   assert.deepEqual(seen.navigation.map((item: { label: string }) => item.label), ["News", "Handbook", "Support"]);
   const address = await call("GET", "/company", undefined, {});
   assert.deepEqual([address.status, address.headers.location], [302, "/#/company"]);

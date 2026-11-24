@@ -40,6 +40,9 @@ export const mailSettings: ConfigDefinition[] = [
     description: "The Microsoft Entra tenant people sign in from: its id or domain, or organizations for any work account." }),
   setting({ key: "mail.microsoft.clientSecret", type: "secret", label: "Microsoft application's client secret",
     description: "A client secret of that app registration. Kept sealed on the server; it never reaches the page or a log." }),
+  // E4: how long each recipient's delivery of a send is kept (MAIL-031).
+  setting({ key: "mail.delivery.retentionDays", type: "integer", default: 90, minimum: 7, maximum: 730, label: "Keep delivery records",
+    description: "How many days the workspace keeps what became of each recipient of a message sent from the organization's mail server: 90 by default, from 7 days to 2 years (MAIL-031). The records hold no subject, text or file; older ones are forgotten with their send." }),
   // Where Google's and Microsoft's services are reached: the deployment's alone, so that nobody below it can point the
   // server elsewhere. Microsoft's national clouds are other addresses.
   endpoint("mail.google.authorizeEndpoint", "Google sign-in address", "https://accounts.google.com/o/oauth2/v2/auth", "Google's OAuth authorization endpoint"),
@@ -123,6 +126,8 @@ export function mailSettingsOf(reader: SettingsReader) {
       gmail: (await endpointOf(workspace, "mail.google.apiEndpoint")).replace(/\/+$/, ""),
       microsoftLogin: (await endpointOf(workspace, "mail.microsoft.loginEndpoint")).replace(/\/+$/, ""), graph: (await endpointOf(workspace, "mail.microsoft.graphEndpoint")).replace(/\/+$/, ""),
     }),
+    /** How many days delivery records are kept (MAIL-031). */
+    deliveryDays: async (workspace: string): Promise<number> => Math.min(730, Math.max(7, Number(await value<number>(workspace, "mail.delivery.retentionDays")) || 90)),
     /** The address the instance is reached at, which an administrator may see. */
     address: (workspace: string): Promise<string | undefined> => value<string>(workspace, "mail.stalwart.url"),
     /** The organization's instance, or why it cannot be reached, or nothing when mail is off. */

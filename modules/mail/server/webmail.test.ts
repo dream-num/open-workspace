@@ -147,7 +147,7 @@ test("a person reads a conversation, replies to all and forwards with its files,
   assert.deepEqual(read.attachments.map((attachment) => attachment.name), ["plan.txt"]);
   assert.equal(Buffer.from((await mail.attachment(hedy, { mailbox: ALICE, message: read.id, attachment: read.attachments[0].blobId })).content, "base64").toString(), "step one");
 
-  assert.deepEqual(published.map((event) => event.type), ["mail.message.sent", "mail.message.marked", "mail.message.sent", "mail.message.sent"]);
+  assert.deepEqual(published.map((event) => event.type).filter((type) => type !== "mail.delivery.changed"), ["mail.message.sent", "mail.message.marked", "mail.message.sent", "mail.message.sent"]);
   assert.deepEqual(published.filter((event) => event.type === "mail.message.sent").map((event) => event.data.kind), ["new", "reply", "forward"]);
   // Events say what happened, never what was written.
   assert.ok(!JSON.stringify(published).includes("plan"));

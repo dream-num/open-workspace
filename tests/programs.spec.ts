@@ -27,7 +27,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "chat", "sites", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -49,6 +49,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    // A move's files checked against its source (EN1).
+    "drive_move_verify",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
@@ -71,6 +73,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_schedule_preview",
     // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).
     "automation_table_find", "automation_agent_list",
+    // What a person's agent decided about a flow that starts on its judgment (WA4).
+    "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -94,6 +98,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_todo_create", "flowsfixture_todo_list",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
+    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1).
+    "mail_status_get", "mail_mailbox_list",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -107,7 +113,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
     "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
-    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
+    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
@@ -121,11 +127,16 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
-    "copilot_agent_get", "copilot_agent_update", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
+    "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline", "copilot_activity_list", "copilot_activity_undo",
+    // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
+    // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
+    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
+    // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
+    "copilot_approvals_get", "copilot_approvals_set",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -139,10 +150,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
+      "localization running", "mail running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "contacts", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["contacts", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

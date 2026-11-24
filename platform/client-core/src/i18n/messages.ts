@@ -448,4 +448,11 @@ export default {
   "workspace.people.copyEmail": "Copy email",
   "workspace.people.copied": "Copied",
   "workspace.people.unknown": "Unknown person",
+  "workspace.people.groupMembers": "Members",
+  "workspace.people.membersOf": "Members of {name}",
+  "workspace.people.membersHidden": "Only the people in this group see who is in it.",
+  "workspace.people.noMembers": "No members yet",
+  "workspace.people.moreMembers": "And more members",
+  "workspace.people.administeredBy": "Administered by {names}",
+  "workspace.people.manageInAdmin": "Manage in Admin",
 } satisfies Record<string, string>;

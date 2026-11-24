@@ -11,6 +11,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability, CallFinding, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { AppliedSkill, Skills } from "@open-workspace/server-core/skills";
 import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /*
@@ -105,6 +106,23 @@ export interface AiOptions {
   origin(): string;
   /** Whether the organization lets research in flows search the web. */
   researchWeb(workspace: string): Promise<boolean>;
+  /** The skills people turned on, which the Ask step applies (FLW-016). Absent when Copilot is not loaded. */
+  skills?: Skills;
+}
+
+/** The skill ids an Ask step names, when they are written out: a skill is chosen, never worked out by an expression. */
+const skillIds = (value: unknown): string[] | undefined => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;
+/** A step's name, from its pointer: the last part. */
+const stepName = (pointer: string) => decodeURIComponent(pointer.split("/").at(-1) ?? pointer).replace(/~1/g, "/").replace(/~0/g, "~");
+
+/**
+ * The owner's skills as the instruction gives them (FLW-016). They are the owner's own words, so they go with the
+ * instruction, never with the material; they open nothing, since the step has no tools.
+ */
+export function skillInstruction(skills: readonly AppliedSkill[]): string {
+  if (!skills.length) return "";
+  const unmark = (text: string) => text.replace(/<\/?(skill|instruction|material)\b[^>]*>/gi, "");
+  return `\n\nApply these skills of the flow's owner to the answer:\n${skills.map((skill) => `<skill name=${JSON.stringify(unmark(skill.name))}>\n${unmark(skill.instructions)}\n</skill>`).join("\n")}`;
 }
 
 export function startAi(options: AiOptions) {
@@ -189,12 +207,28 @@ export function startAi(options: AiOptions) {
     return declaredFields(input.fields);
   };
 
+  /** The skills an Ask step names, as whom it runs as may apply them now; refused with the first reason otherwise. */
+  async function applicable(value: unknown, context: ExecutionContext): Promise<AppliedSkill[]> {
+    if (value === undefined || (Array.isArray(value) && !value.length)) return [];
+    const ids = skillIds(value);
+    if (!ids) throw new WorkspaceError("invalid_input", "An Ask step's skills are chosen by their ids, not worked out from a variable.");
+    if (!options.skills) throw new WorkspaceError("not_configured", "Skills need Copilot, which this server has not loaded.", { hint: "Take the skills out of the step, or ask an administrator to install Copilot." });
+    const { applied, refused } = await options.skills.applicable(context, ids);
+    if (refused.length) {
+      throw new WorkspaceError("precondition_failed", `The skill ${refused[0].name ?? refused[0].id} cannot be applied: ${refused[0].reason}`, { hint: "Turn the skill on in Copilot's Skills, or take it out of the step.", retryable: false });
+    }
+    return applied;
+  }
+
   const capabilities: Capability[] = [
-    step<{ prompt: string; material?: string; knowledge?: boolean; answer?: AskAnswer; fields?: unknown }>({ ...answering, ...aiSteps.ask }, aiUses.step, async (input, context, signal) => {
+    step<{ prompt: string; material?: string; knowledge?: boolean; answer?: AskAnswer; fields?: unknown; skills?: unknown }>({ ...answering, ...aiSteps.ask }, aiUses.step, async (input, context, signal) => {
       const kind = input.answer ?? "text";
       if (kind === "records") fieldsOf(input, "Ask");
-      const { prompt, material } = strings(input);
-      const known = input.knowledge ? await passages(prompt!, PASSAGES.ask, context) : undefined;
+      // The skills its owner chose, read now as whom the run runs as: one that is off or gone stops the step (FLW-016).
+      const applied = await applicable(input.skills, context);
+      const { prompt: written, material } = strings(input);
+      const prompt = `${written}${skillInstruction(applied)}`;
+      const known = input.knowledge ? await passages(written!, PASSAGES.ask, context) : undefined;
       const declared = declaredOutput(aiSteps.ask.id, input as Record<string, unknown>, aiSteps.ask.output);
       const items = (declared.properties as Record<string, Record<string, unknown>>).items;
       const asked = kind === "text" ? { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false }
@@ -203,7 +237,10 @@ export function startAi(options: AiOptions) {
       const instruction = kind === "text" ? prompt! : `${prompt}\nAnswer as a list: one item for each thing asked for, and an empty list when there is none.`;
       const got = await answer<{ text?: string; items?: unknown[] }>("Ask", aiUses.step, instruction, given || undefined, asked, context, signal);
       const list = got.items ?? [];
-      return { text: got.text ?? list.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join("\n"), items: list, sources: known?.sources ?? [] };
+      return {
+        text: got.text ?? list.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join("\n"), items: list, sources: known?.sources ?? [],
+        ...(applied.length ? { skills: applied.map(({ id, name }) => ({ id, name })) } : {}),
+      };
     }, (input) => input.answer === "records" ? fieldProblems(input.fields, true) : []),
 
     step<{ text: string; fields: unknown; instructions?: string }>({ ...answering, ...aiSteps.extract }, aiUses.step, async (input, context, signal) => {
@@ -276,9 +313,27 @@ export function startAi(options: AiOptions) {
     [aiSteps.ask.id]: ["prompt"], [aiSteps.extract.id]: ["instructions"], [aiSteps.summarize.id]: ["instructions"], [aiSteps.classify.id]: ["instructions"],
     [aiSteps.write.id]: ["instructions"], [aiSteps.decide.id]: ["question"], [aiSteps.document.id]: ["instructions"], [aiSteps.research.id]: ["question"],
   };
-  const verifyStep: StepVerifier = async (_context, _definition, _pointer, task: FlowTask) => {
+  const verifyStep: StepVerifier = async (context, _definition, pointer, task: FlowTask) => {
     const { call, with: input = {} } = task as { call: string; with?: Record<string, unknown> };
     const findings: StepFinding[] = [];
+    // The skills an Ask step applies must be its owner's and on now, as whom the flow will run as (FLW-016, FAT-14).
+    if (call.split(":")[0] === aiSteps.ask.id && input.skills !== undefined) {
+      const ids = skillIds(input.skills);
+      const name = stepName(pointer);
+      if (!ids) {
+        findings.push({ severity: "error", code: "skills_chosen", path: "/skills", message: `The step ${name} works out its skills from a variable.`, fix: "Choose the skills by name in the step." });
+      } else if (ids.length && !options.skills) {
+        findings.push({ severity: "error", code: "skills_unavailable", path: "/skills", message: `The step ${name} applies skills, and this server has no Copilot to keep them.`, fix: "Take the skills out of the step, or ask an administrator to install Copilot." });
+      } else if (ids.length) {
+        for (const refused of (await options.skills!.applicable(context, ids)).refused) {
+          findings.push({
+            severity: "error", code: "skill_off", path: "/skills",
+            message: `The step ${name} applies the skill ${refused.name ?? refused.id}, which cannot be used: ${refused.reason}`,
+            fix: "Turn the skill on in Copilot's Skills, or take it out of the step.",
+          });
+        }
+      }
+    }
     for (const field of authored[call.split(":")[0]] ?? []) {
       if (isExpression(input[field])) {
         findings.push({

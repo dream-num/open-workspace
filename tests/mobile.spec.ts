@@ -29,6 +29,40 @@ for (const kind of kinds) {
   });
 }
 
+/*
+ * Version history on a phone (MW2). The phone header leaves it to the SDK's mobile interface, so the shell's own button
+ * is in the page but not drawn; whether it can run says whether the product registered a history on the phone.
+ * Sheets has Univer's mobile part, which is named apart from its desktop plugin (phone.sheet.ts); Docs has none.
+ */
+const historyButton = (page: Page) => page.locator('.editor-header-actions button[aria-label="Version history"]');
+
+test("MW2 opens a spreadsheet's version history in Univer's phone interface", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/#/sheet");
+  await page.getByRole("button", { name: /^Create new / }).tap();
+  await expect(page.locator(".editor-shell.editor-sheet.editor-mobile")).toBeVisible();
+  await saved(page, 60_000);
+  const history = historyButton(page);
+  await expect(history).toBeHidden();
+  await expect(history).toBeEnabled({ timeout: 30_000 });
+  await history.dispatchEvent("click");
+  // Univer's mobile history has no title: it lists the versions, the current one first.
+  await expect(page.getByText("Current Version").first()).toBeVisible({ timeout: 30_000 });
+  expect(errors).toEqual([]);
+});
+
+test("MW2 leaves a document's version history off a phone, where Univer has no mobile part for it", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/#/doc");
+  await page.getByRole("button", { name: /^Create new / }).tap();
+  await expect(page.locator(".editor-shell.editor-doc.editor-mobile")).toBeVisible();
+  await saved(page, 60_000);
+  await expect(historyButton(page)).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
 test("MW2 edits a PDF on a phone and restores its pages after reopening", async ({ page }) => {
   await page.goto("/#/pdf");
   await page.getByRole("button", { name: /^Create new / }).tap();

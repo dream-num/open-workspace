@@ -66,6 +66,13 @@
 /* Reporting: the audit log and the tasks, as tables with filters above them. */
 .ad-filters { display: flex; gap: 8px; max-width: 1040px; }
 .ad-filters .ad-input { flex: 1; max-width: 320px; }
+/* The audit's filters (ENT-015): labelled fields that wrap, after Reporting › Audit and investigation's search row. */
+.ad-audit-filters { flex-wrap: wrap; align-items: flex-end; gap: 12px 8px; margin-bottom: 8px; }
+.ad-field { display: flex; flex-direction: column; gap: 4px; min-width: 160px; flex: 1; max-width: 240px; color: #444746; font: 500 12px/16px var(--ph-heading); }
+.ad-field .ad-input { max-width: none; }
+.ad-audit-export { display: flex; gap: 8px; margin-left: auto; }
+.ad-link { padding: 0; border: 0; background: none; color: #0b57d0; cursor: pointer; text-align: start; }
+.ad-link:hover .ad-code, .ad-link:focus-visible .ad-code { text-decoration: underline; }
 .ad-code { font: 400 12px/16px "Roboto Mono", ui-monospace, monospace; color: #1f1f1f; }
 .ad-status.refused, .ad-status.task-failed { background: #fce8e6; color: #b3261e; }
 .ad-status.task-queued, .ad-status.task-waiting, .ad-status.task-retrying { background: #fef7e0; color: #b06000; }
@@ -89,5 +96,7 @@
   .ad-group-console .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
   .ad-group-console .ad-input { max-width: 100%; }
   .ad-group-console .ad-actions { flex-wrap: wrap; }
+  .ad-group-console .ad-field { max-width: none; flex-basis: 100%; }
+  .ad-group-console .ad-audit-export { margin-left: 0; }
   .ad-group-console .ad-table th, .ad-group-console .ad-table td { padding-inline: 12px; }
 }

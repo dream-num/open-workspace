@@ -4,12 +4,13 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
   AGENT_NAME_MAX, AGENT_NOTE_MAX, AGENT_NOTES_MAX, agentApps, agentPersonaIds, firstFace, firstName, isAgentFace, NAMES_SETTING, namesFor,
-  type AgentChange, type AgentNote, type AgentView,
+  type AgentChange, type AgentFace, type AgentNote, type AgentView, type FaceMood, type FaceState,
 } from "@open-workspace/copilot-contracts";
 import { agentLabel, type AgentAccounts, type AgentLimit } from "@open-workspace/server-core/agents";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { checkedDefinition, stillSvg } from "./face.ts";
 import type { Policy } from "./policy.ts";
 import type { CopilotRepository, StoredAgent } from "./repository.ts";
 
@@ -85,6 +86,8 @@ export function createAgents(options: AgentsOptions) {
     const made: StoredAgent = {
       workspace: context.workspace, person: context.actor.id, id, name: account?.name ?? name, persona: "cheerful", face: firstFace(id), version: 1, createdAt: at, updatedAt: at,
     };
+    // Its face's definition is checked before the face is kept (decision 0061, point 7).
+    checkedDefinition(made.face);
     const kept = await repository.atomically(async (store) => {
       if (!await store.putAgent(made, 0)) return undefined;
       await events?.publish(context, "copilot.agent.created", { agent: id, name: made.name }, { subject: id });
@@ -111,6 +114,19 @@ export function createAgents(options: AgentsOptions) {
       return view(await ensure(context), context.actor.name);
     },
 
+    /**
+     * The caller's agent's face drawn still, as SVG (decision 0061, point 5): its own face, or a face of the set given
+     * to see it before keeping it, in a state and a mood, named by the agent's label.
+     */
+    async face(context: ExecutionContext, input: { face?: AgentFace; state?: FaceState; mood?: FaceMood; size?: number }) {
+      const agent = await view(await ensure(context), context.actor.name);
+      if (input.face !== undefined && !isAgentFace(input.face)) throw new WorkspaceError("invalid_input", "A face is a shape of the workspace's set, a body color and an eyes' color, each as #rrggbb.");
+      const face = input.face ? { shape: input.face.shape, color: input.face.color.toLowerCase(), eyes: input.face.eyes.toLowerCase() } : agent.face;
+      // A suspended agent is shown still at rest, whatever state is asked (WSA-001).
+      const state = agent.state === "suspended" ? "idle" : input.state ?? "idle";
+      return { face, state, mood: input.mood ?? "neutral", label: agent.label, svg: stillSvg(face, { label: agent.label, state, mood: input.mood, size: input.size }) };
+    },
+
     async update(context: ExecutionContext, change: AgentChange): Promise<AgentView> {
       const current = await ensure(context);
       if (change.expectedVersion !== current.version) throw new WorkspaceError("conflict", `The agent was changed since it was read (version ${current.version}, read at ${change.expectedVersion}). Read it again.`);
@@ -132,6 +148,7 @@ export function createAgents(options: AgentsOptions) {
         // A face is a shape of the set and two colors, nothing else: no picture and no face from elsewhere (decision 0060).
         if (!isAgentFace(change.face)) throw new WorkspaceError("invalid_input", "A face is a shape of the workspace's set, a body color and an eyes' color, each as #rrggbb.");
         const face = { shape: change.face.shape, color: change.face.color.toLowerCase(), eyes: change.face.eyes.toLowerCase() };
+        checkedDefinition(face);
         if (JSON.stringify(face) !== JSON.stringify(current.face)) { next.face = face; changed.push("face"); }
       }
       if (!changed.length) return view(current, context.actor.name);

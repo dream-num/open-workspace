@@ -3,6 +3,8 @@ import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlo
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
+import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
+import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -13,6 +15,7 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -32,6 +35,7 @@ import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.t
 import { startSchedules } from "./schedule.ts";
 import { agentCapabilities } from "./agents.ts";
 import { startTables } from "./tables.ts";
+import { startJudgments } from "./judgment.ts";
 
 /*
  * Flows across modules (W7, F1; docs/design/automation.md). A flow's starter is an event some module declares or
@@ -196,8 +200,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents), ...Object.values(tableEvents)], configuration: automationSettings,
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
@@ -240,7 +244,7 @@ export const automation: ServerModule = {
     }) : undefined;
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
-    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace) });
+    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
@@ -254,8 +258,13 @@ export const automation: ServerModule = {
     Object.assign(steps, durable.steps);
     // Flows that start on a table read it through the office module's capabilities, as whom they run as (F4).
     const tables = startTables({ repository, registry, events, runner, blocked: settings.blocked, now, limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }) });
+    // Flows that start on their owner's Workspace Agent's judgment (WA4): the agent is asked only when what it watches changes.
+    const judgments = startJudgments({
+      repository, tasks, events, runner, agents: () => services.find(FLOW_AGENTS), blocked: settings.blocked, now,
+      runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
+    });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
     const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 
@@ -320,6 +329,7 @@ export const automation: ServerModule = {
       await registry.execute("drive.file.trash", { id }, asked);
       await repository.atomically(async (store) => {
         await store.removeDocumentFlow(context.workspace, id);
+        await store.removeAgentWatch(context.workspace, id);
         await events.publish(context, flowEvents.deleted.type, { id }, { subject: id });
       });
       return { deleted: id };
@@ -334,6 +344,7 @@ export const automation: ServerModule = {
         ...(connections?.capabilities ?? []),
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,
+        ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
         }, (input, context) => schedules.preview(input, context)),

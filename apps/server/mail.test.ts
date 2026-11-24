@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { addMailTest, releaseUrl, startMailTest, STALWART } from "./bin/mail.mjs";
+
+/*
+ * `open-workspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
+ * tests/support packed as a release archive in Stalwart's place: fetched, checked by its checksum, unpacked, set to
+ * listen on the loopback address only and to refuse other domains, Alice and Bob made and writing to each other, run
+ * again without losing anything, and run by `open-workspace start` with the mail still there. Upstream's real binary is
+ * not run here: what Stalwart itself does with these requests is checked only against the stand-in.
+ */
+
+const standIn = fileURLToPath(new URL("../../tests/support/jmap-server.mjs", import.meta.url));
+const loadClient = () => import("@open-workspace/mail-server/stalwart");
+
+async function fakeRelease(root: string) {
+  const program = join(root, "program");
+  execFileSync("mkdir", ["-p", program]);
+  await writeFile(join(program, "stalwart"), `#!/bin/sh\nexec "${process.execPath}" "${standIn}" "$@"\n`, { mode: 0o755 });
+  const archive = join(root, "stalwart-test.tar.gz");
+  execFileSync("tar", ["-czf", archive, "-C", program, "stalwart"]);
+  const bytes = await readFile(archive);
+  const release = { version: "0.0.0-test", assets: { "test-os": { file: "stalwart-test.tar.gz", sha256: createHash("sha256").update(bytes).digest("hex") } } };
+  const url = releaseUrl(release.version, "stalwart-test.tar.gz");
+  const fetched: string[] = [];
+  const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    const address = String(input);
+    if (address === url) { fetched.push(address); return new Response(bytes); }
+    return fetch(input, init);
+  }) as typeof fetch;
+  return { release, fetcher, fetched };
+}
+
+test("the pinned release names upstream's macOS ARM64 archive with its checksum", () => {
+  const asset = STALWART.assets["darwin-arm64"];
+  assert.equal(asset.file, "stalwart-aarch64-apple-darwin.tar.gz");
+  assert.match(asset.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(releaseUrl(STALWART.version, asset.file), `https://github.com/stalwartlabs/stalwart/releases/download/v${STALWART.version}/stalwart-aarch64-apple-darwin.tar.gz`);
+});
+
+test("add mail --test sets up Alice and Bob on the loopback address, keeps them on a retry and runs them at start (MAT-01)", { timeout: 120_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-mail-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { release, fetcher, fetched } = await fakeRelease(root);
+  const data = join(root, "data");
+  const lines: string[] = [];
+  const log = (line: string) => { lines.push(line); };
+
+  const first = await addMailTest({ data, platform: "test-os", release, fetch: fetcher, loadClient, log });
+  assert.equal(fetched.length, 1);
+  assert.ok(lines.some((line) => line.includes("Made alice@openworkspace.test")));
+  assert.ok(lines.some((line) => line.includes("exchanged a message")));
+  const file = join(data, "mail", "connection.json");
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // The output says where and who, never the secrets.
+  assert.ok(lines.every((line) => !line.includes(first.secret) && !line.includes(first.passwords.alice)));
+
+  // Run again, as after a failure: the release is not fetched again, the secrets and accounts are kept.
+  lines.length = 0;
+  const second = await addMailTest({ data, platform: "test-os", release, fetch: fetcher, loadClient, log });
+  assert.equal(fetched.length, 1);
+  assert.equal(second.secret, first.secret);
+  assert.equal(second.port, first.port);
+  assert.ok(!lines.some((line) => line.startsWith("Made")), lines.join("\n"));
+
+  // `open-workspace start`: the instance runs beside the server, which is told where it is; the mail is still there.
+  const env: Record<string, string | undefined> = {};
+  const child = await startMailTest(data, env);
+  assert.ok(child);
+  t.after(async () => { if (child.exitCode === null) { const exited = once(child, "exit"); child.kill("SIGTERM"); await exited; } });
+  assert.deepEqual({ ...env, WORKSPACE_MAIL_STALWART_SECRET: env.WORKSPACE_MAIL_STALWART_SECRET === first.secret }, {
+    WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: `http://127.0.0.1:${first.port}`, WORKSPACE_MAIL_STALWART_USER: "admin", WORKSPACE_MAIL_STALWART_SECRET: true,
+  });
+  const { stalwartClient } = await loadClient();
+  const client = stalwartClient({ url: env.WORKSPACE_MAIL_STALWART_URL!, user: "admin", secret: first.secret });
+  for (let tries = 0; ; tries++) {
+    try { await client.domains(); break; } catch (error) { if (tries > 100) throw error; await new Promise((resolve) => setTimeout(resolve, 100)); }
+  }
+  // Both runs' welcome messages are in Bob's inbox: nothing was lost when the instance stopped and started.
+  assert.equal((await client.list("bob@openworkspace.test", 10)).filter((email) => email.subject === "Welcome to Open Workspace mail").length, 2);
+  assert.deepEqual((await client.accounts()).map((account) => account.address).sort(), ["alice@openworkspace.test", "bob@openworkspace.test"]);
+
+  // A deployment that names its own mail server keeps it, and nothing is started.
+  assert.equal(await startMailTest(data, { WORKSPACE_MAIL_STALWART_URL: "https://mail.example.com" }), undefined);
+});
+
+test("add mail --test runs nothing whose checksum differs, and says which platforms it supports", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-mail-refused-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { release, fetcher } = await fakeRelease(root);
+  const tampered = { ...release, assets: { "test-os": { ...release.assets["test-os"], sha256: "0".repeat(64) } } };
+  await assert.rejects(addMailTest({ data: join(root, "a"), platform: "test-os", release: tampered, fetch: fetcher, loadClient, log: () => {} }), /does not match its pinned checksum/);
+  await assert.rejects(stat(join(root, "a", "mail", "stalwart-0.0.0-test", "stalwart")));
+  await assert.rejects(addMailTest({ data: join(root, "b"), platform: "plan9-mips", release, fetch: fetcher, loadClient, log: () => {} }), /runs on test-os for now, and this machine is plan9-mips/);
+});

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | [Mail](../../docs/requirements-mail.md): MAIL-001 to MAIL-094, scenarios MAT-01 to MAT-22; COM-02, COM-05, COM-08, CON-01 to CON-04, GLB-025, GLB-049 |
 | Read first | [The Mail requirements](../../docs/requirements-mail.md), [decision 0027](../../docs/decisions/0027-mail-providers-and-stalwart.md), [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Gmail, measured](../../docs/ui/mail.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/organization`; `modules/drive` and `modules/office` for sheet cards |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
+| Today | E1 in progress: the contract (`contracts/`: the provider with its declared abilities, mailboxes, bindings, sends, delivery records and the event `mail.connection.tested`); Stalwart over JMAP with the management objects of its 1.x line, reaching each organization's instance by its settings and acting in a person's mailbox by Stalwart's master login; the settings and secret of MAIL-003; the capabilities `mail.status.get`, `mail.mailbox.list`, `mail.admin.overview.get` and `mail.admin.connection.test`; Admin › Apps › Mail (not configured with the three ways on, the state, address, domains and test mailboxes, the connection test); `open-workspace add mail --test` (apps/server/bin/mail.mjs) with Stalwart 1.2.0 for macOS ARM64 pinned by its checksum, run by `open-workspace start`. Checked against the JMAP stand-in of tests/support, not a running Stalwart. `client/`'s app is still greyed in the launcher until Web Mail (E2). |
 
 ## Owns
 
@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| E1 | The contract; Stalwart over JMAP; Admin › Apps › Mail; the local test (MAT-01) | planned |
+| E1 | The contract; Stalwart over JMAP; Admin › Apps › Mail; the local test (MAT-01) | in progress |
 | E2 | Web Mail, sending once, the menu of mailboxes, shared mailboxes on Stalwart (MAT-02, MAT-04 in part) | planned |
 | E3 | Gmail, Microsoft 365, IMAP with SMTP (MAT-06 to MAT-08) | planned |
 | E4 | Delivery tracking, messages as attachments, sheet cards, privacy (MAT-03, MAT-04, MAT-09, MAT-10) | planned |

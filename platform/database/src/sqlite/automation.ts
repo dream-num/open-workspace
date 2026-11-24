@@ -2,8 +2,8 @@ import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues,
-  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -73,12 +73,26 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     ON CONFLICT (workspace_id, flow_id) DO UPDATE SET ${updates(watchColumns, ["workspace_id", "flow_id"])}`);
   const advanceTableWatch = sql("UPDATE automation_table_watches SET seen = ?, added = ?, checked_at = ?, version = version + 1 WHERE workspace_id = ? AND flow_id = ? AND version = ?");
   const removeTableWatch = sql("DELETE FROM automation_table_watches WHERE workspace_id = ? AND flow_id = ?");
+  const agentWatch = sql("SELECT * FROM automation_agent_watches WHERE workspace_id = ? AND flow_id = ?");
+  const agentWatches = sql("SELECT * FROM automation_agent_watches WHERE workspace_id = ? AND armed = 1 ORDER BY flow_id");
+  const putAgentWatch = sql(`INSERT INTO automation_agent_watches (${agentWatchColumns}) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, flow_id) DO UPDATE SET armed = excluded.armed, version = excluded.version, body = excluded.body`);
+  const changeAgentWatch = sql("UPDATE automation_agent_watches SET armed = ?, version = ?, body = ? WHERE workspace_id = ? AND flow_id = ? AND version = ?");
+  const removeAgentWatch = sql("DELETE FROM automation_agent_watches WHERE workspace_id = ? AND flow_id = ?");
   return repositoryOf<AutomationRepository>(database, {
     tableWatch: (workspace, flowId) => { const row = tableWatch.get(workspace, flowId) as WatchRow | undefined; return row && watchRow(row); },
     tableWatches: (workspace, file) => (tableWatches.all(workspace, file) as WatchRow[]).map(watchRow),
     putTableWatch: (watch) => void putTableWatch.run(...watchValues(watch) as never[]),
     advanceTableWatch: (workspace, flowId, version, { seen, added, checkedAt }) => advanceTableWatch.run(seen, added, checkedAt, workspace, flowId, version).changes > 0,
     removeTableWatch: (workspace, flowId) => void removeTableWatch.run(workspace, flowId),
+    agentWatch: (workspace, flowId) => { const row = agentWatch.get(workspace, flowId) as AgentWatchRow | undefined; return row && agentWatchRow(row); },
+    agentWatches: (workspace) => (agentWatches.all(workspace) as AgentWatchRow[]).map(agentWatchRow),
+    putAgentWatch: (watch, expectedVersion) => {
+      const [workspace, flowId, armed, version, body] = agentWatchValues(watch);
+      if (expectedVersion === undefined) { putAgentWatch.run(workspace, flowId, armed, version, body); return true; }
+      return changeAgentWatch.run(armed, version, body, workspace, flowId, expectedVersion).changes > 0;
+    },
+    removeAgentWatch: (workspace, flowId) => void removeAgentWatch.run(workspace, flowId),
     connections: (workspace) => (connections.all(workspace) as ConnectionRow[]).map(connectionRow),
     connection: (workspace, id) => { const row = connection.get(workspace, id) as ConnectionRow | undefined; return row && connectionRow(row); },
     putConnection: (entry) => void putConnection.run(...connectionValues(entry)),

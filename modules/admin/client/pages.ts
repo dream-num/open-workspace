@@ -11,5 +11,7 @@ export const reportPages: AdminPage[] = [
   // The region module's pages (G9). The first takes the place the console kept for it and stands above the module's
   // settings, which are the residency policy; the second is the deployment's administrators'.
   { id: "region.settings", section: "account", name: "Data regions", messages: "admin", order: 40, Page: lazy(() => import("./regions")) },
+  // The RTC module's page (R8), which has no client side either: how calls are set up, above its settings.
+  { id: "rtc.settings", section: "apps", name: "Calls", messages: "admin", order: 34, Page: lazy(() => import("./calls")) },
   { id: "region.operations", section: "reporting", name: "Operations", messages: "admin", order: 30, deployment: true, Page: lazy(() => import("./operations")) },
 ];

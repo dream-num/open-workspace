@@ -1,4 +1,4 @@
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -6,7 +6,7 @@ export function memoryAutomation(): AutomationRepository {
     adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
     connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
-    watches: new Map<string, TableWatch>(),
+    watches: new Map<string, TableWatch>(), agentWatches: new Map<string, AgentWatch>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
@@ -157,6 +157,17 @@ export function memoryAutomation(): AutomationRepository {
       return true;
     },
     async removeTableWatch(workspace, flow) { state.watches.delete(`${workspace}:${flow}`); },
+    async agentWatch(workspace, flow) { const found = state.agentWatches.get(`${workspace}:${flow}`); return found && copy(found); },
+    async agentWatches(workspace) {
+      return [...state.agentWatches.values()].filter((watch) => watch.workspace === workspace && watch.armed).sort((left, right) => left.flow.localeCompare(right.flow)).map(copy);
+    },
+    async putAgentWatch(watch, expectedVersion) {
+      const key = `${watch.workspace}:${watch.flow}`;
+      if (expectedVersion !== undefined && state.agentWatches.get(key)?.version !== expectedVersion) return false;
+      state.agentWatches.set(key, copy(watch));
+      return true;
+    },
+    async removeAgentWatch(workspace, flow) { state.agentWatches.delete(`${workspace}:${flow}`); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

@@ -93,6 +93,29 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 - R9: capacity measured on the target hardware, simulcast, active speakers.
 - R10: the protocol's conformance kit for the native apps.
 
+## R8: calls as a part of the platform
+
+What makes calls a module like the others: what it declares, what it says about itself, what an organization and a deployment set, where its media may go, and what turning it off means.
+
+| Part | File | Does |
+| --- | --- | --- |
+| The provider | `server/providers.ts` | The media providers calls can be bound to (`rtc.provider`), each with the workspace's signaling and media protocols, what it carries, where it runs (a media service of its own, never the API, RTC-003) and the outside clients that can join its calls: none. A call card in a conversation whose text Matrix carries does not let Matrix clients join (RTC-005). Another engine, Rust or other, is another service speaking the same media protocol at the configured address: `node.describe` says what it is, and nothing else changes (RAT-02) |
+| What calls can do | `server/status.ts` | `rtc.service.get`, everyone's, on every channel: the provider, whether a call joined now carries media and why not, whether STUN and TURN are set and whether devices get them (not yet: R4), the organization's defaults. Read from the settings and the policy only. `rtc.deployment.check`, administration: asks the media service to describe itself, signed, and checks the grant key, the region and the STUN and TURN addresses, each check `ok`, `degraded` or `failed` with whether it changes only what people get (`display`) or stops work (`business`), as Reporting › Operations does. Neither answers an address or a secret |
+| Where the media is computed | `server/residency.ts` | `rtc.mediaRegion` declares the media service's region. Every join that would place a room asks the region module's check for `process` there first, in the API; a refusal is audited by the region module, and the call goes on without media, `media.state` `not_configured` with the reason, no grant, no room. A service whose region nobody declared does not meet a policy that limits processing (RTC-050). The media service is declared as a provider, so that the operations view and a move's plan see it |
+| Turned off | `server/index.ts` | Where the organization turned the module off (`workspace.module.turn`), the registry refuses `rtc.*` itself; the calls port refuses `start`, `join` and `answer`, which Chat and Meet reach without going through rtc's capabilities, and answers `available()`, which Meet gives as the availability of what holds a meeting (RAT-01) |
+| Defaults | `server/settings.ts`, `server/index.ts` | `rtc.screenSharing`, the organization's: who may share a screen in a call that starts, unless its origin says otherwise. A call that runs keeps its rules |
+| Flows | none of its own | Every `rtc.*` event is a starter and every capability on the `automation` channel a step, as for any module; `rtc.deployment.check` is not one |
+
+### Settings added
+
+| Setting | Scope | Default | Source |
+| --- | --- | --- | --- |
+| `rtc.provider` | The deployment's | `mediasoup` | The only provider registered |
+| `rtc.mediaRegion` | The deployment's | None: undeclared | RTC-050, RTC-061 |
+| `rtc.screenSharing` | The organization's | `everyone` | Google Meet's default: everyone in a call may present unless host management says otherwise |
+
+The media service's own start-up variables (its listening address, announced address, ports and workers, section 9.2) are its own, read by `services/media`, and not settings of the workspace.
+
 ## Open
 
 - **A session's actions leave out what a host stopped.** `session.open` answers `you.actions` without the publishing action of a source a host stopped, though the participant may turn it on again by their own `producer.create` where the rules allow. The page therefore takes the rules from `rtc.call.get`, which answers them by role and policy alone. Whether the session's answer should say the same is to be decided with the protocol's next addition.
@@ -100,3 +123,7 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 - **Where the shared call client lives.** The requirements name `modules/rtc/client`; Chat and Meet both need it, and a module may not import another. Today it is `modules/meet/client/call/`, used by Meet's page, which Chat's calls open. A contribution point of the client core, or a place in it, is to be decided when Chat shows media in its own page.
 - **A second media node.** The binding records the node and the lease, and one service is configured by URL. Placing calls across several nodes, and draining one, needs a list of nodes and their measured capacity (RTC-051).
 - **The three numbers above** are ours and not a published default of the industry; they are settings, to be confirmed by measurement.
+- **Chat's conversations offer a call where calls are off.** Chat computes `may.call` from calls being installed, and its page shows the button where Meet is installed; neither asks the organization. Starting one is refused with the reason, since the calls port refuses it. The fix is Chat's: give `calls.available()` as the availability of `chat.call.start` and as `may.call`, and let the page read the session's `servicesOff`. It was left out because R8's parts are rtc, meet and admin.
+- **A policy that changes during a call.** The region is asked at every join, so nobody new gets media in a region the policy no longer allows; media already flowing in a running call goes on until the call is placed again. Whether a change of the residency policy should end the media of running calls is not settled.
+- **Several providers at once.** One provider is chosen per deployment. Choosing one per organization, or a second for calls in another region, needs a list of media services with their regions, which comes with a second media node (RTC-051).
+- **Turning RTC off for an organization does not turn Meet off.** Meet stays in the launcher and its meetings work, with what holds one disabled with the reason. Whether turning a service off should turn off the services that require it (`module.json`'s `requires`) is a question for the platform.

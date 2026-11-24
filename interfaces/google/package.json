@@ -3,8 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The default workspace design tokens",
+  "description": "The default interface pack: Google Workspace's look, its design tokens and the pack that names them",
   "exports": {
+    ".": "./index.ts",
     "./tokens.css": "./tokens.css"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*"
   }
 }

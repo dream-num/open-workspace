@@ -85,6 +85,26 @@ Account › Data regions and Reporting › Operations were built with G9 on 2026
 | Operations | Not there: Google runs its own servers | Reporting › Operations, for the deployment's administrators: a table of checks, each "Working", "Degraded" or "Not working" and whether it affects "Only what is shown" or "Whether work goes on"; the runtime's versions; the languages with what the page's catalogs lack; where providers keep and compute data and whether the organization's policy allows each |
 
 At 390 px the facts table's first column narrows to 120px, the forms use one column, and each table scrolls inside itself; `tests/regions.spec.ts` checks that the document is no wider than the screen, in Chinese. That test was written and not run when this was recorded.
+## Calls (R8)
+
+Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opened** for it: the agent that built it had no browser, so Apps › Google Workspace › Google Meet was not captured at 1440×900 or 390×844 and no new measure was taken. It follows what was read of Google Meet's settings on 2026-11-23 ([Apps](#apps)) and the console's own tables, rows and buttons, already measured; whoever reviews the pull request puts the two side by side and records what differs.
+
+| Part | Google Admin console › Apps › Google Workspace › Google Meet | Here |
+| --- | --- | --- |
+| Where | One page per service under Google Workspace, with the status card first | Apps › Calls, the RTC module's settings page (`rtc.settings`, `modules/admin/client/calls.tsx`), since calls are shared by Meet and Chat; Meet's own settings stay on Apps › Meet |
+| Status | Status, ON or OFF for everyone, a group or a unit | The switch in Apps › Overview, as for every service. With Calls off, Meet's home page says so and disables what would hold a meeting |
+| The media | Not there: Google runs its own | "Media provider": the provider and its protocols, what the media service answered, and "Outside clients that can join", None, never Matrix clients, SIP or the telephone network (RTC-005) |
+| Checks | Not there | "Checks", the table of Reporting › Operations: Provider, Media service, Join grant key, Region of the media, STUN and TURN, each "Working", "Degraded" or "Not working" with whether it affects only what is shown, and "Check again" |
+| Settings | Cards: Meet video settings, safety settings, Gemini settings | The module's settings drawn by the console under the page: the organization's "Screen sharing in new calls" with its Change, and the deployment's media service address, secret, region, provider, time limit, signaling limits, STUN and TURN and grant key as they are. Recording's, transcription's and the safety settings (who may join, waiting rooms, access) stay on their own modules' pages |
+
+What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
+
+## Mail (E1)
+
+Admin › Apps › Mail (MAIL-010) is Mail's own settings page: rows of the console's measured settings ("A service's settings" below) above Mail's settings, which the console draws. Before a mail server is connected, a Status row says "Not configured" and three rows offer the ways on: the local test's command, an instance of the organization's own (the settings below), and a production instance by the deployment guide, disabled with the step that brings it (E5). Once connected: the status with "Test the connection" and each check's result, the address, the domains with the number of accounts, and in test mode the test mailboxes, with "Open in Web Mail" disabled until E2.
+
+Not measured: Gmail's page in Google's console (Apps › Google Workspace › Gmail, whose closed cards are listed under "Apps" below) was not captured or compared for E1, since the session that built it had no access to Google's products. Its sizes, colors and spacing are the console's measured ones, and the comparison is left to the review.
+
 ## Brand (U4)
 
 Admin › Account › Brand, built on 2026-11-24. **No Google screen was opened or measured for it.** What it follows is Google's published help, [Add your logo to Google Workspace](https://knowledge.workspace.google.com/admin/getting-started/add-your-logo-to-google-workspace), read that day, and the console's own rows as measured [below](#a-services-settings). The screens issue #18 names (Account › Account settings › Personalization, and a custom logo in Drive's header) remain to be captured and compared.
@@ -239,6 +259,20 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Event texts | An event says what changed in one line, naming the setting, the object and both values: "Group <address> created", "User <address> created under group <address>", "WHO_CAN_JOIN for group <address> changed from CAN_REQUEST_TO_JOIN to ALL_IN_DOMAIN_CAN_JOIN", "A license for … Business Plus sku was assigned to the user <address>" |
 
 What differs here is in "What differs" above and in each table's last column. The console's own conventions that this application does not follow on purpose: organizational units, and a settings page per service reached from a list of services rather than one page per module.
+
+## Handing over (EN1)
+
+Directory › Users removes a member with the "Transfer data" step of Google's Delete user dialog (ENT-014): under the dialog's lead, a section "Transfer data" with "Drive and Docs" on by default and "Transfer to", a select of the organization's active members, required while the transfer is on; the destructive action stays disabled until a successor is chosen. The handing over runs first (`drive.admin.owner.transfer`), then the removal. The section is a `fieldset` with a 1px `#c4c7c5` line above it and 16px of space, its legend 500 14px/20px `#1f1f1f`, the note 12px/16px `#444746`, the fields as the organization's other dialogs draw them (`og-field`, `og-check`).
+
+Not measured: Google's Delete user dialog with "Transfer data" was not captured for this package (the agent that built it had no access to the console). What differs, from Google's published help rather than a measure: Google lists Drive and Docs, Calendar, Looker Studio and others with a checkbox each and transfers in the background with a status in the user's page; here Drive and Docs is the only kind, since flows and sites are not handed over yet, and the transfer finishes before the dialog closes. The next person with access measures the dialog at 1440x900 and 390x844 and records it here.
+
+## Audit (EN1)
+
+Reporting › Audit and investigation answers for a period, a person, a file and a kind of action, and exports what it shows (ENT-015). Above the table, labelled fields that wrap: From and To (dates; To is included), Person (an id), File (an id), Kind (Everything about files, Downloads, Sharing, Administration of files, Signing in and accounts), Action and Outcome as before, and at the end Export CSV and Export JSON as the console's outlined buttons. A column "About" names the file a record is about; choosing it filters the log to that file. A note under the filters says a downloaded or printed copy cannot be taken back and that every download is recorded (ENT-013). On a phone each field takes the whole width.
+
+Fields are 40px high, radius 4px, 1px `#747775`, 14px/20px, their labels 500 12px/16px `#444746` with 4px between; 12px between rows of fields and 8px between fields. These are the console's own measures already recorded above for this application's inputs, not new ones.
+
+Not measured: Google's Drive log events with its filters and export were not captured for this package. What differs from the search card measured on 2026-11-23 (above): Google adds filters one by one as chips from "+ Add a filter" and searches with SEARCH; here the common filters are always shown and the log follows them as they change. Google's "Export all" goes to Sheets or CSV in the background; here it is a file the page downloads, at most 10,000 records, with `truncated` saying when there were more.
 
 ## Group administrators
 

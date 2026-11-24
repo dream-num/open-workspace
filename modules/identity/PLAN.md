@@ -24,6 +24,17 @@ Proves: AT-13, AT-28, AT-29.
 
 Can run beside: `protocols/mcp`, `apps/cli`.
 
+## K5: The embedded editor for apps
+
+Needs: W10, K1. [Decision 0013](../../docs/decisions/0013-clients.md), [design/clients.md](../../docs/design/clients.md).
+
+1. The contract in `platform/core/src/embedding.ts`: `identity.embed.session.create`, the app audience, the bridge's names, the WebView's entry, and the `closed`, `error` and `close` messages (done)
+2. The session on the server, bound to the app's grant and to one file, with the person's role narrowed by the grant (done, `apps/api/src/embedding.ts`)
+3. The page: W10's embedded editor at `/embed/editor?host=app` over the app's bridge, renewing in place, with Back and the closing handshake (done, `platform/client-core/src/embed/`)
+4. Comparison with Google Docs opened from Google Drive's app on a phone, measured into `docs/ui/editor.md` (not done: no access to Google's apps in this step)
+
+Proves: "an app opens, edits and saves a document without a browser session" (`apps/api/src/embedding-app.test.ts` on SQLite and PostgreSQL, `tests/embed.spec.ts`).
+
 ## K6: Service accounts and consent
 
 Needs: K1, W4. [Decision 0056](../../docs/decisions/0056-service-accounts-and-consent.md).

@@ -28,7 +28,8 @@ export const covers: ServerModule = {
         const image = await renderer.render(request.params.unit, request.body);
         // The part of the picture that is the cover, when the renderer could only draw more than that.
         if (image.crop) reply.header(COVER_CROP, image.crop);
-        return reply.type("image/png").send(image.bytes);
+        // A cover shows what a file holds: no cache keeps it for anyone after access is taken away (ENT-012).
+        return reply.type("image/png").header("Cache-Control", "private, no-store").send(image.bytes);
       } catch (error) {
         // 422: this content cannot be drawn, so asking again is pointless. 503: the renderer had trouble (it
         // timed out or lost its browser) and the next request starts a fresh one.

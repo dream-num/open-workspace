@@ -1,6 +1,6 @@
 # Clients: every screen, and apps of their own
 
-Status: the form factors, the links, sign-in for apps, the live channel and push are built; the protocols native apps need beyond what exists are planned, each in the package named below. Answers MOD-01, MOD-02, ARC-04 and the client side of AG-01 and MCP-01; the decision is [0013](../decisions/0013-clients.md).
+Status: the form factors, the links, sign-in for apps, the live channel, push and documents in a WebView are built; the protocols native apps need beyond what exists are planned, each in the package named below. Answers MOD-01, MOD-02, ARC-04 and the client side of AG-01 and MCP-01; the decision is [0013](../decisions/0013-clients.md).
 
 A client is anything a person uses the workspace through. Three kinds exist, and all three use the same server the same way:
 
@@ -27,16 +27,17 @@ The rule is Univer's: a product registers its desktop interface or its mobile on
 
 The Office editors are one module each for both form factors. On a phone they register Univer's mobile workbench and swap every desktop interface plugin for its mobile part by name ([phone.ts](../../modules/office/client/phone.ts), one list per product); a plugin without an interface stays; a desktop interface with no mobile part is left out, as Google's phone editors offer less than their desktop ones. The editor shell then keeps one row: the way home, the name, where it is saved, sharing.
 
-Univer 1.6.0 adds the PDF page overview, editing tools and print menu on a phone. The SDK starts readers in its read-only viewer; printing follows the file’s print permission. These features in the other editors still have only a desktop UI plugin:
+Univer 1.6.0 adds the PDF page overview, editing tools and print menu on a phone. The SDK starts readers in its read-only viewer; printing follows the file’s print permission. Sheets' version history has a mobile part whose name differs from its desktop plugin's, so `phone.sheet.ts` pairs the two, as every list does for the workbench. These features in the other editors still have only a desktop UI plugin, in 1.6.0 and in 1.6.1, the latest release on 2026-11-25:
 
 | Editor | Left out on a phone |
 | --- | --- |
 | Sheets | Notes, pivot charts, slicers |
-| Docs, Smart Docs | References, the table of contents, structured fields |
-| Smart tables | Comments |
-| Whiteboards | Ink, formulas in LaTeX on the board |
+| Docs, Smart Docs | References, the table of contents, structured fields, version history |
+| Slides | Version history |
+| Smart tables | Comments, version history |
+| Whiteboards | Ink, formulas in LaTeX on the board, version history |
 
-Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
+Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`; `modules/office/client/phone.test.ts` fails on the upgrade that brings one and names it. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
 
 ## 2. The protocols native apps speak
 
@@ -53,7 +54,7 @@ Univer has no native SDK, so an app draws lists, navigation and notifications na
 | Push | A notifications module that renders a notification per recipient and sends it through APNs and FCM, with the device's token registered by the app. For calls, a VoIP push that iOS reports to CallKit, a time-sensitive notification in mainland China where CallKit is not allowed, and the phone makers' push services where Google's messaging is missing (RTC-056). The app registers with `notifications.device.register` and reads `PushPayload` of [platform/core/src/notification.ts](../../platform/core/src/notification.ts) | Built ([decision 0052](../decisions/0052-notifications-rendered-per-reader.md)), against a stand-in for the services; on real devices with R10 | K3, R10 |
 | Voice input | One session whatever the engine: `POST /workspace-api/models/voice/sessions` answers which engine listens. With the server's, a WebSocket `/workspace-api/models/voice` (subprotocol `open-workspace.voice.v1`) carries PCM audio one way and text the other, on the messages of [platform/core/src/voice.ts](../../platform/core/src/voice.ts); with the phone's own on-device recognizer, the app recognizes by itself and reports how the session ended, and no audio or text reaches the server ([design/voice-input.md, section 5.4](voice-input.md#54-the-native-apps)) | Built for the page; the apps use the same calls | V1, V4 |
 | Uploads | Resumable: a file is sent in parts, each acknowledged with its offset, so a phone that loses its network goes on where it stopped | Built: tus 1.0 after `drive.upload.start` (K4) | K4, with W11 |
-| Documents | The page's mobile editors in a WebView, opened with a short-lived embedded session for one file (MOD-02) | Not built | K5, with W10 |
+| Documents | The page's mobile editors in a WebView, opened with a short-lived embedded session for one file (MOD-02): `identity.embed.session.create` with the app's token, `/embed/editor?host=app`, and the messages `ready`, `open`, `saved`, `error`, `close` and `closed` over the app's bridge ([guide](../guides/embedding.md#in-a-native-apps-webview)) | Built | K5, with W10 |
 | Lists that change | A change feed with a cursor, so an app asks what changed since it last looked | Not built | W9 |
 | Chat and calls | Their own protocols, written as public protocols from their first package: the chat provider's, and the call signaling with its conformance kit ([requirements](../requirements-rtc-meet.md#6-signaling-media-and-network)) | Not built | M1, R3, R10 |
 
@@ -68,4 +69,4 @@ A native app is released through app stores and lives on phones for months, so w
 
 ## 4. What a native repository receives
 
-The OpenAPI description of a release; the contract tests; the link format and how to claim it; the client registration for sign-in (K1); the event types (K2), the push payloads (K3), and the call signaling with its conformance kit (R10). Each comes with the package that builds it, and `docs/preparation.md` lists the accounts the apps need: an Apple developer team, a Google Play developer account, the APNs key with VoIP pushes, the FCM project, and the phone makers' push accounts.
+The OpenAPI description of a release; the contract tests; the link format and how to claim it; the client registration for sign-in (K1); the event types (K2), the push payloads (K3), the WebView's messages for documents (K5), and the call signaling with its conformance kit (R10). Each comes with the package that builds it, and `docs/preparation.md` lists the accounts the apps need: an Apple developer team, a Google Play developer account, the APNs key with VoIP pushes, the FCM project, and the phone makers' push accounts.

@@ -1,3 +1,4 @@
+import type { JsonWebKey } from "node:crypto";
 import type { SignInKind } from "@open-workspace/core/api";
 import type { ExternalIdentity } from "./repository.ts";
 
@@ -19,4 +20,10 @@ export interface SignInProvider {
   begin(redirect: string): Promise<{ url: string; state: string; memo: string }>;
   /** Checks the provider's answer, the address the browser came back to, and says who signed in. */
   complete(answer: URL, state: string, memo: string): Promise<ExternalIdentity>;
+  /**
+   * For a provider that signs people out of the workspace by its own back channel (OpenID Connect Back-Channel Logout
+   * 1.0, ENT-011): who it is, the client id it knows the workspace by, and the keys it signs with, read again when
+   * `fresh`.
+   */
+  logout?: { audience: string; issuer(): Promise<string>; keys(fresh: boolean): Promise<JsonWebKey[]> };
 }

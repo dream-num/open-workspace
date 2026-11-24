@@ -2,9 +2,11 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import {
-  AGENT_NAME_MAX, AGENT_NOTE_MAX, agentPersonaIds, agentShapes, actDecisions, type AgentChange,
+  AGENT_NAME_MAX, AGENT_NOTE_MAX, agentPersonaIds, agentShapes, actDecisions, faceMoods, faceStates, type AgentChange, type AgentFace,
+  type FaceMood, type FaceState,
 } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { STILL_MAX, STILL_MIN } from "./face.ts";
 import type { Policy } from "./policy.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -104,6 +106,28 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
       },
       output: agent,
     }, (input, call) => agents.update(call, input)),
+
+    define<{ face?: AgentFace; state?: FaceState; mood?: FaceMood; size?: number }>({
+      ...query, id: "copilot.agent.face",
+      description: "Draws the caller's Workspace Agent's face still, as one SVG, by the same package the page moves it with (Open Bot Avatar): for mail, notifications, exports and clients where nothing moves. Its own face, or a face of the set given to see it before keeping it; in one of the six states and a mood; named by the agent's label. A suspended agent is drawn at rest. The SVG holds no script and no link.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          face: { ...face, description: "A face of the set to draw instead of the agent's own; nothing is kept." },
+          state: { type: "string", enum: [...faceStates], description: "What the agent is doing: idle unless given." },
+          mood: { type: "string", enum: [...faceMoods], description: "How it feels: neutral unless given." },
+          size: { type: "integer", minimum: STILL_MIN, maximum: STILL_MAX, description: "Its width and height in pixels; left out, the SVG takes the size of where it is put." },
+        },
+      },
+      output: {
+        type: "object", required: ["face", "state", "mood", "label", "svg"],
+        properties: {
+          face, state: { type: "string", enum: [...faceStates] }, mood: { type: "string", enum: [...faceMoods] },
+          label: { type: "string", description: "The agent's label, which names the picture." },
+          svg: { type: "string", description: "The face as one SVG document, 100 by 100 units, role img with the label as its name." },
+        },
+      },
+    }, (input, call) => agents.face(call, input)),
 
     define({
       ...query, id: "copilot.agent.list", administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,

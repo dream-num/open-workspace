@@ -117,10 +117,7 @@ export default function Users() {
       <button type="button" className="text-button" onClick={() => void navigator.clipboard?.writeText(shown.link)}>{t("organization.users.copyLink")}</button>
     </FormDialog>}
     {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
-    {removing && <FormDialog title={t("organization.users.removeTitle", { name: removing.name })} action={t("organization.users.remove")} destructive
-      onClose={() => setRemoving(undefined)} onSubmit={() => capability("organization.member.remove", { userId: removing.userId }).then(members.reload)}>
-      <p>{t("organization.users.removeLead")}</p>
-    </FormDialog>}
+    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={members.reload}/>}
   </>;
 }
 
@@ -153,5 +150,42 @@ function Reading({ member, self, onClose, onDone }: { member: Member; self: bool
     <p>{t("organization.users.readingLead")}</p>
     <label className="og-field">{t("organization.users.reading")}
       <input value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus/></label>
+  </FormDialog>;
+}
+
+/**
+ * Removing a member, with Google's "Transfer data" step of deleting a user (ENT-014): everything they own in My Drive,
+ * and their place as the last manager of a shared drive, goes to a successor first, then the membership ends. The
+ * handing over is Drive's capability; it runs first, so a refusal leaves the member as they were.
+ */
+function Remove({ member, members, onClose, onDone }: { member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [transfer, setTransfer] = useState(true);
+  const [successor, setSuccessor] = useState("");
+  const others = members.filter((candidate) => candidate.userId !== member.userId && candidate.state === "active" && candidate.role !== "guest");
+  const [handed, setHanded] = useState<{ files: number; drives: number; kept: number }>();
+  const remove = async () => {
+    if (transfer && !handed) {
+      const answer = await capability<{ files: unknown[]; drives: unknown[]; kept: unknown[] }>("drive.admin.owner.transfer", { from: member.userId, to: successor });
+      setHanded({ files: answer.files.length, drives: answer.drives.length, kept: answer.kept.length });
+    }
+    await capability("organization.member.remove", { userId: member.userId });
+    onDone();
+  };
+  return <FormDialog title={t("organization.users.removeTitle", { name: member.name })} action={t("organization.users.remove")} destructive
+    disabled={transfer && !successor} onClose={onClose} onSubmit={remove}>
+    <p>{t("organization.users.removeLead")}</p>
+    <fieldset className="og-transfer">
+      <legend>{t("organization.users.transferTitle")}</legend>
+      <label className="og-check"><input type="checkbox" checked={transfer} onChange={(event) => setTransfer(event.target.checked)}/>
+        {t("organization.users.transferDrive")}</label>
+      {transfer && <label className="og-field">{t("organization.users.transferTo")}
+        <select aria-label={t("organization.users.transferTo")} value={successor} onChange={(event) => setSuccessor(event.target.value)} required>
+          <option value="" disabled>{t("organization.users.transferChoose")}</option>
+          {others.map((candidate) => <option key={candidate.userId} value={candidate.userId}>{candidate.name}{candidate.email ? ` (${candidate.email})` : ""}</option>)}
+        </select></label>}
+      <p className="og-hint">{t("organization.users.transferLead")}</p>
+      {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}</p>}
+    </fieldset>
   </FormDialog>;
 }

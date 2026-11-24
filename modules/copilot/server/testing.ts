@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredWork } from "./repository.ts";
 
 /* What every store of Copilot's conversations does, run against each (memory here, both databases in platform/database). */
 
@@ -36,7 +36,47 @@ const failure = (key: string, change: Partial<StoredFailure> = {}): StoredFailur
   workspace: "default", person: "ada", key, id: `f-${key}`, kind: "modelUnavailable", code: "unavailable", message: "The model is out of reach.", paused: false, count: 1, firstAt: 100, lastAt: 100, ...change,
 });
 
+const skill = (id: string, change: Partial<StoredSkill> = {}): StoredSkill =>
+  ({ workspace: "default", id, scope: "personal", owner: { id: "ada", name: "Ada" }, createdAt: 100, updatedAt: 100, ...change });
+
 export function copilotRepositoryContract(name: string, make: () => CopilotRepository | Promise<CopilotRepository>) {
+  test(`${name}: skills are kept per organization, each person's state of them apart, and a skill goes with every state of it (WA6)`, async () => {
+    const store = await make();
+    const mine = skill("s1", { template: "quick-overview" });
+    const published = skill("o1", { scope: "organization", createdAt: 200, text: { name: "Brand voice", description: "When writing for customers.", instructions: "Plain words." }, publishedFrom: "s1" });
+    await store.putSkill(mine);
+    await store.putSkill(published);
+    await store.putSkill(skill("x1", { workspace: "other" }));
+    assert.deepEqual(await store.skill("default", "s1"), mine);
+    assert.deepEqual(await store.skill("default", "o1"), published);
+    assert.equal(await store.skill("other", "s1"), undefined);
+    assert.deepEqual((await store.skills("default")).map((entry) => entry.id), ["s1", "o1"]);
+    assert.deepEqual((await store.skills("default", "organization")).map((entry) => entry.id), ["o1"]);
+    await store.putSkill({ ...mine, updatedAt: 300, copiedFrom: "s0" });
+    assert.equal((await store.skill("default", "s1"))?.copiedFrom, "s0");
+
+    await store.putSkillState({ workspace: "default", person: "ada", skill: "s1", state: "on", at: 110 });
+    await store.putSkillState({ workspace: "default", person: "ada", skill: "o1", state: "off", at: 120 });
+    await store.putSkillState({ workspace: "default", person: "bob", skill: "o1", state: "on", at: 130 });
+    await store.putSkillState({ workspace: "default", person: "ada", skill: "s1", state: "off", at: 140 });
+    assert.deepEqual((await store.skillStates("default", "ada")).map((entry) => [entry.skill, entry.state, entry.at]), [["o1", "off", 120], ["s1", "off", 140]]);
+    assert.deepEqual((await store.skillStates("default", "bob")).map((entry) => entry.skill), ["o1"]);
+    assert.equal(await store.removeSkill("default", "o1"), true);
+    assert.equal(await store.removeSkill("default", "o1"), false);
+    assert.deepEqual((await store.skillStates("default", "bob")), []);
+    assert.deepEqual((await store.skillStates("default", "ada")).map((entry) => entry.skill), ["s1"]);
+  });
+
+  test(`${name}: a run keeps the skills it was given (WA6)`, async () => {
+    const store = await make();
+    await store.putSession(session("s1"));
+    const used = run("r1", { skills: [{ id: "s1", name: "Weekly status in three bullets", scope: "personal", how: "named" }] });
+    await store.putRun(used);
+    await store.putRun(run("r2", { startedAt: 200 }));
+    assert.deepEqual(await store.run("default", "r1"), used);
+    assert.equal("skills" in (await store.run("default", "r2"))!, false);
+  });
+
   test(`${name}: an agent's work is changed at the version read, and agents with no wake planned are found (WA2)`, async () => {
     const store = await make();
     await store.putAgent(agent("ada"), 0);
@@ -46,7 +86,9 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.equal(await store.putWork(work({ nextWake: 900 }), 0), true);
     assert.equal(await store.putWork(work(), 0), false, "made once");
     assert.equal(await store.putWork(work({ version: 2, calls: 3 }), 2), false, "a change read at another version is refused");
-    const stopped = work({ version: 2, nextWake: 900, stoppedAt: 400, stoppedBy: "ada", calls: 3 });
+    // What its person repeats is kept with the work (WA4).
+    const stopped = work({ version: 2, nextWake: 900, stoppedAt: 400, stoppedBy: "ada", calls: 3,
+      repeats: [{ key: "k1", type: "chat.message.created", seen: [{ at: 300, date: "2026-11-20", weekDay: 5, minute: 960 }], timeZone: "Europe/Berlin", proposedAt: 350 }] });
     assert.equal(await store.putWork(stopped, 1), true);
     assert.deepEqual(await store.work("default", "ada"), stopped);
     assert.deepEqual(await store.unplanned(500, 10), [{ workspace: "default", person: "bob" }]);

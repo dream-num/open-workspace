@@ -293,7 +293,7 @@ export function createWork(options: WorkOptions) {
   // Activity (WSA-013, WSA-065): what the agent did on its own or tried to, with what undoes it.
   async function record(context: ExecutionContext, entry: {
     capability: string; effect: ActivityView["effect"]; outcome: ActivityOutcome; source: WorkSource; run?: string; proposal?: string;
-    rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string;
+    rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) return undefined;
@@ -302,7 +302,8 @@ export function createWork(options: WorkOptions) {
     const stored: StoredActivity = {
       workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
       outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.proposal ? { proposal: entry.proposal } : {}),
-      ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}), ...(undo.resource ? { resource: undo.resource } : {}),
+      ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}),
+      ...(undo.resource ?? entry.resource ? { resource: undo.resource ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       undo: undo.inverse ? { available: true } : { available: false, reason: undo.reason ?? "It cannot be undone from here." }, ...(undo.inverse ? { inverse: undo.inverse } : {}),
     };
     await repository.atomically(async (store) => {
@@ -317,6 +318,7 @@ export function createWork(options: WorkOptions) {
   // Proposals (WSA-012, WSA-066): what the agent may not do directly waits for its person, and lapses as the rules say.
   async function propose(context: ExecutionContext, proposal: {
     capability: string; input: unknown; effect: ProposalView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
+    sources?: StoredActivity["sources"];
   }): Promise<StoredProposal> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) throw new WorkspaceError("not_found", "The person has no agent.");
@@ -336,7 +338,7 @@ export function createWork(options: WorkOptions) {
         title: { id: "copilot.notify.proposal", params: { agent: agent.name, title: stored.title } },
       });
     });
-    await record(context, { capability: stored.capability, effect: stored.effect, outcome: "proposed", source: stored.source, proposal: stored.id, ...(stored.run ? { run: stored.run } : {}), ...(stored.rule ? { rule: stored.rule } : {}), reason: stored.why, title: stored.title });
+    await record(context, { capability: stored.capability, effect: stored.effect, outcome: "proposed", source: stored.source, proposal: stored.id, ...(stored.run ? { run: stored.run } : {}), ...(stored.rule ? { rule: stored.rule } : {}), reason: stored.why, title: stored.title, ...(proposal.sources ? { sources: proposal.sources } : {}) });
     return stored;
   }
 
@@ -605,6 +607,8 @@ export function createWork(options: WorkOptions) {
     plan,
     record,
     propose,
+    /** Why the person's agent does nothing on its own now, or nothing: for what flows ask of it (WA4). */
+    async idle(context: ExecutionContext) { return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context))); },
 
     /** Defines the queue and the wake on the task service, and listens for what concerns people (W14, WSA-014). */
     define() {

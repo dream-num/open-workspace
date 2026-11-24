@@ -1,9 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, workValues,
-  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -14,11 +14,11 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const session = sql("SELECT * FROM copilot_sessions WHERE workspace_id = ? AND id = ?");
   const sessions = sql("SELECT * FROM copilot_sessions WHERE workspace_id = ? AND user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?");
   const removeSession = sql("DELETE FROM copilot_sessions WHERE workspace_id = ? AND id = ? AND user_id = ?");
-  const putRun = sql(`INSERT INTO copilot_runs (${runColumns}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  const putRun = sql(`INSERT INTO copilot_runs (${runColumns}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM copilot_sessions WHERE workspace_id = ? AND id = ? AND user_id = ?
     ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, prompt = excluded.prompt, answer = excluded.answer, target = excluded.target,
       context = excluded.context, profile_version = excluded.profile_version, provider = excluded.provider, use_id = excluded.use_id, started_at = excluded.started_at,
-      ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts, input = excluded.input
+      ended_at = excluded.ended_at, error = excluded.error, steps = excluded.steps, artifacts = excluded.artifacts, input = excluded.input, skills = excluded.skills
         WHERE copilot_runs.user_id = excluded.user_id AND copilot_runs.session_id = excluded.session_id`);
   const run = sql("SELECT r.* FROM copilot_runs r JOIN copilot_sessions s ON s.workspace_id = r.workspace_id AND s.id = r.session_id AND s.user_id = r.user_id WHERE r.workspace_id = ? AND r.id = ?");
   const runs = sql("SELECT r.* FROM copilot_runs r JOIN copilot_sessions s ON s.workspace_id = r.workspace_id AND s.id = r.session_id AND s.user_id = r.user_id WHERE r.workspace_id = ? AND r.session_id = ? AND r.user_id = ? ORDER BY r.started_at, r.id");
@@ -53,6 +53,15 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const putFailure = sql(`INSERT INTO copilot_failures (workspace_id, person_id, key, last_at, resolved_at, body) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, person_id, key) DO UPDATE SET last_at = excluded.last_at, resolved_at = excluded.resolved_at, body = excluded.body`);
   const failures = sql("SELECT body FROM copilot_failures WHERE workspace_id = ? AND person_id = ? AND resolved_at IS NULL ORDER BY last_at DESC, key DESC");
+  const skill = sql("SELECT body FROM copilot_skills WHERE workspace_id = ? AND id = ?");
+  const skills = sql("SELECT body FROM copilot_skills WHERE workspace_id = ? AND (? IS NULL OR scope = ?) ORDER BY created_at, id");
+  const putSkill = sql(`INSERT INTO copilot_skills (workspace_id, id, scope, owner_id, created_at, updated_at, body) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET scope = excluded.scope, owner_id = excluded.owner_id, updated_at = excluded.updated_at, body = excluded.body`);
+  const removeSkill = sql("DELETE FROM copilot_skills WHERE workspace_id = ? AND id = ?");
+  const removeSkillStates = sql("DELETE FROM copilot_skill_states WHERE workspace_id = ? AND skill_id = ?");
+  const skillStates = sql("SELECT * FROM copilot_skill_states WHERE workspace_id = ? AND person_id = ? ORDER BY skill_id");
+  const putSkillState = sql(`INSERT INTO copilot_skill_states (workspace_id, person_id, skill_id, state, at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, person_id, skill_id) DO UPDATE SET state = excluded.state, at = excluded.at`);
   const one = <T>(row: unknown) => row ? bodyOf<T>(row as BodyRow) : undefined;
   const all = <T>(rows: unknown[]) => (rows as BodyRow[]).map((row) => bodyOf<T>(row));
   return repositoryOf<CopilotRepository>(database, {
@@ -102,5 +111,14 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     failure: (workspace, person, key) => one<StoredFailure>(failure.get(workspace, person, key)),
     putFailure(entry) { putFailure.run(...failureValues(entry)); },
     failures: (workspace, person) => all<StoredFailure>(failures.all(workspace, person)),
+    skill: (workspace, id) => one<StoredSkill>(skill.get(workspace, id)),
+    skills: (workspace, scope) => all<StoredSkill>(skills.all(workspace, scope ?? null, scope ?? null)),
+    putSkill(entry) { putSkill.run(...skillValues(entry)); },
+    removeSkill(workspace, id) {
+      removeSkillStates.run(workspace, id);
+      return removeSkill.run(workspace, id).changes > 0;
+    },
+    skillStates: (workspace, person) => (skillStates.all(workspace, person) as SkillStateRow[]).map(skillStateRow),
+    putSkillState(entry) { putSkillState.run(entry.workspace, entry.person, entry.skill, entry.state, entry.at); },
   });
 }

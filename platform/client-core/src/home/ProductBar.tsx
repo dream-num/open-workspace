@@ -7,6 +7,7 @@ import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppPanels } from "../panels";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
+import { shellBarFrame } from "../frames/ShellBarFrame";
 import "./home.css";
 
 /**
@@ -33,26 +34,23 @@ export function ProductBar({ app, search, brand, navigation }: {
   // A page of the organization's own falls back to the organization's brand, and then shows its logo once, here.
   const organization = useBrand();
   const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
-  return <header className={`ph-bar ${brand ? "branded" : ""}`}>
-    <div className="ph-bar-start">
-      <a className="ph-logo" href={appPath(app)}>
-        {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
-        <span>{brand?.name ?? appName(app, locale)}</span>
-      </a>
-    </div>
-    {navigation ? <div className="ph-bar-navigation">{navigation}</div> : search ? <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
+  const Bar = shellBarFrame();
+  return <Bar variant={brand ? "branded" : undefined}
+    mark={<a className="ph-logo" href={appPath(app)}>
+      {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
+      <span>{brand?.name ?? appName(app, locale)}</span>
+    </a>}
+    navigation={navigation}
+    search={search && <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
       <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
       <input ref={field} type="search" placeholder={search.label} aria-label={search.label} value={search.value}
         onChange={(event) => search.onChange(event.target.value)}/>
       {search.value && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
         onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={22}/></button>}
-    </form> : <div/>}
-    <div className="ph-bar-end">
-      {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
-        onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
-      <AppPanels current={app.id}/>
-      <AppsLauncher current={app.id}/>
-      <AccountMenu organization={!brand}/>
-    </div>
-  </header>;
+    </form>}
+    language={other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+      onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+    panels={<AppPanels current={app.id}/>}
+    launcher={<AppsLauncher current={app.id}/>}
+    account={<AccountMenu organization={!brand}/>}/>;
 }

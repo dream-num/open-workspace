@@ -190,10 +190,10 @@
 }
 
 /* The person's agent (WA1): its face, its settings, its rules and its memory. Not measured against Google's pages: see docs/ui/copilot.md, "The agent". */
+/* The face (decision 0061): a box of its size, with Open Bot Avatar's still SVG or its living canvas filling it. */
+.cp-face { display: inline-block; position: relative; flex: none; vertical-align: middle; }
+.cp-face > span, .cp-face-still > svg { display: block; width: 100%; height: 100%; }
 .cp-mark .cp-face { display: block; }
-.cp-face[data-state="thinking"]:not([data-still]) { animation: cp-face-think 1.2s ease-in-out infinite; }
-@keyframes cp-face-think { 50% { transform: translateY(-2px); } }
-@media (prefers-reduced-motion: reduce) { .cp-face { animation: none !important; } }
 .cp-agent-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 16px; }
 .cp-agent-intro .secondary { align-self: flex-start; }
 .cp-agent-label { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -262,3 +262,31 @@
   .ag-head { flex-wrap: wrap; }
   .ag-actions { width: 100%; }
 }
+
+/* Skills (WA6): the tab on Copilot's page, a skill's editor, the templates as Studio's cards (docs/ui/flows.md: 247 wide,
+   radius 12px, a 14px/20px line in on-surface-variant), what @ offers above the composer, and the skills a run used. */
+.cp-skills { display: flex; flex-direction: column; gap: 16px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-skills-new { display: flex; flex-wrap: wrap; gap: 8px; }
+.cp-skills-new button { display: inline-flex; align-items: center; gap: 6px; }
+.cp-skills-heading { margin: 0 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-skill-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cp-skill-list li { display: flex; align-items: center; gap: 8px; }
+.cp-skill-open { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.cp-skill-open:hover { background: var(--ow-color-surface-tonal); }
+.cp-skill-open span, .cp-skill-card span, .cp-mention span { color: var(--ow-color-on-surface-variant); }
+.cp-skill { display: flex; flex-direction: column; gap: 12px; }
+.cp-skill h3 { margin: 0; font: var(--ow-font-weight-medium) 22px/28px var(--ow-font-family-display); }
+.cp-skill-meta, .cp-skill-how { margin: 0; color: var(--ow-color-on-surface-variant); }
+.cp-skill-switch { display: inline-flex; align-items: center; gap: 8px; }
+.cp-skill-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(247px, 100%), 1fr)); gap: 12px; }
+.cp-skill-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface); }
+.cp-skill-card strong { font: var(--ow-font-weight-regular) 22px/28px var(--ow-font-family-display); }
+.cp-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; text-decoration: none; }
+.cp-skill-file { max-width: 720px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.cp-mention { list-style: none; margin: 0 12px 4px; padding: 4px 0; max-height: 240px; overflow: auto; border-radius: 12px; background: var(--ow-color-surface); box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); }
+.cp-mention li { display: flex; flex-direction: column; padding: 8px 16px; cursor: pointer; }
+.cp-mention li[aria-selected="true"], .cp-mention li:hover { background: var(--ow-color-surface-tonal); }
+.cp-used-skills { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+/* The person's rule of which flows' approvals their agent gives (WA4): a list of switches under the settings. */
+.ag-approvals { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 0; border: 0; }
+.ag-check { display: flex; align-items: center; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }

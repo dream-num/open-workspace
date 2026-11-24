@@ -15,6 +15,7 @@ import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
+import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 
 /*
  * The conversation, as Gemini's side panel shows it (docs/ui/copilot.md): what Copilot sees of the open app, a greeting
@@ -140,6 +141,7 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
         : <div key={part.message + index} className="cp-text"><Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown></div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
+    <UsedSkills run={run}/>
     {!working && run.answer.trim() && <ReadAloud run={run}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
@@ -253,9 +255,13 @@ export function Conversation({ wide = false, onAgent }: { wide?: boolean; onAgen
         field.current?.focus();
       });
   };
+  // What @ offers: the person's skills that are used now (WA6).
+  const mention = useSkillMention(draft, field);
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
     if (event.defaultPrevented) return;
+    const taken = mention.keys(event);
+    if (taken !== false) { if (taken !== undefined) write(taken); return; }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
   };
   // Names likely to be said, for engines that take hints: what is open (VOI-009).
@@ -284,10 +290,11 @@ export function Conversation({ wide = false, onAgent }: { wide?: boolean; onAgen
       <p className="cp-tidy-said" role="status">{t("copilot.tidy.proposal")} <q>{proposal.said}</q></p>
       <button type="button" className="cp-tidy-undo" onClick={undoTidy}>{t("copilot.tidy.undo")}</button>
     </div>}
+    <SkillMenu mention={mention} onPick={write}/>
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
       <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")}
-        placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => write(event.target.value)} onKeyDown={keys}/>
+        placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
       {!blocked && <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
         {/* The person's choice of having each new answer read aloud, in the voice input's menu with their other voice choices. */}
         {reading.choice && <label className="cp-read-choice"><input type="checkbox" checked={reading.choice.readAloud} disabled={!reading.choice.may.readAloud}

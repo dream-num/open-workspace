@@ -103,6 +103,18 @@ export const copilot: ServerModule = {
       id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud",
       description: "Reads an answer of Copilot aloud when its person asks for that. It is sent the answer's text, without the calls Copilot made or what they gave back; the audio is not kept. Without a model here, the device's own voice reads where the organization allows engines on the device.",
     }],
+    // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
+    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
+    aiFeatures: [{
+      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], sends: ["typed", "documents", "messages"], runs: "asked", proposed: true,
+      description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
+    }, {
+      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], sends: ["recordings"], runs: "asked",
+      description: "Turns what a person says into Copilot's prompt with a speech model; the audio goes to the model while they speak.",
+    }, {
+      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], sends: ["answers"], runs: "asked",
+      description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
+    }],
   },
   async start({ app, allow, config, isOn }, services) {
     const repository = services.get(COPILOT_REPOSITORY);

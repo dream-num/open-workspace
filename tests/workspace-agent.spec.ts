@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { turnOnWithDefaults } from "./support/features";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -43,6 +44,12 @@ test.beforeAll(async ({ request }) => {
   connection = made.body.id;
   await capability(request, "models.connection.test", { id: connection });
   expect((await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+  // A default is only proposed (decision 0054): Copilot is turned on with it.
+  await turnOnWithDefaults(async (id, input) => {
+    const answer = await capability(request, id, input);
+    expect(answer.status, `${id}: ${JSON.stringify(answer.body)}`).toBe(200);
+    return answer.body;
+  }, ["copilot.assistant"]);
 });
 test.afterAll(async ({ request }) => {
   await clearForOrganization(request, "copilot.agentAutonomy");

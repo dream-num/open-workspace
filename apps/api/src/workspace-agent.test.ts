@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent's identity and rules (WA1) through the server's ways in, over HTTP and MCP, on SQLite and
@@ -59,6 +59,8 @@ async function workspace(context: TestContext, db: Record<string, string>, varia
   const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY }, ada);
   await ok("models.connection.test", { id: made.id }, ada);
   await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } }, ada);
+  // A default is only proposed (decision 0054): Copilot is turned on with it.
+  await turnOnWithDefaults((id, input) => capability(id, input, ada));
   const until = async (run: string, who: Headers, done: (view: Run) => boolean) => {
     for (let tries = 0; tries < 400; tries++) {
       const view = (await ok<{ run: Run }>("copilot.run.read", { id: run }, who)).run;

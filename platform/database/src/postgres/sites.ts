@@ -1,7 +1,7 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
-  projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
+  homeRow, homeValues, projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
+  type HomeRow, type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -79,6 +79,21 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, content = excluded.content, note = excluded.note, state = excluded.state,
           decided_at = excluded.decided_at, decided_by = excluded.decided_by`, proposalValues(entry));
+    },
+    home: async (on, workspace) => {
+      const row = (await on.query<HomeRow>("SELECT * FROM site_home WHERE workspace_id = $1", [workspace])).rows[0];
+      return row && homeRow(row);
+    },
+    putHome: async (on, entry, expected) => {
+      if (expected === 0) {
+        return ((await on.query(`INSERT INTO site_home (workspace_id, site_id, drive_id, name, logo, theme, navigation, version,
+          designated_at, designated_by, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          ON CONFLICT (workspace_id) DO NOTHING`, homeValues(entry))).rowCount ?? 0) > 0;
+      }
+      const [workspace, ...rest] = homeValues(entry);
+      return ((await on.query(`UPDATE site_home SET site_id = $1, drive_id = $2, name = $3, logo = $4, theme = $5, navigation = $6, version = $7,
+        designated_at = $8, designated_by = $9, updated_at = $10, updated_by = $11 WHERE workspace_id = $12 AND version = $13`,
+      [...rest, workspace, expected])).rowCount ?? 0) > 0;
     },
   }, { joins: true });
 }

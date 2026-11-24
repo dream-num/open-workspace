@@ -1413,6 +1413,9 @@ importers:
       '@open-workspace/knowledge-server':
         specifier: workspace:*
         version: link:../../modules/knowledge/server
+      '@open-workspace/mail-server':
+        specifier: workspace:*
+        version: link:../../modules/mail/server
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server

@@ -7,9 +7,9 @@ import chinese from "./messages.zh-CN.ts";
 test("Copilot's Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));
   assert.deepEqual(await compareCatalogs(english, own), []);
-  // The others translate texts whose English is kept in code: the app's name and what it does.
+  // The others translate texts whose English is kept in code: the app's name and what it does, and its Admin page's name.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^copilot\.app\./);
+    assert.match(id, /^copilot\.(app|admin)\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

@@ -12,6 +12,7 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
 import { COPILOT_VOICE_USE, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
+import { AgentIntro } from "./AgentIntro";
 import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 
@@ -162,7 +163,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   return ["whatCanYouDo", "recentFiles", "newSheet"];
 }
 
-export function Conversation({ wide = false }: { wide?: boolean }) {
+export function Conversation({ wide = false, onAgent }: { wide?: boolean; onAgent?: () => void }) {
   const t = useT();
   const who = useSession();
   const conversation = useConversation();
@@ -264,6 +265,7 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
     <ContextChip {...active}/>
     <div className="cp-scroll">
       {!conversation.turns.length && <div className="cp-empty">
+        <AgentIntro {...(onAgent ? { onSettings: onAgent } : {})}/>
         <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>
         <p className="cp-help">{t("copilot.howCanIHelp")}</p>
         {!blocked && <div className="cp-suggestions" role="list">

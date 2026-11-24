@@ -89,8 +89,11 @@ test.describe("Connections for people and agents", () => {
       await page.goto("/#/connections");
       await expect(page.getByRole("heading", { name: "Your own MCP servers" })).toHaveCount(0);
       await page.goto("/#/admin/p/automation.connectors");
-      await page.getByLabel("People may add their own MCP servers").check();
-      await expect(page.getByLabel("People may add their own MCP servers")).toBeChecked();
+      // The box shows what the server answers once the page has read it, and waits for each change it sends.
+      const ownServers = page.getByLabel("People may add their own MCP servers");
+      await expect(ownServers).toBeEnabled();
+      if (!await ownServers.isChecked()) await ownServers.click();
+      await expect(ownServers).toBeChecked();
       await page.goto("/#/connections");
       await expect(page.getByRole("heading", { name: "Your own MCP servers" })).toBeVisible();
 

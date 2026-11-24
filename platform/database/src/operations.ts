@@ -59,6 +59,38 @@ function runTool(tool: string, args: string[], url: string): Promise<void> {
   });
 }
 
+/**
+ * Restores a dump into the database the address names. pg_restore writes the dump's statements and psql runs them, one
+ * error stopping all: a dump made by tools newer than the server opens with settings the server does not know yet, such
+ * as PostgreSQL 17's `transaction_timeout`, which are dropped, since they only tune the restore's own session.
+ */
+function restoreDump(dump: string, url: string): Promise<void> {
+  return new Promise((done, fail) => {
+    const environment = postgresEnvironment(url);
+    const writer = spawn("pg_restore", ["--no-owner", "--no-privileges", "--file=-", dump], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    const runner = spawn("psql", ["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"], { env: environment, stdio: ["pipe", "ignore", "pipe"] });
+    let said = "";
+    for (const child of [writer, runner]) {
+      child.stderr!.on("data", (chunk: Buffer) => { said += chunk.toString("utf8"); });
+      child.on("error", (error) => fail(new Error(`${child === writer ? "pg_restore" : "psql"} could not be started: ${error.message}. Install PostgreSQL's client tools, of the server's version or newer.`)));
+    }
+    let rest = "";
+    writer.stdout!.setEncoding("utf8");
+    writer.stdout!.on("data", (chunk: string) => {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop() ?? "";
+      const kept = lines.filter((line) => !/^SET transaction_timeout = /.test(line));
+      if (kept.length) runner.stdin!.write(kept.join("\n") + "\n");
+    });
+    writer.stdout!.on("end", () => { if (rest) runner.stdin!.write(rest); runner.stdin!.end(); });
+    const closed = (child: import("node:child_process").ChildProcess) => new Promise<number | null>((ended) => child.on("close", ended));
+    void Promise.all([closed(writer), closed(runner)]).then(([written, ran]) => {
+      if (written === 0 && ran === 0) done();
+      else fail(new Error(`pg_restore failed: ${said.trim() || `exit ${written}, ${ran}`}`));
+    });
+  });
+}
+
 /** Copies the database as it is now, consistent, while the server keeps writing; answers the files made, by their names in a set. */
 export async function copyDatabase(kind: DatabaseKind, source: { directory: string; url?: string }, into: string): Promise<{ name: string; role: "database" | "collaboration"; file: string }[]> {
   if (kind === "postgres") {
@@ -214,7 +246,7 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
       if (!dump) throw new Error("The set holds no PostgreSQL dump.");
       await extractPart(options.from, dump, key, join(work, "workspace.dump"));
       // The database by its name alone: where it is and who connects come from the environment, as for pg_dump.
-      await runTool("pg_restore", ["--no-owner", "--no-privileges", "--exit-on-error", `--dbname=${decodeURIComponent(new URL(target.url).pathname.slice(1))}`, join(work, "workspace.dump")], target.url);
+      await restoreDump(join(work, "workspace.dump"), target.url);
     } finally {
       await rm(work, { recursive: true, force: true });
     }

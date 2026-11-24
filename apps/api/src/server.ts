@@ -22,6 +22,7 @@ import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/reposito
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { TODO_REPOSITORY } from "@open-workspace/todos-server/repository";
+import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
 import { REGION_REPOSITORY } from "@open-workspace/region-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
@@ -282,6 +283,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(TODO_REPOSITORY, database.todos)
+    .bind(MAIL_REPOSITORY, database.mail)
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)

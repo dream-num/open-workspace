@@ -18,6 +18,18 @@ Needs: W5, W7, W14.
 2. The editor draws the stored definition, inserts steps at a chosen position and builds each form from the function schema.
 3. My flows, Activity, the panel and Admin use the same server operations as HTTP and MCP. The browser acceptance scenarios are in `tests/flows.spec.ts`.
 
+## X6: Outside connections
+
+Needs: X1, F1.
+
+1. The contracts in `contracts/connections.ts`: a connection as it is shown, an approval, the capabilities, the two steps and the events. Done.
+2. Connections, approvals and callback waits kept on both databases (migrations 74 and 75), with the repository's contract tests. Done.
+3. Steps the engine runs itself in `server/runner.ts`: a step answers its output or what it waits for, and a waiting run is woken once. Done.
+4. `server/connections.ts`, `outside.ts` and `kinds.ts`: the administrative capabilities, the calls with their proofs under the address rules of deliveries, the kinds of data read from a step's expressions, approvals, and the callback route. Done: `server/*.test.ts`, `apps/api/src/connections.test.ts`.
+5. Admin › Apps › Connections for flows, the connection and operation chosen by name in the step's panel, and what a run waits for in Activity and on its page. Done: `tests/connections.spec.ts`.
+
+Proves: AGT-10, AGT-11.
+
 ## F2: Words and AI
 
 Needs: F1.
@@ -30,6 +42,17 @@ Needs: F1.
 Needs: F1.
 
 1. Step state kept; waiting for approval or time; resume with a new permission check; organization flows
+
+## G4: Schedules in a named time zone
+
+Needs: F1, G1, G2.
+
+1. The settings of a schedule and its plan in `contracts/`; the checks of a cron starter in the verifier. Done
+2. Turning on fixes the schedule; one waiting task per flow starts one run per planned occurrence; missed occurrences by policy; new time zone rules worked out again at start. Done in `server/schedule.ts`, on both databases (migration 166)
+3. `automation.schedule.preview` and the schedule in a flow's view, over HTTP, MCP and the command line. Done
+4. The page shows a schedule as the starter. Done; the form that edits it is open in the design
+
+Proves: GAT-15 and GAT-16 for automation, GAT-17 for a schedule's calendar version, GAT-18 for schedules.
 
 ## Every step
 

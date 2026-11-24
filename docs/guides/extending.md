@@ -77,6 +77,8 @@ export const organizationPages: AdminPage[] = [{
 
 The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@open-workspace/client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
 
+A module that has something of its own to show with its settings contributes the page `<module>.settings`: the console then lists the module once, under the page's name, and draws the module's declared settings under what the page shows, as [Sites does for the company home](../../modules/sites/client/admin.tsx).
+
 ## An app that makes files
 
 The manifest declares the app and its kinds of file. From it the platform puts the app into the launcher, into Drive's New menu and type filter, gives it a home page, and loads its editor when one of its files opens.

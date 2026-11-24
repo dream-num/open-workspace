@@ -1,6 +1,6 @@
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
-import { flowEvents, type FlowDocument, type FlowRunError, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
+import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -50,16 +50,47 @@ export function hintFor(code: ErrorCode, actor: string): string {
   }
 }
 
-/** Why a run stops before its end: waiting for a person, or failed. */
+/** Why a run stops before its end: waiting for a person or for an outside service, or failed. */
 class Stop extends Error {
   readonly state: "waiting" | "failed";
   readonly error?: FlowRunError;
-  constructor(state: "waiting" | "failed", error?: FlowRunError) {
+  /** What a step of the engine's own waits for, which the run says while it waits. */
+  readonly wait?: EngineWait;
+  constructor(state: "waiting" | "failed", error?: FlowRunError, wait?: EngineWait) {
     super(error?.message ?? state);
     this.state = state;
     this.error = error;
+    this.wait = wait;
   }
 }
+
+/*
+ * Steps the engine runs itself (X6): a call through an outside connection is a capability of the catalog, so that it
+ * is listed, described and checked like every step, and it is run here because it needs what no capability is told:
+ * which run and which step it is, so that an approval is the flow's and a callback finds its step again. The pipeline
+ * is still asked whether the call may be made (`registry.check`); the step answers its output, or what it waits for.
+ */
+export interface EngineStepInput {
+  run: DocumentRun;
+  /** The step's key in its run: its pointer and, in loops, the index of each loop around it. */
+  key: string;
+  pointer: string;
+  name: string;
+  /** The task as the definition has it, with its expressions. */
+  task: FlowTask;
+  /** The step's input, worked out. */
+  input: unknown;
+  definition: FlowDocument;
+  /** As whom the run runs, on the automation channel. */
+  context: ExecutionContext;
+  signal: AbortSignal;
+}
+export interface EngineWait extends FlowStepWait {
+  /** Asked once the run is kept as waiting: whether what it waits for came in the meantime, so that it goes on at once. */
+  came?(): Promise<boolean>;
+}
+export type EngineStepResult = { output: unknown } | { waiting: EngineWait };
+export type EngineStep = (step: EngineStepInput) => Promise<EngineStepResult>;
 
 type Flow = { kind: "next" } | { kind: "exit" } | { kind: "end" } | { kind: "goto"; target: string };
 
@@ -72,6 +103,8 @@ export interface RunnerOptions {
   registry: CapabilityRegistry;
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
+  /** The steps the engine runs itself, by their capability's id. */
+  steps?: Readonly<Record<string, EngineStep>>;
   now?(): number;
 }
 
@@ -103,8 +136,21 @@ export function startRunner(options: RunnerOptions) {
       if (latest.event && latest.input === undefined) {
         throw new WorkspaceError("precondition_failed", "This run predates flow revision history. Its original task can retry, but there is no saved step input for a new run.");
       }
-      const { error: _error, endedAt: _endedAt, ...rest } = latest;
+      const { error: _error, endedAt: _endedAt, reason: _reason, ...rest } = latest;
       return queueIn(store, { ...rest, confirmed }, `${run.id}:resume:${latest.task}`, requester);
+    });
+  }
+
+  /**
+   * Puts a waiting run back in its queue as whom it runs as: what a step waited for came, or its time ran out. A run
+   * that no longer waits is left alone, so two wakes at once queue it once.
+   */
+  async function wake(workspace: string, id: string) {
+    return repository.atomically(async (store) => {
+      const latest = await store.documentRun(workspace, id);
+      if (!latest || latest.state !== "waiting") return undefined;
+      const { error: _error, endedAt: _endedAt, reason: _reason, ...rest } = latest;
+      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`);
     });
   }
 
@@ -151,13 +197,16 @@ export function startRunner(options: RunnerOptions) {
     });
   }
 
-  async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError) {
-    const ended: DocumentRun = { ...run, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}) };
+  async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait) {
+    const { reason: _reason, ...kept } = run;
+    // A run that waits for an approval or a callback says so; any other end takes what it waited for away.
+    const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...(state === "waiting" && wait ? { reason: wait.reason } : {}) };
     if (!error) delete ended.error;
     await repository.atomically(async (store) => {
       await store.putDocumentRun(ended);
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
+      if (state === "waiting" && wait) await events.publish(runContext(run, run.id), flowEvents.waiting.type, { ...eventOf(ended), for: wait.for, connection: wait.connection }, { subject: run.id });
     });
     await settle(ended);
     return ended;
@@ -189,6 +238,8 @@ export function startRunner(options: RunnerOptions) {
       let counted = 0;
       let ai = 0;
       const definition = revision.definition;
+      /** The same, under a name a step's capability definition does not hide. */
+      const flowDocument = definition;
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
@@ -217,7 +268,7 @@ export function startRunner(options: RunnerOptions) {
         const found = recorded.get(key);
         return found ?? { run: run.id, key, position: ++position, pointer, name, iteration, state: "queued", attempt: 0 };
       };
-      const fail = (code: ErrorCode, message: string, detail?: string): FlowRunError => ({ code, message, ...(detail ? { detail } : {}), hint: hintFor(code, run.actor.name) });
+      const fail = (code: ErrorCode, message: string, detail?: string, hint?: string): FlowRunError => ({ code, message, ...(detail ? { detail } : {}), hint: hint ?? hintFor(code, run.actor.name) });
       const condition = (source: unknown, variables: Record<string, unknown>, at: string) => {
         if (typeof source !== "string") return true;
         try { return Boolean(isExpression(source) ? evaluate(parse(expressionBody(source)), scopeOf(variables, null)) : source === "true"); } catch (problem) {
@@ -341,26 +392,46 @@ export function startRunner(options: RunnerOptions) {
           await record({ ...fresh(key, pointer, name, iteration), state: "waiting", confirm: true, input, startedAt: now() });
           throw new Stop("waiting");
         }
-        const started = now();
-        const attempt = (known?.attempt ?? 0) + 1;
-        await record({ ...fresh(key, pointer, name, iteration), state: "running", attempt, startedAt: started, input, ...(preview ? { preview: true as const } : {}) });
+        // A step that waited goes on as the attempt it was: what it waited for is not a failure to count.
+        const waited = known?.state === "waiting" && known.wait !== undefined;
+        const started = waited && known.startedAt !== undefined ? known.startedAt : now();
+        const attempt = waited ? Math.max(1, known.attempt) : (known?.attempt ?? 0) + 1;
+        const { wait: _wait, ...base } = fresh(key, pointer, name, iteration);
+        await record({ ...base, state: "running", attempt, startedAt: started, input, ...(preview ? { preview: true as const } : {}) });
         try {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
-          const output = await registry.execute(parsed.id, input, {
-            ...context, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id,
-            idempotencyKey: `${run.id}:${key}`, ...(preview ? { preview: true as const } : {}),
-          });
-          await record({ ...fresh(key, pointer, name, iteration), state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
+          const asked: ExecutionContext = { ...context, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          const engine = options.steps?.[parsed.id];
+          let output: unknown;
+          if (engine) {
+            // The pipeline is asked whether the call may be made as it is now; the engine then makes it itself.
+            const { refusal } = await registry.check(parsed.id, input, asked);
+            if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+            const result = await engine({ run, key, pointer, name, task, input, definition: flowDocument, context: asked, signal });
+            if ("waiting" in result) {
+              const { came: _came, ...wait } = result.waiting;
+              // Not the wait of a test run for its person's confirmation, which was given before the step ran.
+              const { confirm: _confirm, ...unconfirmed } = base;
+              await record({ ...unconfirmed, state: "waiting", attempt, startedAt: started, input, wait });
+              throw new Stop("waiting", undefined, result.waiting);
+            }
+            output = result.output;
+          } else {
+            output = await registry.execute(parsed.id, input, { ...asked, idempotencyKey: `${run.id}:${key}`, ...(preview ? { preview: true as const } : {}) });
+          }
+          await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
           exported(task, output, variables);
           return { kind: "next" };
         } catch (problem) {
+          if (problem instanceof Stop) throw problem;
           if (problem instanceof RetryLater && !last) {
             await record({ ...fresh(key, pointer, name, iteration), state: "retrying", attempt, startedAt: started, input, error: fail("unavailable", problem.message) });
             throw problem;
           }
           const code: ErrorCode = isWorkspaceError(problem) ? problem.code : problem instanceof RetryLater ? "unavailable" : "internal";
           const message = problem instanceof Error ? problem.message : String(problem);
-          const error = fail(code, message);
+          // A refusal that says what to do next is believed: it knows more than the code does (AGF-019).
+          const error = fail(code, message, undefined, isWorkspaceError(problem) ? problem.toBody().hint : undefined);
           // What trying again may change is tried again, with the queue's backoff, before the run is called failed.
           if (!FINAL.has(code) && !last) {
             await record({ ...fresh(key, pointer, name, iteration), state: "retrying", attempt, startedAt: started, input, error });
@@ -375,7 +446,9 @@ export function startRunner(options: RunnerOptions) {
         await sequence(definition.do, "/do", {}, []);
       } catch (problem) {
         if (problem instanceof Stop) {
-          run = await end(run, problem.state, problem.error);
+          run = await end(run, problem.state, problem.error, problem.wait);
+          // What the step waits for may have come while the run was being kept as waiting: then it goes on now.
+          if (problem.state === "waiting" && await problem.wait?.came?.()) await wake(run.workspace, run.id);
           if (problem.state === "failed") throw new WorkspaceError(problem.error && FINAL.has(problem.error.code) ? problem.error.code : "precondition_failed", problem.message);
           return { state: run.state };
         }
@@ -420,7 +493,28 @@ export function startRunner(options: RunnerOptions) {
     }
   }
 
-  return { start, resume, end, starting, runContext };
+  /**
+   * Starts the run of one planned occurrence of a flow on a schedule, inside the change that plans the next one. The
+   * occurrence's local time is what the run is named by, so it is added at most once per flow whatever asks again: a
+   * task tried again, a server that came back, a rule turned on anew (GLB-032). `suppress` records it as not run.
+   */
+  async function scheduled(store: AutomationRepository, flow: DocumentFlow, planned: { occurrence: string; at: string; timeZone: string }, runsPerDay: number, suppress?: "expired") {
+    if (flow.activeRevision === undefined || !flow.enabledBy) return "off" as const;
+    const at = now();
+    const run: DocumentRun = {
+      id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.occurrence}`,
+      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: planned },
+    };
+    let reason: string | undefined = suppress;
+    if (!reason && await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
+    else if (!reason && await store.documentRunsSince(flow.id, at - DAY) >= runsPerDay) reason = "day";
+    if (reason) return await store.addDocumentRun({ ...run, state: "suppressed", reason }) ? reason as "expired" | "limit" | "day" : "duplicate" as const;
+    if (!await store.addDocumentRun(run)) return "duplicate" as const;
+    await queueIn(store, run, `${flow.id}:${run.event}`);
+    return "started" as const;
+  }
+
+  return { start, resume, wake, end, starting, scheduled, runContext };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

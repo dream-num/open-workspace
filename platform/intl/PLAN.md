@@ -25,11 +25,11 @@ Proves: GAT-09.
 
 Needs: G1.
 
-1. The Temporal adapter, native or polyfilled, with one set of tests for both
-2. `IClock`, conversions between the time types, the policies for local times that do not exist or happen twice
-3. The time zone database version, reported and checked
+1. The time adapter. Done in `time.ts`, on `Intl`, with no dependency: Temporal is in neither Node 22 nor 24, so there is one implementation and one set of tests; native Temporal or a polyfill behind the same interface is open in the design
+2. `IClock`, conversions between the time types, the policies for local times that do not exist or happen twice. Done in `time.ts`; recurrence by local intent, event times and series in `recurrence.ts`; iCalendar in `icalendar.ts`; working days in `business.ts`
+3. The time zone database version, reported and checked. Done: `timeRuntime`, `assertAuthoritative`, and `withZoneChange` for comparing two releases
 
-Proves: GAT-13 to GAT-16 together with the calendar and automation modules; GAT-18.
+Proves: GAT-13 to GAT-16 together with the calendar and automation modules; GAT-18. The tests are `time.test.ts`, `recurrence.test.ts`, `icalendar.test.ts` and `business.test.ts`, each case named by its scenario.
 
 ## G5: Text
 

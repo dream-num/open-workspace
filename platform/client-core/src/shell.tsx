@@ -111,7 +111,16 @@ function LauncherApps({ current }: { current: string }) {
   const organization = principal?.workspace;
   const delegated = useAdministeredGroups(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
     ? sessionScope(who) : undefined);
-  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
+  // An app that is there for some people and not for others says so itself, as the launcher opens.
+  const [offered, setOffered] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    for (const app of apps()) {
+      if (app.offered) void app.offered().then((yes) => { if (live && yes) setOffered((known) => new Set(known).add(app.id)); }, () => {});
+    }
+    return () => { live = false; };
+  }, []);
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
   return (
     <div className="apps-card">

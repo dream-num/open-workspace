@@ -43,10 +43,13 @@ Read on 2026-11-24 in the owner's Business Plus test organization ([references.m
 | Language | A settings menu beside the microphone holds the language, typed as a language tag, what ending does (review or send) and the seconds of silence that end it | Docs shows a select of languages under its microphone. A composer's row has no room for a select 156px wide; a list of languages to choose from is still missing here |
 | While listening | A level meter, the elapsed time, the words as they come, then Cancel, Stop for review, and Send as the filled primary button | From the Gemini app as its published description gives it. Not compared on a screen: see below |
 | Turned off | The button stays, disabled, with the reason as its tooltip and in the status line | VOI-010. What Docs shows when an administrator turns voice typing off was not read |
+| Heard on the device | The same row and controls; the status line says "Listening on this device", or "Listening with this browser's speech service" where the organization allowed the browser maker's service | Google's products do not let an organization choose where speech is recognized, so they have nothing to say here. A person in an encrypted conversation is told that nothing leaves the device (VOI-032) |
+| A language not on the device yet | In an encrypted conversation the button is disabled with "Speech recognition for en-US is not on this device yet. Download it in the voice input settings."; the settings menu then holds one more control, an outlined button 32px high with radius 16px and the label in the primary color, "Download speech recognition for en-US" | Chrome fetches a language's pack only when a page asks, and the page asks only when the person does. The button takes the interface pack's outline and primary tokens; no Google screen has this control |
 
 ## What is not compared
 
 - **Any listening state.** Reading one means letting a Google page use the microphone of the owner's computer.
 - **The Gemini web app's prompt box.** It opens only after its terms are accepted in the test account.
+- **The states of an engine on the device** (V4). They are the listening states with another status text, and the download button in the settings menu; neither has a Google screen to be measured against, and none was opened for them. `tests/voice-device.spec.ts` holds them.
 
 By [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md) the listening and transcribing states follow the design standard instead: the interface pack's tokens, Material Design 3 where the tokens say nothing, and `tests/voice-composer.spec.ts` to hold them. A later reading is recorded here.

@@ -1,10 +1,10 @@
-import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
 
 /* The Sites in memory: the repository's second implementation, for tests. */
 export function memorySites(): SitesRepository {
   let state = {
     retained: new Map<string, string>(), projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
-    releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(),
+    releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(), homes: new Map<string, StoredHome>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
@@ -76,6 +76,12 @@ export function memorySites(): SitesRepository {
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).map(copy);
     },
     async putProposal(proposal) { state.proposals.set(key(proposal.workspace, proposal.id), copy(proposal)); },
+    async home(workspace) { const found = state.homes.get(workspace); return found && copy(found); },
+    async putHome(home, expectedVersion) {
+      if ((state.homes.get(home.workspace)?.version ?? 0) !== expectedVersion) return false;
+      state.homes.set(home.workspace, copy(home));
+      return true;
+    },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

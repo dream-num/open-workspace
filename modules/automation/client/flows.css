@@ -265,3 +265,44 @@
   .fl-editor .fl-panel-form { padding: 16px; }
   .fl-editor-bar { flex-wrap: wrap; }
 }
+/*
+ * Admin › Apps › Connections for flows (X6), on the console's own parts (modules/admin/client/admin.css): its tables,
+ * pills and buttons. The dialogs are the workspace's dialog (platform/client-core/src/styles.css): 28 px corners,
+ * 24 px padding, 56 px fields with 4 px corners, text buttons at the end; wider here, for a form of many fields.
+ * Google has no page to measure for it (docs/ui/flows.md, "Connections").
+ */
+.fl-admin h2 { margin: 24px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.fl-conn-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1200px; margin-top: 24px; }
+.fl-conn-heading h2 { margin: 0; }
+/* Eight columns: wider than the console's other tables, with less room between them, so that an address stays on a line. */
+.ad-table.fl-conn-table { max-width: 1200px; }
+.fl-conn-table th, .fl-conn-table td { padding: 12px 16px; vertical-align: top; }
+.fl-conn-table td:first-child { min-width: 200px; }
+.fl-conn-table td strong { font-weight: var(--ow-font-weight-medium); }
+.fl-conn-sub { display: block; margin-top: 2px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow-wrap: anywhere; }
+.fl-conn-off td { color: var(--ow-color-on-surface-variant); }
+.fl-conn-operation { display: inline-block; margin: 0 4px 4px 0; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); }
+.fl-conn-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.fl-conn-icon-button { display: inline-flex; align-items: center; gap: 8px; }
+.fl-conn-icon { display: inline-flex; align-items: center; justify-content: center; width: var(--ow-control-height-36); padding: 0; }
+.fl-conn-problem { display: flex; flex-direction: column; gap: 4px; max-width: 280px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.fl-conn-problem .ad-status { align-self: flex-start; }
+.app-dialog.app-dialog.fl-conn-dialog { width: min(560px, calc(100vw - 32px)); }
+.app-dialog.fl-conn-dialog p { margin: 0 0 16px; }
+.app-dialog.fl-conn-dialog .fl-conn-hint { margin: -8px 0 16px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.app-dialog.fl-conn-dialog .fl-conn-field { margin-bottom: 16px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.app-dialog.fl-conn-dialog textarea { display: block; width: 100%; padding: 12px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-mono); color: var(--ow-color-on-surface); resize: vertical; }
+.app-dialog.fl-conn-dialog textarea:focus { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 2px var(--ow-color-primary); outline: 0; }
+.fl-conn-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0 12px; }
+.app-dialog.fl-conn-dialog .fl-conn-check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.fl-conn-group { margin: 0 0 16px; padding: 12px 16px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); min-width: 0; }
+.fl-conn-group legend { padding: 0 4px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-conn-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; max-height: 160px; overflow-y: auto; }
+:root[data-form-factor="mobile"] .fl-conn-table { display: block; overflow-x: auto; }
+:root[data-form-factor="mobile"] .fl-conn-heading { flex-wrap: wrap; }
+/* A run that waits for an approval or a callback says what for, in its header, in Activity and on the step. */
+.fl-run-note { display: block; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.fl-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-14); }
+.fl-waiting p { margin: 0; }
+.fl-waiting-actions { display: flex; gap: 8px; }

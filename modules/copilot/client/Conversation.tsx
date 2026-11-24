@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
-import { Build, CircleAlert, CircleCheck, Clock3, ProgressActivity, Send, StopCircle, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
+import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, StopCircle, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
-import type { ResolvedContext, RunStep } from "@open-workspace/copilot-contracts";
+import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
+import { COPILOT_VOICE_USE, type PromptInput, type ResolvedContext, type RunStep } from "@open-workspace/copilot-contracts";
 import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
 
 /*
@@ -16,7 +17,14 @@ import { answer, captureContext, dismissError, running, say, stop, useConversati
  * with suggestions before the first question, then each turn with the person's words, the calls Copilot made as they
  * happen and its answer as it is written, a question when a call needs the person's yes, and the composer at the
  * bottom with the stop button while it works. The panel and the page both draw it.
+ *
+ * The composer holds the workspace's shared voice input (V2; docs/design/voice-input.md, section 7). It hands back the
+ * composer's whole text with what was said put in at the cursor: sent, it goes the way a typed prompt goes at that
+ * moment, a new turn or a word to the turn that is going; kept for review, it is the draft, and nothing is sent.
  */
+
+/** The shared voice input, a chunk of its own that is fetched when a composer is shown (VOI-053). */
+const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 
 /** A capability's id, as the catalog names it. */
 const capability = (id: string) => id;
@@ -89,7 +97,10 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
   const { run } = turn;
   const working = run.state === "running" || run.state === "waiting";
   return <article className="cp-turn" data-run={run.id} data-state={run.state}>
-    <p className="cp-prompt">{run.prompt}</p>
+    <p className="cp-prompt" data-input={run.input ?? "text"}>
+      {run.input === "voice" && <span className="cp-spoken" role="img" aria-label={t("copilot.spoken")} title={t("copilot.spoken")}><Mic size={16} aria-hidden="true"/></span>}
+      {run.prompt}
+    </p>
     {working && target && run.target?.name && <p className="cp-target" role="status">{t("copilot.workingOn", { name: run.target.name })}</p>}
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
@@ -126,6 +137,8 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
   const available = useAvailability();
   const active = useActiveContext();
   const [draft, setDraft] = useState("");
+  // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
+  const [dictated, setDictated] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);
@@ -133,15 +146,38 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
   const blocked = typeof available === "string";
-  const send = (text = draft) => {
-    if (!text.trim() || blocked) return;
+  // How often the composer itself sent: the voice input is made anew then, see below.
+  const [sends, setSends] = useState(0);
+  const deliver = (text: string, input: PromptInput) => {
+    if (!text.trim() || blocked) return false;
     setDraft("");
-    void say(text);
+    setDictated(false);
+    void say(text, input);
     field.current?.focus();
+    return true;
+  };
+  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text") => {
+    // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
+    // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
+    if (deliver(text, input)) setSends((count) => count + 1);
+  };
+  const write = (text: string) => {
+    setDraft(text);
+    if (!text.trim()) setDictated(false);
+  };
+  /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
+  const heard = (text: string, ending: VoiceEnding) => {
+    if (ending === "send") return void deliver(text, "voice");
+    setDraft(text);
+    setDictated(true);
   };
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
+    if (event.defaultPrevented) return;
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
   };
+  // Names likely to be said, for engines that take hints: what is open (VOI-009).
+  const hints = (active.resolved?.resources ?? []).flatMap((entry) => entry.name ? [entry.name.slice(0, VOICE_LIMITS.hintLength)] : []).slice(0, VOICE_LIMITS.hints);
   const first = who?.principal?.user.name.split(" ")[0];
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     <ContextChip {...active}/>
@@ -150,7 +186,7 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
         <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>
         <p className="cp-help">{t("copilot.howCanIHelp")}</p>
         {!blocked && <div className="cp-suggestions" role="list">
-          {suggestionsFor(active.resolved).map((key) => <button key={key} type="button" role="listitem" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`))}>
+          {suggestionsFor(active.resolved).map((key) => <button key={key} type="button" role="listitem" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text")}>
             {t(`copilot.suggest.${key}`)}</button>)}
         </div>}
       </div>}
@@ -162,7 +198,8 @@ export function Conversation({ wide = false }: { wide?: boolean }) {
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}
     <form className="cp-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
       <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")}
-        placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => setDraft(event.target.value)} onKeyDown={keys}/>
+        placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => write(event.target.value)} onKeyDown={keys}/>
+      {!blocked && <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}/></Suspense>}
       {going && !draft.trim()
         ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={24}/></button>
         : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked}><Send size={22}/></button>}

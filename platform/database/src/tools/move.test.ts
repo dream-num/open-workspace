@@ -134,7 +134,7 @@ async function seeded(context: TestContext) {
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
-    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
+    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", input: "voice", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
     profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
     steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
   });
@@ -176,6 +176,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
+    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
     { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 1 },
@@ -194,6 +195,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 },
+    { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

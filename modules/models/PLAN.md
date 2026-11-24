@@ -51,3 +51,12 @@ Proves: AI-08.
 The voice session endpoints use authentication and check the transcription use, its selected engine, budget and organization policy. A person can open two concurrent sessions across their workspaces. Server recognition supports both OpenAI realtime events and compatible whole-file transcription. `models.voice.get` and `models.voice.set` expose the effective state and permitted preferences. The test-only `modelsfixture.voice` use exercises this public contract.
 
 Usage records store fractional audio seconds. The terminal audit records the actor, use, engine, duration and outcome. Speech content stays out of the audit. The server checks in `apps/api/src/voice.test.ts` exercise normal and interrupted requests against a local provider. SQLite and PostgreSQL tests also cover persistence and migration of older rows. See the [voice design](../../docs/design/voice-input.md) and [V1 qualification](https://github.com/dream-num/open-workspace/issues/36).
+
+## V4 the device as an engine
+
+Needs: V1.
+
+1. The organization's switches `models.voice.onDevice` and `models.voice.vendorService`, declared with the other voice settings and so drawn in Admin › Apps › Models, combined with the deployment's `models.voice.engines` in `voiceChoices`. Done
+2. A device's report of its session bounded: the body, and the seconds by how long the session was open. Done
+
+V1 already started, counted and audited a session given to the device. The checks in `apps/api/src/voice.test.ts` run on SQLite and PostgreSQL: VAT-11 (an encrypted conversation refused with the reason while the device is not allowed, then started on the device, with no ticket, no socket, no usage, and an audit record without audio or text), and VOI-007 (the vendor's service only where the deployment lists it and the organization turned its switch on, changed over HTTP and MCP, and never for an encrypted conversation). `tests/voice-device.spec.ts` is the browser's side.

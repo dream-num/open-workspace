@@ -11,6 +11,7 @@ import type { SiteAccessService } from "./access.ts";
 import type { SiteAssets } from "./assets.ts";
 import { bridgeScript } from "./bridge.ts";
 import type { Drafts } from "./drafts.ts";
+import { homeInfo } from "./home.ts";
 import type { SitesRepository, StoredProject } from "./repository.ts";
 import type { Ticket, Tickets } from "./tickets.ts";
 
@@ -211,6 +212,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       const info: SiteInfo = {
         site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
         navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
+        ...await homeInfo(repository, who.workspace, id),
       };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
@@ -246,6 +248,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       const info: SiteInfo = {
         site: ticket.s, name: entry.name, version: ticket.v, release: release ? release.number : null,
         theme: version.settings.theme ?? defaultTheme, navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
+        ...await homeInfo(repository, who.workspace, ticket.s),
       };
       return reply.header("Cache-Control", "no-store").send(info);
     } catch (error) {

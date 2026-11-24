@@ -6,6 +6,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { CircleAlert, CirclePause, Play, Plus, Users } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { scheduleLine } from "./Chart";
 
 /*
  * Discover, My flows and Activity (FLW-001), after Workspace Studio's pages: start a new flow; one's own flows and those shared, on or off, with their last runs; and the runs, newest first,
@@ -48,7 +49,8 @@ export function Discover({ compact }: { compact?: boolean }) {
 
 /** What a flow's starter is, in a few words. */
 export function starterLine(flow: FlowView, t: (id: string) => string) {
-  const schedule = flow.definition.schedule as { on?: { one?: { with?: { type?: string } } } } | undefined;
+  const schedule = flow.definition.schedule as { cron?: string; on?: { one?: { with?: { type?: string } } } } | undefined;
+  if (typeof schedule?.cron === "string") return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
 }
 
@@ -148,7 +150,8 @@ export function Activity({ compact }: { compact?: boolean }) {
   const names = useMemo(() => new Map((flows.value ?? []).map((entry) => [entry.id, entry.name])), [flows.value]);
   const row = (run: FlowRunSummary) => <tr key={run.id}>
     <td><a href={`#/flows/r/${run.id}`}>{run.name ?? names.get(run.flow) ?? t("flows.activity.deleted")}</a>{run.mode === "test" && <span className="fl-shared">{t("flows.run.test")}</span>}</td>
-    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{run.error.message}</span>}</td>
+    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{run.error.message}</span>}
+      {run.state === "waiting" && run.reason && !compact && <span className="fl-run-note">{run.reason}</span>}</td>
     {!compact && <td>{run.actor?.name ?? ""}</td>}
     <td>{formatWhen(run.at, locale)}</td>
   </tr>;

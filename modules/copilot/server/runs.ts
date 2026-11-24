@@ -5,7 +5,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  endedStates, type CopilotRuns, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  endedStates, type CopilotRuns, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -73,6 +73,8 @@ export interface RunsOptions {
   now?: () => number;
 }
 
+/** What a run keeps of how its prompt was given: only that it was said (VOI-020). A typed prompt is left unmarked. */
+const spoken = (input: PromptInput | undefined): { input?: "voice" } => input === "voice" ? { input } : {};
 const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters not shown]`;
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 200);
 /** Whether a call names the target: one of its input's values is the target's id. */
@@ -327,6 +329,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
+      const said = spoken(input.input);
       await purge(context.workspace, context);
       const at = now();
       if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
@@ -336,7 +339,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
       const record: StoredRun = {
-        id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, answer: "",
+        id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
@@ -350,14 +353,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
-        await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
+        await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
         return turns.filter((turn) => turn.answer);
       });
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
       };
       lives.set(record.id, live);
-      emit(live, { type: "run.started", session: sessionId, prompt, ...(target ? { target } : {}) });
+      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}) });
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
@@ -416,12 +419,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return view(record, live);
     },
 
-    async steer(run: string, text: string, context: ExecutionContext) {
+    async steer(run: string, text: string, context: ExecutionContext, input?: PromptInput) {
       const { record, live } = await own(run, context);
       if (!live || live.ended || !live.agent) throw new WorkspaceError("conflict", "This run has ended: write in the conversation to start another.");
       if (!text.trim()) throw new WorkspaceError("invalid_input", "Say what Copilot should take into account.");
+      const said = spoken(input);
+      // Said or typed, it reaches the run the same way (VOI-021): only the event tells them apart.
       live.agent.steer(text.trim());
-      emit(live, { type: "steered", text: text.trim() });
+      emit(live, { type: "steered", text: text.trim(), ...said });
       return view(record, live);
     },
 

@@ -39,6 +39,7 @@
   "dependencies": {
     "@open-workspace/authorization-server": "workspace:*",
     "@open-workspace/automation-server": "workspace:*",
+    "@open-workspace/calendar-server": "workspace:*",
     "@open-workspace/chat-contracts": "workspace:*",
     "@open-workspace/chat-server": "workspace:*",
     "@open-workspace/copilot-contracts": "workspace:*",

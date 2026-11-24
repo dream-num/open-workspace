@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SITE-01 to SITE-14, GLB-053; scenarios SAT-06 to SAT-18 ([the supplement](../../docs/requirements-copilot-sites.md)) |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
-| Today | Static sites with Drive ownership, versioned drafts, private previews, publication and named viewers. The Sites home opens the editor and lists the available templates. |
+| Today | Static sites with Drive ownership, versioned drafts, private previews, publication and named viewers. The Sites home opens the editor and lists the available templates. An organization's administrators designate one Site as its company home in Admin › Apps › Sites (`server/home.ts`, `client/AdminSites.tsx`): the Site goes into a shared drive, so the organization owns it; its name, logo, colors and navigation are kept in `site_home` and drawn by the workspace's header around the published release at `#/company` (`client/Company.tsx`), with `/company` leading there; its audience and publishers are grants on the Site, set from Admin; people in the audience start on it after signing in unless `sites.home.landing` is off (S4). |
 
 ## Owns
 
@@ -21,8 +21,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`, `sites.binding.*`
-- `sites.home.designate` and `update`, administrative
-- Admin › Sites; the command line's `sites push` and `publish`
+- `sites.home.check` for anyone and `sites.home.get` for the audience; `sites.home.settings.get`, `designate`, `update`, `navigation.set`, `audience.set` and `publishers.set`, administrative; the events `sites.home.designated` and `sites.home.updated`
+- Admin › Apps › Sites; the company home's entry, `#/company`; the command line's `sites push` and `publish`
 
 ## Plan
 
@@ -31,7 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | S1 | Projects, drafts, previews, releases, static files, the bridge; drafts from programs, proposals, publishing and restoring (SAT-06, SAT-12, SAT-14, SAT-18) | done |
 | S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17) | planned |
 | S3 | Binding in the browser, joined to collaboration (SAT-07) | planned |
-| S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | planned |
+| S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | done: `apps/api/src/company-home.test.ts` over HTTP and MCP on both databases, `tests/company-home.spec.ts` in the browser; what is left is under "Open" in the [design](DESIGN.md#open) |
 | Later | Grants on a binding (SAT-09), anonymous sites, snapshots, builds | planned |
 | G8 | A site's languages, routing and direction; visitors negotiated within them; bindings in typed values (GAT-29) | planned |
 
@@ -43,6 +43,12 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Data is read as the visitor, never as the author
 - Editing a site and editing its data are different permissions
 - Private bound data is never written into a release
+
+## The company home
+
+An administrator opens Admin › Apps › Sites, finds a Site by name, whoever made it, and designates it. Drive hands the Site to a shared drive: the one the company home already uses, one the administrator names, or a new one they manage. The person who made it keeps nothing on it until the administrator gives it, as a publisher or as a member of the shared drive. The same page sets the name, the logo (a PNG, JPEG, WebP or GIF, of at most 256 KB unless the organization sets another) and the header's colors, the navigation, the audience and the publishers, and under them Sites' settings, where "Start on the company home" is the landing and "Largest company home logo" the logo's limit. None of it needs a release: a release is for the page itself, which a publisher publishes from the Sites editor or with `sites.release.publish`.
+
+People open it from the launcher, at `<WORKSPACE_URL>/company`, or by signing in without naming a page. A page of the Site reads the header's colors and logo as `--ow-home-primary`, `--ow-home-surface` and `--ow-home-logo`, and as `home` in `window.workspace.info()`. An organization has one company home: designating another Site keeps the name, logo, colors, navigation, audience, publishers and address. A company home whose Site is in Trash is not offered to anyone, and Admin says which Site to restore or replace.
 
 ## Operating static sites
 

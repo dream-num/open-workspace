@@ -93,3 +93,40 @@ test("the command line signs in with a code Grace confirms on the page, works as
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("GAT-13: instants, dates and local times go through the command line as their own types, and what is shown is not read back", async () => {
+  test.setTimeout(90_000);
+  const [, page] = accounts;
+  const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
+  try {
+    installCli(home);
+    await signInCli(home, page);
+    // A local time and its zone in, an instant out: each in its own field, in its own form.
+    const resolved = cli(home, "call", "calendar.time.resolve", JSON.stringify({ local: "2026-11-20T09:00", timeZone: "Asia/Tokyo" }));
+    expect(await resolved.ended, resolved.errors()).toBe(0);
+    const answer = JSON.parse(resolved.output()) as { kind: string; local: string; instant: string; timeZone: string; offsetSeconds: number };
+    expect(answer).toMatchObject({ kind: "exact", local: "2026-11-20T09:00:00", instant: "2026-11-20T00:00:00.000Z", timeZone: "Asia/Tokyo", offsetSeconds: 32_400 });
+    // What came out goes back in as it is, as flags of the capability's own command, and gives back what went in.
+    const back = cli(home, "calendar", "time", "resolve", "--instant", answer.instant, "--time-zone", "Asia/Tokyo");
+    expect(await back.ended, back.errors()).toBe(0);
+    expect(JSON.parse(back.output())).toMatchObject({ kind: "local", local: answer.local, instant: answer.instant });
+    // A date is a day with bounds in a zone, never a midnight.
+    const day = cli(home, "calendar", "time", "resolve", "--date", "2026-03-08", "--time-zone", "America/New_York");
+    expect(await day.ended, day.errors()).toBe(0);
+    expect(JSON.parse(day.output())).toMatchObject({ kind: "day", date: "2026-03-08", start: "2026-03-08T05:00:00.000Z", end: "2026-03-09T04:00:00.000Z" });
+    // A time the clocks skip comes back with the reason and the choice, not with a guess.
+    const skipped = cli(home, "calendar", "time", "resolve", "--local", "2026-03-08T02:30", "--time-zone", "America/New_York");
+    expect(await skipped.ended, skipped.errors()).toBe(0);
+    expect(JSON.parse(skipped.output())).toMatchObject({ kind: "skipped", shiftedForward: { local: "2026-03-08T03:30:00", instant: "2026-03-08T07:30:00.000Z" } });
+    // Display text and one kind given for another are refused.
+    for (const wrong of [["--date", "Mar 8, 2026"], ["--instant", "2026-03-08T02:30:00"], ["--local", "2026-03-08T02:30:00Z"]]) {
+      const refused = cli(home, "calendar", "time", "resolve", ...wrong, "--time-zone", "America/New_York");
+      expect(await refused.ended, wrong.join(" ")).not.toBe(0);
+      expect(refused.errors(), wrong.join(" ")).toContain("invalid_input");
+    }
+    const logout = cli(home, "logout");
+    expect(await logout.ended, logout.errors()).toBe(0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

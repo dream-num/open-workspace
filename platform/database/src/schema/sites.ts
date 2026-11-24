@@ -1,5 +1,5 @@
 import type { SiteFile, SitePerson } from "@open-workspace/sites-contracts";
-import type { SiteSettings, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
+import type { SiteSettings, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -73,9 +73,28 @@ const tables = (big: string) => `
 `;
 
 const releaseMedia = "ALTER TABLE site_releases ADD COLUMN media TEXT";
+// The company home (S4): one row for an organization, which Site it designated and how the workspace draws it. Its
+// audience and publishers are grants on the Site, and whether people land on it is a setting.
+const home = (big: string) => `
+  CREATE TABLE site_home (
+    workspace_id TEXT NOT NULL PRIMARY KEY REFERENCES workspaces (id),
+    site_id TEXT NOT NULL,
+    drive_id TEXT,
+    name TEXT NOT NULL,
+    logo TEXT,
+    theme TEXT NOT NULL,
+    navigation TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    designated_at ${big} NOT NULL,
+    designated_by TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL
+  );
+`;
 export const sitesMigrations: Migration[] = [
   { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 84, name: "the Drive media revisions published with each Site release", sqlite: releaseMedia, postgres: releaseMedia },
+  { id: 85, name: "the organization's company home", sqlite: home("INTEGER"), postgres: home("BIGINT") },
 ];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
@@ -129,4 +148,20 @@ export const proposalRow = (row: ProposalRow): StoredProposal => ({
   workspace: row.workspace_id, id: row.id, site: row.site_id, kind: row.kind, content: JSON.parse(row.content) as Record<string, unknown>, note: row.note,
   proposedBy: JSON.parse(row.proposed_by) as SitePerson, via: row.via, state: row.state as StoredProposal["state"], createdAt: Number(row.created_at),
   decidedAt: row.decided_at === null ? null : Number(row.decided_at), decidedBy: parsed<SitePerson>(row.decided_by),
+});
+
+export interface HomeRow {
+  workspace_id: string; site_id: string; drive_id: string | null; name: string; logo: string | null; theme: string; navigation: string; version: number;
+  designated_at: number | string; designated_by: string; updated_at: number | string; updated_by: string;
+}
+/** In the order of the table's columns. */
+export const homeValues = (entry: StoredHome) => [
+  entry.workspace, entry.site, entry.drive, entry.name, json(entry.logo), JSON.stringify(entry.theme), JSON.stringify(entry.navigation), entry.version,
+  entry.designatedAt, JSON.stringify(entry.designatedBy), entry.updatedAt, JSON.stringify(entry.updatedBy),
+];
+export const homeRow = (row: HomeRow): StoredHome => ({
+  workspace: row.workspace_id, site: row.site_id, drive: row.drive_id, name: row.name, logo: parsed<StoredHome["logo"] & object>(row.logo),
+  theme: JSON.parse(row.theme) as StoredHome["theme"], navigation: JSON.parse(row.navigation) as StoredHome["navigation"], version: Number(row.version),
+  designatedAt: Number(row.designated_at), designatedBy: JSON.parse(row.designated_by) as SitePerson,
+  updatedAt: Number(row.updated_at), updatedBy: JSON.parse(row.updated_by) as SitePerson,
 });

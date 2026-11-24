@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import type { FlowFunction, FlowRunStep, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
+import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Check, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
+import { administers } from "@open-workspace/core/organization";
 import { api, finished, useLoaded, usePolling } from "./api";
 import { Chart, STARTER } from "./Chart";
 
@@ -32,6 +34,9 @@ export function hintText(code: string, actor: string, t: (id: string, params?: R
 /** The selected card of a run: its state, what went in and out, and what to do when it failed or waits. */
 export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView; pointer: string; onChanged(): void; mine: boolean }) {
   const t = useT();
+  const locale = useLocale();
+  // An administrator who reads a run that waits for approval answers it where they are (AGF-015).
+  const administrator = administers(useSession()?.principal?.workspace?.role);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const steps = run.steps.filter((step) => step.pointer === pointer);
@@ -57,6 +62,14 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
       {step.confirm && step.state === "waiting" && mine && <div className="fl-confirm" role="alert">
         <p>{t("flows.run.confirmLead")}</p>
         <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id, [pointer]))}><Play size={18}/>{t("flows.run.confirm")}</button>
+      </div>}
+      {step.waiting && step.state === "waiting" && <div className="fl-waiting" role="status">
+        <p className="fl-failure-message">{step.waiting.reason}</p>
+        <p>{step.waiting.for === "approval" ? t("flows.run.waitsApproval") : t("flows.run.waitsCallback", { when: step.waiting.until ? formatWhen(step.waiting.until, locale) : "" })}</p>
+        {step.waiting.for === "approval" && step.waiting.approval && administrator && <div className="fl-waiting-actions">
+          <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "approve"))}><Check size={18}/>{t("flows.connections.approve")}</button>
+          <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "decline"))}><X size={18}/>{t("flows.connections.decline")}</button>
+        </div>}
       </div>}
       {mine && step.inputValue !== undefined && <><h3>{t("flows.run.input")}</h3><pre className="fl-json" aria-label={t("flows.run.input")}>{json(step.inputValue)}</pre></>}
       {mine && step.outputValue !== undefined && <><h3>{t("flows.run.output")}</h3><pre className="fl-json" aria-label={t("flows.run.output")}>{json(step.outputValue)}</pre></>}
@@ -85,6 +98,7 @@ export function RunSummary({ run, flow, mine, onChanged }: { run: FlowRunView; f
     {run.actor && <span>{t("flows.run.as", { name: run.actor.name })}</span>}
     {flow && <span>{run.revision === flow.activeRevision ? t("flows.run.activeRevision") : t("flows.run.revision", { when: formatWhen(run.revision, locale) })}</span>}
     {run.error && <span className="fl-run-error">{run.error.message}</span>}
+    {run.state === "waiting" && run.reason && <span className="fl-run-note">{run.reason}</span>}
     {!finished(run.state) && (mine || flow?.canEdit) && <button type="button" className="fl-text-button" disabled={busy} onClick={cancel}><X size={16}/>{t("flows.run.cancel")}</button>}
     {failure && <span className="fl-error" role="alert">{failure}</span>}
   </div>;
@@ -98,8 +112,10 @@ export function RunPage({ id, functions, starters, me }: { id: string; functions
   const revision = useLoaded(() => run.value ? fetchRevision(run.value.flow, run.value.revision) : Promise.resolve(undefined), [run.value?.flow, run.value?.revision]);
   const [selected, setSelected] = useState<string>();
   usePolling(Boolean(run.value && !finished(run.value.state) && run.value.state !== "waiting"), run.reload);
+  // A run that waits for an administrator or for an outside service goes on by itself: the page looks again, less often.
+  usePolling(Boolean(run.value?.state === "waiting" && run.value.steps.some((step) => step.waiting)), run.reload, 3000);
   const steps = useMemo(() => stepsByPointer(run.value), [run.value]);
-  const firstFailed = run.value?.steps.find((step) => step.state === "failed" || (step.state === "waiting" && step.confirm))?.pointer;
+  const firstFailed = run.value?.steps.find((step) => step.state === "failed" || (step.state === "waiting" && (step.confirm || step.waiting)))?.pointer;
   const shown = selected ?? firstFailed;
   if (run.error) return <p className="fl-error" role="alert">{run.error instanceof CapabilityRefusal ? run.error.message : errorText(run.error)}</p>;
   if (!run.value) return <p className="fl-loading" role="status">{t("flows.loading")}</p>;

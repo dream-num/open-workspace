@@ -28,6 +28,16 @@ Needs: C1.2.
 
 Proves: SAT-01 (`apps/api/src/copilot.test.ts`), SAT-05 (`apps/api/src/agui.test.ts`).
 
+## V2: Voice input in the composer
+
+Needs: V1 (the shared voice input in `platform/client-core/src/voice/` and the models module's voice endpoint), C1.
+
+1. The use `copilot.voice`, declared in the manifest, so that the voice endpoint serves the composer and an administrator chooses its model. Done: `server/index.ts`, `COPILOT_VOICE_USE` in the contracts.
+2. A prompt says how it was given: `input` on `copilot.run.start` and `copilot.run.steer`, kept with the run and carried by `run.started`, `steered` and the event `copilot.run.started`. Done: `contracts/runs.ts`, `server/runs.ts`, `server/capabilities.ts`, migration 41 in `platform/database`.
+3. The composer: `VoiceInput` in the panel and on the page, Send sending as typed text is sent at that moment, Stop leaving the text to review, the microphone mark on a spoken prompt. Done: `client/Conversation.tsx`, `client/store.ts`, `client/copilot.css`.
+
+Proves: VAT-01, VAT-02 as a person sees them (`tests/copilot.spec.ts`, "voice input in the composer"); what a program does of them over HTTP and MCP on both databases (`apps/api/src/copilot.test.ts`); the run and its store (`server/runs.test.ts`, `server/testing.ts` against memory, SQLite and PostgreSQL).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

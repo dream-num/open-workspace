@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { readReturn } from "@open-workspace/core/navigation";
 import { sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { appById, appName, appOfKind, homeApp, kindById, landingAddress, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
@@ -46,6 +46,24 @@ export function Workspace() {
   const scope = known ? sessionScope(who) ?? "offline" : undefined;
   const files = catalog?.scope === scope ? catalog?.files : undefined;
   const error = failure?.scope === scope ? failure?.reason ?? "" : "";
+
+  // Someone who arrives at the workspace's address without naming a page, as after signing in, starts where an app of
+  // their organization says, when one does (`AppManifest.landing`): asked once, for the address the page loaded with.
+  const [landing, setLanding] = useState(() => window.location.hash === "");
+  const servicesOff = who?.servicesOff;
+  useEffect(() => {
+    if (!landing || who === undefined) return;
+    if (!who?.principal?.workspace) { setLanding(false); return; }
+    let live = true;
+    void landingAddress(servicesOff).then((address) => {
+      if (!live) return;
+      // They may have gone somewhere themselves while it was asked.
+      if (address && window.location.hash === "") window.location.replace(address);
+      setLanding(false);
+    });
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landing, who === undefined, scope]);
 
   const reloading = useRef<() => void>(undefined);
   useEffect(() => {
@@ -119,7 +137,7 @@ export function Workspace() {
   const off = (shown: AppManifest | undefined) => shown && turnedOff(shown, who?.servicesOff)
     ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
     : undefined;
-  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
+  if (!files || (landing && !error)) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   if (first === "open") {
     return linked ? <main className="message" role="status"/>
       : <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;

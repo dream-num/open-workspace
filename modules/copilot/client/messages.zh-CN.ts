@@ -17,6 +17,7 @@ export default {
   "copilot.steerPlaceholder": "在智能助手工作时补充说明",
   "copilot.send": "发送",
   "copilot.stop": "停止",
+  "copilot.spoken": "语音输入",
   "copilot.thinking": "正在思考…",
   "copilot.steps": "智能助手执行的操作",
   "copilot.notice": "智能助手可能会出错，重要内容请核实。它只以你的权限行事。",

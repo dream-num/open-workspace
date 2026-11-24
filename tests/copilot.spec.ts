@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 import { SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
@@ -7,6 +9,9 @@ import { SERVER, startEmpty, tool } from "./support/workspace";
  * conversation shows what Copilot sees of the open app, its calls as they happen, its questions and its answer; the
  * person's agent.md is changed there. The model is the stand-in of support/model-stub.mjs, told what to answer: no real
  * provider is called. The acceptance scenarios SAT-02, SAT-03 and SAT-04 are seen here as a person sees them.
+ *
+ * Voice input in the composer (V2) is at the end: VAT-01 and VAT-02 of docs/requirements-voice-input.md, with the
+ * speech stand-in of support/speech-stub.mjs told what was said and a tone for a microphone.
  */
 
 let stub: Awaited<ReturnType<typeof startModelStub>>;
@@ -241,4 +246,185 @@ test("a page that goes away does not stop a run: the conversation is found again
   await side.getByRole("button", { name: "Conversations" }).click();
   await side.getByRole("button", { name: 'Delete "Answer slowly."' }).click();
   await expect(side.getByText("No conversations yet.")).toBeVisible();
+});
+
+test.describe("voice input in the composer (V2)", () => {
+  const VOICE = "copilot.voice";
+  let speech: Awaited<ReturnType<typeof startSpeechStub>>;
+  let ears: string;
+  const hears = (text: string) => fetch(`http://127.0.0.1:${speech.port}/stub/say`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  const modelAsked = async () => await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages: { role: string; content: string }[] }[];
+  const mic = (page: Page) => panel(page).getByRole("button", { name: "Start voice input" });
+  const status = (page: Page) => panel(page).locator(".ow-voice-status");
+  /** Taps the microphone and speaks until the first words are shown. */
+  async function speak(page: Page, text: string) {
+    await hears(text);
+    await mic(page).click();
+    await expect(status(page)).toHaveText("Listening");
+    await expect(panel(page).locator(".ow-voice-words")).not.toBeEmpty({ timeout: 15_000 });
+  }
+
+  test.beforeEach(async ({ page, request, baseURL }) => {
+    await synthesizedMicrophone(page, baseURL!);
+    await capability(request, "models.voice.set", { use: VOICE, ending: null, silenceSeconds: null, language: null });
+  });
+  test.afterEach(async ({ request }) => {
+    if (ears) await capability(request, "models.connection.remove", { id: ears });
+    ears = "";
+    await speech?.close();
+  });
+  /** A speech model for the organization, as an administrator chooses one in Admin › Apps › AI models. */
+  async function speechModel(request: APIRequestContext) {
+    speech = await startSpeechStub();
+    const made = await capability(request, "models.connection.create", { preset: "openai", name: "Speech stand-in", address: speech.url, key: SPEECH_KEY });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    ears = made.body.id;
+    expect((await capability(request, "models.connection.test", { id: ears })).body.ok).toBe(true);
+    expect((await capability(request, "models.default.set", { kind: "transcription", model: { connection: ears, model: "gpt-realtime-whisper" } })).status).toBe(200);
+  }
+
+  test("the microphone stands in the composer and says why it cannot listen; with a speech model, a spoken prompt is sent with the open sheet and shown as spoken (VAT-01)", async ({ page, request }) => {
+    const sheet = await budget(request, page);
+    const side = await openPanel(page);
+    // No speech model yet: the microphone is there, disabled, with the reason as its tooltip, and the card keeps its size.
+    await expect(mic(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(mic(page)).toHaveAttribute("title", /No model is chosen/);
+    await expect(side.locator(".cp-composer")).toHaveCSS("height", "94px");
+    await speechModel(request);
+    await mic(page).focus();
+    await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
+    await expect(mic(page)).toHaveAttribute("title", /^Start voice input \((Ctrl|⌘)\+Shift\+S\)$/);
+    // In the editors' card it stands at the start of the row under the field, where Gemini has its tools, Send at the end.
+    await expect(mic(page)).toHaveCSS("width", "32px");
+    await expect(side.locator(".cp-composer")).toHaveCSS("width", "378px");
+    await expect(side.locator(".cp-composer")).toHaveCSS("height", "94px");
+    const [micBox, sendBox, fieldBox] = await Promise.all([mic(page).boundingBox(), side.getByRole("button", { name: "Send", exact: true }).boundingBox(), composer(page).boundingBox()]);
+    expect(micBox!.y).toBeGreaterThanOrEqual(fieldBox!.y + fieldBox!.height);
+    expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
+    expect(micBox!.x).toBeLessThan(sendBox!.x);
+
+    await script([{ text: "The costs add up to **1300**." }]);
+    await speak(page, "What do the costs add up to?");
+    // While it listens, the voice input's Send is the one Send; the composer's own gives way.
+    await expect(mic(page)).toHaveCount(0);
+    await expect(side.getByRole("button", { name: "Stop voice input" })).toHaveAttribute("aria-pressed", "true");
+    await expect(side.getByRole("button", { name: "Send", exact: true })).toBeHidden();
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+    await side.getByRole("button", { name: "Send transcript" }).click();
+
+    const prompt = side.locator(".cp-prompt");
+    await expect(prompt).toHaveText("What do the costs add up to?");
+    await expect(prompt).toHaveAttribute("data-input", "voice");
+    await expect(prompt.getByRole("img", { name: "Spoken" })).toBeVisible();
+    await expect(side.locator(".cp-text strong")).toHaveText("1300");
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    await expect(side.getByRole("textbox", { name: "Ask Copilot" })).toHaveValue("");
+    // The run is the person's spoken prompt with what was open, as a typed one has it.
+    const id = await side.locator(".cp-turn").getAttribute("data-run");
+    const { run } = (await capability(request, "copilot.run.read", { id })).body;
+    expect([run.input, run.prompt, run.target.resource.id, run.context.sight]).toEqual(["voice", "What do the costs add up to?", sheet, "content"]);
+    const [asked] = await modelAsked();
+    expect(asked.messages[0].content).toMatch(/<context>[\s\S]*"name": "Budget"/);
+    expect(asked.messages.at(-1)).toEqual({ role: "user", content: "What do the costs add up to?" });
+
+    // A typed turn carries no mark, and the conversation found again in the history still shows which was spoken.
+    await script([{ text: "You're welcome." }]);
+    await composer(page).fill("Thanks.");
+    await composer(page).press("Enter");
+    await expect(side.locator(".cp-turn").last()).toHaveAttribute("data-state", "done");
+    await expect(side.locator(".cp-prompt").last()).toHaveAttribute("data-input", "text");
+    await side.getByRole("button", { name: "New conversation" }).click();
+    await side.getByRole("button", { name: "Conversations" }).click();
+    await side.getByRole("button", { name: /^What do the costs add up to\?/ }).click();
+    await expect(side.locator(".cp-prompt")).toHaveText(["What do the costs add up to?", "Thanks."]);
+    await expect(side.getByRole("img", { name: "Spoken" })).toHaveCount(1);
+    await expect(side.locator(".cp-prompt").first().getByRole("img", { name: "Spoken" })).toBeVisible();
+  });
+
+  test("Stop leaves what was said in the composer; speaking again adds at the cursor, it is edited, and nothing is sent until Send (VAT-02)", async ({ page, request }) => {
+    await speechModel(request);
+    await page.goto("/");
+    const side = await openPanel(page);
+    // The shared layout: the microphone in the pill's row, before Send.
+    await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
+    await expect(mic(page)).toHaveCSS("width", "40px");
+    const [micBox, sendBox] = await Promise.all([mic(page).boundingBox(), side.getByRole("button", { name: "Send", exact: true }).boundingBox()]);
+    expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
+    expect(micBox!.x).toBeLessThan(sendBox!.x);
+
+    await speak(page, "Plan the team offsite");
+    await side.getByRole("button", { name: "Stop and review transcript" }).click();
+    await expect(composer(page)).toHaveValue("Plan the team offsite");
+    await expect(composer(page)).toBeFocused();
+    await expect(status(page)).toHaveText("Transcript ready to review");
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+
+    // Speaking again, with the cursor after "Plan": the first text stays and the second goes in there.
+    await composer(page).evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(4, 4));
+    await speak(page, "very carefully");
+    await side.getByRole("button", { name: "Stop and review transcript" }).click();
+    await expect(composer(page)).toHaveValue("Plan very carefully the team offsite");
+    // The cursor is after what was said, so typing goes on from there.
+    await expect(composer(page)).toBeFocused();
+    await composer(page).pressSequentially(" and kindly");
+    await expect(composer(page)).toHaveValue("Plan very carefully and kindly the team offsite");
+    // To the end of the text, wherever its lines break.
+    await composer(page).evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(input.value.length, input.value.length));
+    await composer(page).pressSequentially(" in May.");
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+    expect(await modelAsked()).toEqual([]);
+    expect((await capability(request, "copilot.session.list", {})).body).toEqual([]);
+
+    await script([{ text: "Here is a plan." }]);
+    await side.getByRole("button", { name: "Send", exact: true }).click();
+    const prompt = side.locator(".cp-prompt");
+    await expect(prompt).toHaveText("Plan very carefully and kindly the team offsite in May.");
+    // What was said, reviewed and edited is still the person's spoken prompt.
+    await expect(prompt.getByRole("img", { name: "Spoken" })).toBeVisible();
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    await expect(composer(page)).toHaveValue("");
+    expect((await modelAsked()).length).toBe(1);
+
+    // Cancel puts nothing in the composer and sends nothing.
+    await composer(page).fill("Keep this");
+    await speak(page, "Forget what I said");
+    await page.keyboard.press("Escape");
+    await expect(status(page)).toHaveText("Voice input cancelled");
+    await expect(composer(page)).toHaveValue("Keep this");
+    await expect(side.locator(".cp-turn")).toHaveCount(1);
+  });
+
+  test("speaking while Copilot works neither stops the run nor starts another: Send says it to the run, as typing does (VOI-021)", async ({ page, request }) => {
+    await speechModel(request);
+    await page.goto("/");
+    const side = await openPanel(page);
+    await script([
+      { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Rent 1000, food 300." } }] },
+      { text: "Rent and food." },
+      { text: "- Rent 1000\n- Food 300" },
+    ]);
+    await composer(page).fill("Summarize the budget with the summary service.");
+    await composer(page).press("Enter");
+    const turn = side.locator(".cp-turn");
+    await expect(side.getByRole("alertdialog", { name: "Copilot wants to go ahead with this" })).toBeVisible();
+    await expect(turn).toHaveAttribute("data-state", "waiting");
+    const during = side.getByRole("textbox", { name: "Add something while Copilot works" });
+    await expect(during).toBeVisible();
+
+    await speak(page, "Use bullet points please.");
+    await expect(turn).toHaveAttribute("data-state", "waiting");
+    await side.getByRole("button", { name: "Send transcript" }).click();
+    await expect(status(page)).toHaveText("Sent");
+    await expect(during).toHaveValue("");
+    await expect(turn).toHaveCount(1);
+    await expect(turn).toHaveAttribute("data-state", "waiting");
+    const id = await turn.getAttribute("data-run");
+    await expect.poll(async () => ((await capability(request, "copilot.run.read", { id, after: 0 })).body.events as { type: string; text?: string; input?: string }[])
+      .filter((event) => event.type === "steered").map((event) => [event.text, event.input])).toEqual([["Use bullet points please.", "voice"]]);
+
+    await side.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(turn).toHaveAttribute("data-state", "done");
+    await expect(side.locator(".cp-text li")).toHaveText(["Rent 1000", "Food 300"]);
+    expect((await modelAsked()).at(-1)!.messages.at(-1)).toEqual({ role: "user", content: "Use bullet points please." });
+  });
 });

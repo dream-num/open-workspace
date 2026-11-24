@@ -2,6 +2,9 @@
  * What a part that composes the server writes flows with, such as its tests: the definition's types and the
  * flowchart's edits by insertion, as the page uses them (contracts/tree.ts).
  */
-export { flowDslVersion } from "@open-workspace/automation-contracts";
-export type { FlowDocument, FlowFunction, FlowRunView, FlowView } from "@open-workspace/automation-contracts";
+export { flowDslVersion, flowEvents } from "@open-workspace/automation-contracts";
+export type { FlowDocument, FlowFunction, FlowRunView, FlowSchedule, FlowScheduleOccurrence, FlowScheduleSettings, FlowView } from "@open-workspace/automation-contracts";
 export { checkIfTask, exportAs, insertTask } from "@open-workspace/automation-contracts/tree";
+// The clock a test of schedules moves, and the time zones' rules it changes (platform/intl).
+export { createTimeService, epochMilliseconds, fixedClock, intlZoneRules, withZoneChange } from "@open-workspace/intl/time";
+export type { ZoneRules } from "@open-workspace/intl/time";

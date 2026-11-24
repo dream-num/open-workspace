@@ -1,6 +1,7 @@
 import { CAPABILITY_ID, type CapabilityDefinition, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
 import { errorCodes, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { taskStates, type TaskHandle, type TaskState } from "@open-workspace/core/task";
 
@@ -14,6 +15,56 @@ export interface AdminFlow {
   paused?: { reason: string; at: number; by?: string }; starter?: string; functions: string[]; steps: number;
   lastRuns: { id: string; state: FlowRunState; at: number }[];
 }
+
+/** A business calendar at one of its versions, as the calendar module keeps them: what a schedule refers to instead of holding the days itself (GLB-009). */
+export interface FlowCalendarRef { id: string; version: number }
+
+/**
+ * How a flow's `schedule.cron` is read (G4; GLB-030 to GLB-032), kept in the document at `document.metadata.schedule`:
+ * the DSL's own `schedule` holds the rule and takes nothing else. Each field left out has a default that is fixed
+ * when the flow is turned on and shown with it, so that a schedule never depends on who looks at it or from where.
+ */
+export interface FlowScheduleSettings {
+  /** The zone the cron expression's times are in. Left out: the time zone of whoever turns the flow on, as it is then. */
+  timeZone?: TimeZoneId;
+  /** What to do on a day when a time is skipped or comes twice. Left out: skip a skipped time, run at the earlier of two. `reject` is no choice here: nobody is there to ask. */
+  dst?: DstPolicy;
+  /** Run only on working days of this business calendar, at this version. A later version changes nothing until the flow names it. */
+  calendar?: FlowCalendarRef;
+  /** What becomes of an occurrence whose time passed while nothing could run it, once a later one is due: `cancel` (the default) records it as not run, `keep` runs it late. */
+  expired?: "cancel" | "keep";
+}
+
+/** What a schedule that is on runs by: its settings as they were fixed, and its next planned occurrence (GLB-032). */
+export interface FlowSchedule {
+  cron: string;
+  timeZone: TimeZoneId;
+  dst: DstPolicy;
+  calendar?: FlowCalendarRef;
+  expired: "cancel" | "keep";
+  /** The settings the document left out, which took their defaults when the flow was turned on. */
+  defaults: ("timeZone" | "dst" | "expired")[];
+  /** The revision of the flow whose rule this is. */
+  revision: number;
+  /** The release of the time zone database the next occurrence's instant was worked out with (GLB-034). */
+  tzdb: string;
+  /** The next planned occurrence: the local time that names it, and the instant that is under the rules in force. Absent when the rule names no further time. */
+  next?: { occurrence: LocalDateTime; at: Instant };
+}
+
+/** One occurrence of a schedule as it is planned, or why it will not run. */
+export interface FlowScheduleOccurrence {
+  /** The local time the rule names: the occurrence's identity, by which it runs at most once. */
+  occurrence: LocalDateTime;
+  /** When it runs. Absent when it does not. */
+  at?: Instant;
+  /** `exact`, or what decided: the policy for a skipped or repeated time, or a day the business calendar does not work. */
+  applied: "exact" | "skip" | "shiftForward" | "earlier" | "later" | "nonWorkingDay";
+  /** The wall clock at `at`, when a skipped time was moved forward. */
+  shownAs?: LocalDateTime;
+}
+
+export const FLOW_SCHEDULE_METADATA = "schedule";
 
 /** The Open Workflow DSL subset F1 authors. The server verifies imported documents against the pinned schema. */
 export interface FlowDocument {
@@ -29,7 +80,7 @@ export interface FlowDocument {
   };
   /** What a manual flow asks for when it is run: the DSL's input schema, a JSON Schema of an object. */
   input?: { schema?: { format?: "json"; document?: JsonSchema } };
-  /** Omit for a manual flow. Cron uses the owner's time zone. */
+  /** Omit for a manual flow. A cron expression is read by `document.metadata.schedule` (`FlowScheduleSettings`). */
   schedule?: { cron: string; on?: never } | {
     cron?: never;
     on: { one: { with: { type: string } & Record<string, unknown> } };
@@ -76,6 +127,8 @@ export interface FlowView {
   /** Reached because it was shared with the caller, rather than made by them. */
   shared?: boolean;
   lastRun?: { id: string; state: FlowRunState; at: number };
+  /** For a flow on a schedule that is on: what it runs by and when it runs next. */
+  schedule?: FlowSchedule;
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -145,8 +198,16 @@ export interface FlowRunStep {
   confirm?: true;
   /** For a Check if: the path it took. */
   path?: string;
+  /**
+   * A step that calls through an outside connection and waits: for an administrator to approve the flow's use of the
+   * connection (AGF-015), or for the service to call back before `until` (AGF-014). `reason` says it in words.
+   */
+  waiting?: FlowStepWait;
   error?: FlowRunError;
 }
+
+/** What a step that calls through an outside connection waits for. */
+export interface FlowStepWait { for: "approval" | "callback"; connection: string; reason: string; until?: number; approval?: string }
 
 export interface FlowRunView extends FlowRunSummary { steps: FlowRunStep[] }
 
@@ -180,6 +241,18 @@ export const flowDocumentSchema = {
   required: ["document", "do"],
 } as const;
 
+const calendarRef = shape({ id, version: { type: "integer", minimum: 1 } }, ["id", "version"]);
+const expiredPolicy = { enum: ["cancel", "keep"], description: "What becomes of an occurrence whose time passed unrun once a later one is due: cancel records it as not run, keep runs it late." };
+const flowSchedule = shape({
+  cron: { ...text, description: "The five fields of cron, read on the wall clock of timeZone." }, timeZone: timeZoneSchema, dst: dstPolicySchema, calendar: calendarRef, expired: expiredPolicy,
+  defaults: { ...list({ enum: ["timeZone", "dst", "expired"] }), description: "The settings the flow left out, which took their defaults when it was turned on." },
+  revision, tzdb: { ...text, description: "The release of the IANA time zone database the next occurrence was worked out with." },
+  next: shape({ occurrence: localDateTimeSchema, at: instantSchema }, ["occurrence", "at"]),
+}, ["cron", "timeZone", "dst", "expired", "defaults", "revision", "tzdb"]);
+const scheduleOccurrence = shape({
+  occurrence: localDateTimeSchema, at: instantSchema, applied: { enum: ["exact", "skip", "shiftForward", "earlier", "later", "nonWorkingDay"] }, shownAs: localDateTimeSchema,
+}, ["occurrence", "applied"]);
+
 const person = shape({ id, name: text }, ["id", "name"]);
 const errorShape = shape({ code: { enum: [...errorCodes] }, message: text, detail: text, hint: text }, ["code", "message"]);
 const flowView = shape({
@@ -190,6 +263,7 @@ const flowView = shape({
   failing: shape({ since: time, runs: integer, error: errorShape }, ["since", "runs"]),
   canEdit: { type: "boolean" }, shared: { type: "boolean" },
   lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
+  schedule: flowSchedule,
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
@@ -214,6 +288,7 @@ const runStep = shape({
   durationMs: { type: "number", minimum: 0 }, input: resource, output: resource,
   inputValue: { description: "What went in, for whom the run ran as." }, outputValue: { description: "What came out, for whom the run ran as." },
   preview: { const: true }, confirm: { const: true }, path: text, error,
+  waiting: shape({ for: { enum: ["approval", "callback"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
 }, ["pointer", "state", "attempt"]);
 const summaryFields = { id, flow: id, name: text, actor: person, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };
 const summaryRequired = ["id", "flow", "revision", "mode", "state", "at"];
@@ -292,7 +367,7 @@ export const flowOperations = {
     id: "automation.flow.list",
     input: {
       type: "object", additionalProperties: false,
-      properties: { format: documentFormat, starter: { enum: ["manual", "event"], description: "Only flows a person runs (manual) or flows an event starts." } },
+      properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule"], description: "Only flows a person runs (manual), flows an event starts, or flows on a schedule." } },
       dependencies: { starter: ["format"] },
     },
     output: { anyOf: [list(legacyFlow), list(flowView)] },
@@ -334,6 +409,21 @@ export const flowOperations = {
   resumeRun: { id: "automation.run.resume", input: byId, output: runHandle },
   cancelRun: { id: "automation.run.cancel", input: byId, output: runHandle },
   listFunctions: { id: "automation.function.list", input: shape({}, []), output: list(flowFunction) },
+  previewSchedule: {
+    id: "automation.schedule.preview",
+    description: "Works out when a schedule would run, without saving anything: the next occurrences of a cron expression in a time zone, each with its instant, or with the reason it does not run (a time daylight saving skips, a day the business calendar does not work). Says which settings were left to their defaults.",
+    input: shape({
+      cron: { ...text, description: "The five fields of cron: minute, hour, day of the month, month, day of the week." },
+      timeZone: { ...timeZoneSchema, description: "The IANA zone the times are in. Left out: the caller's own time zone." },
+      dst: dstPolicySchema, calendar: calendarRef,
+      after: { ...instantSchema, description: "List the occurrences after this instant. Left out: now." },
+      count: { type: "integer", minimum: 1, maximum: 50, description: "How many occurrences to list. Default 5." },
+    }, ["cron"]),
+    output: shape({
+      cron: text, timeZone: timeZoneSchema, dst: dstPolicySchema, calendar: calendarRef, defaults: list({ enum: ["timeZone", "dst", "expired"] }),
+      tzdb: text, occurrences: list(scheduleOccurrence),
+    }, ["cron", "timeZone", "dst", "defaults", "tzdb", "occurrences"]),
+  },
   listStarters: { id: "automation.starter.list", input: shape({}, []), output: list(starterEntry) },
   adminList: { id: "automation.admin.flow.list", input: shape({}, []), output: list(adminFlow) },
   adminPause: { id: "automation.admin.flow.pause", input: shape({ id, reason: text }, ["id"]), output: adminFlow },
@@ -380,10 +470,23 @@ export const flowEvents = {
   completed: runEvent("completed", "A run of a flow finished successfully."),
   failed: runEvent("failed", "A flow run ended with a failure recorded in its history."),
   cancelled: runEvent("cancelled", "A run of a flow was cancelled."),
+  waiting: {
+    type: "automation.run.waiting", version: 1, resource: "automation.run",
+    description: "A run stopped at a step that calls through an outside connection: it waits for an administrator's approval, or for the service to call back.",
+    data: shape({ id, flow: id, revision, for: { enum: ["approval", "callback"] }, connection: id }, ["id", "flow", "revision", "for", "connection"]),
+  } satisfies EventDefinition,
   failing: {
     type: "automation.flow.failing", version: 1, resource: "automation.flow",
     description: "A flow's live runs began to fail. Told once per failing flow, not once per run, so its owner can fix it (FLW-032).",
     data: shape({ id, revision, owner: id, run: id, code: { enum: [...errorCodes] }, message: text }, ["id", "revision", "owner", "run", "code", "message"]),
+  } satisfies EventDefinition,
+  rescheduled: {
+    type: "automation.flow.rescheduled", version: 1, resource: "automation.flow",
+    description: "The rules of a scheduled flow's time zone changed, and its next occurrence was worked out again: the same local time, at another instant (GLB-034).",
+    data: shape({
+      id, revision, occurrence: localDateTimeSchema, was: instantSchema, now: instantSchema,
+      tzdb: shape({ was: { ...text, description: "The release the instant had been worked out with." }, now: { ...text, description: "The release in force." } }, ["was", "now"]),
+    }, ["id", "revision", "occurrence", "was", "tzdb"]),
   } satisfies EventDefinition,
   paused: {
     type: "automation.flow.paused", version: 1, resource: "automation.flow",

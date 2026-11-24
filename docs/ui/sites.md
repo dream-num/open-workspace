@@ -54,3 +54,23 @@ It differs in these places, each on purpose:
 | Settings has Navigation and Brand images; Custom domains and Analytics are shown disabled with their reason; no Viewer tools and no Announcement banner | Domains belong to the deployment and analytics are not part of a workspace Site, which the two entries say; viewer tools and a banner would be markup of the page itself |
 | No "Filter pages", and a page shows its file name | A Site's pages are its HTML files, few enough to read at once |
 | On a phone the editor stacks the panel under the page | Google Sites has no editor for a phone browser; the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)) |
+
+## The company home
+
+Built with S4 on 2026-11-24. Google has no company home: the nearest are a Google Site shared with the domain, which is shown bare ("A published site" above), and Google Sites' own settings in the Admin console. Neither was opened for this: the agent that built it had no access to a Google account. So nothing here is a measure of Google's, and the page follows what the workspace already has, which is measured elsewhere.
+
+| Part | The workspace | From |
+| --- | --- | --- |
+| The address | `#/company` in the page, `/company` on the server, the same whichever Site is designated; a page of the Site is `#/company/<page>` | [design/sites.md](../design/sites.md#3-the-company-home) |
+| Header | The product bar of every app, 64px high: the organization's logo (40px high, at most 160px wide) and name (22px/48px) where a product has its mark and name; the language, the side panels, the launcher and the account at the right, as everywhere | The bar of the product home pages ([home.md](home.md)) |
+| Navigation | In the middle of the bar, where a product has its search: links in 500 14px/20px, 12px to each side, 4px apart, in the workspace's secondary text color; the open page in the text color with a 3px line under it in the organization's primary color. A link to a page of the Site opens it under the same header; one to a file of the workspace opens the file; one to an outside address opens a new tab | Google Sites' navigation mode "Top", which puts the pages' names in the header; the type is the workspace's tabs' |
+| Colors | The organization's primary color marks the open page. Its surface color, when set, is the bar's background, and has to carry the workspace's text (a contrast of at least 4.5 to 1), since the launcher and the account are drawn in it; a darker one is refused with the reason. In the dark theme the bar keeps the workspace's own surface | WCAG 2.2, 1.4.3 |
+| The page | The published release in its frame from the Sites' origin, filling what is left of the window, with nothing of the workspace under the header | "A published site" above |
+| Without a release, outside the audience, or with none designated | The header, and under it a heading and a line that say which, as the workspace's other pages that cannot open something do; for an administrator a link to Admin › Apps › Sites | The workspace's message pages |
+| On a phone | The bar has two rows of 48px: the logo, the name and the controls, then the navigation, which scrolls sideways | The phone bar of the product home pages ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)) |
+| Launcher | A tile "Company home", first, for the people who can open it and nobody else | |
+
+Admin › Apps › Sites is recorded in [admin.md](admin.md).
+
+Not compared with a Google product: all of it. To compare when a Google account can be read: a Site shared with the domain at 1440×900 and 390×844 for the header's height, the place and type of its top navigation and how it collapses on a phone; and the Admin console's Apps › Google Workspace › Sites for the rows of its settings.
+

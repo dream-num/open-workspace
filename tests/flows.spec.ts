@@ -119,6 +119,33 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 390);
   });
 
+  test("GAT-16: a flow on a schedule shows its rule and its zone, is turned on from the page, and says when it runs next", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: { ...head("weekday-report", "Weekday report"), metadata: { schedule: { timeZone: "America/New_York" } } },
+      schedule: { cron: "0 9 * * 1-5" }, do: [{ zones: { call: "calendar.timezone.list:1@default", with: {} } }],
+    } });
+    await page.goto("/#/flows/mine");
+    const row = page.getByRole("row").filter({ hasText: "Weekday report" });
+    await expect(row).toContainText("On a schedule · 0 9 * * 1-5 · America/New_York", { timeout: 30_000 });
+    await row.getByRole("link", { name: "Weekday report" }).click();
+    // The starter says what it is; its times are not edited in the page yet, and the page says so instead of offering a form that does nothing.
+    const starter = page.locator(".fl-starter");
+    await expect(starter).toContainText("On a schedule");
+    await expect(starter).toContainText("0 9 * * 1-5 · America/New_York");
+    await expect(starter.locator(".fl-card")).not.toHaveClass(/invalid/);
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await expect(panel.getByRole("combobox", { name: "Starts" }).locator("option:checked")).toHaveText("On a schedule");
+    await expect(panel).toContainText("this editor has no form for it yet");
+    await page.getByRole("switch").click();
+    await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    // Turned on, its zone and policy are fixed and its next occurrence is nine o'clock there.
+    const on = await capability<{ schedule?: { cron: string; timeZone: string; dst: object; expired: string; defaults: string[]; next?: { occurrence: string; at: string } } }>(request, "automation.flow.get", { id: flow.id });
+    expect(on.schedule).toMatchObject({ cron: "0 9 * * 1-5", timeZone: "America/New_York", dst: { skipped: "skip", repeated: "earlier" }, expired: "cancel", defaults: ["dst", "expired"] });
+    expect(on.schedule?.next?.occurrence).toMatch(/^\d{4}-\d{2}-\d{2}T09:00:00$/);
+    const there = await capability<{ local: string }>(request, "calendar.time.resolve", { instant: on.schedule!.next!.at, timeZone: "America/New_York" });
+    expect(there.local).toBe(on.schedule!.next!.occurrence);
+  });
+
   test("a missing first action can be added from its card on desktop and a narrow screen", async ({ page, request }) => {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 1440 ? 747 : 844 });

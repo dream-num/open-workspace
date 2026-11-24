@@ -6,6 +6,7 @@
   "description": "Shared Open Workflow documents and Flows operations",
   "exports": {
     ".": "./index.ts",
+    "./connections": "./connections.ts",
     "./expression": "./expression.ts",
     "./tree": "./tree.ts"
   },

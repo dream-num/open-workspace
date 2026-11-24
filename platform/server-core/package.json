@@ -47,6 +47,7 @@
     "./subscriptions/repository": "./src/subscriptions/repository.ts",
     "./subscriptions/testing": "./src/subscriptions/testing.ts",
     "./subscriptions/webhooks": "./src/subscriptions/webhooks.ts",
+    "./time": "./src/time.ts",
     "./tasks": "./src/tasks/queue.ts",
     "./tasks/capabilities": "./src/tasks/capabilities.ts",
     "./tasks/events": "./src/tasks/events.ts",

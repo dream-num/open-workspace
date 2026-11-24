@@ -15,6 +15,7 @@ export default {
   "copilot.steerPlaceholder": "Add something while Copilot works",
   "copilot.send": "Send",
   "copilot.stop": "Stop",
+  "copilot.spoken": "Spoken",
   "copilot.thinking": "Thinking…",
   "copilot.steps": "What Copilot did",
   "copilot.notice": "Copilot can make mistakes, so check what matters. It acts only with your permissions.",

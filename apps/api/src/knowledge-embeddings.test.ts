@@ -55,6 +55,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private k
   const configure = (expectedVersion: number, primary: typeof internal, fallbacks: (typeof internal)[]) =>
     http("models.use.update", { use: "knowledge.embedding", expectedVersion, model: primary, fallbacks });
   await configure(0, external, [internal]);
+  await http("models.feature.enable", { feature: "knowledge.index", expectedVersion: 0 });
   const file = await http("office.document.create", { kind: "doc", name: "Renewal", text: "ConfidentialClause" });
 
   const vector = { ...internal, values: [18, 5, 1] };
@@ -87,7 +88,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private k
   assert.ok((await search("ConfidentialClause")).passages.some(p => p.resource.id === file.id));
   assert.equal(await publicStub.calls(), 0);
 
-  await configure(1, external, []);
+  await configure(2, external, []);
   assert.deepEqual(await search("unrelated"), { passages: [] });
   assert.ok((await search("ConfidentialClause")).passages.some(p => p.resource.id === file.id));
   assert.equal(await publicStub.calls(), 0);

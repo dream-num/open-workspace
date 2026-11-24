@@ -54,13 +54,13 @@ async function localServer(context: TestContext) {
   return { data, call, capability, mcp, seen };
 }
 
-test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async (context) => {
+test("one connection is added and tested, five defaults are chosen and proposed, and a use works once its feature is turned on; the key is never shown again (AI-01)", async (context) => {
   const { data, call, capability, seen } = await localServer(context);
   const presets = (await capability("models.preset.list")).body as { id: string; key: string }[];
   assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible"]);
   // Before anything is connected, the fixture's feature says why it cannot run.
   const before = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[]).find((entry) => entry.id === "modelsfixture.text.summarize")!;
-  assert.deepEqual(before.availability, { state: "not_configured", reason: "No model is chosen for Test summaries, and no chat model is the default. An administrator chooses one in Admin › Apps › AI models." });
+  assert.deepEqual(before.availability, { state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features." });
 
   assert.equal((await capability("models.connection.create", { preset: "openai", key: "" })).status, 400);
   assert.equal((await capability("models.connection.create", { preset: "openai-compatible" })).status, 400, "a server of one's own needs its address");
@@ -90,11 +90,16 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
   }
   const listed = (await capability("models.use.list")).body as { defaults: { kind: string; model?: { model: string } }[]; uses: { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[] };
   assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1", "translation -"]);
+  // A default is a proposal (decision 0054): no use is served, and none takes a model, until its feature is turned on.
   assert.deepEqual(listed.uses.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
     // The models module's own use comes first: the fast model that tidies what was said, where an organization turns that on (V5).
-    ["models.voiceTidy ready gpt-4.1-mini 0", "modelsfixture.index ready text-embedding-3-small 0", "modelsfixture.summary ready gpt-4.1 0", "modelsfixture.voice ready whisper-1 0"]);
+    ["models.voiceTidy not_enabled  0", "modelsfixture.index not_enabled  0", "modelsfixture.summary not_enabled  0", "modelsfixture.voice not_enabled  0"]);
+  for (const feature of ["modelsfixture.summaries", "modelsfixture.indexing"]) assert.equal((await capability("models.feature.enable", { feature, expectedVersion: 0 })).status, 200);
+  const served = (await capability("models.use.list")).body.uses as { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[];
+  assert.deepEqual(served.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
+    ["models.voiceTidy not_enabled  0", "modelsfixture.index ready text-embedding-3-small 1", "modelsfixture.summary ready gpt-4.1 1", "modelsfixture.voice not_enabled  0"]);
 
-  // Neither use was assigned: both work through their kind's default.
+  // Neither use was assigned: both work through the model their kind's default proposed, confirmed.
   const summary = await capability("modelsfixture.text.summarize", { text: "The team agreed to ship on Friday." });
   assert.deepEqual(summary, { status: 200, body: { summary: "Answer from gpt-4.1: The team agreed to ship on Friday." } });
   assert.deepEqual((await capability("modelsfixture.text.embed", { texts: ["agenda"] })).body, { vectors: [[6, 3, 1]] });
@@ -133,6 +138,8 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   assert.deepEqual([assigned.status, assigned.body.serving.map((ref: { model: string }) => ref.model)], [200, ["gpt-4.1", "gpt-4.1-mini"]]);
   // A fallback that cannot serve the use is refused.
   assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, fallbacks: [{ connection: id, model: "whisper-1" }] })).status, 400);
+  // Turned on, the feature confirms the model the use holds.
+  assert.equal((await capability("models.feature.enable", { feature: "modelsfixture.summaries", expectedVersion: 0 })).status, 200);
 
   await script("gpt-4.1", [{ status: 500 }]);
   assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" }, "failure")).body.summary, "Answer from gpt-4.1-mini: Minutes");
@@ -162,18 +169,19 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   assert.equal(((await capability("models.usage.list", { outcome: "failed" })).body as unknown[]).length, 1);
 });
 
-test("a use turned off: its feature is not offered, says why, and is refused; MCP does not list it (AI-03)", async (context) => {
+test("a use turned off within a feature that is on: what is built on it is not offered, says why, and is refused; MCP does not list it (AI-03)", async (context) => {
   const { call, capability, mcp } = await localServer(context);
   const { id } = (await capability("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY })).body as { id: string };
   await capability("models.connection.test", { id });
   await capability("models.default.set", { kind: "chat", model: { connection: id, model: "gpt-4.1" } });
   await capability("models.default.set", { kind: "embedding", model: { connection: id, model: "text-embedding-3-small" } });
+  await capability("models.setup.confirm", { features: ["modelsfixture.summaries", "modelsfixture.indexing"] });
   const tools = async () => ((await mcp("tools/list", {})).tools as { name: string }[]).map((tool) => tool.name);
   assert.ok((await tools()).includes("modelsfixture_text_summarize"));
 
-  const off = await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 0, enabled: false });
+  const off = await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, enabled: false });
   assert.deepEqual([off.status, off.body.enabled, off.body.availability.state], [200, false, "not_enabled"]);
-  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models.";
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
   const entry = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: object }[]).find((each) => each.id === "modelsfixture.text.summarize")!;
   assert.deepEqual(entry.availability, { state: "not_enabled", reason });
   const refused = await capability("modelsfixture.text.summarize", { text: "Minutes" });
@@ -182,8 +190,8 @@ test("a use turned off: its feature is not offered, says why, and is refused; MC
   // The other use of the same module is not touched.
   assert.ok((await tools()).includes("modelsfixture_text_embed"));
   // A stale change is refused; turned on again, it is offered again.
-  assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 0, enabled: true })).status, 409);
-  assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, enabled: true })).status, 200);
+  assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, enabled: true })).status, 409);
+  assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 2, enabled: true })).status, 200);
   assert.ok((await tools()).includes("modelsfixture_text_summarize"));
 });
 

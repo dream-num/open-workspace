@@ -12,7 +12,7 @@ import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, turnOnWithDefaults } from "./testing.ts";
 
 /*
  * Copilot through the server's ways in (C1): its capabilities over HTTP and MCP, the run's event stream the panel
@@ -72,6 +72,8 @@ async function connect({ capability }: Pick<Server, "capability">) {
   assert.equal(made.status, 200, JSON.stringify(made.body));
   assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
   assert.equal((await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } })).status, 200);
+  // A default is only proposed (decision 0054): the features it can serve are turned on with it.
+  await turnOnWithDefaults(capability);
 }
 
 /** Reads a run until `done` says it is what was waited for. */
@@ -103,9 +105,9 @@ const sheetContext = (id: string, range = "A1:B3") => envelope("office", "office
 
 copilotScenario("an app without a context provider still gets the general Copilot, which says it does not see the app's content (SAT-04)", async (context, db) => {
   const server = await localServer(context, db);
-  // Without a model for conversations, Copilot says so and is not offered.
+  // Until an administrator turns Copilot on with a model, Copilot says so and is not offered.
   const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[];
-  assert.equal(catalog.find((entry) => entry.id === "copilot.run.start")?.availability.state, "not_configured");
+  assert.equal(catalog.find((entry) => entry.id === "copilot.run.start")?.availability.state, "not_enabled");
   await connect(server);
 
   const admin = envelope("admin", "workspace.general", []);
@@ -235,10 +237,10 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
 copilotScenario("a spoken prompt runs with the open file's context as a typed one does and is kept as spoken, over HTTP and MCP; speaking during a run steers it (VAT-01, VOI-020, VOI-021)", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);
-  // The composer's microphone asks by a use Copilot declares; with no speech model it says why it cannot listen.
+  // The composer's microphone asks by a use Copilot declares; with voice input not turned on it says why it cannot listen.
   const voice = await server.capability("models.voice.get", { use: "copilot.voice" });
   assert.equal(voice.status, 200, JSON.stringify(voice.body));
-  assert.deepEqual([voice.body.use, voice.body.state, voice.body.refusal], ["copilot.voice", "unavailable", "no_engine"]);
+  assert.deepEqual([voice.body.use, voice.body.state, voice.body.refusal], ["copilot.voice", "unavailable", "off"]);
 
   const id = await budget(server);
   await script([{ text: "The costs add up to 1300." }, { text: "Rent is the largest." }]);
@@ -469,6 +471,7 @@ copilotScenario("Copilot holds no more than its person: a viewer's Copilot canno
   assert.equal(made.status, 200, JSON.stringify(made.body));
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
+  await turnOnWithDefaults((id, input) => capability(id, input, ada));
   const sheet = (await capability("office.document.create", { kind: "sheet", name: "Salaries", rows: [["Name", "Salary"]] }, ada)).body.id as string;
   const granted = await capability("drive.access.grant", { id: sheet, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
   assert.equal(granted.status, 200, JSON.stringify(granted.body));
@@ -562,6 +565,7 @@ copilotScenario("a named conversation has one owner and active turn in each orga
     assert.equal(made.status, 200, JSON.stringify(made.body));
     await capability("models.connection.test", { id: made.body.id }, who);
     await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, who);
+    await turnOnWithDefaults((id, input) => capability(id, input, who));
   }
   const session = "quarterly-plan";
   const start = (who: typeof ada, prompt: string) => capability("copilot.run.start", { session, prompt }, who);
@@ -603,6 +607,7 @@ copilotScenario("a confirmed tool still needs the originating application's live
   const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local test", address: stub.url, key: KEY }, ada);
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
+  await turnOnWithDefaults((id, input) => capability(id, input, ada));
   await script([{ toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] }, { text: "Stopped." }]);
   const start = await capability("copilot.run.start", { prompt: "Summarize the draft." }, browser.headers);
   assert.equal(start.status, 200, JSON.stringify(start.body));

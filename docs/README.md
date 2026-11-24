@@ -90,6 +90,7 @@ Decisions so far:
 | [0061](decisions/0061-the-agents-face-is-an-open-bot-avatar.md) | An agent's face is an object with eyes, drawn and moved by the MIT package Open Bot Avatar: a set of shapes, two colors, six states and a mood, a still twin drawn on the server; DiceBear and the motion engine are not added |
 | [0062](decisions/0062-phone-layouts-follow-the-design-standard.md) | On a phone the default client follows the design standard, the tokens and Material Design 3 for compact windows, held by the end-to-end tests; Google's phone page is compared only where one exists |
 | [0063](decisions/0063-voice-listening-states-follow-the-design-standard.md) | The voice input's idle state is compared with Google Docs and Chat; its listening states follow the design standard and are held by tests |
+| [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) | Chat's load test (CAT-27) and Knowledge's ten million passages (KNO-050) are measured, missed on the reference runner, and left to the second phase with what they need |
 
 ## Rules
 

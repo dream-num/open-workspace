@@ -49,6 +49,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    // A move's files checked against its source (EN1).
+    "drive_move_verify",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).

@@ -1,5 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isEmbedOrigin } from "@open-workspace/core/embedding";
+import { brandSettings } from "./brand.ts";
 import type { ServerConfigDefinition } from "./values.ts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 
@@ -47,8 +48,8 @@ export const platformSettings: ConfigDefinition[] = [
 
 /**
  * What the platform lets each organization decide for itself, which its administrators change in Admin while the
- * server runs: which of the deployment's services its people have (EXT-11), and whether apps over MCP may
- * administer it (ADM-06).
+ * server runs: which of the deployment's services its people have (EXT-11), whether apps over MCP may administer
+ * it (ADM-06), and its brand (EXT-02, brand.ts).
  */
 export const organizationSettings: ServerConfigDefinition[] = [{
   key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
@@ -66,7 +67,7 @@ export const organizationSettings: ServerConfigDefinition[] = [{
   key: "workspace.mcpAdministration", version: 1, type: "boolean", label: "Administration over MCP",
   description: "Whether apps given administration over MCP may administer the organization: change its settings, its members and what apps may do. Off, administrative capabilities are not offered to MCP clients at all.",
   default: false, scopes: ["organization"], effect: "live",
-}];
+}, ...brandSettings];
 
 /** Variables the workspace's tools read, which are not settings of the server. */
 export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_TEST_S3_ENDPOINT", "WORKSPACE_TEST_S3_BUCKET", "WORKSPACE_TEST_S3_ACCESS_KEY_ID", "WORKSPACE_TEST_S3_SECRET_ACCESS_KEY", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];

@@ -63,23 +63,23 @@ export default function AdminProtected() {
         if (chosen) void attempt(() => callCapability("authorization.protection.set", { resource: { type: FILE_RESOURCE_TYPE, id: chosen }, ...setting }));
       }}>
         <label>{t("drive.protected.place")}
-          <select className="ad-input" value={chosen} onChange={(event) => setChosen(event.target.value)}>
+          <select className="ad-input" aria-label={t("drive.protected.place")} value={chosen} onChange={(event) => setChosen(event.target.value)}>
             <option value="">{t("drive.protected.choose")}</option>
             {files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
           </select>
         </label>
         <label>{t("drive.protected.approvers")}
-          <select className="ad-input" value={setting.approvers} onChange={(event) => setSetting({ ...setting, approvers: event.target.value })}>
+          <select className="ad-input" aria-label={t("drive.protected.approvers")} value={setting.approvers} onChange={(event) => setSetting({ ...setting, approvers: event.target.value })}>
             <option value="managers">{t("drive.protected.approvers.managers")}</option>
             <option value="administrators">{t("drive.protected.approvers.administrators")}</option>
           </select>
         </label>
         <label>{t("drive.protected.reverifyHours")}
-          <input className="ad-input" type="number" min={1} max={24} value={setting.reverifyHours}
+          <input className="ad-input" aria-label={t("drive.protected.reverifyHours")} type="number" min={1} max={24} value={setting.reverifyHours}
             onChange={(event) => setSetting({ ...setting, reverifyHours: Number(event.target.value) })}/>
         </label>
         <label>{t("drive.protected.approvalDays")}
-          <input className="ad-input" type="number" min={1} max={365} value={setting.approvalDays}
+          <input className="ad-input" aria-label={t("drive.protected.approvalDays")} type="number" min={1} max={365} value={setting.approvalDays}
             onChange={(event) => setSetting({ ...setting, approvalDays: Number(event.target.value) })}/>
         </label>
         <label className="ad-switch"><input type="checkbox" checked={setting.exportVerify}

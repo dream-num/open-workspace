@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
@@ -10,10 +10,11 @@ import "./models.css";
 
 /*
  * Admin › Apps › AI models (docs/design/models.md, section 6), where Google's Admin console keeps its generative AI
- * settings, under Apps. Connections, Models, Uses and Usage are tabs of one page; Policies is greyed, naming the
+ * settings, under Apps. Connections, Models, Features (with the quick set-up) and Usage are tabs of one page; Policies is greyed, naming the
  * package that brings it. Every action calls the models module's capabilities, which decide what the reader may do
  * whatever the page shows: the deployment's administrators connect providers and set the defaults, an organization's
- * choose the model of each use and whether it is on. A key is typed once and only ever said to be set or not.
+ * turn on each AI feature with the models of its uses (decision 0054); a default by kind is only what is proposed.
+ * A key is typed once and only ever said to be set or not.
  */
 
 interface Preset { id: string; name: string; address?: string; key: "required" | "optional"; description: string }
@@ -31,12 +32,20 @@ interface Use {
   id: string; module: string; kind: string; needs: string[]; label: string; description: string; enabled: boolean; model?: Ref; fallbacks: Ref[];
   version: number; availability: { state: string; reason?: string }; serving: Ref[];
 }
+interface FeatureUse {
+  id: string; label: string; description: string; kind: string; needs: string[]; enabled: boolean; model?: Ref; fallbacks: Ref[]; version: number; proposal?: Ref;
+  availability: { state: string; reason?: string };
+}
+interface Feature {
+  id: string; module: string; name: string; description: string; sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; version: number;
+  new: boolean; withheld: boolean; availability: { state: string; reason?: string }; calls: number; uses: FeatureUse[];
+}
 interface Usage {
   id: string; at: number; actor: { id: string; name: string }; module: string; use: string; connection: string; connectionName?: string; model: string;
   inputTokens?: number; outputTokens?: number; costMicros?: number; durationMs: number; outcome: string; detail?: string; attempt: number;
 }
 
-const tabs = ["connections", "models", "uses", "policies", "usage"] as const;
+const tabs = ["connections", "models", "features", "policies", "usage"] as const;
 type Tab = (typeof tabs)[number];
 const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation"];
 const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"] };
@@ -115,7 +124,11 @@ function FormDialog({ title, action, onClose, onSubmit, onReload, disabled, chil
 export default function AiModels({ route }: AdminPageProps) {
   const t = useT();
   const reader = useReader();
-  const tab: Tab = (tabs as readonly string[]).includes(route.split("/")[0]) ? route.split("/")[0] as Tab : "connections";
+  const [first, second] = route.split("/");
+  // The Uses tab became Features (decision 0054): an address kept from before opens Features.
+  const tab: Tab = first === "uses" ? "features" : (tabs as readonly string[]).includes(first) ? first as Tab : "connections";
+  const setUp = tab === "features" && second === "setup";
+  const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/features${open ? "/setup" : ""}`; };
   return <>
     <h1>{t("models.title")}</h1>
     <p className="ad-lead">{t("models.lead")}</p>
@@ -124,10 +137,11 @@ export default function AiModels({ route }: AdminPageProps) {
         ? <span key={each} role="tab" aria-selected={false} aria-disabled="true" className="md-tab planned" title={t("models.policies.comesWith")}>{t("models.tab.policies")}</span>
         : <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
+    {reader.administers && <NewFeatures/>}
     {!reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment}/>}
-    {reader.administers && tab === "uses" && <UsesTab deployment={reader.deployment}/>}
+    {reader.administers && tab === "features" && <FeaturesTab deployment={reader.deployment} setUp={setUp} onSetUp={openSetUp}/>}
     {reader.administers && tab === "policies" && <p className="ad-message">{t("models.policies.comesWith")}</p>}
     {reader.administers && tab === "usage" && <UsageTab/>}
   </>;
@@ -161,6 +175,10 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
         onClick={() => setAdding(true)}><Plus size={18}/>{t("models.connections.add")}</button>
     </div>
     <Failure text={connections.failure || presets.failure || failure}/>
+    {connections.answer?.some((connection) => connection.health?.ok) && <div className="md-notice md-offer">
+      <p>{t("models.setup.offer")}</p>
+      <a className="ad-button primary" href="#/admin/p/models.ai/features/setup">{t("models.setup.open")}</a>
+    </div>}
     {!connections.answer && !connections.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {connections.answer && (connections.answer.length === 0
       ? <p className="ad-message">{t("models.connections.none")}</p>
@@ -326,32 +344,65 @@ function EditModel({ model, onClose, onDone }: { model: Model; onClose: () => vo
   </FormDialog>;
 }
 
-function UsesTab({ deployment }: { deployment: boolean }) {
+/** What a feature sends and when it runs, as chips beside its name. */
+function Declared({ feature }: { feature: Feature }) {
+  const t = useT();
+  return <span className="md-chips md-declared">
+    {feature.new && <span className="md-chip md-new">{t("models.features.new")}</span>}
+    <span className="md-chip">{t(`models.features.runs.${feature.runs}`)}</span>
+    <span className="md-chip">{t("models.features.sends", { what: feature.sends.map((each) => t(`models.features.send.${each}`)).join(", ") })}</span>
+  </span>;
+}
+
+/** A feature's name and sentence in the reader's language: the module's English, translated where the page has it. */
+function useFeatureText() {
+  const locale = useLocale();
+  return {
+    name: (feature: Pick<Feature, "id" | "name">) => translateText(`models.feature.${feature.id}.name`, feature.name, locale),
+    description: (feature: Pick<Feature, "id" | "description">) => translateText(`models.feature.${feature.id}.description`, feature.description, locale),
+  };
+}
+
+/**
+ * Admin › Apps › AI models › Features (decision 0054; docs/design/models.md, section 6): every feature of every
+ * installed module, off until an administrator turns it on and confirms its models. The defaults by kind are above,
+ * named as what is proposed. Turning one on opens its uses with the proposal of each; Details shows each use's model,
+ * fallbacks and switch, as the Uses tab did.
+ */
+function FeaturesTab({ deployment, setUp, onSetUp }: { deployment: boolean; setUp: boolean; onSetUp: (open: boolean) => void }) {
   const t = useT();
   const refusal = useRefusal();
-  const uses = useAnswer<{ defaults: { kind: string; model?: Ref }[]; uses: Use[] }>("models.use.list");
+  const text = useFeatureText();
+  const features = useAnswer<{ defaults: { kind: string; model?: Ref }[]; features: Feature[] }>("models.feature.list");
   const models = useAnswer<Model[]>("models.model.list");
   const [failure, setFailure] = useState("");
+  const [opening, setOpening] = useState<Feature>();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   // A switch shows its new position at once, until the server's answer is read again.
   const [turning, setTurning] = useState<Record<string, boolean>>({});
-  useEffect(() => setTurning({}), [uses.answer]);
+  useEffect(() => setTurning({}), [features.answer]);
   const usable = (kind: string, needs: string[] = []) => (models.answer ?? []).filter((model) => model.enabled && [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
   const label = (ref: Ref) => { const model = models.answer?.find((each) => same(each, ref)); return model ? `${model.name} · ${model.connectionName}` : ref.model; };
   const act = (work: Promise<unknown>) => {
     setFailure("");
-    work.then(uses.reload).catch((error: unknown) => { setFailure(refusal(error)); setTurning({}); uses.reload(); });
+    work.then(features.reload).catch((error: unknown) => { setFailure(refusal(error)); setTurning({}); features.reload(); });
   };
-  const change = (use: Use, fields: object) => act(capability("models.use.update", { use: use.id, expectedVersion: use.version, ...fields }));
-  const modules = [...new Set((uses.answer?.uses ?? []).map((use) => use.module))];
+  const changeUse = (use: FeatureUse, fields: object) => act(capability("models.use.update", { use: use.id, expectedVersion: use.version, ...fields }));
+  const list = features.answer?.features ?? [];
+  const modules = [...new Set(list.map((feature) => feature.module))];
   return <section>
-    <Failure text={uses.failure || models.failure || failure}/>
-    {!uses.answer && !uses.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
-    {uses.answer && <>
+    <Failure text={features.failure || models.failure || failure}/>
+    {!features.answer && !features.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {features.answer && <>
+      <div className="md-heading">
+        <p className="ad-message">{t("models.features.lead")}</p>
+        <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>
+      </div>
       <div className="ad-section">
         <h2>{t("models.defaults.title")}</h2>
         <p className="ad-message">{t("models.defaults.lead")}</p>
         <table className="ad-table md-table" aria-label={t("models.defaults.title")}>
-          <tbody>{uses.answer.defaults.map((entry) => <tr key={entry.kind}>
+          <tbody>{features.answer.defaults.map((entry) => <tr key={entry.kind}>
             <th scope="row" className="md-kind">{t(`models.kinds.${entry.kind}`)}<span className="md-sub">{t(`models.kinds.${entry.kind}.about`)}</span></th>
             <td><select className="ad-input md-select" aria-label={t("models.defaults.of", { kind: t(`models.kinds.${entry.kind}`) })} disabled={!deployment}
               value={entry.model ? keyOf(entry.model) : ""} onChange={(event) => act(capability("models.default.set", { kind: entry.kind, model: refOf(event.target.value) }))}>
@@ -361,33 +412,131 @@ function UsesTab({ deployment }: { deployment: boolean }) {
           </tr>)}</tbody>
         </table>
       </div>
-      {modules.length === 0 && <p className="ad-message">{t("models.uses.none")}</p>}
+      {modules.length === 0 && <p className="ad-message">{t("models.features.none")}</p>}
       {modules.map((module) => <div key={module} className="ad-section">
         <h2>{t("models.uses.module", { module })}</h2>
-        <table className="ad-table md-table" aria-label={t("models.uses.of", { module })}>
-          <thead><tr><th>{t("models.uses.use")}</th><th>{t("models.uses.model")}</th><th>{t("models.uses.fallbacks")}</th><th>{t("models.uses.status")}</th><th>{t("models.models.on")}</th></tr></thead>
-          <tbody>{(uses.answer?.uses ?? []).filter((use) => use.module === module).map((use) => <tr key={use.id} className={use.enabled ? undefined : "md-off"}>
-            <td><strong>{use.label}</strong><span className="md-sub">{use.description}</span><span className="md-sub"><code className="ad-code">{use.id}</code> · {t(`models.kinds.${use.kind}`)}</span></td>
-            <td><select className="ad-input md-select" aria-label={t("models.uses.modelOf", { use: use.label })} value={use.model ? keyOf(use.model) : ""}
-              onChange={(event) => change(use, { model: refOf(event.target.value) })}>
-              <option value="">{t("models.uses.byDefault")}</option>
-              {usable(use.kind, use.needs).map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
-            </select></td>
-            <td><Fallbacks use={use} options={usable(use.kind, use.needs)} label={label} onChange={(fallbacks) => change(use, { fallbacks })}/></td>
-            <td>{use.availability.state === "ready"
-              ? <span className="ad-status">{t("models.uses.ready", { model: use.serving[0] ? label(use.serving[0]) : "" })}</span>
-              : <span className="md-problem"><span className={`ad-status ${use.availability.state === "not_enabled" ? "not_loaded" : "refused"}`}>{t(`models.state.${use.availability.state}`)}</span>{use.availability.reason}</span>}</td>
-            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[use.id] ?? use.enabled} disabled={turning[use.id] !== undefined} aria-label={t("models.uses.turn", { use: use.label })}
-              onChange={(event) => { setTurning((current) => ({ ...current, [use.id]: event.target.checked })); change(use, { enabled: event.target.checked }); }}/>
-              <span>{turning[use.id] ?? use.enabled ? t("models.on") : t("models.off")}</span></label></td>
-          </tr>)}</tbody>
+        <table className="ad-table md-table" aria-label={t("models.features.of", { module })}>
+          <thead><tr><th>{t("models.features.feature")}</th><th>{t("models.uses.model")}</th><th>{t("models.features.calls")}</th><th>{t("models.uses.status")}</th><th>{t("models.models.on")}</th></tr></thead>
+          <tbody>{list.filter((feature) => feature.module === module).map((feature) => {
+            const on = turning[feature.id] ?? feature.enabled;
+            const name = text.name(feature);
+            return <Fragment key={feature.id}>
+              <tr className={feature.enabled ? undefined : "md-off"} data-feature={feature.id}>
+                <td><strong>{name}</strong><span className="md-sub">{text.description(feature)}</span><Declared feature={feature}/>
+                  <button type="button" className="md-link" aria-expanded={Boolean(open[feature.id])} aria-label={t("models.features.detailsOf", { feature: name })}
+                    onClick={() => setOpen((current) => ({ ...current, [feature.id]: !current[feature.id] }))}>{t("models.features.details")}</button></td>
+                <td>{feature.uses.map((use) => <span key={use.id} className="md-use">{use.model ? label(use.model)
+                  : use.proposal ? t("models.features.proposed", { model: label(use.proposal) }) : t("models.features.noProposal")}</span>)}</td>
+                <td>{t("models.features.callsValue", { count: feature.calls })}</td>
+                <td>{feature.withheld ? <span className="md-problem"><span className="ad-status not_loaded">{t("models.features.withheld")}</span>{t("models.features.withheldWhy")}</span>
+                  : !feature.enabled ? <span className="ad-status not_loaded">{t("models.off")}</span>
+                  : feature.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
+                  : <span className="md-problem"><span className="ad-status refused">{t(`models.state.${feature.availability.state}`)}</span>{feature.availability.reason}</span>}</td>
+                <td><label className="ad-switch"><input type="checkbox" role="switch" checked={on} disabled={feature.withheld || turning[feature.id] !== undefined}
+                  aria-label={t("models.features.turn", { feature: name })}
+                  onChange={(event) => {
+                    if (event.target.checked) { setOpening(feature); return; }
+                    setTurning((current) => ({ ...current, [feature.id]: false }));
+                    act(capability("models.feature.disable", { feature: feature.id, expectedVersion: feature.version }));
+                  }}/>
+                  <span>{on ? t("models.on") : t("models.off")}</span></label></td>
+              </tr>
+              {open[feature.id] && feature.uses.map((use) => <tr key={use.id} className={`md-use-row${use.enabled ? "" : " md-off"}`}>
+                <td><span className="md-indent"><strong>{use.label}</strong><span className="md-sub">{use.description}</span>
+                  <span className="md-sub"><code className="ad-code">{use.id}</code> · {t(`models.kinds.${use.kind}`)}</span></span></td>
+                <td><select className="ad-input md-select" aria-label={t("models.uses.modelOf", { use: use.label })} value={use.model ? keyOf(use.model) : ""}
+                  onChange={(event) => changeUse(use, { model: refOf(event.target.value) })}>
+                  <option value="">{t("models.features.noModel")}</option>
+                  {usable(use.kind, use.needs).map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
+                </select>
+                <Fallbacks use={use} options={usable(use.kind, use.needs)} label={label} onChange={(fallbacks) => changeUse(use, { fallbacks })}/></td>
+                <td/>
+                <td>{use.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
+                  : <span className="md-problem"><span className={`ad-status ${use.availability.state === "not_enabled" ? "not_loaded" : "refused"}`}>{t(`models.state.${use.availability.state}`)}</span>{use.availability.reason}</span>}</td>
+                <td><label className="ad-switch"><input type="checkbox" role="switch" checked={use.enabled} aria-label={t("models.uses.turn", { use: use.label })}
+                  onChange={(event) => changeUse(use, { enabled: event.target.checked })}/>
+                  <span>{use.enabled ? t("models.on") : t("models.off")}</span></label></td>
+              </tr>)}
+            </Fragment>;
+          })}</tbody>
         </table>
       </div>)}
+      {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={features.reload}/>}
+      {setUp && <QuickSetUp features={list} label={label} onClose={() => onSetUp(false)} onDone={features.reload}/>}
     </>}
   </section>;
 }
 
-function Fallbacks({ use, options, label, onChange }: { use: Use; options: Model[]; label: (ref: Ref) => string; onChange: (fallbacks: Ref[]) => void }) {
+/** Turning a feature on: what it sends and when it runs, and the model of each use, proposed, to confirm or change. */
+function TurnOn({ feature, usable, label, onClose, onDone }: {
+  feature: Feature; usable: (kind: string, needs?: string[]) => Model[]; label: (ref: Ref) => string; onClose: () => void; onDone: () => void;
+}) {
+  const t = useT();
+  const text = useFeatureText();
+  const live = feature.uses.filter((use) => use.enabled);
+  const [chosen, setChosen] = useState<Record<string, string>>(() => Object.fromEntries(live.map((use) => [use.id, use.proposal ? keyOf(use.proposal) : ""])));
+  const missing = live.some((use) => !chosen[use.id]);
+  return <FormDialog title={t("models.features.turnOnTitle", { feature: text.name(feature) })} action={t("models.features.turnOn")} disabled={missing} onClose={onClose} onReload={onDone}
+    onSubmit={() => capability("models.feature.enable", {
+      feature: feature.id, expectedVersion: feature.version, uses: live.map((use) => ({ use: use.id, model: refOf(chosen[use.id]) })),
+    }).then(onDone)}>
+    <p>{text.description(feature)}</p>
+    <p className="md-hint">{t(`models.features.runs.${feature.runs}.about`)} {t("models.features.sends", { what: feature.sends.map((each) => t(`models.features.send.${each}`)).join(", ") })}</p>
+    {live.map((use) => <label key={use.id} className="md-field">{t("models.uses.modelOf", { use: use.label })}
+      <select value={chosen[use.id]} onChange={(event) => setChosen((current) => ({ ...current, [use.id]: event.target.value }))}>
+        <option value="">{t("models.features.choose")}</option>
+        {usable(use.kind, use.needs).map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
+      </select>
+      {use.proposal && <span className="md-sub">{t("models.features.proposalWhy")}</span>}
+    </label>)}
+    {missing && <p className="md-hint">{t("models.features.needsModel")}</p>}
+  </FormDialog>;
+}
+
+/**
+ * The quick set-up (decision 0054, point 4): one screen with every feature, ticked where its module proposes it and it
+ * does not run by itself, with the model proposed. Confirming turns the ticked ones on exactly as the list would.
+ */
+function QuickSetUp({ features, label, onClose, onDone }: { features: Feature[]; label: (ref: Ref) => string; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const text = useFeatureText();
+  const ready = (feature: Feature) => !feature.withheld && feature.uses.filter((use) => use.enabled).every((use) => use.model ?? use.proposal);
+  const [ticked, setTicked] = useState(() => new Set(features.filter((feature) => !feature.enabled && feature.proposed && feature.runs === "asked" && ready(feature)).map((feature) => feature.id)));
+  const choosable = features.filter((feature) => !feature.enabled);
+  return <FormDialog title={t("models.setup.title")} action={t("models.setup.confirm")} disabled={ticked.size === 0} onClose={onClose}
+    onSubmit={() => capability("models.setup.confirm", { features: [...ticked] }).then(onDone)}>
+    <p>{t("models.setup.lead")}</p>
+    {choosable.length === 0 && <p className="md-hint">{t("models.setup.allOn")}</p>}
+    <ul className="md-setup" aria-label={t("models.setup.title")}>{choosable.map((feature) => {
+      const name = text.name(feature);
+      const model = feature.uses.map((use) => use.model ?? use.proposal).find(Boolean);
+      return <li key={feature.id}>
+        <label className="md-check"><input type="checkbox" checked={ticked.has(feature.id)} disabled={!ready(feature)}
+          onChange={(event) => setTicked((current) => { const next = new Set(current); if (event.target.checked) next.add(feature.id); else next.delete(feature.id); return next; })}/>
+          <span><strong>{name}</strong><span className="md-sub">{!ready(feature) ? (feature.withheld ? t("models.features.withheldWhy") : t("models.setup.noProposal"))
+            : model ? t("models.features.proposed", { model: label(model) }) : ""}</span>
+            <Declared feature={feature}/></span></label>
+      </li>;
+    })}</ul>
+  </FormDialog>;
+}
+
+/** The features that came with a module installed or an upgrade, told to the organization's administrators once. */
+function NewFeatures() {
+  const t = useT();
+  const text = useFeatureText();
+  const features = useAnswer<{ features: Feature[] }>("models.feature.list");
+  const [gone, setGone] = useState(false);
+  const fresh = (features.answer?.features ?? []).filter((feature) => feature.new);
+  if (gone || fresh.length === 0) return null;
+  return <div className="md-notice" role="status">
+    <p>{t("models.features.arrived", { count: fresh.length, names: fresh.map((feature) => text.name(feature)).join(", ") })}</p>
+    <a className="md-notice-link" href="#/admin/p/models.ai/features">{t("models.features.review")}</a>
+    <button type="button" className="text-button" onClick={() => { setGone(true); void capability("models.feature.acknowledge", {}).catch(() => setGone(false)); }}>{t("models.features.gotIt")}</button>
+  </div>;
+}
+
+function Fallbacks({ use, options, label, onChange }: { use: Pick<Use, "label" | "model" | "fallbacks">; options: Model[]; label: (ref: Ref) => string; onChange: (fallbacks: Ref[]) => void }) {
   const t = useT();
   const left = options.filter((model) => !use.fallbacks.some((ref) => same(ref, model)) && !same(model, use.model));
   return <div className="md-fallbacks">

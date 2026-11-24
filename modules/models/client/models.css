@@ -1,6 +1,6 @@
 /*
  * Admin › Apps › AI models, on the console's own parts (modules/admin/client/admin.css): tabs under the heading,
- * tables of connections, models, uses and usage, and the dialogs that add to them. Not measured against the Google
+ * tables of connections, models, features and usage, and the dialogs that add to them. Not measured against the Google
  * Admin console yet (docs/ui/admin.md, "AI models").
  */
 .md-tabs { display: flex; gap: 0; max-width: 1040px; margin: 0 0 16px; border-bottom: 1px solid #dadce0; }
@@ -44,3 +44,23 @@
 .md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0 0 12px; padding: 0; border: 0; }
 .md-choices legend { margin-bottom: 8px; color: #444746; font-size: 12px; }
 :root[data-form-factor="mobile"] .md-table { display: block; overflow-x: auto; }
+/*
+ * Features (A6). The notice of new features and the set-up's offer are the console's information strip, as measured on
+ * Domain-wide delegation (docs/ui/admin.md): #e8f0fe, radius 3px, 14px/20px text and a text button at its end.
+ */
+.md-notice { display: flex; align-items: center; gap: 16px; max-width: 1040px; min-height: 68px; box-sizing: border-box; margin: 0 0 16px; padding: 12px 16px;
+  border-radius: 3px; background: #e8f0fe; color: #1f1f1f; font-size: 14px; line-height: 20px; }
+.md-notice p { flex: 1; margin: 0; }
+.ph a.md-notice-link { color: #0b57d0; font-weight: 500; text-decoration: none; }
+.md-offer .ad-button { text-decoration: none; white-space: nowrap; }
+.md-declared { margin-top: 6px; }
+.md-chip.md-new { background: #0b57d0; color: #fff; font-weight: 500; }
+.md-link { display: inline-block; margin-top: 6px; padding: 0; border: 0; background: none; color: #0b57d0; font: 500 12px/16px var(--ph-heading, inherit); cursor: pointer; }
+.md-use { display: block; font-size: 13px; line-height: 20px; }
+.md-use-row td { background: #f8fafd; }
+.md-indent { display: block; padding-left: 16px; border-left: 2px solid #dadce0; }
+.md-setup { margin: 0 0 8px; padding: 0; list-style: none; max-height: min(60vh, 520px); overflow-y: auto; }
+.md-setup li { padding: 8px 0; border-bottom: 1px solid #e0e0e0; }
+.md-setup .md-check { align-items: flex-start; margin: 0; }
+.md-setup input { margin-top: 3px; }
+:root[data-form-factor="mobile"] .md-notice { flex-wrap: wrap; }

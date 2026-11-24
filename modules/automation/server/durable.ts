@@ -46,12 +46,12 @@ export function startDurable(options: DurableOptions) {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
   /** Ends a wait and wakes its run, unless something else ended it first. */
-  async function settle(wait: RunWait, state: "received" | "expired", context: ExecutionContext, body?: unknown, by?: { id: string; name: string }) {
+  async function settle(wait: RunWait, state: "received" | "expired", context: ExecutionContext, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }) {
     const ended = await repository.atomically(async (store) => {
       if (!await store.settleWait(wait.id, state, now(), body, by)) return false;
       if (wait.kind === "decision") {
         const decision = state === "expired" ? "expired" : (body as { approved?: boolean } | undefined)?.approved ? "approved" : "declined";
-        await events.publish(context, durableEvents.decisionAnswered.type, { id: wait.id, run: wait.run, flow: wait.flow, decision, ...(by ? { by: by.id } : {}) }, { subject: wait.id });
+        await events.publish(context, durableEvents.decisionAnswered.type, { id: wait.id, run: wait.run, flow: wait.flow, decision, ...(by ? { by: by.id } : {}), ...(by?.agent ? { agent: by.agent.id } : {}) }, { subject: wait.id });
       }
       return true;
     });
@@ -179,13 +179,14 @@ export function startDurable(options: DurableOptions) {
     capability<{ id: string; approved: boolean; note?: string }>({
       ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
       id: decisionOperations.answer.id, input: decisionOperations.answer.input, output: decisionOperations.answer.output,
-      description: "Approves or declines a decision a flow's run waits for, as one of the people it names, with a note. The first answer decides and the run goes on along the path it leads to; a decision answered, expired or whose run no longer waits is refused.",
+      description: "Approves or declines a decision a flow's run waits for, as one of the people it names, with a note. The first answer decides and the run goes on along the path it leads to; a decision answered, expired or whose run no longer waits is refused. A person's Workspace Agent answering for them by their rules is recorded as the agent's for that person.",
     }, async ({ id, approved, note }, context) => {
       const wait = await repository.wait(context.workspace, id);
       if (!wait || wait.kind !== "decision" || !(wait.approvers ?? []).some((entry) => entry.id === context.actor.id)) throw new WorkspaceError("not_found", "There is no such decision waiting for you.");
       if (wait.state !== "pending" || !await live(wait)) throw new WorkspaceError("conflict", "This decision was answered already, its time ran out, or its run no longer waits.");
       if (now() >= wait.until) throw new WorkspaceError("conflict", "This decision's time ran out.");
-      const by = { id: context.actor.id, name: context.actor.name };
+      // A person's Workspace Agent answers for them where their rules let it, and the answer says it was the agent's (WA4).
+      const by = { id: context.actor.id, name: context.actor.name, ...(context.actor.agent ? { agent: { id: context.actor.agent.id, name: context.actor.agent.name } } : {}) };
       const body = { approved, ...(note?.trim() ? { note: note.trim() } : {}) };
       if (!await settle(wait, "received", context, body, by)) throw new WorkspaceError("conflict", "Someone answered this decision first.");
       return shown((await repository.wait(context.workspace, id))!);

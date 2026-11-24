@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { BrowserView, ProtectedPlace } from "@open-workspace/core/protection";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -59,7 +60,7 @@ export default function AdminProtected() {
       <h2 id="protected-places">{t("drive.protected.places")}</h2>
       <form className="ad-filters td-form" onSubmit={(event) => {
         event.preventDefault();
-        if (chosen) void attempt(() => callCapability("authorization.protection.set", { resource: { type: "drive.file", id: chosen }, ...setting }));
+        if (chosen) void attempt(() => callCapability("authorization.protection.set", { resource: { type: FILE_RESOURCE_TYPE, id: chosen }, ...setting }));
       }}>
         <label>{t("drive.protected.place")}
           <select className="ad-input" value={chosen} onChange={(event) => setChosen(event.target.value)}>

@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   addressProblem, defaultTheme, HOME_PAGE, sitePathProblem, siteFileType, siteThemes,
-  type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
+  type DataBinding, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { SiteSettings, SitesRepository, StoredProject, StoredRelease, StoredVersion } from "./repository.ts";
@@ -29,7 +29,12 @@ export interface DraftChange {
   files?: SiteFileInput[];
   put?: SiteFileInput[];
   remove?: string[];
-  settings?: Partial<SiteSettings>;
+  settings?: Partial<Omit<SiteSettings, "bindings">>;
+  /**
+   * The draft's bindings to sheets, all of them. Only the binding capabilities give this, after checking the person's
+   * access to each workbook (bindings.ts): `settings` never carries bindings, whoever sends it.
+   */
+  bindings?: DataBinding[];
 }
 
 export interface Limits { bytes: number; files: number; uploadBytes?: number }
@@ -80,7 +85,7 @@ export function checkedNavigation(items: unknown): SiteNavigationItem[] {
   });
 }
 
-function checkedSettings(base: SiteSettings, change: Partial<SiteSettings>): SiteSettings {
+function checkedSettings(base: SiteSettings, change: Partial<Omit<SiteSettings, "bindings">>): SiteSettings {
   const next = { ...base };
   if ("theme" in change) next.theme = checkedTheme(change.theme ?? null);
   if ("navigation" in change) next.navigation = checkedNavigation(change.navigation ?? []);
@@ -210,7 +215,10 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
         throw new WorkspaceError("invalid_input", `Inline drafts accept up to ${limits.files} files and ${limits.bytes} bytes. Send the larger manifest through an upload.`);
       }
       if (size > (limits.uploadBytes ?? limits.bytes)) throw new WorkspaceError("invalid_input", "The draft exceeds the organization's upload limit.");
-      const settings = wanted.settings ? checkedSettings(before.settings, wanted.settings) : before.settings;
+      const drawn = wanted.settings ? checkedSettings(before.settings, wanted.settings) : before.settings;
+      const { bindings: _before, ...unbound } = drawn;
+      const bindings = wanted.bindings ?? before.settings.bindings ?? [];
+      const settings: SiteSettings = bindings.length ? { ...unbound, bindings } : unbound;
       for (const { file, bytes, pin } of incoming) {
         if (pin) {
           if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Read it and submit again.");
@@ -222,7 +230,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
       if (!await store.putProject({ ...current, version: next.version, updatedAt: at, updatedBy: personOf(context) }, current.version)) {
         throw new WorkspaceError("conflict", "Someone else changed the draft at the same moment. Read it again and send the change once more.");
       }
-      const fields = [...incoming.length || wanted.remove?.length || wanted.files ? ["files"] : [], ...Object.keys(wanted.settings ?? {})];
+      const fields = [...incoming.length || wanted.remove?.length || wanted.files ? ["files"] : [], ...Object.keys(wanted.settings ?? {}).filter((key) => key !== "bindings"), ...(wanted.bindings ? ["bindings"] : [])];
       await announce(context, "sites.project.updated", { site: id, version: next.version, fields }, id);
       return next;
     });

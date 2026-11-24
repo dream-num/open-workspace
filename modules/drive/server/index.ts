@@ -36,6 +36,7 @@ import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
+import { moveVerification } from "./verify.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -697,6 +698,8 @@ export const files: ServerModule = {
       }),
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
+    // A move proved against what its source held (ENT-004).
+    capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

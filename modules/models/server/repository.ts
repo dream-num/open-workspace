@@ -155,6 +155,11 @@ export interface ModelsRepository {
   usage(workspace: string, filter: UsageFilter): Promise<UsageRecord[]>;
   /** The seconds of audio an organization had turned into text since a time: what its speech budget is held against. */
   audioSeconds(workspace: string, since: number): Promise<number>;
+  /**
+   * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
+   * when `actor` names them: what its budgets are held against (A2).
+   */
+  spent(workspace: string, since: number, actor?: string): Promise<number>;
   atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
 }
 

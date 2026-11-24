@@ -4,6 +4,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
   TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
@@ -70,6 +71,13 @@ export interface CallsOptions {
   policy?: ModelPolicy;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
   streamWaitMs?: number;
+  /**
+   * The model a person chose for uses that let them (`personal`), and whether their organization lets people choose
+   * now; without it the organization's choice holds for everyone (A2).
+   */
+  personal?(context: ExecutionContext): Promise<{ ref: ModelRef; refused?: string } | undefined>;
+  /** Where a call refused by the policy or the budget is recorded, with which of the two it was. */
+  audit?: AuditRepository;
   now?(): number;
 }
 
@@ -100,6 +108,8 @@ interface Call {
 }
 
 const ON_A_PAGE = "Admin › Apps › AI models";
+/** The audit log's name for a call of a model refused before it was queued (A2). */
+export const CALL_AUDIT = "models.call";
 const nameOf = (use: DeclaredUse) => `${use.declaration.label} (${use.declaration.id})`;
 const same = (left: ModelRef | undefined, right: ModelRef | undefined) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 
@@ -148,6 +158,8 @@ export interface Calls {
   queue(connection: ModelConnection): void;
   /** The models a use would try now for an organization, in order. */
   candidates(use: string, workspace: string): Promise<ModelRef[]>;
+  /** The models a call of the use would try now for this caller, in order, their own model first where it applies, and why it does not where not. */
+  serving(use: string, context: ExecutionContext): Promise<{ list: ModelRef[]; notice?: string }>;
   /** Until when this server leaves a model alone, if it does. */
   resting(connection: string, model: string): number | undefined;
 }
@@ -192,21 +204,49 @@ export function createCalls(options: CallsOptions): Calls {
     queues.set(connection.id, definition);
   }
 
-  async function resolve(id: string, workspace: string, needs: ModelNeed[] = []) {
+  async function candidateOf(ref: ModelRef, kind: ModelUseDeclaration["kind"], wanted: ModelNeed[]): Promise<Candidate | undefined> {
+    const connection = await repository.connection(ref.connection);
+    const model = (await repository.models(ref.connection)).find((entry) => entry.model === ref.model);
+    return connection?.enabled && model?.enabled && serves(model, kind, wanted) ? { connection, model } : undefined;
+  }
+
+  /**
+   * The person's own model for a use that lets them choose, when it can serve this call: allowed by their
+   * organization, on, able to do what the use needs, and not kept from the data by the policy. Otherwise why not, in
+   * words the person is told beside the organization's answer (AI-06).
+   */
+  async function personalOf(use: DeclaredUse, context: ExecutionContext, wanted: ModelNeed[]): Promise<{ candidate?: Candidate; notice?: string } > {
+    if (!use.declaration.personal || !options.personal || !context.actor) return {};
+    const chosen = await options.personal(context);
+    if (!chosen) return {};
+    const model = (await repository.models(chosen.ref.connection)).find((entry) => entry.model === chosen.ref.model);
+    const name = model?.name ?? chosen.ref.model;
+    const instead = (why: string) => ({ notice: `Your own model, ${name}, ${why} Your organization's model answers instead.` });
+    if (chosen.refused) return instead(chosen.refused);
+    const candidate = await candidateOf(chosen.ref, use.declaration.kind, wanted);
+    if (!candidate) return instead(model ? "is turned off or cannot do what this needs." : "is no longer offered.");
+    const refused = await options.policy?.refuses(candidate, use.declaration, context);
+    if (refused) return instead(`cannot be used: ${refused}`);
+    return { candidate };
+  }
+
+  async function resolve(id: string, context: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>, needs: ModelNeed[] = []) {
     const use = uses.get(id);
     if (!use) throw new WorkspaceError("not_found", `No module declares the use ${id}.`);
     const { kind } = use.declaration;
-    const setting = await repository.use(workspace, id);
+    const setting = await repository.use(context.workspace, id);
     const primary = setting?.model ?? (await repository.defaults()).find((entry) => entry.kind === kind)?.model;
-    const refs = [primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
     const wanted = [...use.declaration.needs ?? [], ...needs];
+    // A person's own choice goes first; the organization's model is then its first fallback.
+    const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
+    const mine = own.candidate ? { connection: own.candidate.connection.id, model: own.candidate.model.model } : undefined;
+    const refs = [mine, primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
     const list: Candidate[] = [];
     for (const ref of refs) {
-      const connection = await repository.connection(ref.connection);
-      const model = (await repository.models(ref.connection)).find((entry) => entry.model === ref.model);
-      if (connection?.enabled && model?.enabled && serves(model, kind, wanted)) list.push({ connection, model });
+      const candidate = await candidateOf(ref, kind, wanted);
+      if (candidate) list.push(candidate);
     }
-    return { use, setting, list };
+    return { use, setting, list, ...(own.notice ? { notice: own.notice } : {}) };
   }
 
   function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number): Availability | undefined {
@@ -228,24 +268,49 @@ export function createCalls(options: CallsOptions): Calls {
    * less those the organization's policy keeps the data from. Throws the refusal a call gets when there is none, or
    * the budget is used up, with which of the reasons it is as its `detail.state`.
    */
-  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = []) {
-    const { use, setting, list } = await resolve(id, context.workspace, needs);
+  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean } = {}) {
+    const { use, setting, list, notice } = await resolve(id, context, needs);
     const refused = unavailable(use, setting, list.length);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
+    const notices = notice ? [notice] : [];
     if (!options.policy) {
       if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
-      return { use, list };
+      return { use, list, notices, kept: [] as string[] };
     }
     const allowed: Candidate[] = [];
+    const kept: string[] = [];
     let last = "";
     for (const candidate of list) {
-      const reason = await options.policy.refuses(candidate, use.declaration, context);
-      if (reason) last = reason; else allowed.push(candidate);
+      const reason = await options.policy.refuses(candidate, use.declaration, context, { check: how.check });
+      if (reason) { last = reason; kept.push(`${candidate.model.name} was not asked: ${reason}`); } else allowed.push(candidate);
     }
-    if (!allowed.length) throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${last}`, { detail: { state: "policy" } });
-    const spent = await options.policy.spent(use.declaration, context);
-    if (spent) throw new WorkspaceError("rate_limited", `${use.declaration.label} is not available: ${spent}`, { detail: { state: "budget" }, retryable: false });
-    return { use, list: allowed };
+    if (!allowed.length) {
+      if (how.check) await refusal(context, use, "forbidden", "policy");
+      throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${last}`, { detail: { state: "policy" } });
+    }
+    const spent = await options.policy.spent(use.declaration, context, how.priority);
+    // Whether the budget holds depends on how a call is made, batch or interactive: asked without a call, the use
+    // stays offered and says where the budget stands; the call itself is refused, and recorded.
+    if (spent && how.asking) notices.push(spent);
+    else if (spent) {
+      if (how.check) await refusal(context, use, "rate_limited", "budget");
+      throw new WorkspaceError("rate_limited", `${use.declaration.label} is not available: ${spent}`, { detail: { state: "budget" }, retryable: false });
+    }
+    const warning = await options.policy.warns?.(use.declaration, context, how.priority);
+    if (warning) notices.push(warning);
+    return { use, list: allowed, notices, kept };
+  }
+
+  /** A call the policy or the budget refused, in the audit log beside the capability that asked: which use, and why. */
+  async function refusal(context: ExecutionContext, use: DeclaredUse, outcome: "forbidden" | "rate_limited", why: "policy" | "budget") {
+    if (!options.audit) return;
+    await options.audit.add({
+      id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: CALL_AUDIT, outcome,
+      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...(context.delegation ? { delegation: context.delegation } : {}),
+      operation: { service: "models", use: use.declaration.id, ending: why },
+    // The call is refused either way; a record that cannot be written does not let it through.
+    }).catch(() => undefined);
   }
 
   async function record(call: Pick<Call, "context" | "use" | "operation">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
@@ -283,6 +348,15 @@ export function createCalls(options: CallsOptions): Calls {
         }
       } catch {
         const detail = "The source or its model policy no longer permits this call.";
+        await record(call, candidate, attempt, started, "cancelled", detail);
+        return { ok: false, outcome: "cancelled", detail };
+      }
+    }
+    // The policy may have changed while the call waited: asked again where the call is made, and a refusal recorded.
+    if (options.policy) {
+      const reason = await options.policy.refuses(candidate, call.use.declaration, call.context, { check: true });
+      if (reason) {
+        const detail = `Not asked: ${reason}`;
         await record(call, candidate, attempt, started, "cancelled", detail);
         return { ok: false, outcome: "cancelled", detail };
       }
@@ -454,13 +528,15 @@ export function createCalls(options: CallsOptions): Calls {
     input: GenerateInput | EmbedInput | TranslateInput | ((Recording | NonNullable<Call["speak"]>) & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
     selected?: (candidate: Candidate) => void): Promise<Answered> {
     const generate = operation === "generate" ? input as GenerateInput : undefined;
-    const { use, list } = await admitted(useId, context, needsOf(generate));
+    const declared = uses.get(useId);
+    const priority = input.priority ?? declared?.declaration.priority ?? (context.taskId ? "batch" : "interactive");
+    const { use, list, notices, kept } = await admitted(useId, context, needsOf(generate), { priority, check: true });
     if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
-      operation, use, context, selected, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
+      operation, use, context, selected, priority,
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
       ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput }
         : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : { transcribe: input as Recording }),
@@ -471,7 +547,10 @@ export function createCalls(options: CallsOptions): Calls {
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
       for (let waited = 0; ; waited += 1) {
         const outcome = await attempt(current, candidate, index);
-        if (outcome.ok) return outcome.result;
+        if (outcome.ok) {
+          const { result } = outcome;
+          return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
+        }
         if (outcome.denied) throw outcome.denied;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
@@ -480,7 +559,8 @@ export function createCalls(options: CallsOptions): Calls {
         if (!again) break;
       }
     }
-    throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered. The last: ${last}`);
+    // Models the policy kept the data from were not tried in their place: say so (AI-04).
+    throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`);
   }
 
   /** A recording as an engine takes it: PCM at the engines' rate where it is PCM or WAV, the file itself otherwise. */
@@ -568,7 +648,7 @@ export function createCalls(options: CallsOptions): Calls {
 
   async function speech(useId: string, context: ExecutionContext, input: { language?: string; hints?: string[]; signal: AbortSignal }): Promise<SpeechSession> {
     requireTranscription(useId);
-    const { use, list } = await admitted(useId, context);
+    const { use, list } = await admitted(useId, context, [], { priority: "interactive", check: true });
     const started = now();
     const asCall = { context, use, operation: "transcribe" as const };
     let last = "";
@@ -694,8 +774,8 @@ export function createCalls(options: CallsOptions): Calls {
     },
     async available(id, context) {
       try {
-        await admitted(id, context);
-        return { state: "ready" };
+        const { notices } = await admitted(id, context, [], { asking: true });
+        return notices.length ? { state: "ready", reason: notices.join(" ") } : { state: "ready" };
       } catch (error) {
         if (error instanceof WorkspaceError && (error.code === "not_enabled" || error.code === "not_configured" || error.code === "unsupported")) return { state: error.code, reason: error.message };
         if (error instanceof WorkspaceError && error.code !== "not_found") return { state: "unavailable", reason: error.message };
@@ -710,7 +790,11 @@ export function createCalls(options: CallsOptions): Calls {
       const { list } = await admitted(id, context);
       return { partials: await engineOf(list[0]).then((engine) => engine.streams(list[0].model), () => false) };
     },
-    candidates: async (use, workspace) => (await resolve(use, workspace)).list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })),
+    candidates: async (use, workspace) => (await resolve(use, { workspace })).list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })),
+    async serving(use, context) {
+      const found = await resolve(use, context);
+      return { list: found.list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })), ...(found.notice ? { notice: found.notice } : {}) };
+    },
     resting: (connection, model) => { const until = rests.get(restKey({ connection, model })); return until && until > now() ? until : undefined; },
   };
 }

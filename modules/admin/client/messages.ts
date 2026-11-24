@@ -394,4 +394,6 @@ export default {
   "admin.brand.remove": "Remove",
   "admin.brand.saved": "Brand saved.",
   "admin.brand.discard": "Discard changes",
+  "admin.setting.models.budget.interactive.option.refuse": "Refuse",
+  "admin.setting.models.budget.interactive.option.warn": "Warn and go on",
 } satisfies Record<string, string>;

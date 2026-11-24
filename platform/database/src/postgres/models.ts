@@ -59,6 +59,9 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       values.push(limit);
       return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);
     },
+    spent: async (on, workspace, since, actor) => Number((await on.query<{ micros: number | string }>(
+      `SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2${actor ? " AND (actor::jsonb ->> 'id') = $3" : ""}`,
+      actor ? [workspace, since, actor] : [workspace, since])).rows[0].micros),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
   });

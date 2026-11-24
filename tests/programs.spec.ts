@@ -91,6 +91,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check", "models_voice_get", "models_voice_set", "models_speech_get",
+    // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",

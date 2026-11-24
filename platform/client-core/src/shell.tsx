@@ -7,6 +7,7 @@ import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useT } from "./i18n";
+import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
@@ -181,36 +182,37 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
     : live.filter((file) => file.kind === "folder" && file.parentId === place && allowed(file));
   const title = action.type === "name" ? t("workspace.rename") : action.type === "folder" ? t("workspace.newFolder") : action.type === "project" ? t("workspace.newProject")
     : action.type === "purge" ? t("workspace.deleteForever")
-      : moved.length === 1 ? t("workspace.moveName", { name: moved[0].name }) : t("workspace.moveItems", { count: moved.length });
+      : moved.length === 1 ? t("workspace.moveName", { name: embedded(moved[0].name) }) : t("workspace.moveItems", { count: moved.length });
   const unchanged = action.type === "move" && (place === undefined || moved.every((file) => file.parentId === place));
   return <Modal className="file-dialog" labelledBy="dialog-title" onClose={onClose} focus={field}>
     <form onSubmit={async (event) => {
       event.preventDefault();
       setBusy(true);
-      try { await onSubmit(action.type === "move" ? place ?? "" : value.trim()); onClose(); } catch (error) { setError(errorText(error)); setBusy(false); }
+      try { await onSubmit(action.type === "move" ? place ?? "" : limited(value.trim(), NAME_LENGTH)); onClose(); } catch (error) { setError(errorText(error)); setBusy(false); }
     }}>
       <h2 id="dialog-title">{title}</h2>
       {action.type === "purge" ? <p>{action.files.length === 1 ? (() => {
         // The name is set in bold where the translation puts it.
         const [before, after] = t(isContainer(action.files[0].kind) ? "workspace.folderWillBeDeleted"
           : "workspace.fileWillBeDeleted", { name: "\u0000" }).split("\u0000");
-        return <>{before}<strong>{action.files[0].name}</strong>{after}</>;
+        return <>{before}<strong><UserText>{action.files[0].name}</UserText></strong>{after}</>;
       })() : t("workspace.itemsWillBeDeleted", { count: action.files.length })}</p>
         : action.type === "move" ? <div className="move-browser">
           <div className="move-place">
             {place !== undefined && <button type="button" aria-label={t("workspace.back")} title={t("workspace.back")}
               onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20}/></button>}
-            <strong>{place === undefined ? t("workspace.allLocations") : current ? current.name : t("workspace.myFiles")}</strong>
+            <strong>{place === undefined ? t("workspace.allLocations") : current ? <UserText>{current.name}</UserText> : t("workspace.myFiles")}</strong>
           </div>
           <div className="move-list" role="listbox" aria-label={t("workspace.destination")}>
             {place === undefined && <button type="button" role="option" aria-selected={false} onClick={() => setPlace(null)}>
               <HardDrive size={20}/><span>{t("workspace.myFiles")}</span><ChevronRight size={20}/></button>}
             {choices.map((folder) => <button type="button" role="option" aria-selected={false} key={folder.id} onClick={() => setPlace(folder.id)}>
-              {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span>{folder.name}</span><ChevronRight size={20}/></button>)}
+              {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span><UserText>{folder.name}</UserText></span><ChevronRight size={20}/></button>)}
             {place !== undefined && choices.length === 0 && <p>{t(inProject || current ? "workspace.noFoldersInHere" : "workspace.noFoldersInMyFiles")}</p>}
           </div>
         </div>
-          : <input ref={field} aria-label={t("workspace.name")} value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus required/>}
+          : <input ref={field} aria-label={t("workspace.name")} value={value} dir={value ? "auto" : undefined} onChange={(event) => setValue(limitedInput(event, NAME_LENGTH))}
+            onKeyDown={(event) => { if (event.key === "Enter" && composing(event)) event.preventDefault(); }} autoFocus required/>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button>
         <button className="text-button" disabled={busy || (naming && !value.trim()) || unchanged}>

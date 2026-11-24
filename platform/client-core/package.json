@@ -34,6 +34,7 @@
     "./storage": "./src/storage.ts",
     "./styles.css": "./src/styles.css",
     "./surface": "./src/surface.ts",
+    "./text": "./src/text.ts",
     "./theme": "./src/theme.ts",
     "./ui/Toolbar": "./src/ui/Toolbar.tsx",
     "./ui/icons": "./src/ui/icons/index.ts",

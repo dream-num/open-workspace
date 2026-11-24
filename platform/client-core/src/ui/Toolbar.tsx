@@ -9,6 +9,7 @@ import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
 import { entryLabel, groupLabel, isAvailable, reasonText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
 import { palette } from "./palette";
+import { composing } from "../text";
 
 /*
  * The editing toolbar. Behavior comes from Base UI's unstyled parts (list boxes, menus, popovers, the number
@@ -164,7 +165,7 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
   const results = words ? flatten(menus, context, messages, locale).filter((entry) => entry.label.toLowerCase().includes(words)).slice(0, 8) : [];
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (event.altKey && event.code === "Slash") { event.preventDefault(); input.current?.focus(); }
+      if (event.altKey && event.code === "Slash" && !composing(event)) { event.preventDefault(); input.current?.focus(); }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
@@ -187,6 +188,8 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
       onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setQuery(""); }}
       onChange={(event) => { setQuery(event.target.value); setActive(0); }}
       onKeyDown={(event) => {
+        // While an input method composes, the arrows, Enter and Escape choose and confirm its candidates.
+        if (composing(event)) return;
         if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, results.length - 1)); }
         else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
         else if (event.key === "Enter") choose(results[active]);
@@ -285,7 +288,7 @@ function Stepper<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C
       <NumberField.Decrement className="ow-step" aria-label={tl(`${entry.id}.decrease`, entry.decrease)} title={tl(`${entry.id}.decrease`, entry.decrease)}><Minus size={16}/></NumberField.Decrement>
       <NumberField.Input className="ow-step-value" aria-label={tl(entry.id, entry.label)} title={tl(entry.id, entry.label)}
         onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
+          if (event.key !== "Enter" || composing(event)) return;
           // Leaving the field commits the number; focus goes back to the editor.
           const target = back();
           if (target) target.focus();

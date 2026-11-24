@@ -39,7 +39,20 @@ export interface Memberships {
    * comment, a version and a cursor. Someone who is not a member is left out.
    */
   people(workspace: string, userIds: string[]): Promise<Person[]>;
+  /**
+   * An invitation a link carries, by the SHA-256 of the link's token, while it is unused and has not expired (K7).
+   * Accounts of the workspace's own are made from such a link.
+   */
+  invitationLink?(tokenHash: string, now: number): Promise<InvitationLink | undefined>;
+  /**
+   * Takes the invitation a link carries, once: the person joins its organization with its role. Answers the
+   * organization joined, or `undefined` when the link was used, withdrawn or has expired.
+   */
+  redeemLink?(tokenHash: string, user: User, now: number): Promise<WorkspaceSummary | undefined>;
 }
+
+/** What an invitation link is for, before it is taken. */
+export interface InvitationLink { workspace: string; workspaceName: string; invitedByName: string; email: string; role: WorkspaceRole }
 
 /** A member as other members see them. */
 export interface Person { id: string; name: string; email?: string; picture?: string }

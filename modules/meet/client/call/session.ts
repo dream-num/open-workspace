@@ -88,6 +88,8 @@ export interface CallMediaOptions {
   signaling?(options: SignalingOptions): Signaling;
   /** Waits between attempts to reconnect; a test does not wait. */
   delay?(ms: number): Promise<void>;
+  /** The time in milliseconds; a test gives its own. */
+  now?(): number;
 }
 export interface CallMedia {
   state(): CallMediaState;
@@ -107,11 +109,15 @@ export interface CallMedia {
 }
 
 const RETRIES = [1000, 2000, 4000];
+/** Within this long, a device whose connection to the media keeps failing is set up again as often as `RETRIES` is long. */
+const RENEW_WINDOW = 60_000;
 
 export function startCallMedia(options: CallMediaOptions): CallMedia {
   const { device, endpointId } = options;
   const open = options.signaling ?? openSignaling;
   const delay = options.delay ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const clock = options.now ?? Date.now;
+  let renewals: number[] = [];
   const listeners = new Set<() => void>();
   let signaling: Signaling | undefined;
   let phase: MediaPhase = "connecting";
@@ -333,6 +339,15 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
     signaling = undefined;
     tearDown();
     channel?.close();
+    // Where the media cannot be reached at all, as behind a network that lets none of it through, setting it up
+    // again fails the same way: after as many tries in a minute as a lost connection gets, the session says it is over.
+    const at = clock();
+    renewals = [...renewals.filter((earlier) => at - earlier < RENEW_WINDOW), at];
+    if (renewals.length > RETRIES.length) {
+      phase = "ended";
+      reason = undefined;
+      return changed();
+    }
     void lost();
   }
 

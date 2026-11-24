@@ -309,6 +309,32 @@ test("a device whose own connection to the media failed joins again and sets eve
   fail.get("send-2")!();
   await settled();
   assert.deepEqual([server.opened.length, media.state().phase], [2, "live"]);
+
+  // A network that lets no media through fails every new connection the same way: after three tries within a
+  // minute the session is over and says so, instead of joining again for ever. Failures far apart are each tried.
+  let at = 0;
+  const blocked = call();
+  const stuck = deviceOf();
+  const unreachable = start(blocked, { device: stuck.device, now: () => at });
+  await settled();
+  for (const [failing, opened, phase] of [["recv-1", 2, "live"], ["recv-2", 3, "live"], ["recv-3", 4, "live"], ["recv-4", 4, "ended"]] as const) {
+    blocked.state.own.transports = [];
+    stuck.fail.get(failing)!();
+    await settled();
+    assert.deepEqual([blocked.opened.length, unreachable.state().phase, unreachable.state().reason], [opened, phase, undefined], failing);
+    at += 1000;
+  }
+  const slow = call();
+  const flaky = deviceOf();
+  const patient = start(slow, { device: flaky.device, now: () => at });
+  await settled();
+  for (const failing of ["recv-1", "recv-2", "recv-3", "recv-4", "recv-5"]) {
+    at += 61_000;
+    slow.state.own.transports = [];
+    flaky.fail.get(failing)!();
+    await settled();
+  }
+  assert.deepEqual([slow.opened.length, patient.state().phase], [6, "live"]);
 });
 
 test("what the device's own engine cannot use is said, closed at the server, and never asked for (RTC-031)", async () => {

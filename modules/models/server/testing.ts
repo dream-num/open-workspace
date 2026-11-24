@@ -126,6 +126,33 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.equal(await store.audioSeconds("nobody", 0), 0);
   });
 
+  test(`${name}: an organization's features, the features the deployment has had, the organizations to introduce them to, and calls counted by use`, async () => {
+    const store = await make();
+    assert.deepEqual(await store.features("default"), []);
+    assert.equal(await store.feature("default", "minutes.notes"), undefined);
+    const on = { workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: 500, changedBy: "upgrade" };
+    await store.putFeature(on);
+    await store.putFeature({ ...on, feature: "chat.dictation", enabled: false, noticed: false, version: 0, changedBy: "ada" });
+    assert.deepEqual(await store.feature("default", "minutes.notes"), on);
+    assert.deepEqual((await store.features("default")).map((entry) => `${entry.feature} ${entry.enabled} ${entry.noticed} ${entry.version}`), ["chat.dictation false false 0", "minutes.notes true true 1"]);
+    await store.putFeature({ ...on, enabled: false, version: 2, changedAt: 600, changedBy: "ada" });
+    assert.deepEqual(await store.feature("default", "minutes.notes"), { ...on, enabled: false, version: 2, changedAt: 600, changedBy: "ada" });
+
+    await store.putArrival({ feature: "minutes.notes", arrivedAt: 100, announced: false });
+    await store.putArrival({ feature: "chat.dictation", arrivedAt: 200, announced: true });
+    assert.deepEqual(await store.arrivals(), [{ feature: "chat.dictation", arrivedAt: 200, announced: true }, { feature: "minutes.notes", arrivedAt: 100, announced: false }]);
+
+    for (const workspace of await store.pendingMoves()) await store.moved(workspace);
+    assert.deepEqual(await store.pendingMoves(), []);
+
+    await store.addUsage(record("u1", { at: 100 }));
+    await store.addUsage(record("u2", { at: 200, outcome: "failed" }));
+    await store.addUsage(record("u3", { at: 300, use: "minutes.title" }));
+    assert.deepEqual(await store.calls("default", 150), { "minutes.summary": 1, "minutes.title": 1 });
+    assert.deepEqual(await store.calls("default", 0), { "minutes.summary": 2, "minutes.title": 1 });
+    assert.deepEqual(await store.calls("nobody", 0), {});
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

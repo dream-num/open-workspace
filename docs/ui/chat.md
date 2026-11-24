@@ -97,4 +97,4 @@ Where no administrator configured a translation service or a model, neither the 
 
 ## Notifications
 
-The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md). The signed-in Google Chat and Gmail measurements requested by #60 are pending.
+The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md), which sets them beside Chat's Settings › Notifications measured above and Gmail's Desktop notifications.

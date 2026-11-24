@@ -80,7 +80,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
   const { locale, formFactor } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("board", container, false);
+  const joined = together && await together.collaborationPlugins("board", container, false, file.protected);
   const phone = await phoneFor(formFactor, () => import("./phone.board"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   try {
@@ -107,7 +107,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
-    if (together) await together.prepare(univer, "board", options);
+    if (together) await together.prepare(univer, "board", options, file);
     const loaded = together && await together.loadUnit(univer, "board", file.id) ? api.getBoard(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
     const board = loaded || api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });

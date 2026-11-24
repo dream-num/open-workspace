@@ -47,7 +47,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
   const { locale, formFactor } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("base", container, false);
+  const joined = together && await together.collaborationPlugins("base", container, false, file.protected);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   try {
@@ -71,7 +71,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
 
     const api = newAPI();
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
-    if (together) await together.prepare(univer, "base", options);
+    if (together) await together.prepare(univer, "base", options, file);
     const loaded = together && await together.loadUnit(univer, "base", file.id) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });

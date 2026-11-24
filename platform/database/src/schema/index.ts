@@ -4,7 +4,7 @@ import { accessMigrations } from "./access.ts";
 import { accountsMigrations } from "./accounts.ts";
 import { appsMigrations } from "./apps.ts";
 import { automationMigrations } from "./automation.ts";
-import { calendarTables, timeMigration } from "./calendar.ts";
+import { calendarTables, eventsMigration, timeMigration } from "./calendar.ts";
 import { chatMigrations, chatTables } from "./chat.ts";
 import { configMigrations } from "./config.ts";
 import { copilotMigrations } from "./copilot.ts";
@@ -22,7 +22,7 @@ import { subscriptionsMigrations } from "./subscriptions.ts";
 import { workMigrations } from "./work.ts";
 
 /** Every module's steps, in one list: the ids are unique across modules, and each database runs them in order. */
-export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration];
+export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, eventsMigration];
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
   "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "workspace_group_administrators", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "automation_documents", "automation_revisions", "automation_document_runs", "automation_steps", "automation_connections", "automation_approvals", "automation_callbacks", "grants", "resource_settings", "file_marks",

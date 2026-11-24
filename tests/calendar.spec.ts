@@ -1,0 +1,191 @@
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * Calendar (L1), as Google Calendar lays it out (docs/ui/calendar.md): the week grid and its measures, making,
+ * opening, changing and deleting an event, a repeating one by its occurrences, a time the clocks skip, the month, a
+ * phone, and a calendar shared for free and busy only (AT-36). Events are kept on the server between cases, so each
+ * case starts by clearing the days it uses.
+ */
+
+type Occurrence = { event: string; title: string; recurring: boolean };
+const capability = async <T,>(request: APIRequestContext, id: string, input: object): Promise<T> => {
+  const response = await request.post(`/workspace-api/capabilities/${id}`, { data: input });
+  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
+  return response.json() as Promise<T>;
+};
+/** Deletes every event the person has between two instants, so that a case finds its days empty. */
+async function clear(request: APIRequestContext, from: string, to: string) {
+  const { occurrences } = await capability<{ occurrences: Occurrence[] }>(request, "calendar.event.list", { from, to, timeZone: "UTC" });
+  for (const event of new Set(occurrences.map((occurrence) => occurrence.event))) await capability(request, "calendar.event.delete", { event });
+}
+const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
+const snackbar = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
+const side = (page: Page) => page.getByRole("complementary", { name: "Calendars" });
+
+test.beforeEach(async ({ request }) => {
+  await clear(request, "2026-11-08T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
+  await clear(request, "2026-03-01T00:00:00.000Z", "2026-03-15T00:00:00.000Z");
+});
+
+test("the week is laid out with Google Calendar's measures", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/calendar/week/2026-11-20");
+  await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
+  const today = page.getByRole("button", { name: "Today", exact: true });
+  await expect(today).toHaveCSS("height", "40px");
+  await expect(today).toHaveCSS("border-radius", "20px");
+  const create = side(page).getByRole("button", { name: "Create", exact: true });
+  await expect(create).toHaveCSS("width", "136px");
+  await expect(create).toHaveCSS("height", "56px");
+  await expect(create).toHaveCSS("border-radius", "16px");
+  await expect(page.locator(".cal-heads")).toHaveCSS("height", "84px");
+  await expect(page.locator(".cal-hours span").first()).toHaveCSS("height", "48px");
+  await expect(page.locator(".cal-mini")).toHaveCSS("width", "215px");
+  await expect(page.locator(".cal-panel")).toHaveCSS("border-top-left-radius", "28px");
+  // Seven days, from the region's first day of the week, each with its date to open.
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
+  await expect(page.getByRole("button", { name: /^Friday, November 20$/ })).toBeVisible();
+  // The arrows go a week at a time, and the view menu changes the view.
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-27$/);
+  await page.getByLabel("View", { exact: true }).selectOption("month");
+  await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-27$/);
+  await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
+  await expect(page.locator(".cal-month-row")).toHaveCount(5);
+});
+
+test("an event is made from the grid, opened, changed and deleted, and the dialog follows Google Calendar's", async ({ page }) => {
+  await page.goto("/#/calendar/week/2026-11-20");
+  await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  const made = dialog(page, "New event");
+  await expect(made).toHaveCSS("width", "448px");
+  await expect(made).toHaveCSS("border-radius", "28px");
+  await made.getByLabel("Add title").fill("Design review");
+  await made.getByLabel("Start date").fill("2026-11-20");
+  await made.getByLabel("Start time").fill("10:00");
+  await made.getByLabel("End time").fill("11:00");
+  await made.getByLabel("Add location").fill("Room 4");
+  await made.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+  const chip = page.getByRole("button", { name: /^Design review, / });
+  await expect(chip).toBeVisible();
+
+  await chip.click();
+  const details = dialog(page, "Design review");
+  await expect(details).toHaveCSS("width", "496px");
+  await expect(details.getByText("Room 4")).toBeVisible();
+  await details.getByRole("button", { name: "Edit event" }).click();
+  const editing = dialog(page, "Edit event");
+  await editing.getByLabel("Add title").fill("Design review, round two");
+  await editing.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Design review, round two, / })).toBeVisible();
+
+  await page.getByRole("button", { name: /^Design review, round two, / }).click();
+  await dialog(page, "Design review, round two").getByRole("button", { name: "Delete event" }).click();
+  await expect(snackbar(page, "Event deleted")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Design review/ })).toHaveCount(0);
+});
+
+test("a repeating event is changed and deleted one occurrence at a time, as Google Calendar asks", async ({ page }) => {
+  await page.goto("/#/calendar/week/2026-11-20");
+  await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  const made = dialog(page, "New event");
+  await made.getByLabel("Add title").fill("Weekly sync");
+  await made.getByLabel("Start date").fill("2026-11-20");
+  await made.getByLabel("Start time").fill("14:00");
+  await made.getByLabel("End time").fill("14:30");
+  await made.getByLabel("Repeat").selectOption("weekly");
+  await made.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
+  await page.getByRole("button", { name: "Next week" }).click();
+  await page.getByRole("button", { name: /^Weekly sync, / }).click();
+  await dialog(page, "Weekly sync").getByRole("button", { name: "Delete event" }).click();
+  const scope = dialog(page, "Delete recurring event");
+  await scope.getByRole("radio", { name: "This event" }).check();
+  await scope.getByRole("button", { name: "OK" }).click();
+  await expect(snackbar(page, "Event deleted")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Weekly sync, / })).toHaveCount(0);
+  // The week after keeps its occurrence, and so does the first.
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
+});
+
+test("a time the clocks skip is explained with its choices before the event is saved (GAT-15)", async ({ page }) => {
+  await page.goto("/#/calendar/week/2026-03-08");
+  await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  const made = dialog(page, "New event");
+  await made.getByLabel("Add title").fill("Night shift handover");
+  await made.getByLabel("Start date").fill("2026-03-08");
+  await made.getByLabel("Start time").fill("02:30");
+  await made.getByLabel("End time").fill("03:30");
+  await made.getByLabel("Time zone").selectOption("America/New_York");
+  await made.getByRole("button", { name: "Save", exact: true }).click();
+  const choices = made.getByRole("group", { name: "What to do with a time the clocks skip or repeat" });
+  await expect(choices).toContainText("does not exist in America/New_York");
+  // Skipping the only start would leave no event, so the one choice is to start once the clocks have moved.
+  await expect(choices.getByRole("radio")).toHaveCount(1);
+  await expect(choices.getByRole("radio", { name: "Start when the clocks have moved forward" })).toBeChecked();
+  await made.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+  await page.getByRole("button", { name: /^Night shift handover, / }).click();
+  await expect(dialog(page, "Night shift handover").getByText("Its start falls in the hour the clocks skip")).toBeVisible();
+});
+
+test("an all-day event spans its days in the week and in the month, the same dates in any zone (GAT-14)", async ({ page, request }) => {
+  await capability(request, "calendar.event.create", { title: "Offsite", time: { kind: "allDay", start: "2026-11-18", end: "2026-11-21" } });
+  await page.goto("/#/calendar/week/2026-11-20");
+  const bar = page.locator(".cal-allday").getByRole("button", { name: "Offsite, All day" });
+  await expect(bar).toBeVisible();
+  // Wednesday to Friday: three of the seven columns.
+  await expect(bar).toHaveCSS("grid-column-end", "span 3");
+  await page.goto("/#/calendar/month/2026-11-20");
+  await expect(page.getByRole("button", { name: "Offsite, All day" })).toHaveCount(3);
+});
+
+test("on a phone the side column is a drawer over the grid", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/calendar/day/2026-11-20");
+  await expect(page.getByRole("heading", { level: 1, name: "November 20, 2026" })).toBeVisible();
+  await expect(side(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await expect(side(page).getByRole("button", { name: "Create", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(1);
+});
+
+test.describe("with accounts", () => {
+  test("a calendar shared for free and busy only shows when its owner is busy, never what with (AT-36)", async ({ browser }) => {
+    const pages = await prepareAccounts(browser, "Grace Hopper");
+    const [hedy, grace] = pages;
+    try {
+      const stamp = Date.now().toString(36);
+      const [hers] = await call<{ id: string; version: number; owner: { id: string } }[]>(grace, "calendar.calendar.list");
+      const [mine] = await call<{ owner: { id: string } }[]>(hedy, "calendar.calendar.list");
+      const made = await call<{ id: string }>(grace, "calendar.event.create", {
+        title: `Salary review ${stamp}`, description: "Numbers", time: { kind: "instant", start: "2027-03-03T12:00:00.000Z", end: "2027-03-03T13:00:00.000Z" },
+      });
+      const now = (await call<{ version: number }[]>(grace, "calendar.calendar.list"))[0];
+      await call(grace, "calendar.calendar.update", { calendar: hers.id, expectedVersion: now.version, organization: "none" });
+      await call(grace, "calendar.access.share", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id }, level: "freeBusy" });
+      try {
+        await visit(hedy, "#/calendar/week/2027-03-03");
+        await expect(side(hedy).getByRole("region", { name: "Other calendars" })).toContainText("See only free/busy (hide details)");
+        await expect(hedy.getByLabel("Grace Hopper is busy")).toBeVisible();
+        await expect(hedy.locator("body")).not.toContainText(`Salary review ${stamp}`);
+        // Searching for her shows the same, and nothing more.
+        await hedy.getByLabel("Search for people").fill("Grace Hopper");
+        await hedy.getByLabel("Search for people").press("Enter");
+        await expect(side(hedy).getByRole("list", { name: "People shown" })).toContainText("Grace Hopper");
+        await expect(hedy.locator("body")).not.toContainText("Numbers");
+      } finally {
+        await call(grace, "calendar.event.delete", { event: made.id });
+        await call(grace, "calendar.access.remove", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id } });
+      }
+    } finally {
+      await closeAccounts(pages);
+    }
+  });
+});

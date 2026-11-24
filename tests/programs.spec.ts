@@ -62,9 +62,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_schedule_preview",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
-    // The calendar's first tools are time for programs and business calendars (G4); saving the organization's calendars is administration.
+    // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
+    // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
     "calendar_workingday_add", "calendar_workinghours_save",
+    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
+    "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
+    "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
     // Where the organization's data lives and may go (G9); planning a move and registering regions are administration.
     "region_region_list", "region_assignment_get", "region_residency_check",
     "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",

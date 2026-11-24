@@ -1,0 +1,168 @@
+import type { Role, Subject } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import type { AccessLevel } from "./definitions.ts";
+import type { CalendarRecord, CalendarRepository, EventRecord } from "./repository.ts";
+
+/*
+ * Who may do what with a calendar (COM-07, AUTH-13), answered by the authorization service as Drive's files are.
+ * Google Calendar shares a calendar at four levels, and they are three different answers, never one inferred from
+ * another (the module's rules):
+ *
+ * - `calendar.freebusy`, by the calendar's id: a viewer there sees when it is busy and nothing else. Sharing for free
+ *   and busy only is a grant here. Whoever has any role on the calendar itself has the same role here.
+ * - `calendar.calendar`: a viewer reads every event's details, an editor changes events, a manager also shares it.
+ *   Its owner manages it.
+ * - `calendar.event`, by the event's id: what the caller has on its calendar, and a viewer's role for whoever it
+ *   invites. An invitation reaches the event, and nothing it links: a linked file is checked as a file, by Drive.
+ *
+ * What every member of the organization sees of a calendar is the calendar's own setting (`organization`), as Google
+ * Workspace's "Make available for your organization", read here rather than kept as a grant: guests are not members.
+ */
+
+export const CALENDAR = "calendar.calendar";
+export const FREE_BUSY = "calendar.freebusy";
+export const EVENT = "calendar.event";
+
+export const roleOfLevel: Record<Exclude<AccessLevel, "freeBusy">, Role> = { read: "viewer", write: "editor", manage: "manager" };
+export function levelOfRole(role: Role | undefined): Exclude<AccessLevel, "freeBusy"> | undefined {
+  return role === "manager" ? "manage" : role === "editor" ? "write" : role === "viewer" || role === "commenter" ? "read" : undefined;
+}
+const rankOf = (level: AccessLevel | undefined) => level === undefined ? -1 : ["freeBusy", "read", "write", "manage"].indexOf(level);
+export const atLeast = (level: AccessLevel | undefined, needed: AccessLevel) => rankOf(level) >= rankOf(needed);
+
+/** A person's own calendar: `primary:<id>`. It exists for every member, kept once it is first changed. */
+export const primaryId = (person: string) => `primary:${person}`;
+export const primaryOwner = (id: string) => id.startsWith("primary:") ? id.slice("primary:".length) : undefined;
+/** The color of a person's own events in Google Calendar (docs/ui/calendar.md): Peacock. */
+export const DEFAULT_COLOR = "#039be5";
+
+/** A member of the organization, and not a guest: whom the organization's own setting reaches. */
+const member = (context: ExecutionContext) => context.role !== undefined && context.role !== "guest";
+
+export interface CalendarAccess {
+  /** The calendar as it is, or a person's own calendar not kept yet; `undefined` when there is none. */
+  calendar(workspace: string, id: string): Promise<CalendarRecord | undefined>;
+  /** What the caller may do with a calendar, or `undefined` when nothing. */
+  level(context: ExecutionContext, calendar: CalendarRecord): Promise<AccessLevel | undefined>;
+  /** Refuses unless the caller has at least a level: not found below free and busy, forbidden above it. */
+  require(context: ExecutionContext, id: string, needed: AccessLevel): Promise<{ calendar: CalendarRecord; level: AccessLevel }>;
+  /** What the caller may do with an event: its calendar's level, or `read` as one it invites. */
+  event(context: ExecutionContext, event: EventRecord): Promise<{ level?: AccessLevel; invited: boolean }>;
+  /** The calendars shared with the caller, by grant. */
+  sharedWith(context: ExecutionContext): Promise<string[]>;
+  authorization?: Authorization;
+}
+
+export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>): CalendarAccess {
+  async function calendar(workspace: string, id: string): Promise<CalendarRecord | undefined> {
+    const kept = await repository.calendar(workspace, id);
+    if (kept) return kept;
+    const owner = primaryOwner(id);
+    if (!owner) return undefined;
+    const name = await nameOf(workspace, owner);
+    if (name === undefined) return undefined;
+    return { id, workspace, owner, name, color: DEFAULT_COLOR, primary: true, organization: "freeBusy", version: 0, createdAt: 0, updatedAt: 0 };
+  }
+  const ref = (workspace: string, type: string, id: string): ResourceRef => ({ workspace, type, id });
+  const roleOn = (context: ExecutionContext, type: string, id: string) =>
+    authorization!.check(context, ref(context.workspace, type, id), "read").then((reach) => reach.role, () => undefined);
+
+  if (authorization) {
+    authorization.register({
+      type: CALENDAR,
+      async resolve(workspace, ids, context) {
+        const placed = new Map<string, Placement>();
+        for (const id of ids) {
+          const found = await calendar(workspace, id);
+          if (!found) continue;
+          // Read by every member, the calendar has a role for them as from a container; its owner keeps theirs.
+          const open = found.organization === "read" && member(context);
+          placed.set(id, open
+            ? { owner: found.owner, parents: [], boundary: { id, role: found.owner === context.actor.id ? "manager" : "viewer" } }
+            : { owner: found.owner, parents: [] });
+        }
+        return placed;
+      },
+    });
+    authorization.register({
+      type: FREE_BUSY,
+      async resolve(workspace, ids, context) {
+        const placed = new Map<string, Placement>();
+        for (const id of ids) {
+          const found = await calendar(workspace, id);
+          if (!found) continue;
+          // The workspace's own work, such as delivering an event, stands on no calendar role.
+          let role = context.actor.kind === "system" ? undefined : await roleOn(context, CALENDAR, id);
+          if (!role && found.organization !== "none" && member(context)) role = "viewer";
+          placed.set(id, { owner: found.owner, parents: [], boundary: { id, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false } } });
+        }
+        return placed;
+      },
+    });
+    authorization.register({
+      type: EVENT,
+      async resolve(workspace, ids, context) {
+        const placed = new Map<string, Placement>();
+        for (const id of ids) {
+          const event = await repository.event(workspace, id);
+          if (!event) continue;
+          let role = context.actor.kind === "system" ? undefined : await roleOn(context, CALENDAR, event.calendar);
+          if (!role && event.attendees.includes(context.actor.id)) role = "viewer";
+          placed.set(id, { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false, share: false } } });
+        }
+        return placed;
+      },
+    });
+  }
+
+  async function level(context: ExecutionContext, found: CalendarRecord): Promise<AccessLevel | undefined> {
+    if (!authorization) {
+      // Without the authorization module only the owner reaches a calendar, and members see its free and busy.
+      if (found.owner === context.actor.id) return "manage";
+      return found.organization === "read" && member(context) ? "read" : found.organization === "freeBusy" && member(context) ? "freeBusy" : undefined;
+    }
+    const role = await roleOn(context, CALENDAR, found.id);
+    if (role) return levelOfRole(role);
+    return await roleOn(context, FREE_BUSY, found.id) ? "freeBusy" : undefined;
+  }
+
+  return {
+    authorization,
+    calendar,
+    level,
+    async require(context, id, needed) {
+      const found = await calendar(context.workspace, id);
+      const reached = found && await level(context, found);
+      if (!found || !reached) throw new WorkspaceError("not_found", "There is no such calendar, or it is not shared with you. calendar.calendar.list names yours.", { hintCapabilities: ["calendar.calendar.list"] });
+      if (!atLeast(reached, needed)) {
+        const want = needed === "read" ? "see its events' details" : needed === "write" ? "change its events" : "change its settings and whom it is shared with";
+        throw new WorkspaceError("forbidden", `This calendar is shared with you ${reached === "freeBusy" ? "for free and busy only" : `to ${reached}`}: you cannot ${want}. Ask its owner.`,
+          needed === "read" && reached === "freeBusy" ? { hintCapabilities: ["calendar.freebusy.query"] } : {});
+      }
+      return { calendar: found, level: reached };
+    },
+    async event(context, event) {
+      const invited = event.attendees.includes(context.actor.id);
+      if (authorization) {
+        const reach = await authorization.check(context, ref(context.workspace, EVENT, event.id), "read").catch(() => undefined);
+        if (!reach) return { invited };
+        const fromCalendar = await roleOn(context, CALENDAR, event.calendar);
+        return { level: levelOfRole(fromCalendar) ?? "read", invited: invited && !fromCalendar };
+      }
+      const found = await calendar(context.workspace, event.calendar);
+      const reached = found && await level(context, found);
+      if (reached && atLeast(reached, "read")) return { level: reached, invited: false };
+      return invited ? { level: "read", invited } : { invited };
+    },
+    async sharedWith(context) {
+      if (!authorization) return [];
+      const ids = new Set([...await authorization.sharedWith(context, CALENDAR), ...await authorization.sharedWith(context, FREE_BUSY)]);
+      return [...ids];
+    },
+  };
+}
+
+export type { Subject };

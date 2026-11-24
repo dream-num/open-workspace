@@ -3,12 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Region on the server",
+  "description": "Region on the server: the deployment's regions, each organization's region, the residency check and moves between regions",
   "exports": {
     ".": "./index.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./transport": "./transport.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

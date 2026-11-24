@@ -127,6 +127,18 @@ The page uses the console's rows as they are (`.ad-setting`: name and descriptio
 
 Not compared with Google: every size and color of this page, the place of the logo in Drive's header, and the header at 390px. Admin's own stylesheet still writes its colors out (`admin.css`, not among the four U1 migrated), so the console's buttons and navigation keep Google's blue under a brand; the preview, the product bar and the launcher follow it.
 
+## Language packs (G3.2)
+
+Admin › Account › Language packs, built on 2026-11-25. **No Google screen was opened or measured for it**: Google's Admin console has no language packs, and the screens issue #19 names (the account-level language setting in the console, and the Language page of a person's Google Account settings for the list layout) remain to be captured at 1440×900 and 390×844 and compared.
+
+The page uses the console's own measured parts and nothing new in size or color, except two status colors:
+
+- **The overview.** The title and lead as every console page; a line that says how the deployment provides packs; a table (`.ad-table`, rows 12px by 24px padding, 1px #dadce0 border, radius 8px) of the 19 interface languages: the language's own name with its tag in mono 12px, what the release has of it as a status pill (`.ad-status`: complete green as the console's, partial #fef7e0 on #b06000, not translated #f1f3f4 on #444746), the organization's pack as "Version 3 · 12 texts, 12 reviewed", and Manage (`.ad-button`, 36px, radius 18px) or, where the deployment does not manage packs, why not.
+- **A language.** A back link to the overview above the title; Coverage with its status pill and the counts; Texts with a row of fields (`.ad-field`, 40px inputs, radius 4px, 8px apart, wrapping), a Reviewed switch and Add text; Upload a pack and Download all texts; the pack's texts as a table, the first 200; the glossary ID field (360px); Check and Publish (the console's primary button); the findings, problems in the error color and warnings in the hint color; Versions as a table with Publish again on every row but the current.
+- **On a phone** (up to 600px) the fields of a text stand one under the other at full width.
+
+Not compared with Google: every size and color above, at both widths, in light theme.
+
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.

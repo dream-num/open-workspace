@@ -5,6 +5,13 @@
  * Site and this visitor, each request checked again on the server. It sets the Site's theme as CSS custom properties,
  * for the company home also its header's colors and logo, and gives the page `window.workspace`.
  *
+ * Bound to sheets (S2), a page declares its components and this script draws them: `data-workspace-list="<binding>"`
+ * is a read-only list with paging and sorting, `<form data-workspace-form="<binding>">` adds one record, and
+ * `data-workspace-download="<binding>"` on a button downloads the list. A page may also ask itself, through
+ * `window.workspace.bindings`. Either way a request names a binding and fields of it, nothing of the sheet. What comes
+ * from a sheet is put into the page as text, never as markup, since other people wrote it. While a page stays open
+ * it asks every few seconds whether its visitor may still see each binding, and takes the data off the page when not.
+ *
  * Plain JavaScript, as it runs in whatever the page is; written once here and served as it is.
  */
 export const bridgeScript = String.raw`(() => {
@@ -13,11 +20,13 @@ export const bridgeScript = String.raw`(() => {
   const site = script ? script.dataset.site : undefined;
   const host = script ? script.dataset.host : undefined;
   const BRIDGE = "open-workspace.sites/1";
+  const ACTIONS = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check"];
+  const RECHECK = 4000;
   const ticket = window.location.pathname.split("/")[2];
   const refusal = (code, message) => Object.assign(new Error(message), { code });
   function request(action, input) {
     if (window.parent === window || !host || !site || !ticket) return Promise.reject(refusal("unavailable", "Open the Site from the workspace."));
-    if (action !== "site.info") return Promise.reject(refusal("unsupported", "This action is unavailable."));
+    if (ACTIONS.indexOf(action) < 0) return Promise.reject(refusal("unsupported", "This action is unavailable."));
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
     return new Promise((resolve, reject) => {
       const channel = new MessageChannel();
@@ -37,8 +46,212 @@ export const bridgeScript = String.raw`(() => {
   const info = ready.then(() => request("site.info", {
     managedNavigation: Boolean(document.querySelector('meta[name="workspace-navigation"][content="managed"]')),
   }));
-  const api = Object.freeze({ site, request, info: () => request("site.info") });
+  // One id for a record, kept until the workspace has saved it: a retry sends the same one, so the record is added once.
+  const newSubmission = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => ("0" + byte.toString(16)).slice(-2)).join("");
+  let described;
+  const describe = () => described || (described = request("binding.list").catch((error) => { described = undefined; throw error; }));
+  const bindings = Object.freeze({
+    list: () => describe().then((found) => found.bindings),
+    query: (binding, query) => request("binding.query", Object.assign({}, query, { binding })),
+    append: (binding, values, submission) => request("binding.append", { binding, values, submission: submission || newSubmission() }),
+    download: (binding, query) => request("binding.export", Object.assign({}, query, { binding })),
+    check: (binding) => request("binding.check", { binding }),
+  });
+  const api = Object.freeze({ site, request, info: () => request("site.info"), bindings });
   Object.defineProperty(window, "workspace", { value: api });
+
+  const make = (tag, className, text) => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+  const shown = (value) => value === null || value === undefined ? "" : value === true ? "\u2713" : value === false ? "\u2013" : String(value);
+  const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, key) => key in values ? values[key] : whole);
+  function message(host, text, kind) {
+    host.replaceChildren(make("p", "workspace-message workspace-" + kind, text));
+    host.setAttribute("data-workspace-state", kind);
+  }
+  /** Asks while the page stays open whether the visitor may still use a binding, and tells the component when that changes. */
+  function watch(name, onChange) {
+    let last;
+    const ask = () => {
+      if (document.visibilityState === "hidden") return;
+      bindings.check(name).then((access) => {
+        const now = JSON.stringify([access.read, access.append, access.download]);
+        if (last !== undefined && last !== now) onChange(access);
+        last = now;
+      }, () => undefined);
+    };
+    ask();
+    setInterval(ask, RECHECK);
+    document.addEventListener("visibilitychange", ask);
+  }
+
+  function drawList(host, view, texts) {
+    const name = view.name;
+    const wanted = (host.getAttribute("data-fields") || "").split(",").map((part) => part.trim()).filter(Boolean);
+    const size = Math.min(Math.max(Number(host.getAttribute("data-page-size")) || 20, 1), 200);
+    const state = { page: 1, sort: undefined };
+    function load() {
+      const query = { page: state.page, pageSize: size };
+      if (wanted.length) query.fields = wanted;
+      if (state.sort) query.sort = state.sort;
+      host.setAttribute("aria-busy", "true");
+      bindings.query(name, query).then((found) => {
+        host.removeAttribute("aria-busy");
+        host.setAttribute("data-workspace-state", "ready");
+        const table = make("table", "workspace-list");
+        const head = table.createTHead().insertRow();
+        found.fields.forEach((field) => {
+          const cell = make("th");
+          cell.scope = "col";
+          const sorted = state.sort && state.sort.field === field.header ? state.sort.direction : undefined;
+          if (sorted) cell.setAttribute("aria-sort", sorted);
+          const button = make("button", "workspace-sort", field.header);
+          button.type = "button";
+          button.addEventListener("click", () => {
+            state.sort = { field: field.header, direction: sorted === "ascending" ? "descending" : "ascending" };
+            state.page = 1;
+            load();
+          });
+          cell.append(button);
+          head.append(cell);
+        });
+        const body = table.createTBody();
+        found.records.forEach((record) => {
+          const row = body.insertRow();
+          found.fields.forEach((field) => { row.insertCell().textContent = shown(record[field.header]); });
+        });
+        const parts = [table];
+        if (!found.records.length) parts.push(make("p", "workspace-message workspace-empty", texts.empty));
+        const pages = Math.max(1, Math.ceil(found.total / found.pageSize));
+        const foot = make("div", "workspace-pages");
+        const previous = make("button", "", texts.previous), next = make("button", "", texts.next);
+        previous.type = next.type = "button";
+        previous.disabled = found.page <= 1;
+        next.disabled = found.page >= pages;
+        previous.addEventListener("click", () => { state.page = found.page - 1; load(); });
+        next.addEventListener("click", () => { state.page = found.page + 1; load(); });
+        const from = found.total ? (found.page - 1) * found.pageSize + 1 : 0;
+        foot.append(previous, make("span", "", fill(texts.range, { from, to: from ? from + found.records.length - 1 : 0, total: found.total })), next);
+        parts.push(foot);
+        host.replaceChildren(...parts);
+      }, (error) => {
+        host.removeAttribute("aria-busy");
+        // A refusal for a field the binding does not show is the page's own mistake, and says so in the server's words.
+        const noAccess = error.code === "forbidden" && !/not a field/.test(error.message);
+        message(host, noAccess ? texts.noAccess : error.code === "precondition_failed" || error.code === "unavailable" || error.code === "not_found" ? texts.unavailable : error.message, noAccess ? "no-access" : "unavailable");
+      });
+    }
+    if (view.access.read) load(); else message(host, texts.noAccess, "no-access");
+    // Access taken away takes the records off the page; access given shows them.
+    watch(name, (access) => { if (access.read) load(); else message(host, texts.noAccess, "no-access"); });
+    host.addEventListener("workspace:refresh", () => { if (host.getAttribute("data-workspace-state") === "ready") load(); });
+  }
+
+  function drawForm(form, view, texts) {
+    const name = view.name;
+    const writable = view.fields.filter((field) => field.writable);
+    if (!form.querySelector("[name]")) {
+      writable.forEach((field) => {
+        const label = make("label", "workspace-field");
+        label.append(make("span", "", field.header + (field.required ? " *" : "")));
+        let control;
+        if (field.type === "choice") {
+          control = make("select");
+          control.append(make("option", "", ""));
+          (field.choices || []).forEach((choice) => { const option = make("option", "", choice); option.value = choice; control.append(option); });
+        } else {
+          control = make("input");
+          control.type = field.type === "number" ? "number" : field.type === "date" ? "date" : field.type === "boolean" ? "checkbox" : "text";
+          if (field.type === "number") control.step = "any";
+        }
+        control.name = field.header;
+        if (field.required && field.type !== "boolean") control.required = true;
+        label.append(control);
+        form.append(label);
+      });
+      const send = make("button", "workspace-submit", texts.submit);
+      send.type = "submit";
+      form.append(send);
+    }
+    let status = form.querySelector("[data-workspace-status]");
+    if (!status) { status = make("p", "workspace-message"); status.setAttribute("data-workspace-status", ""); form.append(status); }
+    status.setAttribute("role", "status");
+    const say = (text, kind) => { status.textContent = text; form.setAttribute("data-workspace-state", kind); };
+    const controls = () => Array.from(form.querySelectorAll("input, select, textarea, button"));
+    const allow = (access) => {
+      controls().forEach((control) => { control.disabled = !access.append; });
+      if (access.append) say("", "ready"); else say(access.read ? texts.cannotSubmit : texts.noAccess, "no-access");
+    };
+    allow(view.access);
+    watch(name, allow);
+    let submission = newSubmission();
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const values = {};
+      writable.forEach((field) => {
+        const control = form.elements.namedItem(field.header);
+        if (!control) return;
+        if (field.type === "boolean") values[field.header] = Boolean(control.checked);
+        else if (control.value !== "") values[field.header] = field.type === "number" ? Number(control.value) : control.value;
+      });
+      say(texts.sending, "sending");
+      const sending = controls();
+      sending.forEach((control) => { control.disabled = true; });
+      bindings.append(name, values, submission).then((saved) => {
+        // Only a record the workspace has saved takes a new id; anything else is sent again as the same record.
+        submission = newSubmission();
+        form.reset();
+        sending.forEach((control) => { control.disabled = false; });
+        say(texts.submitted, "saved");
+        form.dispatchEvent(new CustomEvent("workspace:submitted", { bubbles: true, detail: saved }));
+        document.querySelectorAll("[data-workspace-list]").forEach((list) => list.dispatchEvent(new CustomEvent("workspace:refresh")));
+      }, (error) => {
+        sending.forEach((control) => { control.disabled = false; });
+        say(error.code === "forbidden" && !/field|server/.test(error.message) ? texts.cannotSubmit : error.message, "failed");
+      });
+    });
+  }
+
+  function drawDownload(button, view, texts) {
+    const name = view.name;
+    const allow = (access) => {
+      button.disabled = !access.download;
+      button.title = access.download ? texts.downloadAll : texts.cannotDownload;
+    };
+    allow(view.access);
+    watch(name, allow);
+    if (!button.textContent.trim()) button.textContent = texts.download;
+    button.addEventListener("click", () => {
+      // The workspace's page saves the file, after the server checked the download on its own.
+      bindings.download(name).then((done) => { button.title = fill(texts.downloaded, { records: done.records }); }, () => { button.disabled = true; button.title = texts.cannotDownload; });
+    });
+  }
+
+  ready.then(() => {
+    const declared = document.querySelectorAll("[data-workspace-list], [data-workspace-form], [data-workspace-download]");
+    if (!declared.length) return;
+    describe().then((found) => {
+      const texts = found.texts || {};
+      declared.forEach((element) => {
+        const kind = element.hasAttribute("data-workspace-list") ? "list" : element.hasAttribute("data-workspace-form") ? "form" : "download";
+        const name = element.getAttribute("data-workspace-" + kind);
+        const view = found.bindings.filter((binding) => binding.name === name || binding.id === name)[0];
+        // A page that declares a binding the Site does not have shows it as unavailable, never as empty data.
+        if (!view || (kind === "list" && view.operations.indexOf("list") < 0) || (kind === "form" && view.operations.indexOf("append") < 0)) {
+          if (kind === "download") { element.disabled = true; element.title = texts.unavailable || ""; } else message(element, texts.unavailable || "Unavailable", "unavailable");
+          return;
+        }
+        if (kind === "list") drawList(element, view, texts);
+        else if (kind === "form") drawForm(element, view, texts);
+        else drawDownload(element, view, texts);
+      });
+    }, (error) => {
+      declared.forEach((element) => { if (element.tagName !== "BUTTON") message(element, error.message, "unavailable"); });
+    });
+  });
   info.then((found) => {
     const theme = found && found.theme;
     if (theme) {

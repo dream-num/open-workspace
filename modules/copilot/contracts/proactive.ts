@@ -23,6 +23,8 @@ export const PROPOSAL_DAYS_SETTING = "copilot.agentProposalDays";
 export const WAKE_MINUTES_SETTING = "copilot.agentWakeMinutes";
 /** How many times in a row a routine may fail before it is paused (WAT-20: five failing weeks for a weekly one). */
 export const FAILURES_BEFORE_PAUSE = 5;
+/** The resource an event of the calendar is, as an act of the agent names what it made. */
+export const CALENDAR_EVENT_RESOURCE = "calendar.event";
 /** The address of the Agent page. */
 export const AGENT_PAGE = "#/agent";
 

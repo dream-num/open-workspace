@@ -1,5 +1,6 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { CALENDAR_EVENT_RESOURCE } from "@open-workspace/copilot-contracts";
 
 /*
  * What undoes an act of the agent in one step (WSA-013): the capability that takes it back and its input, from the
@@ -29,7 +30,7 @@ export const undoable: Readonly<Record<string, Undoable>> = {
   // A block of time in the person's calendar: deleted again.
   "calendar.event.create": {
     inverse: (_input, output) => text(output.id) ? { capability: "calendar.event.delete", input: { event: output.id } } : undefined,
-    resource: (_input, output, workspace) => text(output.id) ? { workspace, type: "calendar.event", id: output.id as string } : undefined,
+    resource: (_input, output, workspace) => text(output.id) ? { workspace, type: CALENDAR_EVENT_RESOURCE, id: output.id as string } : undefined,
   },
   // A document, a folder or a copy the agent made: moved to the trash, where its person can still restore it.
   "office.document.create": madeFile,

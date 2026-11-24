@@ -48,7 +48,7 @@ export const QUEUE = "copilot.agents";
 export const BURST_MS = 60_000;
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-/** What a wake takes at once, and what waits at most: past it the oldest are dropped, which is said (DESIGN.md, Open). */
+/** What a wake takes at once; the rest waits for the next wake (what may wait in all is not bounded yet: DESIGN.md, Open). */
 const INBOX_TAKEN = 50;
 /** How much of an event's data the model reads as data. */
 const EVENT_TEXT = 600;
@@ -442,9 +442,12 @@ export function createWork(options: WorkOptions) {
     const next = async (hours = true) => scheduled ? plan(context, now(), hours).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);
     if (idle) {
-      if (idle.state === "notConfigured") await fail(context, "model:configuration", { kind: "notConfigured", code: "not_configured", message: idle.reason, action: { kind: "tellAdministrator" } });
-      if (idle.state === "outOfBudget") await fail(context, `budget:${work.day}`, { kind: "budget", code: "rate_limited", message: idle.reason });
-      if (idle.state === "notConfigured" || idle.state === "outOfBudget") await next();
+      // Not set up is said on the Agent page, not told to everyone: an organization may leave the feature off. Its agents
+      // are planned again by the sweep once it is on.
+      if (idle.state === "outOfBudget") {
+        await fail(context, `budget:${work.day}`, { kind: "budget", code: "rate_limited", message: idle.reason });
+        await next();
+      }
       return { skipped: idle.reason };
     }
     await resolve(workspace, person, "model:configuration");
@@ -617,7 +620,8 @@ export function createWork(options: WorkOptions) {
             const agent = await agentOf(event.workspace, person);
             if (!agent) continue;
             const context = personContext(event.workspace, person);
-            if (!(await proactive(context)).on) continue;
+            // Nothing waits for an agent that cannot work on its own: off, or no model for it.
+            if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
             const item: StoredInboxItem = {
               workspace: event.workspace, person, id: event.id, at: Date.parse(event.time) || now(),
               source: { kind: "event", name: event.type, id: event.id, ...(event.subject && event.resourcetype ? { resource: { workspace: event.workspace, type: event.resourcetype, id: event.subject } } : {}) },
@@ -634,7 +638,7 @@ export function createWork(options: WorkOptions) {
       let planned = 0;
       for (const { workspace, person } of await repository.unplanned(now() - 5 * MINUTE, limit)) {
         const context = personContext(workspace, person);
-        if (!(await proactive(context)).on) continue;
+        if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
         if (await plan(context, now(), false).catch(() => undefined)) planned++;
       }
       return planned;

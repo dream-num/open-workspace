@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AdminFlow, FlowDocument, FlowFinding, FlowFunction, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowStarter, FlowView,
 } from "@open-workspace/automation-contracts";
+import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
@@ -30,6 +31,9 @@ export const api = {
   getRun: (id: string) => callCapability<FlowRunView>("automation.run.get", { id }),
   resume: (id: string, confirmedTasks?: string[]) => callCapability<RunHandle>("automation.run.resume", { id, ...(confirmedTasks ? { confirmedTasks } : {}) }),
   cancel: (id: string) => callCapability<RunHandle>("automation.run.cancel", { id }),
+  // Flows from words and from templates (F2): a draft is a proposal the page saves as a flow that is off.
+  discover: () => callCapability<FlowDiscover>("automation.template.list", {}),
+  draft: (description: string) => callCapability<FlowDraft>("automation.flow.draft", { description }),
   functions: () => callCapability<FlowFunction[]>("automation.function.list", {}),
   starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),
   events: (type: string) => callCapability<EventPage>("workspace.event.list", { types: [type], limit: 100 }),

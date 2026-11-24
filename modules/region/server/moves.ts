@@ -278,7 +278,9 @@ export function createMoves(options: {
           await store.putMigration(next);
           await events.publish(context, assignmentChanged.type, { region: move.target, previous: move.source, version, migration: move.id }, { subject: move.workspace });
           await told(context, next);
-          await tasks.enqueue(OLD_COPIES_TASK, { migration: move.id }, context, { runAfter: until, idempotencyKey: `old-copies:${move.id}` });
+          // The old copies are the workspace's to remove, weeks from now, whether or not whoever started the move is still here.
+          await tasks.enqueue(OLD_COPIES_TASK, { migration: move.id }, { workspace: move.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: context.requestId, correlationId: context.correlationId ?? context.requestId },
+            { runAfter: until, idempotencyKey: `old-copies:${move.id}` });
           return next;
         });
         if (!switched) return summary();

@@ -227,7 +227,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await eventTypes(), ["region.region.registered", "region.migration.changed", "region.migration.changed", "region.migration.changed", "region.assignment.changed", "region.migration.changed"]);
     const trail = (await audit("region.migration.run")).reverse();
     assert.deepEqual(trail.map((record) => [record.outcome, record.operation?.ending, record.taskId, record.actor.id]),
-      [["done", "cutover", queued.task, "olga"], ["done", "completed", queued.task, "olga"], ["done", "completed", queued.task, "olga"]]);
+      [["done", "cutover", queued.task, "olga"], ["done", "completed", queued.task, "olga"], ["done", "completed", queued.task, "system"]]);
     assert.deepEqual((await audit("region.migration.execute")).map((record) => [record.outcome, record.actor.id]).reverse(), [["forbidden", "hedy"], ["forbidden", "hedy"], ["conflict", "olga"], ["done", "olga"]]);
     // The stand-in second region brings the organization back, as a move asked there would: the tests in the browser
     // use it to leave the organization where they found it.

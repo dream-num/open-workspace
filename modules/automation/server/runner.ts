@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
-import type { AutomationRepository, DocumentFlow, DocumentRun, StepRecord } from "./repository.ts";
+import { addDuration } from "./durations.ts";
+import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor, RunWait, StepRecord } from "./repository.ts";
 import type { Limits } from "./verify.ts";
 import { parseFunction } from "./verify.ts";
 
@@ -30,6 +33,8 @@ import { parseFunction } from "./verify.ts";
  */
 
 export const EXECUTE = "automation.run.execute";
+/** Ends a step's wait when its time comes: a `wait` is over, a `listen` or a decision gives up (F3). Defined in durable.ts. */
+export const WAIT_EXPIRE = "automation.wait.expire";
 const DAY = 24 * 60 * 60 * 1000;
 /** The codes trying again cannot change: the run stops at the step and says why. */
 const FINAL = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
@@ -50,17 +55,24 @@ export function hintFor(code: ErrorCode, actor: string): string {
   }
 }
 
-/** Why a run stops before its end: waiting for a person or for an outside service, or failed. */
+/** Why a run stops before its end: waiting for a person, a time, an event or an outside service, or failed. */
 class Stop extends Error {
   readonly state: "waiting" | "failed";
   readonly error?: FlowRunError;
   /** What a step of the engine's own waits for, which the run says while it waits. */
   readonly wait?: EngineWait;
-  constructor(state: "waiting" | "failed", error?: FlowRunError, wait?: EngineWait) {
+  /** What a step of a durable run waits for (F3). */
+  readonly awaiting?: EngineAwait;
+  /** The step that failed, by its key: a `catch` records it, so that a run read again fails there again without calling. */
+  key?: string;
+  /** The failure was a wait whose time ran out: the DSL's timeout error. */
+  timeout?: boolean;
+  constructor(state: "waiting" | "failed", error?: FlowRunError, wait?: EngineWait, awaiting?: EngineAwait) {
     super(error?.message ?? state);
     this.state = state;
     this.error = error;
     this.wait = wait;
+    this.awaiting = awaiting;
   }
 }
 
@@ -89,8 +101,13 @@ export interface EngineWait extends FlowStepWait {
   /** Asked once the run is kept as waiting: whether what it waits for came in the meantime, so that it goes on at once. */
   came?(): Promise<boolean>;
 }
-export type EngineStepResult = { output: unknown } | { waiting: EngineWait };
+/** What a step of a durable run waits for, with whether it came meanwhile (F3). */
+export interface EngineAwait extends FlowStepAwait { came?(): Promise<boolean> }
+export type EngineStepResult = { output: unknown } | { waiting: EngineWait } | { awaiting: EngineAwait };
 export type EngineStep = (step: EngineStepInput) => Promise<EngineStepResult>;
+
+/** A `try`'s `catch`: which errors it takes, the variable it names the error by, and its steps. */
+type CatchSpec = { errors?: { with?: Record<string, unknown> }; as?: string; when?: string; exceptWhen?: string; do?: FlowTasks };
 
 type Flow = { kind: "next" } | { kind: "exit" } | { kind: "end" } | { kind: "goto"; target: string };
 
@@ -106,23 +123,46 @@ export interface RunnerOptions {
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
   now?(): number;
+  /** The clock and the zones' rules a wait's days are counted by (F3). Left out: the system's, on `now`. */
+  time?: ITimeService;
+  /** The longest a step waits, in days: the organization's `automation.waitDays` (F3). */
+  waitDays?(workspace: string): Promise<number>;
+  /**
+   * Whether whom a run runs as may still run it, asked each time its task starts: for an organization's flow, that
+   * its service account is still the organization's and on (F3). Answers why not, or nothing.
+   */
+  standing?(workspace: string, actor: RunActor): Promise<string | undefined>;
+  /** Told when a live run ended, for a flow that starts again some time after its last run (`schedule.after`). */
+  ended?(run: DocumentRun): Promise<void>;
 }
 
 export function startRunner(options: RunnerOptions) {
   const { repository, events, tasks, registry } = options;
   const now = options.now ?? Date.now;
+  const time = options.time ?? createTimeService({ clock: { now: () => instant(now()) } });
+  const DAY_LIMIT = 30;
 
   /** The context a run's work is asked for in: as whom it runs. */
   const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext => ({
-    workspace: run.workspace, actor: { id: run.actor.id, name: run.actor.name, kind: "person" }, scopes: ["read", "write"], channel: "automation",
+    workspace: run.workspace, actor: { id: run.actor.id, name: run.actor.name, kind: run.actor.kind === "service" ? "service" : "person" }, scopes: ["read", "write"], channel: "automation",
     requestId: randomUUID(), correlationId: run.correlationId, ...(causation ?? run.event ? { causationId: causation ?? run.event } : {}),
   });
+
+  /**
+   * The context a run's tasks are queued in. An organization's run is the workspace's own work, done for the
+   * service account: the queue asks nothing of the account, and the runner asks whether it may still run (`standing`)
+   * each time the run starts or goes on, so that a run of an account turned off stops with the reason.
+   */
+  const taskContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext =>
+    run.actor.kind === "service" ? { ...runContext(run, causation), actor: SYSTEM_ACTOR } : runContext(run, causation);
 
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
   /** Queues a run that is kept: its task runs it as its actor. */
   async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run)) {
-    const task = await tasks.enqueue(EXECUTE, { run: run.id }, requester, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
+    // An organization's run is the service account's work, whoever of its administrators started or resumed it.
+    const as = run.actor.kind === "service" ? taskContext(run) : requester;
+    const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
     const queued = { ...run, task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
     await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
@@ -197,19 +237,48 @@ export function startRunner(options: RunnerOptions) {
     });
   }
 
-  async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait) {
+  async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait, awaiting?: FlowStepAwait) {
     const { reason: _reason, ...kept } = run;
-    // A run that waits for an approval or a callback says so; any other end takes what it waited for away.
-    const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...(state === "waiting" && wait ? { reason: wait.reason } : {}) };
+    const why = wait?.reason ?? awaiting?.reason;
+    // A run that waits says what for; any other end takes what it waited for away.
+    const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...(state === "waiting" && why ? { reason: why } : {}) };
     if (!error) delete ended.error;
     await repository.atomically(async (store) => {
       await store.putDocumentRun(ended);
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
       if (state === "waiting" && wait) await events.publish(runContext(run, run.id), flowEvents.waiting.type, { ...eventOf(ended), for: wait.for, connection: wait.connection }, { subject: run.id });
+      if (state === "waiting" && awaiting) {
+        await events.publish(runContext(run, run.id), durableEvents.awaiting.type, {
+          ...eventOf(ended), for: awaiting.for, ...(awaiting.until !== undefined ? { until: awaiting.until } : {}), ...(awaiting.event ? { event: awaiting.event } : {}), ...(awaiting.decision ? { decision: awaiting.decision } : {}),
+        }, { subject: run.id });
+      }
     });
     await settle(ended);
+    if (ended.mode === "live" && ["done", "failed", "cancelled"].includes(state)) await options.ended?.(ended);
     return ended;
+  }
+
+  /**
+   * Keeps what a step waits for, once, with the task that ends it when its time comes (F3, EVT-04). Both are in the
+   * database, so a server that stops loses neither; a step read again finds the wait it made.
+   */
+  async function hold(run: DocumentRun, key: string, wait: Omit<RunWait, "id" | "workspace" | "run" | "flow" | "step" | "state" | "createdAt">) {
+    const made: RunWait = { id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, state: "pending", createdAt: now(), ...wait };
+    const added = await repository.atomically(async (store) => {
+      if (!await store.addWait(made)) return false;
+      await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+      return true;
+    });
+    return added ? made : (await repository.waitOf(run.id, key))!;
+  }
+
+  /** The zone a wait's days are counted in: the flow's schedule's, fixed when it was turned on, or the one its document names; else UTC. */
+  async function zoneOf(run: DocumentRun, definition: FlowDocument) {
+    const flow = run.mode === "live" ? await repository.documentFlow(run.workspace, run.flow) : undefined;
+    const named = (definition.document?.metadata?.schedule as { timeZone?: unknown } | undefined)?.timeZone;
+    const zone = flow?.schedule?.timeZone ?? (typeof named === "string" ? named : undefined);
+    return zone && time.isZone(zone) ? zone : "UTC";
   }
 
   tasks.define({
@@ -227,6 +296,11 @@ export function startRunner(options: RunnerOptions) {
       if (!revision) return { state: (await end(kept, "failed", { code: "not_found", message: "The revision this run was started with is no longer kept." })).state };
       const malformed = workflowSchemaError(revision.definition);
       if (malformed) return { state: (await end(kept, "failed", { code: "invalid_input", message: `The saved flow revision is invalid: ${malformed.pointer} ${malformed.message}.` })).state };
+      // Whom an organization's flow runs as is asked again each time its run starts or goes on (F3, EVT-04).
+      const refused = await options.standing?.(kept.workspace, kept.actor);
+      if (refused) {
+        return { state: (await end(kept, "failed", { code: "unauthenticated", message: refused, hint: `An administrator can turn ${kept.actor.name} on again in Admin › Security, or turn the flow on as another account; then resume the run.` })).state };
+      }
       let run: DocumentRun = { ...kept, state: "running", task: task.id };
       await repository.atomically(async (store) => {
         await store.putDocumentRun(run);
@@ -245,6 +319,10 @@ export function startRunner(options: RunnerOptions) {
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
+      /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
+      const caughtAt = new Map<string, FlowRunError>();
+      const waitDays = (await options.waitDays?.(run.workspace)) ?? DAY_LIMIT;
+      const zone = await zoneOf(run, definition);
 
       const scopeOf = (variables: Record<string, unknown>, input: unknown): Scope => ({
         input,
@@ -298,6 +376,17 @@ export function startRunner(options: RunnerOptions) {
       }
 
       async function one(name: string, task: FlowTask, pointer: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
+        const key = keyOf(pointer, iteration);
+        const replayed = caughtAt.get(key);
+        if (replayed) { const again = new Stop("failed", replayed); again.key = key; throw again; }
+        try { return await kind(name, task, pointer, variables, iteration); } catch (problem) {
+          // The innermost step that failed is named, so that a catch around it knows where.
+          if (problem instanceof Stop && problem.state === "failed" && problem.key === undefined) problem.key = key;
+          throw problem;
+        }
+      }
+
+      async function kind(name: string, task: FlowTask, pointer: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
         if (++counted > limits.steps) throw new Stop("failed", fail("precondition_failed", `The run reached ${limits.steps} steps, the most your organization allows in one run.`));
         const key = keyOf(pointer, iteration);
         const known = recorded.get(key);
@@ -361,7 +450,128 @@ export function startRunner(options: RunnerOptions) {
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: 1, startedAt: now(), error });
           throw new Stop("failed", error);
         }
+        if ("wait" in task) return waitFor(name, task as FlowTask & { wait: unknown }, pointer, key, iteration);
+        if ("listen" in task) return listenFor(name, task as FlowTask & { listen: { to: { one: { with: Record<string, unknown> } } } }, pointer, key, variables, iteration);
+        if ("try" in task) return attempt(name, task as FlowTask & { try: FlowTasks; catch: CatchSpec }, pointer, key, variables, iteration);
         throw new Stop("failed", fail("unsupported", `${name} is a kind of step this workspace does not run yet.`));
+      }
+
+      /** Records a step as waiting and stops the run until what it waits for comes. */
+      async function waiting(name: string, pointer: string, key: string, iteration: number[], awaiting: EngineAwait, started?: number): Promise<never> {
+        const { came: _came, ...kept } = awaiting;
+        const { wait: _wait, caught: _caught, ...base } = fresh(key, pointer, name, iteration);
+        await record({ ...base, state: "waiting", attempt: Math.max(1, base.attempt), startedAt: started ?? base.startedAt ?? now(), awaiting: kept });
+        throw new Stop("waiting", undefined, undefined, awaiting);
+      }
+      const done = async (name: string, pointer: string, key: string, iteration: number[], output: unknown) => {
+        const { awaiting: _awaiting, ...base } = fresh(key, pointer, name, iteration);
+        const startedAt = base.startedAt ?? now();
+        await record({ ...base, state: "done", attempt: Math.max(1, base.attempt), startedAt, durationMs: now() - startedAt, output: output === undefined ? null : JSON.parse(JSON.stringify(output)) });
+      };
+      const tooLong = (name: string, ms: number) => ms > waitDays * DAY
+        ? new Stop("failed", fail("precondition_failed", `${name} would wait longer than ${waitDays} days, the longest your organization lets a run wait.`)) : undefined;
+
+      /** A wait for a length of time (F3): its days on the wall clock of the flow's zone, the rest as exact time (GLB-032). */
+      async function waitFor(name: string, task: FlowTask & { wait: unknown }, pointer: string, key: string, iteration: number[]): Promise<Flow> {
+        const known = recorded.get(key);
+        if (known?.state === "done") return { kind: "next" };
+        let held = await repository.waitOf(run.id, key);
+        if (!held) {
+          const parts = durationParts(task.wait);
+          if (!parts) throw new Stop("failed", fail("invalid_input", `${name} does not say how long to wait: give an ISO 8601 duration such as PT1H, or days, hours, minutes and seconds.`));
+          const from = now();
+          const until = addDuration(time, from, parts, zone);
+          const refused = tooLong(name, until - from);
+          if (refused) throw refused;
+          held = await hold(run, key, { kind: "time", until });
+        }
+        if (held.state === "pending" && now() >= held.until) {
+          await repository.settleWait(held.id, "received", now());
+          held = (await repository.waitOf(run.id, key))!;
+        }
+        if (held.state !== "pending") { await done(name, pointer, key, iteration, { until: held.until }); return { kind: "next" }; }
+        const until = held.until;
+        return waiting(name, pointer, key, iteration, { for: "time", until, reason: `Waiting until ${new Date(until).toISOString()}.`,
+          came: async () => now() >= until || (await repository.waitOf(run.id, key))?.state !== "pending" }, held.createdAt);
+      }
+
+      /**
+       * A wait for one event (F3; decision 0036, item 2), of a type a module declares, filtered as a starter is. Its
+       * output is the list of events it took, as the DSL's `listen` gives. When its `timeout` runs out, or the
+       * organization's longest wait, it fails with the DSL's timeout error, which a `catch` around it takes.
+       */
+      async function listenFor(name: string, task: FlowTask & { listen: { to: { one: { with: Record<string, unknown> } } } }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
+        const known = recorded.get(key);
+        if (known?.state === "done") { exported(task, known.output, variables); return { kind: "next" }; }
+        let held = await repository.waitOf(run.id, key);
+        const filter = task.listen?.to?.one?.with ?? {};
+        const type = typeof filter.type === "string" ? filter.type : undefined;
+        if (!held) {
+          if (!type) throw new Stop("failed", fail("invalid_input", `${name} does not say which event it waits for.`));
+          const after = task.timeout?.after === undefined ? undefined : durationParts(task.timeout.after);
+          if (task.timeout?.after !== undefined && !after) throw new Stop("failed", fail("invalid_input", `${name}'s timeout is not a length of time.`));
+          const from = now();
+          const until = after ? addDuration(time, from, after, zone) : from + waitDays * DAY;
+          const refused = tooLong(name, until - from);
+          if (refused) throw refused;
+          const { type: _type, ...rest } = filter;
+          held = await hold(run, key, { kind: "event", until, eventType: type, ...(Object.keys(rest).length ? { filter: rest } : {}) });
+        }
+        if (held.state === "pending" && now() >= held.until) {
+          await repository.settleWait(held.id, "expired", now());
+          held = (await repository.waitOf(run.id, key))!;
+        }
+        if (held.state === "received") {
+          const output = [held.body];
+          await done(name, pointer, key, iteration, output);
+          exported(task, output, variables);
+          return { kind: "next" };
+        }
+        if (held.state !== "pending") {
+          const error = fail("unavailable", `${name} waited until ${new Date(held.until).toISOString()} for ${held.eventType}, and none came.`, undefined,
+            "Add a path for when nothing comes (put the step in a try with a catch), or resume the run to wait again.");
+          const { awaiting: _awaiting, ...base } = fresh(key, pointer, name, iteration);
+          await record({ ...base, state: "failed", attempt: Math.max(1, base.attempt), startedAt: base.startedAt ?? held.createdAt, error });
+          const stop = new Stop("failed", error);
+          stop.timeout = true;
+          throw stop;
+        }
+        const until = held.until;
+        return waiting(name, pointer, key, iteration, { for: "event", event: held.eventType, until, reason: `Waiting for ${held.eventType}.`,
+          came: async () => (await repository.waitOf(run.id, key))?.state !== "pending" }, held.createdAt);
+      }
+
+      /**
+       * A failure path (F3; decision 0036, item 2): the steps of `try` run; when one fails for good, a `catch` whose
+       * filter takes the error runs its own steps with the error as a variable, and the run goes on after the block.
+       * What was caught is recorded on the block, with the step that failed, so that the run read again takes the same
+       * path: the failed step fails there again, from its record, and is not called again.
+       */
+      async function attempt(name: string, task: FlowTask & { try: FlowTasks; catch: CatchSpec }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
+        const known = recorded.get(key);
+        if (known?.caught) caughtAt.set(known.caught.key, known.caught.error);
+        try {
+          const ended = await sequence(task.try ?? [], `${pointer}/try`, variables, iteration);
+          if (known?.state !== "done") await record({ ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: known?.startedAt ?? now(), path: "try" });
+          return ended === "end" ? { kind: "end" } : { kind: "next" };
+        } catch (problem) {
+          if (!(problem instanceof Stop) || problem.state !== "failed" || !problem.error) throw problem;
+          const spec = task.catch ?? {};
+          const as = spec.as ?? "error";
+          const error: FlowCaughtError = { ...dslError(problem.error.code, problem.timeout), title: problem.error.message, ...(problem.error.detail ? { detail: problem.error.detail } : {}),
+            code: problem.error.code, ...(problem.error.hint ? { hint: problem.error.hint } : {}) };
+          const wanted = spec.errors?.with ?? {};
+          const matches = Object.entries(wanted).every(([field, value]) => (error as unknown as Record<string, unknown>)[field] === value)
+            && (spec.when === undefined || condition(spec.when, { ...variables, [as]: error }, `${pointer}/catch/when`))
+            && (spec.exceptWhen === undefined || !condition(spec.exceptWhen, { ...variables, [as]: error }, `${pointer}/catch/exceptWhen`));
+          if (!matches) throw problem;
+          if (!known?.caught) {
+            await record({ ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: known?.startedAt ?? now(), path: "catch", output: error,
+              caught: { key: problem.key ?? key, error: problem.error } });
+          }
+          const ended = await sequence(spec.do ?? [], `${pointer}/catch/do`, { ...variables, [as]: error }, iteration);
+          return ended === "end" ? { kind: "end" } : { kind: "next" };
+        }
       }
 
       async function call(name: string, task: FlowTask & { call: string; with?: Record<string, unknown> }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
@@ -392,14 +602,16 @@ export function startRunner(options: RunnerOptions) {
           throw new Stop("waiting");
         }
         // A step that waited goes on as the attempt it was: what it waited for is not a failure to count.
-        const waited = known?.state === "waiting" && known.wait !== undefined;
+        const waited = known?.state === "waiting" && (known.wait !== undefined || known.awaiting !== undefined);
         const started = waited && known.startedAt !== undefined ? known.startedAt : now();
         const attempt = waited ? Math.max(1, known.attempt) : (known?.attempt ?? 0) + 1;
-        const { wait: _wait, ...base } = fresh(key, pointer, name, iteration);
+        const { wait: _wait, awaiting: _awaiting, ...base } = fresh(key, pointer, name, iteration);
         await record({ ...base, state: "running", attempt, startedAt: started, input, ...(preview ? { preview: true as const } : {}) });
         try {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
-          const asked: ExecutionContext = { ...context, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          // An organization's steps are asked as its service account, with a guest's standing (decision 0056).
+          const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
+          const asked: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
           const engine = options.steps?.[parsed.id];
           let output: unknown;
           if (engine) {
@@ -413,6 +625,12 @@ export function startRunner(options: RunnerOptions) {
               const { confirm: _confirm, ...unconfirmed } = base;
               await record({ ...unconfirmed, state: "waiting", attempt, startedAt: started, input, wait });
               throw new Stop("waiting", undefined, result.waiting);
+            }
+            if ("awaiting" in result) {
+              const { came: _came, ...awaiting } = result.awaiting;
+              const { confirm: _confirm, ...unconfirmed } = base;
+              await record({ ...unconfirmed, state: "waiting", attempt, startedAt: started, input, awaiting });
+              throw new Stop("waiting", undefined, undefined, result.awaiting);
             }
             output = result.output;
           } else {
@@ -445,9 +663,9 @@ export function startRunner(options: RunnerOptions) {
         await sequence(definition.do, "/do", {}, []);
       } catch (problem) {
         if (problem instanceof Stop) {
-          run = await end(run, problem.state, problem.error, problem.wait);
+          run = await end(run, problem.state, problem.error, problem.wait, problem.awaiting);
           // What the step waits for may have come while the run was being kept as waiting: then it goes on now.
-          if (problem.state === "waiting" && await problem.wait?.came?.()) await wake(run.workspace, run.id);
+          if (problem.state === "waiting" && (await problem.wait?.came?.() || await problem.awaiting?.came?.())) await wake(run.workspace, run.id);
           if (problem.state === "failed") throw new WorkspaceError(problem.error && FINAL.has(problem.error.code) ? problem.error.code : "precondition_failed", problem.message);
           return { state: run.state };
         }
@@ -497,12 +715,12 @@ export function startRunner(options: RunnerOptions) {
    * occurrence's local time is what the run is named by, so it is added at most once per flow whatever asks again: a
    * task tried again, a server that came back, a rule turned on anew (GLB-032). `suppress` records it as not run.
    */
-  async function scheduled(store: AutomationRepository, flow: DocumentFlow, planned: { occurrence: string; at: string; timeZone: string }, runsPerDay: number, suppress?: "expired") {
+  async function scheduled(store: AutomationRepository, flow: DocumentFlow, planned: { occurrence: string; at: string; timeZone: string; name?: string }, runsPerDay: number, suppress?: "expired") {
     if (flow.activeRevision === undefined || !flow.enabledBy) return "off" as const;
     const at = now();
     const run: DocumentRun = {
-      id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.occurrence}`,
-      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: planned },
+      id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.name ?? planned.occurrence}`,
+      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: { occurrence: planned.occurrence, at: planned.at, timeZone: planned.timeZone } },
     };
     let reason: string | undefined = suppress;
     if (!reason && await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
@@ -513,7 +731,7 @@ export function startRunner(options: RunnerOptions) {
     return "started" as const;
   }
 
-  return { start, resume, wake, end, starting, scheduled, runContext };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

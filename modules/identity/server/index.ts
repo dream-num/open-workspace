@@ -20,6 +20,10 @@ import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
 import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
 import { serviceAccountSettings } from "./service-accounts.ts";
+import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
+import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
+import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
+import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -38,6 +42,8 @@ const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
 const planned = ["password", "oauth2", "saml"];
+/** The ways to run with accounts: a company's provider alone, or accounts of the workspace's own with or without one. */
+const WITH_ACCOUNTS = ["oidc", "accounts"];
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** Why a sign-in that the provider accepted does not become a session. */
@@ -58,13 +64,15 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
       provides: [IDENTITY, SERVICE_ACCOUNTS],
-      configuration: [...appSettings, ...serviceAccountSettings], events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents)],
+      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings],
+      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
+        secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
       });
       services.provide(IDENTITY, signIn.identity);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
@@ -98,23 +106,27 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions } = {}):
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
   { identity: Identity; serviceAccounts: ServiceAccounts; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
-  if (!installation && config.auth !== "oidc") {
+  if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
-      ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
-      : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local" or "oidc".`);
+      ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local", "accounts" or "oidc".`
+      : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local", "accounts" or "oidc".`);
   }
   if (!installation && (!config.url || !URL.canParse(config.url))) {
-    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.");
+    throw new SettingError(`WORKSPACE_AUTH=${config.auth} needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.`);
   }
   const { issuer, clientId, clientSecret, name, domains } = config.oidc;
-  if (!installation && (!issuer || !URL.canParse(issuer) || !clientId)) {
-    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace.");
+  // Accounts of the workspace's own (K7) may run beside a company's provider, which is then offered when it is set.
+  const own = !installation && config.auth === "accounts";
+  const provided = Boolean(issuer || clientId);
+  if (!installation && (!own || provided) && (!issuer || !URL.canParse(issuer) || !clientId)) {
+    throw new SettingError(`WORKSPACE_AUTH=${config.auth} needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace${own ? ", or neither of them" : ""}.`);
   }
+  if (own && !extra.apps) throw new SettingError("WORKSPACE_AUTH=accounts needs the store of apps, where attempts to sign in are counted.");
   const page = new URL(installation?.origin ?? config.url!);
-  const providers: SignInProvider[] = installation ? [] : [oidcProvider({ issuer: issuer!, clientId: clientId!, clientSecret, name })];
+  const providers: SignInProvider[] = installation || (own && !provided) ? [] : [oidcProvider({ issuer: issuer!, clientId: clientId!, clientSecret, name })];
 
   // Over HTTPS the names carry `__Host-`: the browser then takes such a cookie only from this very host, so a
   // neighboring site cannot plant one.
@@ -145,11 +157,14 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const domain = who.emailVerified ? who.email?.split("@").pop()?.toLowerCase() : undefined;
       if (!domain || !domains.includes(domain)) throw new Refused("not-allowed");
     }
+    // An account of the workspace's own with the address the provider verified becomes this person, where an
+    // organization of theirs confirmed that rule (ACC-007). Otherwise an address binds nothing (ID-04).
+    const binding = selfKept && !(await repository.userOf(who.issuer, who.subject)) ? await selfKept.bindable(who) : undefined;
     return repository.atomically(async (store) => {
       const known = await store.userOf(who.issuer, who.subject);
       // The first account takes over the local person's id, and with it the files of the workspace as it
       // was before it had accounts.
-      const id = known?.id ?? (await store.countSignedIn() ? randomUUID() : LOCAL_USER);
+      const id = known?.id ?? binding?.userId ?? (await store.countSignedIn() ? randomUUID() : LOCAL_USER);
       const user: User = { id, name: who.name, email: who.email, picture: who.picture };
       await store.putUser(user, now, who.emailVerified);
       if (!known) await store.link(who.issuer, who.subject, id);
@@ -157,6 +172,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       if (who.emailVerified && who.email) await store.claimAdministrator(who.email, id);
       return user;
     }).then(async (user) => {
+      if (binding?.userId === user.id) await selfKept!.bound(user, who.issuer, binding.organizations);
       // Which organizations they belong to is looked up once they are known (ID-03): invitations to their verified
       // address, their domain, the organizations open to everyone.
       await memberships.admit({ user, emailVerified: who.emailVerified, administrator: await repository.isAdministrator(user.id) }, now);
@@ -189,10 +205,27 @@ export function accounts(config: Config, repository: AccountsRepository, members
   const apps = extra.apps && appsServer({
     page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
   });
+  /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
+  async function startSession(userId: string, now: number) {
+    const token = randomBytes(32).toString("base64url");
+    await repository.putSession(sessionId(token), userId, now, now + SESSION_LIFE);
+    return { cookie: cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure }), id: sessionId(token) };
+  }
+  // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
+  const selfKept = own ? ownAccounts({
+    page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
+    providerName: providers[0]?.name, holderOf, principalOf, startSession, sessionId,
+    setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
+  }) : undefined;
+
   // Which callers are service accounts, for the modules that ask (K6). Without the store of apps there are none.
   const serviceAccounts: ServiceAccounts = apps?.services.port ?? { of: async () => undefined, people: async () => [] };
 
-  const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
+  const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
+    // The workspace's own accounts have no address to go to: the page shows their steps itself.
+    ...(own ? [{ id: OWN_ACCOUNTS, kind: "password" as const, name: "Open Workspace account" }] : []),
+    ...providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
+  ];
   const identity: Identity = {
     async identify(request) {
       if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
@@ -309,9 +342,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
       });
 
       apps?.serve(app);
+      selfKept?.serve(app);
       return {
-        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? []] : [],
-        notes: () => installation ? [] : [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
+        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+        notes: () => installation ? [] : [
+          ...(own ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
+          ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),
+        ],
       };
     },
   };

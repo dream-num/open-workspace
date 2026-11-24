@@ -20,8 +20,14 @@ async function capability(request: APIRequestContext, id: string, input: object 
   const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
   return { status: response.status(), body: await response.json() };
 }
-/** Leaves the models as a deployment starts: no connection, every use on and unassigned. */
+const policyKeys = ["models.policy.allowedModels", "models.policy.personalChoice", "models.policy.privateData", "models.budget.monthlyLimit",
+  "models.budget.personMonthlyLimit", "models.budget.warnPercent", "models.budget.interactive"];
+/** Leaves the models as a deployment starts: no connection, every use on and unassigned, no policy and no model of one's own. */
 async function clean(request: APIRequestContext) {
+  await capability(request, "models.personal.set", { model: null });
+  for (const setting of (await capability(request, "admin.setting.list", { scope: "organization" })).body as { key: string; own?: { version: number; value?: unknown } }[]) {
+    if (policyKeys.includes(setting.key) && setting.own?.value !== undefined) await capability(request, "admin.setting.change", { key: setting.key, expectedVersion: setting.own.version });
+  }
   for (const connection of (await capability(request, "models.connection.list")).body as { id: string }[]) await capability(request, "models.connection.remove", { id: connection.id });
   for (const use of ((await capability(request, "models.use.list")).body.uses ?? []) as { id: string; enabled: boolean; model?: object; fallbacks: object[]; version: number }[]) {
     if (!use.enabled || use.model || use.fallbacks.length) await capability(request, "models.use.update", { use: use.id, expectedVersion: use.version, enabled: true, model: null, fallbacks: [] });
@@ -73,9 +79,8 @@ async function connect(page: Page) {
 test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async ({ page, request }) => {
   await openAiModels(page);
   await expect(page.getByText("No model provider is connected yet.")).toBeVisible();
-  // Policies come with A2: the tab is there, greyed, and says so.
-  await expect(tab(page, "Policies")).toHaveAttribute("aria-disabled", "true");
-  await expect(tab(page, "Policies")).toHaveAttribute("title", "Policies and budgets come with work package A2.");
+  // Policies are a tab like the others (A2).
+  await expect(tab(page, "Policies")).toHaveAttribute("href", "#/admin/p/models.ai/policies");
   const row = await connect(page);
   await expect(row).toContainText("Leaves the company");
   await expect(row).toContainText("eu-west");
@@ -179,4 +184,61 @@ test("a use turned off: its feature is shown off with the reason, and its capabi
   await page.getByRole("switch", { name: "Use AI for Test summaries" }).check();
   await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
   expect((await summarize(request)).status).toBe(200);
+});
+
+test("the organization's policy: a person's own model falls back when no longer allowed, documents stay on its own servers, and the budget refuses batch work (AI-04 to AI-06)", async ({ page, request }) => {
+  await openAiModels(page);
+  await connect(page);
+  const connection = ((await capability(request, "models.connection.list")).body as { id: string }[])[0].id;
+  await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1-mini" } });
+  // The person picks their own model, as Copilot's model menu will (models.personal.set), and it answers for them.
+  expect((await capability(request, "models.personal.set", { model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+  expect((await summarize(request)).body).toEqual({ summary: "Answer from gpt-4.1: The team agreed to ship on Friday." });
+
+  await tab(page, "Policies").click();
+  await expect(page.getByRole("heading", { name: "Models allowed", level: 2 })).toBeVisible();
+  const allowAll = page.getByRole("checkbox", { name: "Allow only the models switched on below" });
+  await expect(allowAll).not.toBeChecked();
+  const allowBig = page.getByRole("switch", { name: "Allow gpt-4.1 of Stand-in" });
+  await expect(allowBig).toBeChecked();
+  await expect(allowBig).toBeDisabled();
+  // Each switch saves as it is pressed, and shows the saved state once the save is answered.
+  await allowAll.click();
+  await expect(allowAll).toBeChecked();
+  await expect(allowBig).toBeEnabled();
+  // The organization removes gpt-4.1 from the models it allows (AI-06).
+  await allowBig.click();
+  await expect(allowBig).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Allow gpt-4.1-mini of Stand-in" })).toBeChecked();
+  const fallen = (await summarize(request)).body;
+  expect(fallen.summary).toBe("Answer from gpt-4.1-mini: The team agreed to ship on Friday.");
+  expect(fallen.notices[0]).toContain("Your own model, gpt-4.1, cannot be used: gpt-4.1 is not among the models your organization allows.");
+  expect(fallen.notices[0]).toContain("Your organization's model answers instead.");
+  await expect(page.getByRole("checkbox", { name: "People choose their own model" })).toBeChecked();
+
+  // Documents stay on the company's own servers: the only connection is outside, so the call fails with the reason (AI-04).
+  await page.getByRole("checkbox", { name: "Documents" }).click();
+  await expect(page.getByRole("checkbox", { name: "Documents" })).toBeChecked();
+  const kept = await capability(request, "modelsfixture.document.summarize", { text: "The quarterly report." });
+  expect(kept.status).toBe(403);
+  expect(kept.body.message).toContain("your organization keeps documents on its own servers, and Stand-in is not one of them.");
+  // What sends no documents still goes.
+  expect((await summarize(request)).status).toBe(200);
+
+  // The hard budget: a price that makes one call pass a cent (AI-05).
+  await capability(request, "models.model.update", { connection, model: "gpt-4.1-mini", price: { input: 1000, output: 1000 } });
+  expect((await summarize(request)).status).toBe(200);
+  await page.getByLabel("Monthly budget (US dollars)").fill("0.01");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Budget reached")).toBeVisible();
+  const batch = await capability(request, "modelsfixture.text.summarize", { text: "Overnight", priority: "batch" });
+  expect([batch.status, batch.body.code]).toEqual([429, "rate_limited"]);
+  expect(batch.body.message).toContain("your organization's AI budget for this month is used up");
+  const interactive = (await summarize(request)).body;
+  expect(interactive.notices.join(" ")).toContain("Work you wait for goes on for now");
+  // As configured: interactive work is refused too.
+  await page.getByLabel("Work people wait for, at the budget").selectOption({ label: "Refuse" });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Work people wait for, at the budget")).toHaveValue("refuse");
+  await expect.poll(async () => (await summarize(request)).status).toBe(429);
 });

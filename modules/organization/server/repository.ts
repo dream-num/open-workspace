@@ -50,6 +50,12 @@ export interface OrganizationRepository {
   /** Adds an invitation, or renews the one to the same address in the same organization. */
   putInvitation(invitation: Invitation): Promise<void>;
   removeInvitation(id: string): Promise<void>;
+  /** Gives an invitation a link, by the SHA-256 of its token. Renewing the invitation takes the link away. */
+  setInvitationLink(id: string, linkHash: string): Promise<void>;
+  /** The invitation a link carries, while it has not expired. */
+  invitationByLink(linkHash: string, now: number): Promise<InvitationFor | undefined>;
+  /** Takes the invitation a link carries, once: it is gone afterwards, whoever asks at the same time. */
+  takeInvitationByLink(linkHash: string, now: number): Promise<InvitationFor | undefined>;
 
   domains(workspace: string): Promise<OrganizationDomain[]>;
   domain(domain: string): Promise<OrganizationDomain | undefined>;

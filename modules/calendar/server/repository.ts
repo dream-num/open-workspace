@@ -1,4 +1,7 @@
+import type { TimeZoneId } from "@open-workspace/core/localization";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
+import type { CalendarComponent, CalendarProperty } from "@open-workspace/intl/icalendar";
+import type { EventSeries } from "@open-workspace/intl/recurrence";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -31,8 +34,85 @@ export interface BusinessCalendarVersion {
   note?: string;
 }
 
+/*
+ * Calendars and their events, the workspace's own store (L1, decision 0029). An event is kept as its series: the
+ * kind of time it is in, its own zone and policy, its rule and its exceptions (platform/intl, recurrence.ts), never
+ * as a list of instants. `firstAt` and `lastAt` only bound where its occurrences can fall, so that a range is read
+ * without reading every event: the occurrences themselves are worked out from the series each time.
+ */
+
+/** What every member of the organization sees of a calendar without its being shared with them. */
+export type OrganizationAccess = "none" | "freeBusy" | "read";
+
+export interface CalendarRecord {
+  id: string;
+  workspace: string;
+  /** The person whose calendar it is. */
+  owner: string;
+  name: string;
+  description?: string;
+  /** The color its events are drawn in, as `#rrggbb`. */
+  color: string;
+  /** The zone it is kept in: what a new event in it starts in, and what its exports name. */
+  timeZone?: TimeZoneId;
+  /** A person's own calendar, made with them: it cannot be deleted. */
+  primary: boolean;
+  organization: OrganizationAccess;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EventRecord {
+  id: string;
+  workspace: string;
+  calendar: string;
+  /** When it is and how it repeats, with its `uid`: the same wherever it goes, so an event that comes back is not doubled. */
+  series: EventSeries;
+  title: string;
+  description?: string;
+  location?: string;
+  /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
+  attendees: string[];
+  /** Files it links, by their resource. Whoever opens one needs their own access to it. */
+  attachments: { type: string; id: string }[];
+  /** Whether it counts as busy time in free and busy. */
+  busy: boolean;
+  /** `private`: only those who may change the calendar see more than that it is busy. */
+  visibility: "default" | "public" | "private";
+  /** What an imported event's source said that is not modelled here, written back unchanged on export. */
+  source?: { timeZone?: string; kept?: CalendarProperty[]; keptComponents?: CalendarComponent[] };
+  /** The settings left to their defaults when it was made, so that what was decided can be explained (GLB-030). */
+  defaults?: string[];
+  /** The earliest instant an occurrence can start, in milliseconds, with a day to spare for the widest zones. */
+  firstAt: number;
+  /** The latest instant an occurrence can end, likewise; `null` when the series has no end. */
+  lastAt: number | null;
+  version: number;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface CalendarRepository {
-  /** An organization's calendars, oldest first. */
+  /** The calendars a person owns, their own first, then by when they were made. */
+  calendars(workspace: string, owner: string): Promise<CalendarRecord[]>;
+  calendar(workspace: string, id: string): Promise<CalendarRecord | undefined>;
+  putCalendar(calendar: CalendarRecord): Promise<void>;
+  /** Removes a calendar and its events. */
+  removeCalendar(workspace: string, id: string): Promise<void>;
+  /** The events of these calendars whose occurrences can fall between two instants (milliseconds), in no order. */
+  events(workspace: string, calendars: string[], from: number, to: number): Promise<EventRecord[]>;
+  /** The events a person is invited to whose occurrences can fall between two instants. */
+  invitations(workspace: string, person: string, from: number, to: number): Promise<EventRecord[]>;
+  event(workspace: string, id: string): Promise<EventRecord | undefined>;
+  /** The event of a calendar with a `uid`: an event that comes back, from an import, finds itself. */
+  eventByUid(workspace: string, calendar: string, uid: string): Promise<EventRecord | undefined>;
+  /** Adds an event or replaces it whole, its attendees with it. */
+  putEvent(event: EventRecord): Promise<void>;
+  removeEvent(workspace: string, id: string): Promise<void>;
+
+  /** An organization's business calendars, oldest first. */
   businessCalendars(workspace: string): Promise<BusinessCalendarRecord[]>;
   businessCalendar(workspace: string, id: string): Promise<BusinessCalendarRecord | undefined>;
   putBusinessCalendar(calendar: BusinessCalendarRecord): Promise<void>;
@@ -44,4 +124,4 @@ export interface CalendarRepository {
   atomically<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
 }
 
-export const CALENDAR_REPOSITORY = token<CalendarRepository>("calendar.repository", "where business calendars and their versions are kept");
+export const CALENDAR_REPOSITORY = token<CalendarRepository>("calendar.repository", "where calendars, their events, and business calendars with their versions are kept");

@@ -3,13 +3,14 @@ import { Ajv, type ValidateFunction } from "ajv";
 import { flowDslVersion, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, references, type Node } from "@open-workspace/automation-contracts/expression";
 import {
-  isAvailable, kindOf, readFlow, schemaOfValue, slotOf, stepCount, variablesAt, walk, type FlowNode, type FunctionShape, type Variable,
+  errorVariables, isAvailable, kindOf, readFlow, schemaOfValue, slotOf, stepCount, variablesAt, walk, type FlowNode, type FunctionShape, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { durationParts, longestMs } from "@open-workspace/automation-contracts/durable";
 import { scheduleFindings } from "./schedule.ts";
 
 /*
@@ -39,6 +40,8 @@ export interface VerifyOptions {
   steps?: Readonly<Record<string, StepVerifier>>;
   /** The clock and the time zones' rules, for a flow that starts on a schedule. Without them none is planned. */
   time?: ITimeService;
+  /** The longest a run waits at one step, in days (`automation.waitDays`, F3). */
+  waitDays?: number;
 }
 /** A finding of a step's own check; `path` is a JSON Pointer into the step's `with`. */
 export type StepFinding = Omit<FlowFinding, "pointer"> & { path?: string };
@@ -157,13 +160,17 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       const task = entry[name] as FlowTask;
       const kind = kindOf(task);
       const later: Record<string, string> = {
-        wait: "Waiting for a time comes with durable runs (F3).", listen: "Waiting for an approval or an event comes with durable runs (F3).",
-        try: "Failure paths come with durable runs (F3).", fork: "Parallel paths come with durable runs (F3).",
+        fork: "Parallel paths are not run yet.",
         emit: "Publishing an event from a flow is not offered yet.", run: "A flow runs no scripts, containers or other workflows yet (decision 0002).",
       };
       if (later[kind]) error("task_kind", `${name} is a ${kind} step. ${later[kind]}`, "Remove the step, or replace it with steps this workspace runs.", pointer);
       else if (kind === "unknown") error("task_kind", `${name} is not a step of the Open Workflow DSL.`, "Remove the step.", pointer);
       if ("do" in (task as object) && Array.isArray((task as { do: FlowTasks }).do)) shape((task as { do: FlowTasks }).do, `${pointer}/do`);
+      if (kind === "try") {
+        const guarded = task as { try?: unknown; catch?: { do?: unknown } };
+        if (Array.isArray(guarded.try)) shape(guarded.try as FlowTasks, `${pointer}/try`);
+        if (Array.isArray(guarded.catch?.do)) shape(guarded.catch.do as FlowTasks, `${pointer}/catch/do`);
+      }
     }
   };
   shape(definition.do, "/do");
@@ -173,9 +180,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   let eventData: Record<string, unknown> | undefined;
   if (schedule) {
     const type = (schedule.on as { one?: { with?: { type?: unknown } } } | undefined)?.one?.with?.type;
-    if (schedule.every !== undefined || schedule.after !== undefined) {
-      error("schedule_time", "Starting a flow every so often, or some time after its last run, comes with durable runs (F3).", "Give the times as a cron expression, start it from an event, or run it by hand.", "/schedule");
-    } else if (schedule.cron !== undefined) {
+    if (schedule.cron !== undefined || schedule.every !== undefined || schedule.after !== undefined) {
       if (schedule.on !== undefined) error("schedule_both", "The flow starts both on a schedule and on an event.", "Keep one of the two starters.", "/schedule");
       // The times are local to a zone, with a policy for the hours daylight saving time skips or repeats (G4).
       if (options.time) findings.push(...scheduleFindings(definition, options.time));
@@ -234,6 +239,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
         }
       }
       if (node.kind === "loop" || node.kind === "group") markDecisions(node.body, decider);
+      if (node.kind === "try") { markDecisions(node.body, decider); markDecisions(node.recovery, decider); }
     }
   };
   markDecisions(nodes);
@@ -255,6 +261,39 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       continue;
     }
     if (node.kind === "set") { expressions((node.task as { set: unknown }).set, `${node.pointer}/set`, variables); continue; }
+    // Durable runs (F3): how long a step waits, the event it waits for, the errors a catch takes.
+    const waitDays = options.waitDays ?? 30;
+    const bounded = (value: unknown, at: string, what: string) => {
+      const parts = durationParts(value);
+      if (!parts) { error("duration_invalid", `${node.name}'s ${what} is not a length of time.`, "Give an ISO 8601 duration such as PT1H or P2D, or days, hours, minutes and seconds. Months and years are no fixed length.", at); return; }
+      if (longestMs(parts) > waitDays * 86_400_000) error("wait_too_long", `${node.name} would wait longer than ${waitDays} days, the longest your organization lets a run wait.`, "Wait less, or ask an administrator to raise the limit in Admin › Apps › Flows.", at);
+    };
+    if (node.kind === "wait") { bounded(node.task.wait, `${node.pointer}/wait`, "wait"); continue; }
+    if (node.kind === "listen") {
+      const filter = (node.task as { listen?: { to?: { one?: { with?: Record<string, unknown> } } } }).listen?.to?.one?.with;
+      const declared = node.event ? options.events().find((event) => event.type === node.event) : undefined;
+      if (!node.event) error("listen_event", `${node.name} does not say which event it waits for.`, "Choose the event to wait for.", `${node.pointer}/listen/to/one/with/type`);
+      else if (!declared) error("listen_unknown", `${node.event} is not an event of this workspace.`, "Choose an event an installed module publishes.", `${node.pointer}/listen/to/one/with/type`);
+      else if (blocked.has(node.event.split(".")[0])) error("listen_blocked", `Your organization keeps ${node.event.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", `${node.pointer}/listen/to/one/with/type`);
+      const other = Object.keys((node.task as { listen?: { to?: object } }).listen?.to ?? {}).filter((key) => key !== "one");
+      if (other.length) error("listen_shape", `${node.name} waits for ${other.join(", ")}; a flow waits for one event at a time.`, "Wait for one event with listen.to.one.", `${node.pointer}/listen/to`);
+      if (filter && Object.values(filter).some(holdsExpression)) error("listen_filter", `${node.name}'s filter holds an expression.`, "Filter on fixed values, as a starter does.", `${node.pointer}/listen/to/one/with`);
+      const timeout = node.task.timeout?.after;
+      if (timeout !== undefined) bounded(timeout, `${node.pointer}/timeout/after`, "timeout");
+      continue;
+    }
+    if (node.kind === "try") {
+      const spec = (node.task as { catch?: Record<string, unknown> }).catch;
+      if (!spec || typeof spec !== "object") error("catch_missing", `${node.name} says nothing about what happens when a step fails.`, "Add the steps to take when one fails.", node.pointer);
+      else {
+        if (spec.retry !== undefined) error("catch_retry", `${node.name} asks to try again; the steps of a flow are tried again with backoff on their own, before they fail.`, "Remove retry: a step that fails for good can be resumed from Activity once the cause is fixed.", `${node.pointer}/catch/retry`);
+        for (const field of ["when", "exceptWhen"] as const) {
+          if (spec[field] !== undefined) expressions(spec[field], `${node.pointer}/catch/${field}`, [...variables, ...errorVariables(node.as, node.name)]);
+        }
+      }
+      if (!node.body.length) warning("try_empty", `${node.name} has no steps to try.`, "Add the steps whose failure the block takes, or remove it.", node.pointer);
+      continue;
+    }
     if (node.kind !== "call") continue;
     const parsed = parseFunction(node.function);
     if (!parsed) {
@@ -318,7 +357,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     if (entry.effect === "destructive") warning("cannot_undo", `${titleOf(entry)} cannot be undone.`, "A test run asks before it acts for real.", pointer);
     const decider = decidedBy.get(pointer);
     if (decider && (entry.effect === "external" || entry.effect === "destructive")) {
-      warning("ai_decides", `Whether ${titleOf(entry)} runs is decided by the AI step ${decider}.`, "Read the AI step's answer in test runs before you turn the flow on; approvals by a person come with F3.", pointer);
+      warning("ai_decides", `Whether ${titleOf(entry)} runs is decided by the AI step ${decider}.`, "Read the AI step's answer in test runs before you turn the flow on, or put an Ask for approval step before it.", pointer);
     }
   }
   await Promise.all(checks);

@@ -39,7 +39,7 @@ test("a module's settings and events carry its name, and each event is declared 
 test("a module's uses of models carry its name, a known kind and known needs, each declared once (ADM-02)", () => {
   const use = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "chat", label: "Summary", description: "Summarizes a meeting.", ...extra }) as never;
   assert.deepEqual(manifestProblems([
-    module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch" }), use("minutes.titleLine", { kind: "fast" })] }),
+    module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch" }), use("minutes.titleLine", { kind: "fast", sends: ["recordings", "typed"], personal: true })] }),
     module({ id: "knowledge", models: [use("knowledge.embedding", { kind: "embedding" })] }),
     module({ id: "translation", models: [use("translation.document", { kind: "translation", priority: "batch" })] }),
   ]), []);
@@ -47,7 +47,8 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     module({
       id: "minutes",
       models: [use("minutes.summary"), use("minutes.summary"), use("chat.summary"), use("minutes"), use("minutes.draw", { kind: "image" }),
-        use("minutes.read", { needs: ["telepathy"] }), use("minutes.blank", { label: " " }), use("minutes.embedding", { kind: "embedding", privateConnectionSetting: "other.private" })],
+        use("minutes.read", { needs: ["telepathy"] }), use("minutes.blank", { label: " " }), use("minutes.embedding", { kind: "embedding", privateConnectionSetting: "other.private" }),
+        use("minutes.leak", { sends: ["documents", "secrets"] })],
     }),
   ]), [
     "minutes declares the use minutes.summary twice.",
@@ -57,6 +58,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
     "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding use.",
+    "minutes: the use minutes.leak sends secrets, which is not one of messages, documents, recordings, typed, files.",
   ]);
 });
 

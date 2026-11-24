@@ -36,6 +36,14 @@ export interface RangeAppended extends Omit<RangeView, "state" | "rows"> {
   /** The record as it was written, by header; a header it gave no value for is `null`. */
   record: Record<string, Cell>;
 }
+/** A record tried without saving: the range as it would be with it, formulas worked out, and the record as it would be written. */
+export interface RangeTried extends Omit<RangeView, "state"> {
+  state: "tried";
+  /** The row the record would be in, as people count rows. */
+  row: number;
+  /** The record by header, as it would be written and worked out: a column it takes a formula in holds the formula's result. */
+  record: Record<string, Cell>;
+}
 export interface RangeList {
   sheets: { id: string; name: string }[];
   /** `sheet` and `range` are `null` for a name that is not a block of cells of one worksheet, such as a formula. */
@@ -149,6 +157,10 @@ export function readRange(workbook: Workbook, target: RangeTarget): RangeView | 
  * Adds one record after the last row of a named range or a table, which grows to hold it. `record` gives values by
  * header; `stamp` names headers that take the time of the server instead. Text is kept as text: what starts with `=`
  * is not a formula here, since a record comes from a form and must not compute over the rest of the workbook.
+ *
+ * A column the record leaves empty whose last record holds a formula takes that formula, moved down to the new row,
+ * as a table's calculated column does (S3): the formula is the sheet's own, written by someone who edits it, never
+ * what the record sent. The record answered holds what such a formula worked out.
  */
 export async function appendRecord(api: FUniver, workbook: Workbook, target: RangeTarget, record: Record<string, unknown>, stamp: string[] = [], now: () => Date = () => new Date()): Promise<RangeAppended | RangeMissing> {
   const found = located(workbook, target);
@@ -170,10 +182,19 @@ export async function appendRecord(api: FUniver, workbook: Workbook, target: Ran
   if (row >= sheet.getMaxRows()) sheet.setRowCount(row + 1);
   // What stands right under the range is someone's: it moves down, and the record takes a row of its own.
   else if (values(sheet, { ...block, top: row, bottom: row })[0].some((value) => value !== null && value !== "")) sheet.insertRows(row, 1);
+  // The formulas of the last record, where there is one, by column: what a column computes goes on in the new row.
+  const last = block.bottom > block.top ? sheet.getRange(block.bottom, block.left, 1, headers.length).getFormulas()[0] ?? [] : [];
+  const computed: number[] = [];
   const cells = headers.map((header, index) => {
     // A header that appears twice is its first column.
     const value = headers.indexOf(header) === index ? written[header] ?? null : null;
-    if (value === null) return null;
+    if (value === null) {
+      const formula = last[index];
+      if (!formula) return null;
+      computed.push(index);
+      // The record is one row under the last; with a row inserted for it, the last record has not moved either.
+      return { f: api.getFormula().moveFormulaRefOffset(formula, 0, row - block.bottom) };
+    }
     if (typeof value === "boolean") return { v: value ? 1 : 0, t: CellValueType.BOOLEAN };
     return { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
   });
@@ -190,7 +211,25 @@ export async function appendRecord(api: FUniver, workbook: Workbook, target: Ran
     name.setRef(reference(sheet.getSheetName(), grown));
   }
   await api.getFormula().onCalculationResultApplied(20_000);
-  return { state: "appended", sheet: { id: sheet.getSheetId(), name: sheet.getSheetName() }, range: a1(grown), headers, row: row + 1, record: Object.fromEntries(headers.filter(Boolean).map((header) => [header, written[header] ?? null])) };
+  const worked = computed.length ? values(sheet, { ...grown, top: row })[0] : [];
+  const answered = Object.fromEntries(headers.filter(Boolean).map((header) => {
+    const index = headers.indexOf(header);
+    return [header, computed.includes(index) ? worked[index] ?? null : written[header] ?? null];
+  }));
+  return { state: "appended", sheet: { id: sheet.getSheetId(), name: sheet.getSheetName() }, range: a1(grown), headers, row: row + 1, record: answered };
+}
+
+/**
+ * Works out a record without keeping it (S3: trying values without saving): it is added to the workbook open here as
+ * `appendRecord` would add it, the formulas are worked out, and the range is read as it would then be. Whoever calls
+ * this opens the workbook to read it and lets go of it unsaved, so nothing reaches the document or anyone else.
+ */
+export async function tryRecord(api: FUniver, workbook: Workbook, target: RangeTarget, record: Record<string, unknown>, stamp: string[] = [], now: () => Date = () => new Date()): Promise<RangeTried | RangeMissing> {
+  const added = await appendRecord(api, workbook, target, record, stamp, now);
+  if (added.state === "missing") return added;
+  const read = readRange(workbook, target);
+  if (read.state === "missing") return read;
+  return { ...read, state: "tried", row: added.row, record: added.record };
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,254}$/;

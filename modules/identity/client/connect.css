@@ -32,3 +32,4 @@
 .ca-clients summary { cursor: pointer; }
 .ca-clients h3 { margin-top: 1rem; }
 .ca-clients code { white-space: pre-wrap; }
+.sec-codes { white-space: pre; columns: 2; }

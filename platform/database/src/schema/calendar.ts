@@ -1,4 +1,4 @@
-import type { BusinessCalendarRecord, BusinessCalendarVersion } from "@open-workspace/calendar-server/repository";
+import type { BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, EventRecord } from "@open-workspace/calendar-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -36,7 +36,78 @@ export const timeMigration: Migration = {
   id: 166, name: "business calendars with their versions, and the schedule a flow runs by",
   sqlite: `${tables("INTEGER")}\n  ${flowScheduleColumn}`, postgres: `${tables("BIGINT")}\n  ${flowScheduleColumn}`,
 };
-export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions"] as const;
+/*
+ * Calendars and their events (L1). An event's row holds its series and details as JSON text, beside the columns it is
+ * found by: its calendar, its uid, and the instants its occurrences can fall between. Who it invites is a table of its
+ * own, so that a person's invitations are found without reading every event.
+ */
+const events = (big: string) => `
+  CREATE TABLE calendar_calendars (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    is_primary INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX calendar_calendars_owner ON calendar_calendars (workspace_id, owner_id);
+  CREATE TABLE calendar_events (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    calendar_id TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    data TEXT NOT NULL,
+    first_at ${big} NOT NULL,
+    last_at ${big},
+    version INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, calendar_id, uid),
+    FOREIGN KEY (workspace_id, calendar_id) REFERENCES calendar_calendars (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX calendar_events_range ON calendar_events (workspace_id, calendar_id, first_at);
+  CREATE TABLE calendar_event_attendees (
+    workspace_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, event_id, person_id),
+    FOREIGN KEY (workspace_id, event_id) REFERENCES calendar_events (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX calendar_event_attendees_person ON calendar_event_attendees (workspace_id, person_id);
+`;
+
+/** L1's one step: calendars, events and whom they invite. */
+export const eventsMigration: Migration = { id: 173, name: "calendars, their events kept as series, and whom each invites", sqlite: events("INTEGER"), postgres: events("BIGINT") };
+
+export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions", "calendar_calendars", "calendar_events", "calendar_event_attendees"] as const;
+
+export interface CalendarRow { workspace_id: string; id: string; owner_id: string; is_primary: number | boolean; data: string; version: number | string; created_at: number | string; updated_at: number | string }
+export const calendarValues = (calendar: CalendarRecord) => {
+  const { workspace, id, owner, primary, version, createdAt, updatedAt, ...data } = calendar;
+  return [workspace, id, owner, primary ? 1 : 0, JSON.stringify(data), version, createdAt, updatedAt];
+};
+export const calendarRow = (row: CalendarRow): CalendarRecord => ({
+  ...JSON.parse(row.data), id: row.id, workspace: row.workspace_id, owner: row.owner_id, primary: Boolean(Number(row.is_primary)),
+  version: Number(row.version), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface EventRow {
+  workspace_id: string; id: string; calendar_id: string; uid: string; data: string; first_at: number | string; last_at: number | string | null;
+  version: number | string; created_by: string; created_at: number | string; updated_at: number | string;
+}
+export const eventValues = (event: EventRecord) => {
+  const { workspace, id, calendar, firstAt, lastAt, version, createdBy, createdAt, updatedAt, ...data } = event;
+  return [workspace, id, calendar, event.series.uid, JSON.stringify(data), firstAt, lastAt, version, createdBy, createdAt, updatedAt];
+};
+export const eventRow = (row: EventRow): EventRecord => ({
+  ...JSON.parse(row.data), id: row.id, workspace: row.workspace_id, calendar: row.calendar_id, firstAt: Number(row.first_at), lastAt: row.last_at === null ? null : Number(row.last_at),
+  version: Number(row.version), createdBy: row.created_by, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
 
 export interface BusinessCalendarRow { workspace_id: string; id: string; name: string; owner: string; version: number | string; created_at: number | string }
 export const businessCalendarValues = (calendar: BusinessCalendarRecord) => [calendar.workspace, calendar.id, calendar.name, JSON.stringify(calendar.owner), calendar.version, calendar.createdAt];

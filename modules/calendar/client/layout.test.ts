@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTimeService } from "@open-workspace/intl/time";
+import { daysOf, layOut, monthDays, onDate, placeOf, repeatChoices, routeOf, step, type Placed } from "./layout.ts";
+
+const time = createTimeService();
+const inNewYork = (at: string) => time.toLocal(at, "America/New_York");
+const inTokyo = (at: string) => time.toLocal(at, "Asia/Tokyo");
+const timed = (id: string, start: string, end: string): Placed => ({ id, start, end, time: { kind: "instant", start, end } });
+
+test("an address names a view and a date; anything else is the week of today", () => {
+  assert.deepEqual(placeOf("/calendar/month/2026-11-20", "2026-01-01"), { view: "month", date: "2026-11-20" });
+  assert.deepEqual(placeOf("/calendar", "2026-11-24"), { view: "week", date: "2026-11-24" });
+  assert.deepEqual(placeOf("/calendar/year/nonsense", "2026-11-24"), { view: "week", date: "2026-11-24" });
+  assert.equal(routeOf({ view: "day", date: "2026-11-20" }), "#/calendar/day/2026-11-20");
+});
+
+test("a week starts on the region's first day, and a month shows its whole weeks", () => {
+  assert.deepEqual(daysOf({ view: "week", date: "2026-11-25" }, 7), ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]);
+  assert.equal(daysOf({ view: "week", date: "2026-11-25" }, 1)[0], "2026-11-23");
+  const november = monthDays("2026-11-20", 7);
+  assert.deepEqual([november.length, november[0], november.at(-1)], [35, "2026-11-01", "2026-12-05"]);
+  assert.deepEqual([monthDays("2026-08-10", 7).length, monthDays("2026-08-10", 7)[0]], [42, "2026-07-26"]);
+  assert.deepEqual([step({ view: "month", date: "2026-12-31" }, 1), step({ view: "month", date: "2026-01-15" }, -1), step({ view: "week", date: "2026-11-20" }, -1)],
+    ["2027-01-01", "2025-12-01", "2026-11-13"]);
+});
+
+test("an all-day event keeps its dates whatever the viewer's zone, and a timed one sits on that zone's wall clock", () => {
+  const week = daysOf({ view: "week", date: "2026-11-20" }, 7);
+  const offsite: Placed = { id: "offsite", start: "2026-11-20T05:00:00.000Z", end: "2026-11-23T05:00:00.000Z", time: { kind: "allDay", start: "2026-11-20", end: "2026-11-23" } };
+  for (const toLocal of [inNewYork, inTokyo]) {
+    const { bars } = layOut([offsite], week, toLocal);
+    assert.deepEqual(bars.map((bar) => [bar.first, bar.span]), [[5, 2]], "Friday and Saturday of this week; Sunday is the next week's");
+  }
+  const call = timed("call", "2026-11-20T14:00:00.000Z", "2026-11-20T15:30:00.000Z");
+  assert.deepEqual(layOut([call], week, inNewYork).blocks.map((block) => [block.day, block.top, block.bottom]), [["2026-11-20", 540, 630]]);
+  assert.deepEqual(layOut([call], week, inTokyo).blocks.map((block) => [block.day, block.top, block.bottom]), [["2026-11-20", 1380, 1440], ["2026-11-21", 0, 30]]);
+  assert.deepEqual(layOut([call], week, inTokyo).blocks.map((block) => [block.continues, block.continued]), [[true, false], [false, true]]);
+});
+
+test("overlapping blocks share the day's width, and the ones after them have it again", () => {
+  const day = ["2026-11-20"];
+  const { blocks } = layOut([
+    timed("a", "2026-11-20T09:00:00.000Z", "2026-11-20T11:00:00.000Z"), timed("b", "2026-11-20T10:00:00.000Z", "2026-11-20T10:30:00.000Z"),
+    timed("c", "2026-11-20T10:30:00.000Z", "2026-11-20T12:00:00.000Z"), timed("d", "2026-11-20T13:00:00.000Z", "2026-11-20T13:05:00.000Z"),
+  ], day, (at) => time.toLocal(at, "UTC"));
+  assert.deepEqual(blocks.map((block) => [block.occurrence.id, block.column, block.columns, block.bottom - block.top]),
+    [["a", 0, 2, 120], ["b", 1, 2, 30], ["c", 1, 2, 90], ["d", 0, 1, 15]]);
+});
+
+test("a month's cell lists the all-day events covering it first, then the timed ones starting on it", () => {
+  const items: Placed[] = [timed("late", "2026-11-20T20:00:00.000Z", "2026-11-20T21:00:00.000Z"),
+    { id: "trip", start: "2026-11-19T00:00:00.000Z", end: "2026-11-22T00:00:00.000Z", time: { kind: "allDay", start: "2026-11-19", end: "2026-11-22" } }];
+  assert.deepEqual(onDate(items, "2026-11-20", inNewYork).map((item) => item.id), ["trip", "late"]);
+  assert.deepEqual(onDate(items, "2026-11-21", inTokyo).map((item) => item.id), ["trip", "late"]);
+  assert.deepEqual(onDate(items, "2026-11-22", inNewYork).map((item) => item.id), []);
+});
+
+test("the repetition menu names Google Calendar's choices for the day an event starts", () => {
+  assert.deepEqual(repeatChoices("2026-11-26").map((choice) => choice.rule), [null, "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=TH", "FREQ=MONTHLY;BYDAY=4TH", "FREQ=YEARLY", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"]);
+  assert.equal(repeatChoices("2026-11-30")[3].rule, "FREQ=MONTHLY;BYDAY=-1MO");
+});

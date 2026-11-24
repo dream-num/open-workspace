@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { readConfig, type Config } from "@open-workspace/server-core/config";
+import { setupLink } from "@open-workspace/identity-server/own-accounts";
 
 /*
  * Names the deployment's first administrator (ENV-05, AT-49), from the machine the server runs on: by the
@@ -23,7 +24,14 @@ export async function nameFirstAdministrator(config: Config, address: string): P
   try {
     return await database.accounts.atomically(async (store) => {
       if ((await store.administrators()).length) throw new Refused("This workspace has an administrator already. Others are added in Admin, by an administrator.");
-      await store.addAdministrator(email, Date.now());
+      const now = Date.now();
+      await store.addAdministrator(email, now);
+      // With accounts of the workspace's own (K7) there is no provider to vouch for the address: this machine does,
+      // with a link that makes the account once. It is printed here and kept nowhere but as its hash.
+      if (config.auth === "accounts" && config.url) {
+        const token = await setupLink(store, email, now);
+        return `${email} is the workspace's first administrator. Open this link to make their account, with a passkey or a password. It works once, within 24 hours:\n${new URL(config.url).origin}/#/join/${token}`;
+      }
       return `${email} is the workspace's first administrator from the moment they sign in with that address, verified by the provider.`;
     });
   } finally {

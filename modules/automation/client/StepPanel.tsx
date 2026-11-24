@@ -5,11 +5,12 @@ import {
   addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
+import { durationParts } from "@open-workspace/automation-contracts/durable";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
-import { chipLabel, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
+import { chipLabel, durationText, isTimed, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
 
 /*
  * The panel of the selected card (FLW-012): a form made from the step's capability's input schema, where what earlier
@@ -318,6 +319,10 @@ function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; po
       if (node.kind === "branch") {
         for (const path of node.paths) visit(path.steps, path.sequence, `${label} / ${node.name} / ${path.label}`);
       } else if (node.kind === "loop" || node.kind === "group") visit(node.body, node.sequence, `${label} / ${node.name}`);
+      else if (node.kind === "try") {
+        visit(node.body, node.sequence, `${label} / ${node.name} / ${t("flows.chart.tryBody")}`);
+        visit(node.recovery, node.handler, `${label} / ${node.name} / ${t("flows.chart.catchBody")}`);
+      }
     }
   }
   visit(readFlow(definition), "/do", t("flows.chart.steps"));
@@ -417,7 +422,63 @@ export function StepPanel(props: PanelProps) {
         onChange={(value) => replace({ ...node.task, set: value } as FlowTask)}/>
     </div>;
   }
+  if (node.kind === "wait") {
+    const problem = problemAt(`${node.pointer}/wait`);
+    return <div className="fl-panel-form">
+      <div className="fl-panel-head"><h2>{t("flows.step.wait")}</h2>{actions}</div>
+      <p className="fl-panel-lead">{t("flows.panel.waitLead")}</p>
+      <DurationField label={t("flows.panel.waitFor")} value={node.task.wait} disabled={!editable} onChange={(wait) => replace({ ...node.task, wait } as FlowTask)}/>
+      {problem && <p className="fl-field-problem" role="note">{problem.message}</p>}
+    </div>;
+  }
+  if (node.kind === "listen") {
+    const filter = (node.task as { listen?: { to?: { one?: { with?: Record<string, unknown> } } } }).listen?.to?.one?.with ?? {};
+    const problem = problemAt(`${node.pointer}/listen`) ?? problemAt(`${node.pointer}/timeout`);
+    const timeout = node.task.timeout?.after;
+    return <div className="fl-panel-form">
+      <div className="fl-panel-head"><h2>{t("flows.step.listen")}</h2>{actions}</div>
+      <p className="fl-panel-lead">{t("flows.panel.listenLead")}</p>
+      <div className="fl-field"><label htmlFor={`${node.pointer}-event`}>{t("flows.panel.listenEvent")}</label>
+        <select id={`${node.pointer}-event`} disabled={!editable} value={String(filter.type ?? "")}
+          onChange={(event) => replace({ ...node.task, listen: { to: { one: { with: { type: event.target.value } } } } } as FlowTask)}>
+          <option value="" disabled>{t("flows.panel.listenChoose")}</option>
+          {starters.map((starter) => <option key={starter.type} value={starter.type}>{starter.description.split(". ")[0]} ({starter.type})</option>)}
+        </select>
+      </div>
+      <DurationField label={t("flows.panel.listenTimeout")} value={timeout ?? "P1D"} disabled={!editable} onChange={(after) => replace({ ...node.task, timeout: { after } } as FlowTask)}/>
+      <p className="fl-field-hint">{t("flows.panel.listenTimeoutHint")}</p>
+      {problem && <p className="fl-field-problem" role="note">{problem.message}</p>}
+    </div>;
+  }
+  if (node.kind === "try") {
+    return <div className="fl-panel-form">
+      <div className="fl-panel-head"><h2>{t("flows.step.try")}</h2>{actions}</div>
+      <p className="fl-panel-lead">{t("flows.panel.tryLead")}</p>
+      {problemAt(node.pointer) && <p className="fl-field-problem" role="note">{problemAt(node.pointer)!.message}</p>}
+    </div>;
+  }
   return <div className="fl-panel-form"><div className="fl-panel-head"><h2>{node.name}</h2>{actions}</div></div>;
+}
+
+const UNITS = { minutes: 60_000, hours: 3_600_000, days: 0 } as const;
+
+/** A length of time as a number and a unit: minutes and hours are exact, days are natural days (GLB-032). */
+function DurationField({ label, value, disabled, onChange }: { label: string; value: unknown; disabled: boolean; onChange(iso: string): void }) {
+  const t = useT();
+  const id = useId();
+  const parts = durationParts(value) ?? { days: 0, ms: 3_600_000 };
+  const unit: keyof typeof UNITS = parts.days && !parts.ms ? "days" : parts.ms % 3_600_000 === 0 && !parts.days ? "hours" : "minutes";
+  const amount = unit === "days" ? parts.days : Math.round((parts.ms + parts.days * 86_400_000) / UNITS[unit]);
+  const write = (count: number, chosen: keyof typeof UNITS) => onChange(chosen === "days" ? `P${count}D` : `PT${count}${chosen === "hours" ? "H" : "M"}`);
+  return <div className="fl-field"><label htmlFor={id}>{label}</label>
+    <div className="fl-pair">
+      <input id={id} type="number" min={1} disabled={disabled} value={amount} onChange={(event) => { const count = Math.max(1, Math.round(Number(event.target.value) || 1)); write(count, unit); }}/>
+      <select aria-label={t("flows.panel.unit")} disabled={disabled} value={unit} onChange={(event) => write(amount, event.target.value as keyof typeof UNITS)}>
+        {(Object.keys(UNITS) as (keyof typeof UNITS)[]).map((each) => <option key={each} value={each}>{t(`flows.panel.unit.${each}`)}</option>)}
+      </select>
+    </div>
+    <p className="fl-field-hint">{durationText(value, t)}</p>
+  </div>;
 }
 
 const FIELD_TYPES = ["string", "number", "boolean"] as const;
@@ -430,7 +491,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
   const schedule = definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
   const filter = schedule?.on?.one?.with;
   // A flow on a schedule is shown as one; its times are not edited here yet, and choosing another starter replaces them.
-  const timed = typeof schedule?.cron === "string";
+  const timed = isTimed(definition);
   const type = timed ? TIMED : filter?.type as string | undefined;
   const starter = starters.find((entry) => entry.type === type);
   const input = definition.input?.schema?.document as Schema | undefined;

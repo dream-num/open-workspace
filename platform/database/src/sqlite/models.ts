@@ -34,6 +34,9 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const addUsage = sql(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
     duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
+  const spent = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ?");
+  // Who made a call is kept as the actor's JSON: a person's share is read from it.
+  const spentBy = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? AND json_extract(actor, '$.id') = ?");
   return repositoryOf<ModelsRepository>(database, {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),
     connection: (id) => { const row = connection.get(id) as ConnectionRow | undefined; return row && connectionRow(row); },
@@ -49,6 +52,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     use: (workspace, id) => { const row = use.get(workspace, id) as UseRow | undefined; return row && useRow(row); },
     putUse: (entry) => void putUse.run(...useValues(entry)),
     audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
+    spent: (workspace, since, actor) => Number(((actor ? spentBy.get(workspace, since, actor) : spent.get(workspace, since)) as { micros: number }).micros),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
     usage: (workspace, { use: useId, outcome, before, limit }) => {
       const where = ["workspace_id = ?"];

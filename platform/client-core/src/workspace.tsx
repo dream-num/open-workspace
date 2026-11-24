@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { readReturn } from "@open-workspace/core/navigation";
-import { sessionScope, useSession } from "./account";
+import { linkRoute, sessionScope, useSession } from "./account";
 import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
@@ -21,6 +21,9 @@ const EditorShell = lazy(() => import("./editor/Editor"));
 const SignIn = lazy(() => import("./SignIn"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
 const Consent = lazy(() => import("./Consent"));
+// The pages a link opens (K7): making an account from an invitation, getting back in with a recovery link.
+const Join = lazy(() => import("./Join"));
+const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
 const getRoute = () => window.location.hash.slice(1) || "/";
 /** The changes to files others make, which the lists and the open file follow. */
 const FILE_EVENTS = ["files.file.*"];
@@ -134,6 +137,12 @@ export function Workspace() {
   const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
+  const link = linkRoute(route);
+  if (link && who !== undefined && (mustSignIn || who?.principal)) {
+    return <Suspense fallback={<main className="message" role="status"/>}>
+      {link.kind === "join" ? <Join token={link.token} user={who?.principal?.user}/> : <Recover token={link.token}/>}
+    </Suspense>;
+  }
   if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
   if (outside) {
     return <Suspense fallback={<main className="message" role="status"/>}>

@@ -14,6 +14,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { addressKey, attemptLimits, Blocked } from "./attempts.ts";
 import type { AppClient, AppGrant, AppsRepository, ServiceAccountEntry, StoredServiceAccount, StoredServiceCredential, TokenHolder } from "./apps-repository.ts";
 
 /*
@@ -44,10 +45,6 @@ const ACCESS_LIFE = 60 * 60 * 1000;
 /** The longest an assertion may be good for, and how far two clocks may differ (RFC 7523, section 3). */
 const ASSERTION_LIFE = 5 * 60 * 1000;
 const CLOCK_SKEW = 30 * 1000;
-/** A count of failed attempts starts again once this long has passed without one; no block is longer. */
-const ATTEMPT_WINDOW = 15 * 60 * 1000;
-/** An address may fail this many times as often as one account before it is blocked: many accounts share an address. */
-const ADDRESS_FACTOR = 10;
 /** The audit's name for asking for a token with a credential, which is not a capability. */
 export const SERVICE_TOKEN_AUDIT = "identity.serviceaccount.token";
 
@@ -68,12 +65,12 @@ export const serviceAccountSettings: ConfigDefinition[] = [{
   default: 24, minimum: 0, maximum: 168, scopes: ["organization"], narrows: true, effect: "live",
 }, {
   // Microsoft Entra smart lockout: 10 failed attempts, then 60 seconds, growing with each further failure.
-  key: "identity.credentialAttempts", version: 1, type: "integer", label: "Failed attempts before a service account's sign-in is slowed",
-  description: "How many times in a row a service account's credential may be presented wrongly before further attempts are refused for a while. An address is allowed ten times as many.",
+  key: "identity.credentialAttempts", version: 1, type: "integer", label: "Failed sign-in attempts before an account is slowed",
+  description: "How many times in a row a person's password or code, or a service account's credential, may be given wrongly before further attempts are refused for a while. An address is allowed ten times as many.",
   default: 10, minimum: 1, maximum: 100, scopes: [], effect: "live",
 }, {
   key: "identity.credentialLockoutSeconds", version: 1, type: "integer", label: "First delay after too many failed attempts",
-  description: "How many seconds attempts are refused once a service account's credential was presented wrongly too often. Each further failure doubles the delay, up to 15 minutes.",
+  description: "How many seconds attempts are refused once a password, a code or a service account's credential was given wrongly too often. Each further failure doubles the delay, up to 15 minutes.",
   default: 60, minimum: 1, maximum: 900, scopes: [], effect: "live",
 }];
 
@@ -210,28 +207,20 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   /* ---- the client credentials grant ---- */
 
   const accountKey = (clientId: string) => `account:${hash(clientId)}`;
-  const addressKey = (address: string) => `address:${address.slice(0, 64)}`;
+  // The limits people's passwords are held to as well (attempts.ts).
+  const limits = attemptLimits(repository, (key, fallback) => setting(key, fallback));
 
   /** Refuses while either key is blocked, with how long to wait. The answer says nothing of the account or the secret. */
   async function admitAttempt(keys: string[], now: number) {
-    let until = 0;
-    for (const key of keys) until = Math.max(until, (await repository.credentialAttempts(key))?.blockedUntil ?? 0);
-    if (until > now) throw new CredentialsError("slow_down", "Too many attempts. Wait before trying again.", 429, Math.ceil((until - now) / 1000));
-  }
-  /** Counts a failed attempt under each key and blocks the ones over their limit. Answers whether the account's is blocked now. */
-  async function failed(clientId: string, address: string, now: number) {
-    const limit = await setting("identity.credentialAttempts", 10);
-    const first = await setting("identity.credentialLockoutSeconds", 60) * 1000;
-    let accountBlocked = false;
-    for (const [key, allowed] of [[accountKey(clientId), limit], [addressKey(address), limit * ADDRESS_FACTOR]] as const) {
-      const failures = await repository.failCredentialAttempt(key, now, now - ATTEMPT_WINDOW);
-      if (failures < allowed) continue;
-      // Each failure past the limit doubles the delay, up to the window after which the count starts again.
-      await repository.blockCredentialAttempts(key, now + Math.min(first * 2 ** Math.min(failures - allowed, 16), ATTEMPT_WINDOW));
-      if (key.startsWith("account:")) accountBlocked = true;
+    try {
+      await limits.admit(keys, now);
+    } catch (error) {
+      if (error instanceof Blocked) throw new CredentialsError("slow_down", error.message, 429, error.retryAfter);
+      throw error;
     }
-    return accountBlocked;
   }
+  /** Counts a failed attempt under the account and the address. Answers whether the account's is blocked now. */
+  const failed = (clientId: string, address: string, now: number) => limits.fail(accountKey(clientId), address, now);
 
   async function record(account: ServiceAccountEntry, outcome: "done" | "forbidden" | "rate_limited", requestId: string, now: number) {
     await audit?.add({
@@ -289,7 +278,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
       await record(account, "forbidden", request.id, now);
       throw new CredentialsError("invalid_scope", `This service account was given: ${account.scopes.join(", ") || "no scopes"}. It cannot ask for more.`);
     }
-    await repository.clearCredentialAttempts(accountKey(clientId));
+    await limits.clear(accountKey(clientId));
     const access = random();
     // A token never outlives the credential it was asked with: one that was rotated out ends with its overlap.
     const expiresAt = Math.min(now + ACCESS_LIFE, credential.expiresAt ?? Infinity);

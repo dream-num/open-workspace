@@ -4,6 +4,7 @@ import type {
 } from "@open-workspace/automation-contracts";
 import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
+import type { FlowDecision } from "@open-workspace/automation-contracts/durable";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -48,6 +49,9 @@ export const api = {
   testConnection: (id: string) => callCapability<{ ok: boolean; status?: number; message?: string; connection: ConnectionView }>("automation.admin.connection.test", { id }),
   rotateConnection: (id: string) => callCapability<ConnectionWithSecret>("automation.admin.connection.rotate", { id }),
   approvals: (state?: "pending" | "approved" | "declined") => callCapability<ApprovalView[]>("automation.admin.approval.list", state ? { state } : {}),
+  // Decisions flows ask of the reader, and their answers (F3).
+  decisions: () => callCapability<FlowDecision[]>("automation.decision.list", {}),
+  answer: (id: string, approved: boolean, note?: string) => callCapability<FlowDecision>("automation.decision.answer", { id, approved, ...(note ? { note } : {}) }),
   decide: (id: string, decision: "approve" | "decline", note?: string) => callCapability<ApprovalView>("automation.admin.approval.decide", { id, decision, ...(note ? { note } : {}) }),
 };
 

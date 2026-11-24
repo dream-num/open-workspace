@@ -1,0 +1,153 @@
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { Modal } from "@open-workspace/client-core/shell";
+import { AlignLeft, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import type { TimeZoneId } from "@open-workspace/core/localization";
+import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Scope } from "./api";
+import { ScopeDialog } from "./EventDialog";
+import { whenText } from "./format";
+
+/*
+ * The event's details, as Google Calendar's event popover shows them (docs/ui/calendar.md: 496px, radius 28px, the
+ * actions as 40px round buttons at the top right, a square in the event's color beside a 22px title); a calendar's
+ * sharing, at Google Calendar's four levels; and a new calendar.
+ */
+
+export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onDeleted }: {
+  occurrence: Occurrence; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const heading = useId();
+  const [event, setEvent] = useState<EventView>();
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => { void calendarApi.event(occurrence.event).then(setEvent, (failure: Error) => setProblem(failure.message)); }, [occurrence.event]);
+  const calendar = calendars.find((entry) => entry.id === occurrence.calendar);
+  const title = occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
+  const remove = async (scope?: Scope) => {
+    try {
+      await calendarApi.remove({ event: occurrence.event, ...(scope && scope !== "all" ? { scope, recurrenceId: occurrence.recurrenceId } : {}) });
+      onDeleted(t("calendar.deleted"));
+    } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>
+    <div className="cal-details-actions">
+      {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
+      {occurrence.canEdit && <button type="button" className="cal-round" aria-label={t("calendar.deleteEvent")} title={t("calendar.deleteEvent")}
+        onClick={() => occurrence.recurring ? setAsking(true) : void remove()}><Trash2 size={20}/></button>}
+      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+    </div>
+    <div className="cal-details-title">
+      <span className="cal-swatch" style={{ background: occurrence.color }} aria-hidden/>
+      <div>
+        <h2 id={heading}>{title}</h2>
+        <p>{whenText(occurrence, zone, locale)}</p>
+        {occurrence.recurring && <p className="cal-muted"><Repeat size={14} aria-hidden/> {t("calendar.repeats")}</p>}
+        {occurrence.applied && occurrence.applied !== "exact" && <p className="cal-muted">{t(`calendar.applied.${occurrence.applied}`)}</p>}
+      </div>
+    </div>
+    {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
+    {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
+    {event && event.attendees.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
+      <div><span>{t("calendar.guestCount", { count: event.attendees.length })}</span>
+        <ul aria-label={t("calendar.guests")}>{event.attendees.map((person) => <li key={person.id}>{person.name ?? person.id}</li>)}</ul></div>
+    </div>}
+    {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
+      <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
+        {item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
+      </li>)}</ul>
+    </div>}
+    <div className="cal-details-row"><CalendarDays size={20} aria-hidden/>
+      <span>{occurrence.invited ? t("calendar.invited") : calendar?.name ?? occurrence.calendar}</span>
+    </div>
+    <div className="cal-details-row"><Lock size={20} aria-hidden/>
+      <span>{occurrence.busy ? t("calendar.busy") : t("calendar.free")} · {t(`calendar.visibility.${occurrence.visibility}`)}</span>
+    </div>
+    {problem && <p className="cal-problem" role="alert">{problem}</p>}
+    {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
+  </Modal>;
+}
+
+const levels: AccessLevel[] = ["freeBusy", "read", "write", "manage"];
+
+/** A calendar's settings and sharing: what the organization sees of it, and whom it is shared with at which level. */
+export function SharingDialog({ calendar, onClose, onChanged }: { calendar: CalendarView; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
+  const heading = useId();
+  const [list, setList] = useState<AccessList>();
+  const [current, setCurrent] = useState(calendar);
+  const [directory, setDirectory] = useState<Member[]>([]);
+  const [person, setPerson] = useState("");
+  const [level, setLevel] = useState<AccessLevel>("freeBusy");
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    void calendarApi.access(calendar.id).then(setList, (failure: Error) => setProblem(failure.message));
+    void members().then(setDirectory);
+  }, [calendar.id]);
+  const act = async (work: () => Promise<unknown>) => {
+    setProblem(undefined);
+    try { await work(); onChanged(); } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  const add = (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    const text = person.trim().toLowerCase();
+    const found = directory.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
+    if (!found) { setProblem(t("calendar.noSuchPerson")); return; }
+    void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "user", id: found.userId }, level)); setPerson(""); });
+  };
+  return <Modal className="cal-sharing" labelledBy={heading} onClose={onClose}>
+    <h2 id={heading}>{t("calendar.sharingOf", { name: calendar.name })}</h2>
+    <label className="cal-setting">{t("calendar.organizationAccess")}
+      <select value={current.organization} onChange={(change) => void act(async () => setCurrent(await calendarApi.updateCalendar({
+        calendar: calendar.id, expectedVersion: current.version, organization: change.target.value as CalendarView["organization"],
+      })))}>
+        {(["none", "freeBusy", "read"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.organization.${entry}`)}</option>)}
+      </select>
+    </label>
+    <h3>{t("calendar.sharedWith")}</h3>
+    <ul className="cal-shared" aria-label={t("calendar.sharedWith")}>
+      {list?.entries.map((entry) => <li key={`${entry.subject.kind}:${entry.subject.id}`}>
+        <span>{entry.name ?? entry.subject.id}</span>
+        <select aria-label={t("calendar.levelFor", { name: entry.name ?? entry.subject.id })} value={entry.level}
+          onChange={(change) => void act(async () => setList(await calendarApi.share(calendar.id, entry.subject, change.target.value as AccessLevel)))}>
+          {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
+        </select>
+        <button type="button" className="cal-round small" aria-label={t("calendar.stopSharing", { name: entry.name ?? entry.subject.id })}
+          onClick={() => void act(async () => setList(await calendarApi.unshare(calendar.id, entry.subject)))}><X size={16}/></button>
+      </li>)}
+    </ul>
+    <form className="cal-share-add" onSubmit={add}>
+      <input list={`${heading}-people`} aria-label={t("calendar.addPeople")} placeholder={t("calendar.addPeople")} value={person} onChange={(change) => setPerson(change.target.value)}/>
+      <datalist id={`${heading}-people`}>{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
+      <select aria-label={t("calendar.permission")} value={level} onChange={(change) => setLevel(change.target.value as AccessLevel)}>
+        {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
+      </select>
+      <button type="submit" className="cal-filled">{t("calendar.share")}</button>
+    </form>
+    {problem && <p className="cal-problem" role="alert">{problem}</p>}
+    <div className="cal-dialog-actions"><button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.done")}</button></div>
+  </Modal>;
+}
+
+export function NewCalendarDialog({ onClose, onMade }: { onClose: () => void; onMade: () => void }) {
+  const t = useT();
+  const heading = useId();
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const submit = async (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    try { await calendarApi.createCalendar(name.trim()); onMade(); } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  return <Modal className="cal-new-calendar" labelledBy={heading} onClose={onClose}>
+    <form onSubmit={(formEvent) => void submit(formEvent)}>
+      <h2 id={heading}>{t("calendar.createCalendar")}</h2>
+      <input aria-label={t("calendar.calendarName")} placeholder={t("calendar.calendarName")} value={name} required onChange={(change) => setName(change.target.value)}/>
+      {problem && <p className="cal-problem" role="alert">{problem}</p>}
+      <div className="cal-dialog-actions">
+        <button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.cancel")}</button>
+        <button type="submit" className="cal-filled" disabled={!name.trim()}>{t("calendar.createCalendarButton")}</button>
+      </div>
+    </form>
+  </Modal>;
+}

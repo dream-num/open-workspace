@@ -1,0 +1,745 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import {
+  ACCOUNT_RESOURCE, accountCapabilities, accountEvents, accountRoutes,
+  type AccountError, type AccountStep, type LinkSummary, type PasskeyAssertion, type PasskeyAttestation, type PasskeyCreation, type PasskeyRequest, type WaysIn,
+} from "@open-workspace/core/accounts";
+import type { Principal, User } from "@open-workspace/core/api";
+import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { SecretStore } from "@open-workspace/server-core/config/secrets";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Events } from "@open-workspace/server-core/events";
+import { LOCAL_USER } from "@open-workspace/server-core/identity";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
+import type { AppsRepository } from "./apps-repository.ts";
+import { addressKey, attemptLimits, Blocked } from "./attempts.ts";
+import { hashPassword, passwordProblem, verifyPassword } from "./password.ts";
+import type { AccountsRepository, SessionHolder, StoredLink } from "./repository.ts";
+import { isRecoveryCode, keyUri, matchingStep, newRecoveryCodes, newSecret, recoveryHash } from "./totp.ts";
+import { ALGORITHMS, challengeOf, PasskeyError, verifyAssertion, verifyRegistration } from "./webauthn.ts";
+
+/*
+ * Accounts of the workspace's own (K7, decision 0059; ACC-002 to ACC-008). How each thing is kept and why is in
+ * ../DESIGN.md, "Accounts of the workspace's own". In short:
+ *
+ *  - a password is a scrypt hash (password.ts); an unknown address, an account without a password and a wrong
+ *    password get one answer after the same work;
+ *  - the second step is a TOTP code whose key is sealed in the configuration's secrets, or a recovery code kept as
+ *    its hash; a code is taken once;
+ *  - a passkey is verified here with node:crypto (webauthn.ts), its challenge single-use;
+ *  - attempts are limited by the service accounts' mechanism (attempts.ts), per address signed in with and per
+ *    connection;
+ *  - links (invitations, set-up, recovery) are random tokens kept as SHA-256, taken once in one statement;
+ *  - an account bound to the company's provider is refused here while one of its organizations turns its own
+ *    sign-in off.
+ *
+ * Every route that changes something takes requests from the workspace's own page alone. Nothing here logs, returns
+ * or publishes a password, a code, a token or a key, but the answers that show one once.
+ */
+
+/** How long a ceremony may take: a passkey's challenge, a password waiting for its code (WebAuthn's own default timeout). */
+const CEREMONY_LIFE = 5 * 60 * 1000;
+/** How many wrong codes one password sign-in takes before it must start again. */
+const CODE_TRIES = 5;
+/** How long a set-up link from the server's machine works (decision 0059; the same as an administrator's by default). */
+export const SETUP_LINK_LIFE = 24 * 60 * 60 * 1000;
+
+export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const random = () => randomBytes(32).toString("base64url");
+
+/** The settings of accounts of the workspace's own. */
+export const ownAccountSettings: ConfigDefinition[] = [{
+  key: "identity.ownSignIn", version: 1, type: "boolean", label: "Members may sign in with a workspace password or passkey",
+  description: "When off, a member whose account is bound to the company's sign-in service signs in there only: a workspace password or passkey is refused with the reason. Accounts not bound to the service are not affected.",
+  default: true, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: "identity.providerBinding", version: 1, type: "enum", label: "Bind accounts to the company's sign-in service",
+  description: "address: at the first sign-in through the company's service, an identity whose verified address is that of a member's workspace account becomes that account, with its files and memberships. off: nothing is bound, and the service's person is a new account.",
+  default: "off", options: ["off", "address"], scopes: ["organization"], effect: "live",
+}, {
+  // OWASP's Forgot Password Cheat Sheet asks for a short life; an hour is what most services give a mailed link.
+  key: "identity.recoveryLinkMinutes", version: 1, type: "integer", label: "How long a mailed recovery link works",
+  description: "Minutes a link sent by mail to get back into an account works, once.",
+  default: 60, minimum: 5, maximum: 1440, scopes: [], effect: "live",
+}, {
+  key: "identity.administratorLinkHours", version: 1, type: "integer", label: "How long an administrator's recovery link works",
+  description: "Hours a recovery link an administrator issues works, once.",
+  default: 24, minimum: 1, maximum: 168, scopes: [], effect: "live",
+}];
+
+export interface OwnAccountsOptions {
+  page: URL;
+  repository: AccountsRepository;
+  apps: AppsRepository;
+  memberships: Memberships;
+  configuration?: ConfigurationService;
+  secrets?: SecretStore;
+  mail?: OutboundMail;
+  events?: Events;
+  audit?: AuditRepository;
+  /** The name of the company's provider offered beside, if any. */
+  providerName?: string;
+  holderOf(request: FastifyRequest["raw"]): Promise<(SessionHolder & { token: string }) | undefined>;
+  principalOf(holder: SessionHolder): Promise<{ principal: Principal }>;
+  /** Starts a session: answers its cookie and the session's id. */
+  startSession(userId: string, now: number): Promise<{ cookie: string; id: string }>;
+  setSessionWorkspace(sessionId: string, workspace: string): Promise<void>;
+  /** The id a session's token is kept under. */
+  sessionId(token: string): string;
+  now?(): number;
+}
+
+/** A refusal of one of these routes, with its status. */
+class Refusal extends Error {
+  readonly status: number;
+  readonly body: AccountError;
+  readonly retryAfter?: number;
+  constructor(status: number, body: AccountError, retryAfter?: number) {
+    super(body.message);
+    this.status = status;
+    this.body = body;
+    this.retryAfter = retryAfter;
+  }
+}
+const WRONG = (): Refusal => new Refusal(401, { message: "Wrong address or password. Try again, or get a link to reset it.", reason: "wrong" });
+const USED = (): Refusal => new Refusal(404, { message: "This link was used already, was withdrawn, or has ended. Ask for a new one.", reason: "used" });
+
+export function ownAccounts(options: OwnAccountsOptions) {
+  const { page, repository, memberships, configuration, secrets, mail, events, audit } = options;
+  const clock = options.now ?? (() => Date.now());
+  const expected = { origin: page.origin, rpId: page.hostname };
+  const setting = async <T extends ConfigValue,>(key: string, fallback: T, at?: { organization: string }): Promise<T> => {
+    const value = await configuration?.value<T>(key, at).catch(() => undefined);
+    return value === undefined || value === null ? fallback : value;
+  };
+  const limits = attemptLimits(options.apps, (key, fallback) => setting<number>(key, fallback));
+  const personKey = (email: string) => `person:${sha256(email.trim().toLowerCase())}`;
+  const codeKey = (userId: string) => `code:${sha256(userId)}`;
+
+  async function admit(keys: string[], now: number) {
+    try {
+      await limits.admit(keys, now);
+    } catch (error) {
+      if (error instanceof Blocked) throw new Refusal(429, { message: error.message, reason: "slow-down" }, error.retryAfter);
+      throw error;
+    }
+  }
+
+  /** Whether the account may sign in with its own ways: not while it is bound and one of its organizations turned that off. */
+  async function ownSignInRefused(userId: string): Promise<Refusal | undefined> {
+    if (!(await repository.identitiesOf(userId)).length) return undefined;
+    for (const organization of await memberships.of(userId)) {
+      if (await setting<boolean>("identity.ownSignIn", true, { organization: organization.id }) === false) {
+        return new Refusal(403, {
+          message: `${organization.name} signs its members in with ${options.providerName ?? "the company's sign-in service"}. Continue there.`,
+          reason: "provider", ...(options.providerName ? { provider: options.providerName } : {}),
+        });
+      }
+    }
+    return undefined;
+  }
+
+  /** The context of what a person does to their own account, for its event: in the organization they work in. */
+  async function ownContext(holder: SessionHolder): Promise<ExecutionContext | undefined> {
+    const { principal } = await options.principalOf(holder);
+    return principal.workspace && {
+      workspace: principal.workspace.id, role: principal.workspace.role, actor: { id: principal.user.id, name: principal.user.name, kind: "person" },
+      scopes: principal.scopes, channel: "page", requestId: randomUUID(),
+    };
+  }
+  const changed = async (context: ExecutionContext | undefined, account: string, change: string) => {
+    if (context) await events?.publish(context, accountEvents.changed.type, { account, change }, { subject: account });
+  };
+  const systemContext = (workspace: string, actor: User): ExecutionContext =>
+    ({ workspace, actor: { id: actor.id, name: actor.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
+
+  /** Records the use of a recovery link in each organization of the account, and tells of it. */
+  async function recovered(user: User, link: StoredLink, now: number) {
+    const by = link.issuedBy === "mail" ? "mail" : link.issuedBy === "machine" ? "machine" : "administrator";
+    for (const organization of await memberships.of(user.id)) {
+      const context = systemContext(organization.id, user);
+      await audit?.add({
+        id: randomUUID(), workspace: organization.id, at: now, actor: context.actor, channel: "page", capability: "identity.account.recover", outcome: "done", requestId: context.requestId,
+        operation: { service: "identity", resource: { workspace: organization.id, type: ACCOUNT_RESOURCE, id: user.id }, ...(by === "administrator" ? { onBehalfOf: link.issuedBy } : {}) },
+      }).catch(() => undefined);
+      await events?.publish(context, accountEvents.recovered.type, { account: user.id, by }, { subject: user.id });
+    }
+  }
+
+  async function userOf(id: string): Promise<User | undefined> {
+    const email = await repository.ownAccountOf(id);
+    const holder = email ? await repository.ownAccount(email) : undefined;
+    if (!holder) return undefined;
+    // The account's details as the directory keeps them.
+    const known = (await memberships.people((await memberships.of(id))[0]?.id ?? "", [id]))[0];
+    return { id, name: known?.name ?? email!, email };
+  }
+
+  /** Starts the session of a person who signed in, and ends the others when `alone`. */
+  async function signedIn(reply: FastifyReply, userId: string, now: number, more: { alone?: boolean; reset?: boolean } = {}): Promise<AccountStep> {
+    const session = await options.startSession(userId, now);
+    if (more.alone) await repository.removeSessionsOf(userId, session.id);
+    reply.header("Set-Cookie", session.cookie);
+    if (!more.reset) return { step: "done" };
+    const ticket = random();
+    await repository.putAttempt({ state: sha256(ticket), method: "reset", memo: JSON.stringify({ user: userId }), returnTo: "", createdAt: now });
+    return { step: "done", reset: ticket };
+  }
+
+  /** The attempt a ticket or a challenge names, taken once, if it is of this kind and has not run out. */
+  async function ceremony(key: string | undefined, method: string, now: number): Promise<Record<string, unknown> | undefined> {
+    if (!key || key.length > 256) return undefined;
+    const attempt = await repository.takeAttempt(sha256(key));
+    if (!attempt || attempt.method !== method || now - attempt.createdAt > CEREMONY_LIFE) return undefined;
+    try { return JSON.parse(attempt.memo) as Record<string, unknown>; } catch { return undefined; }
+  }
+
+  /** The link a token is, without using it. */
+  async function linkOf(token: unknown, now: number): Promise<{ hash: string; own?: StoredLink; invitation?: Awaited<ReturnType<NonNullable<Memberships["invitationLink"]>>> } | undefined> {
+    if (typeof token !== "string" || !/^[\w-]{20,100}$/.test(token)) return undefined;
+    const hash = sha256(token);
+    const own = await repository.accountLink(hash, now);
+    if (own) return { hash, own };
+    const invitation = await memberships.invitationLink?.(hash, now);
+    return invitation ? { hash, invitation } : undefined;
+  }
+
+  /**
+   * The id a new account gets. The first administrator's, made from the server's machine before anyone signed in,
+   * takes over the local person's, and with it what the workspace held before it had accounts, as the first person
+   * through a provider does.
+   */
+  const newAccountId = async (own: StoredLink | undefined) => own?.kind === "setup" && !(await repository.countSignedIn()) ? LOCAL_USER : randomUUID();
+
+  /** The passkey and password answers of the second step. */
+  async function secondStepPasses(userId: string, code: string, now: number) {
+    const stored = await repository.secondStep(userId);
+    if (!stored?.confirmedAt || !secrets) return false;
+    const secret = await secrets.read(stored.secret);
+    const step = secret ? matchingStep(secret, code, now, stored.lastStep) : undefined;
+    if (step !== undefined && await repository.takeStep(userId, step)) return true;
+    return isRecoveryCode(code) && repository.useRecoveryCode(userId, recoveryHash(code), now);
+  }
+
+  async function waysIn(userId: string): Promise<WaysIn> {
+    const email = await repository.ownAccountOf(userId);
+    if (!email) throw new WorkspaceError("not_found", "This account signs in with the company's sign-in service and has no ways in of the workspace's own.");
+    const [passkeys, password, second, identities] = await Promise.all([
+      repository.passkeys(userId), repository.password(userId), repository.secondStep(userId), repository.identitiesOf(userId),
+    ]);
+    return {
+      email,
+      passkeys: passkeys.map(({ id, name, createdAt, usedAt }) => ({ id, name, createdAt, ...(usedAt !== undefined ? { usedAt } : {}) })),
+      password: password ? { changedAt: password.changedAt } : null,
+      secondStep: second?.confirmedAt ? { since: second.confirmedAt, recoveryCodesLeft: await repository.recoveryCodesLeft(userId) } : null,
+      ...(identities.length ? { boundTo: options.providerName ?? identities[0].issuer } : {}),
+    };
+  }
+
+  /* ---- routes ---- */
+
+  function serve(app: FastifyInstance) {
+    /** A route of the page alone, answering refusals as `AccountError`. */
+    const route = <Body,>(method: "POST" | "PUT", url: string, summary: string, description: string,
+      handle: (request: FastifyRequest<{ Body: Body }>, reply: FastifyReply, now: number) => Promise<unknown>) => {
+      app.route<{ Body: Body }>({
+        method, url, schema: { summary, description, tags: ["identity"], body: { type: "object" } },
+        async handler(request, reply) {
+          reply.header("Cache-Control", "no-store");
+          // Only the workspace's own page signs people in or changes their ways in: a page elsewhere is refused.
+          if (request.headers.origin !== page.origin) return reply.code(403).send({ message: "Only the workspace's own page can do this." });
+          try {
+            const answer = await handle(request, reply, clock());
+            return reply.send(answer ?? { step: "done" });
+          } catch (error) {
+            if (error instanceof Refusal) {
+              if (error.retryAfter) reply.header("Retry-After", String(error.retryAfter));
+              return reply.code(error.status).send(error.body);
+            }
+            if (error instanceof PasskeyError) return reply.code(400).send({ message: error.message, reason: "wrong" } satisfies AccountError);
+            if (error instanceof WorkspaceError) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : error.code === "conflict" ? 409 : 400).send({ message: error.message });
+            throw error;
+          }
+        },
+      });
+    };
+    const signedInHolder = async (request: FastifyRequest) => {
+      const holder = await options.holderOf(request.raw);
+      if (!holder) throw new Refusal(401, { message: "Sign in to use the workspace." });
+      if (!(await repository.ownAccountOf(holder.user.id))) throw new Refusal(403, { message: "This account signs in with the company's sign-in service." });
+      return holder;
+    };
+
+    route<Record<string, never>>("POST", accountRoutes.passkeyOptions, "A passkey's challenge to sign in with",
+      "Answers WebAuthn request options with a challenge that works once for five minutes. No address is asked: the passkey names its account.",
+      async (request, _reply, now) => {
+        await admit([addressKey(request.ip)], now);
+        const challenge = random();
+        await repository.sweep(now, now - CEREMONY_LIFE * 2);
+        await repository.putAttempt({ state: sha256(challenge), method: "passkey-get", memo: "{}", returnTo: "", createdAt: now });
+        return { challenge, rpId: expected.rpId, timeout: CEREMONY_LIFE, userVerification: "required", allowCredentials: [] } satisfies PasskeyRequest;
+      });
+
+    route<{ credential?: PasskeyAssertion }>("POST", accountRoutes.passkey, "Sign in with a passkey",
+      "Verifies a passkey's answer to the challenge and starts a session. A passkey needs no second step.",
+      async (request, reply, now) => {
+        const credential = request.body?.credential;
+        const id = typeof credential?.id === "string" ? credential.id.slice(0, 1024) : "";
+        const named = `passkey:${sha256(id)}`;
+        await admit([named, addressKey(request.ip)], now);
+        const refused = async () => { await limits.fail(named, request.ip, now); return new Refusal(401, { message: "That passkey did not sign you in. Try again, or use your password.", reason: "wrong" }); };
+        const memo = await ceremony(challengeOf(credential?.response?.clientDataJSON), "passkey-get", now);
+        const stored = id ? await repository.passkey(id) : undefined;
+        if (!memo || !stored) throw await refused();
+        let signCount: number;
+        try {
+          ({ signCount } = verifyAssertion(credential!, challengeOf(credential!.response.clientDataJSON)!, stored, expected));
+        } catch (error) {
+          if (error instanceof PasskeyError) throw await refused();
+          throw error;
+        }
+        const handle = credential!.response.userHandle;
+        if (handle && Buffer.from(handle, "base64url").toString("utf8") !== stored.userId) throw await refused();
+        const blocked = await ownSignInRefused(stored.userId);
+        if (blocked) throw blocked;
+        await repository.usePasskey(stored.id, signCount, now);
+        await limits.clear(named);
+        return signedIn(reply, stored.userId, now);
+      });
+
+    route<{ email?: unknown; password?: unknown }>("POST", accountRoutes.password, "Sign in with a password",
+      "Checks the address and password. Answers a session, or `{ step: \"code\", ticket }` when the second step is on. A wrong password and an address nobody has get the same answer.",
+      async (request, reply, now) => {
+        const email = typeof request.body?.email === "string" ? request.body.email.trim().toLowerCase().slice(0, 320) : "";
+        const password = typeof request.body?.password === "string" && request.body.password.length <= 1024 ? request.body.password : "";
+        const named = personKey(email);
+        await admit([named, addressKey(request.ip)], now);
+        const account = email ? await repository.ownAccount(email) : undefined;
+        const stored = account ? await repository.password(account.userId) : undefined;
+        const { ok, stale } = await verifyPassword(password, stored?.hash);
+        if (!ok || !account) {
+          await limits.fail(named, request.ip, now);
+          throw WRONG();
+        }
+        if (stale) await repository.putPassword(account.userId, await hashPassword(password), stored!.changedAt);
+        const blocked = await ownSignInRefused(account.userId);
+        if (blocked) throw blocked;
+        await limits.clear(named);
+        if ((await repository.secondStep(account.userId))?.confirmedAt) {
+          const ticket = random();
+          await repository.putAttempt({ state: sha256(ticket), method: "code", memo: JSON.stringify({ user: account.userId, tries: 0 }), returnTo: "", createdAt: now });
+          return { step: "code", ticket } satisfies AccountStep;
+        }
+        return signedIn(reply, account.userId, now);
+      });
+
+    route<{ ticket?: unknown; code?: unknown }>("POST", accountRoutes.code, "The second step",
+      "Checks a code from the authenticator, or a recovery code, for a password that was right. Answers a session. A ticket takes five wrong codes.",
+      async (request, reply, now) => {
+        const ticket = typeof request.body?.ticket === "string" ? request.body.ticket : undefined;
+        const code = typeof request.body?.code === "string" ? request.body.code.trim().slice(0, 40) : "";
+        const attempt = ticket && ticket.length <= 256 ? await repository.takeAttempt(sha256(ticket)) : undefined;
+        if (!attempt || attempt.method !== "code" || now - attempt.createdAt > CEREMONY_LIFE) {
+          throw new Refusal(401, { message: "This sign-in has ended. Start again with your password.", reason: "used" });
+        }
+        const memo = JSON.parse(attempt.memo) as { user: string; tries: number; recovery?: string };
+        try {
+          await admit([codeKey(memo.user), addressKey(request.ip)], now);
+        } catch (error) {
+          // A blocked sign-in keeps its ticket until it runs out, so the person can try once the wait is over.
+          await repository.putAttempt(attempt);
+          throw error;
+        }
+        if (!(await secondStepPasses(memo.user, code, now))) {
+          await limits.fail(codeKey(memo.user), request.ip, now);
+          if (memo.tries + 1 < CODE_TRIES) await repository.putAttempt({ ...attempt, memo: JSON.stringify({ ...memo, tries: memo.tries + 1 }) });
+          throw new Refusal(401, { message: "Wrong code. Try again.", reason: "wrong" });
+        }
+        await limits.clear(codeKey(memo.user));
+        return signedIn(reply, memo.user, now, memo.recovery ? { alone: true, reset: true } : {});
+      });
+
+    route<{ email?: unknown }>("POST", accountRoutes.recover, "Get a recovery link",
+      "Sends a link to get back into the account where the workspace can send mail. The answer is the same whether or not an account has the address; `mail` says whether the workspace sends mail at all.",
+      async (request, reply, now) => {
+        const email = typeof request.body?.email === "string" ? request.body.email.trim().toLowerCase().slice(0, 320) : "";
+        const named = `recover:${sha256(email)}`;
+        await admit([named, addressKey(request.ip)], now);
+        // Counted like a failure, so that nobody is sent a flood of mail.
+        await limits.fail(named, request.ip, now);
+        const account = mail && email ? await repository.ownAccount(email) : undefined;
+        if (account && mail && !(await ownSignInRefused(account.userId))) {
+          const token = random();
+          const minutes = await setting<number>("identity.recoveryLinkMinutes", 60);
+          await repository.putAccountLink({ id: sha256(token), kind: "recovery", userId: account.userId, issuedBy: "mail", createdAt: now, expiresAt: now + minutes * 60_000 });
+          await mail.send({
+            to: account.email, subject: "Get back into your Open Workspace account",
+            text: `Someone asked to get back into the Open Workspace account of ${account.email}. If it was you, open this link within ${minutes} minutes. It works once:\n${page.origin}/#/recover/${token}\n\nIf it was not you, ignore this message: nothing changes.\n`,
+          }).catch(() => undefined);
+        }
+        reply.code(202);
+        return { mail: Boolean(mail) };
+      });
+
+    route<{ token?: unknown }>("POST", accountRoutes.link, "What a link is for",
+      "Describes an invitation, set-up or recovery link without using it, as a `LinkSummary`.",
+      async (request, _reply, now) => {
+        const named = `link:${addressKey(request.ip)}`;
+        await admit([named, addressKey(request.ip)], now);
+        const link = await linkOf(request.body?.token, now);
+        if (!link) {
+          await limits.fail(named, request.ip, now);
+          throw USED();
+        }
+        if (link.invitation) {
+          const { email, workspaceName, invitedByName, role } = link.invitation;
+          return { kind: "invitation", email, workspaceName, invitedByName, role, accountExists: Boolean(await repository.ownAccount(email)) } satisfies LinkSummary;
+        }
+        if (link.own!.kind === "setup") return { kind: "setup", email: link.own!.email!, accountExists: Boolean(await repository.ownAccount(link.own!.email!)) } satisfies LinkSummary;
+        const user = await userOf(link.own!.userId!);
+        if (!user) throw USED();
+        return { kind: "recovery", name: user.name } satisfies LinkSummary;
+      });
+
+    route<{ token?: unknown }>("POST", accountRoutes.linkSignIn, "Sign in with a recovery link",
+      "Uses a recovery link once and starts a session; a mailed link asks for the second step when it is on. Every other session of the account ends.",
+      async (request, reply, now) => {
+        const named = `link:${addressKey(request.ip)}`;
+        await admit([named, addressKey(request.ip)], now);
+        const link = await linkOf(request.body?.token, now);
+        if (!link?.own || link.own.kind !== "recovery" || !link.own.userId) {
+          await limits.fail(named, request.ip, now);
+          throw USED();
+        }
+        const blocked = await ownSignInRefused(link.own.userId);
+        if (blocked) throw blocked;
+        const taken = await repository.takeAccountLink(link.hash, now);
+        if (!taken) throw USED();
+        const user = await userOf(taken.userId!);
+        if (!user) throw USED();
+        await recovered(user, taken, now);
+        if (taken.issuedBy === "mail" && (await repository.secondStep(user.id))?.confirmedAt) {
+          const ticket = random();
+          await repository.putAttempt({ state: sha256(ticket), method: "code", memo: JSON.stringify({ user: user.id, tries: 0, recovery: "mail" }), returnTo: "", createdAt: now });
+          return { step: "code", ticket } satisfies AccountStep;
+        }
+        return signedIn(reply, user.id, now, { alone: true, reset: true });
+      });
+
+    route<{ token?: unknown; name?: unknown }>("POST", accountRoutes.passkeyCreation, "A passkey's creation options",
+      "For a new account, by the link it is made from; or, signed in, for one more passkey of one's own. The challenge works once for five minutes.",
+      async (request, _reply, now) => {
+        await admit([addressKey(request.ip)], now);
+        const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
+        let user: { id: string; email: string; name: string };
+        let memo: Record<string, unknown>;
+        let exclude: string[] = [];
+        if (request.body?.token !== undefined) {
+          const link = await linkOf(request.body.token, now);
+          const email = link?.invitation?.email ?? (link?.own?.kind === "setup" ? link.own.email : undefined);
+          if (!link || !email) throw USED();
+          user = { id: await newAccountId(link.own), email, name: name || email };
+          memo = { purpose: "create", user: user.id, link: link.hash };
+        } else {
+          const holder = await signedInHolder(request);
+          user = { id: holder.user.id, email: (await repository.ownAccountOf(holder.user.id))!, name: holder.user.name };
+          memo = { purpose: "add", user: user.id };
+          exclude = (await repository.passkeys(user.id)).map((entry) => entry.id);
+        }
+        const challenge = random();
+        await repository.sweep(now, now - CEREMONY_LIFE * 2);
+        await repository.putAttempt({ state: sha256(challenge), method: "passkey-create", memo: JSON.stringify(memo), returnTo: "", createdAt: now });
+        return {
+          challenge, rp: { id: expected.rpId, name: "Open Workspace" },
+          user: { id: Buffer.from(user.id).toString("base64url"), name: user.email, displayName: user.name },
+          pubKeyCredParams: ALGORITHMS.map((alg) => ({ type: "public-key" as const, alg })),
+          authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+          attestation: "none", excludeCredentials: exclude.map((id) => ({ type: "public-key" as const, id })), timeout: CEREMONY_LIFE,
+        } satisfies PasskeyCreation;
+      });
+
+    /** A new passkey's answer checked against its ceremony, for this purpose. */
+    async function registered(credential: PasskeyAttestation | undefined, purpose: "create" | "add", now: number) {
+      const challenge = challengeOf(credential?.response?.clientDataJSON);
+      const memo = await ceremony(challenge, "passkey-create", now);
+      if (!memo || memo.purpose !== purpose) throw new Refusal(400, { message: "The passkey took too long, or answered another request. Try again.", reason: "wrong" });
+      const passkey = verifyRegistration(credential!, challenge!, expected);
+      if (await repository.passkey(passkey.id)) throw new Refusal(409, { message: "That passkey is in use already.", reason: "exists" });
+      return { passkey, memo };
+    }
+    const passkeyName = (value: unknown) => typeof value === "string" && value.trim() ? value.trim().slice(0, 100) : "Passkey";
+
+    route<{ token?: unknown; name?: unknown; password?: unknown; credential?: PasskeyAttestation; passkeyName?: unknown }>("POST", accountRoutes.create, "Make an account from a link",
+      "Makes the account an invitation or set-up link is for, with a passkey or a password, takes the link and signs the account in. Without a link there is no account: registration is not open.",
+      async (request, reply, now) => {
+        await admit([addressKey(request.ip)], now);
+        const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
+        if (!name) throw new Refusal(400, { message: "Enter your name." });
+        const link = await linkOf(request.body?.token, now);
+        const email = link?.invitation?.email ?? (link?.own?.kind === "setup" ? link.own.email : undefined);
+        if (!link || !email) {
+          // Nobody makes an account without a link: there is no registration to open.
+          await limits.fail(`link:${addressKey(request.ip)}`, request.ip, now);
+          throw new Refusal(403, { message: "Accounts here come from an invitation. Ask an administrator of your organization to invite you.", reason: "used" });
+        }
+        if (await repository.ownAccount(email)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
+        let id = await newAccountId(link.own);
+        let password: string | undefined;
+        let passkey: Awaited<ReturnType<typeof registered>>["passkey"] | undefined;
+        if (typeof request.body?.password === "string") {
+          const problem = passwordProblem(request.body.password, { email, name });
+          if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
+          password = await hashPassword(request.body.password);
+        } else if (request.body?.credential) {
+          const answer = await registered(request.body.credential, "create", now);
+          if (answer.memo.link !== link.hash) throw new Refusal(400, { message: "The passkey was made for another link.", reason: "wrong" });
+          passkey = answer.passkey;
+          id = String(answer.memo.user);
+        } else throw new Refusal(400, { message: "Create a passkey, or choose a password." });
+
+        // A set-up link comes from the server's machine, which vouches for the address; an invitation link is a bearer's.
+        const verified = Boolean(link.own);
+        const user: User = { id, name, email };
+        await repository.atomically(async (store) => {
+          await store.putUser(user, now, verified);
+          if (!await store.createOwnAccount(email, id, now)) throw new Refusal(409, { message: `There is an account for ${email} already. Sign in with it.`, reason: "exists" });
+          if (password) await store.putPassword(id, password, now);
+          if (passkey) await store.putPasskey({ ...passkey, userId: id, name: passkeyName(request.body?.passkeyName), createdAt: now });
+          if (link.own && !(await store.takeAccountLink(link.hash, now))) throw USED();
+        });
+        let workspace: string | undefined;
+        if (link.invitation) {
+          // The invitation is taken in the organization's own transaction; one opened twice finds nothing the second time.
+          const joined = await memberships.redeemLink?.(link.hash, user, now).catch(() => undefined);
+          if (!joined) {
+            await repository.removeUser(id);
+            throw USED();
+          }
+          workspace = joined.id;
+        } else {
+          await repository.claimAdministrator(email, id);
+        }
+        await memberships.admit({ user, emailVerified: verified, administrator: await repository.isAdministrator(id) }, now);
+        workspace ??= (await memberships.of(id))[0]?.id;
+        if (workspace) await events?.publish(systemContext(workspace, user), accountEvents.created.type, { account: id, way: passkey ? "passkey" : "password" }, { subject: id });
+        const session = await options.startSession(id, now);
+        if (workspace) await options.setSessionWorkspace(session.id, workspace);
+        reply.header("Set-Cookie", session.cookie);
+        return { step: "done" } satisfies AccountStep;
+      });
+
+    route<{ token?: unknown }>("POST", accountRoutes.join, "Join by an invitation link",
+      "Someone signed in joins the organization an invitation link is from, once. The link must be for the address their account has.",
+      async (request) => {
+        const holder = await options.holderOf(request.raw);
+        if (!holder) throw new Refusal(401, { message: "Sign in to use the workspace." });
+        const now = clock();
+        const link = await linkOf(request.body?.token, now);
+        if (!link?.invitation) throw USED();
+        const mine = (await repository.ownAccountOf(holder.user.id)) ?? holder.user.email?.toLowerCase();
+        if (mine !== link.invitation.email) throw new Refusal(403, { message: `This invitation is for ${link.invitation.email}. Sign in with that account to accept it.` });
+        const joined = await memberships.redeemLink?.(link.hash, holder.user, now);
+        if (!joined) throw USED();
+        await options.setSessionWorkspace(options.sessionId(holder.token), joined.id);
+        return { workspace: joined };
+      });
+
+    route<{ name?: unknown; credential?: PasskeyAttestation }>("POST", accountRoutes.passkeys, "Add a passkey",
+      "Adds a passkey to the account signed in, after its creation options.",
+      async (request, _reply, now) => {
+        const holder = await signedInHolder(request);
+        const { passkey, memo } = await registered(request.body?.credential, "add", now);
+        if (memo.user !== holder.user.id) throw new Refusal(400, { message: "The passkey was made for another account.", reason: "wrong" });
+        await repository.putPasskey({ ...passkey, userId: holder.user.id, name: passkeyName(request.body?.name), createdAt: now });
+        await changed(await ownContext(holder), holder.user.id, "passkey.added");
+        return waysIn(holder.user.id);
+      });
+
+    route<{ password?: unknown; current?: unknown; reset?: unknown }>("PUT", accountRoutes.setPassword, "Choose a password",
+      "Chooses or changes the password of the account signed in. A password it has must be given as `current`, unless `reset`, the ticket a recovery link gave, stands in for it. Every other session ends.",
+      async (request, _reply, now) => {
+        const holder = await signedInHolder(request);
+        const email = (await repository.ownAccountOf(holder.user.id))!;
+        const next = typeof request.body?.password === "string" ? request.body.password : "";
+        const problem = passwordProblem(next, { email, name: holder.user.name });
+        if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
+        const stored = await repository.password(holder.user.id);
+        if (stored) {
+          // The ticket a recovery link gave works for twice a ceremony's life: time to read the page and choose.
+          const reset = typeof request.body?.reset === "string" ? await ceremony(request.body.reset, "reset", now - CEREMONY_LIFE) : undefined;
+          if (reset?.user !== holder.user.id) {
+            const named = personKey(email);
+            await admit([named, addressKey(request.ip)], now);
+            const current = typeof request.body?.current === "string" && request.body.current.length <= 1024 ? request.body.current : "";
+            if (!(await verifyPassword(current, stored.hash)).ok) {
+              await limits.fail(named, request.ip, now);
+              throw new Refusal(401, { message: "Your current password is not right.", reason: "wrong" });
+            }
+          }
+        }
+        await repository.putPassword(holder.user.id, await hashPassword(next), now);
+        await repository.removeSessionsOf(holder.user.id, options.sessionId(holder.token));
+        await changed(await ownContext(holder), holder.user.id, "password.set");
+        return waysIn(holder.user.id);
+      });
+
+    route<Record<string, never>>("POST", accountRoutes.secondStep, "Start the second step",
+      "Makes a key for an authenticator app and answers it once, as text and as an otpauth address. It counts once a code from the app confirms it.",
+      async (request) => {
+        const holder = await signedInHolder(request);
+        if (!secrets) throw new Refusal(503, { message: "This server cannot keep the second step's key: it has no sealed secrets." });
+        if (!(await repository.password(holder.user.id))) throw new Refusal(409, { message: "The second step is for a password. Choose a password first; a passkey needs none." });
+        const there = await repository.secondStep(holder.user.id);
+        if (there?.confirmedAt) throw new Refusal(409, { message: "The second step is on already. Turn it off to make a new key." });
+        const secret = newSecret();
+        const reference = await secrets.write(secret, there?.secret);
+        await repository.putSecondStep(holder.user.id, reference, undefined);
+        return { secret, uri: keyUri(secret, (await repository.ownAccountOf(holder.user.id))!) };
+      });
+
+    route<{ code?: unknown }>("PUT", accountRoutes.secondStep, "Confirm the second step",
+      "Confirms the authenticator's key with a code from it, turns the second step on and answers ten recovery codes, shown only here.",
+      async (request, _reply, now) => {
+        const holder = await signedInHolder(request);
+        const there = await repository.secondStep(holder.user.id);
+        if (!there || there.confirmedAt || !secrets) throw new Refusal(409, { message: "Start the second step first." });
+        await admit([codeKey(holder.user.id), addressKey(request.ip)], now);
+        const secret = await secrets.read(there.secret);
+        const code = typeof request.body?.code === "string" ? request.body.code : "";
+        const step = secret ? matchingStep(secret, code, now, there.lastStep) : undefined;
+        if (step === undefined || !(await repository.takeStep(holder.user.id, step))) {
+          await limits.fail(codeKey(holder.user.id), request.ip, now);
+          throw new Refusal(400, { message: "Wrong code. Check the time on your device and try again.", reason: "wrong" });
+        }
+        const codes = newRecoveryCodes();
+        await repository.putSecondStep(holder.user.id, there.secret, now);
+        await repository.putRecoveryCodes(holder.user.id, codes.map(recoveryHash));
+        await changed(await ownContext(holder), holder.user.id, "secondstep.enabled");
+        return { recoveryCodes: codes };
+      });
+  }
+
+  /* ---- capabilities ---- */
+
+  const capability = <Input,>(definition: Capability["definition"], run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  /** A person's own ways in, changed by the person on the page: never by an app, a service account or a flow. */
+  const personally = (context: ExecutionContext) => {
+    if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only you, on the workspace's own page, change how you sign in.");
+    return context.actor.id;
+  };
+  const left = async (userId: string) => (await repository.passkeys(userId)).length + ((await repository.password(userId)) ? 1 : 0);
+  const forgetSecondStep = async (userId: string) => {
+    const there = await repository.secondStep(userId);
+    if (!there) return false;
+    await repository.removeSecondStep(userId);
+    await secrets?.write("", there.secret).catch(() => undefined);
+    return Boolean(there.confirmedAt);
+  };
+
+  const capabilities: Capability[] = [
+    capability<Record<string, never>>(accountCapabilities.get, async (_input, context) => waysIn(personally(context))),
+    capability<{ id: string; name: string }>(accountCapabilities.renamePasskey, async ({ id, name }, context) => {
+      const user = personally(context);
+      const text = name.trim();
+      if (!text) throw new WorkspaceError("invalid_input", "A passkey needs a name.");
+      if (!(await repository.renamePasskey(user, id, text.slice(0, 100)))) throw new WorkspaceError("not_found", "You have no such passkey.");
+      await changed(context, user, "passkey.renamed");
+      return waysIn(user);
+    }),
+    capability<{ id: string }>(accountCapabilities.removePasskey, async ({ id }, context) => {
+      const user = personally(context);
+      if (!(await repository.passkey(id)) || (await repository.passkey(id))!.userId !== user) throw new WorkspaceError("not_found", "You have no such passkey.");
+      if (await left(user) <= 1) throw new WorkspaceError("conflict", "This is your last way to sign in. Add another passkey or a password first.");
+      await repository.removePasskey(user, id);
+      await changed(context, user, "passkey.removed");
+      return waysIn(user);
+    }),
+    capability<Record<string, never>>(accountCapabilities.removePassword, async (_input, context) => {
+      const user = personally(context);
+      if (!(await repository.password(user))) throw new WorkspaceError("not_found", "You have no password.");
+      if (!(await repository.passkeys(user)).length) throw new WorkspaceError("conflict", "Your password is your last way to sign in. Add a passkey first.");
+      await repository.removePassword(user);
+      await forgetSecondStep(user);
+      await changed(context, user, "password.removed");
+      return waysIn(user);
+    }),
+    capability<Record<string, never>>(accountCapabilities.disableSecondStep, async (_input, context) => {
+      const user = personally(context);
+      if (await forgetSecondStep(user)) await changed(context, user, "secondstep.disabled");
+      return waysIn(user);
+    }),
+    capability<{ userId: string }>(accountCapabilities.recoveryLink, async ({ userId }, context) => {
+      if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A recovery link is issued by an administrator on the workspace's own page.");
+      const deployment = context.scopes.includes("admin");
+      if (!administers(context.role) && !deployment) throw new WorkspaceError("forbidden", "Only the organization's administrators issue recovery links.");
+      if (userId === context.actor.id) throw new WorkspaceError("forbidden", "You cannot issue a recovery link for yourself. Ask another administrator.");
+      const theirs = await memberships.of(userId);
+      const here = theirs.find((entry) => entry.id === context.workspace);
+      if (!here && !deployment) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+      if (!(await repository.ownAccountOf(userId))) throw new WorkspaceError("precondition_failed", "This member signs in with the company's sign-in service. Their access is recovered there.");
+      if (await repository.isAdministrator(userId)) throw new WorkspaceError("forbidden", "A deployment administrator recovers with the command on the server's machine.");
+      if (!deployment) {
+        // An organization's administrator vouches for their own members alone: someone who belongs elsewhere too is that place's as well.
+        if (theirs.length > 1) throw new WorkspaceError("forbidden", "This member belongs to other organizations too. A deployment administrator issues their recovery link.");
+        if (here?.role === "owner" && context.role !== "owner") throw new WorkspaceError("forbidden", "Only an owner issues a recovery link for an owner.");
+      }
+      const now = clock();
+      const token = random();
+      const expiresAt = now + await setting<number>("identity.administratorLinkHours", 24) * 60 * 60 * 1000;
+      await repository.putAccountLink({ id: sha256(token), kind: "recovery", userId, issuedBy: context.actor.id, createdAt: now, expiresAt });
+      return { link: `${page.origin}/#/recover/${token}`, expiresAt };
+    }),
+  ];
+
+  /**
+   * The account a company's provider's person is bound to at their first sign-in there, by an organization's rule
+   * (`identity.providerBinding`): the account of the workspace's own with the address the provider verified, while it is
+   * an active member of an organization that confirmed binding by address. `undefined`: nothing is bound (ID-04).
+   */
+  async function bindable(who: { issuer: string; email?: string; emailVerified: boolean }): Promise<{ userId: string; organizations: string[] } | undefined> {
+    if (!who.emailVerified || !who.email) return undefined;
+    const account = await repository.ownAccount(who.email);
+    if (!account) return undefined;
+    if ((await repository.identitiesOf(account.userId)).some((identity) => identity.issuer === who.issuer)) return undefined;
+    const organizations: string[] = [];
+    for (const organization of await memberships.of(account.userId)) {
+      if (await setting<string>("identity.providerBinding", "off", { organization: organization.id }) === "address") organizations.push(organization.id);
+    }
+    return organizations.length ? { userId: account.userId, organizations } : undefined;
+  }
+  /** Tells each organization whose rule bound the account. */
+  async function bound(user: User, issuer: string, organizations: string[]) {
+    for (const organization of organizations) {
+      await events?.publish(systemContext(organization, user), accountEvents.bound.type, { account: user.id, issuer }, { subject: user.id });
+    }
+  }
+
+  return { serve, capabilities, bindable, bound };
+}
+
+const problemText: Record<string, string> = {
+  short: "Use at least 12 characters. A few words together are easy to remember.",
+  long: "Use at most 128 characters.",
+  common: "That password is too common. Choose one that others would not guess.",
+  personal: "Don't use your name or address as your password.",
+};
+
+/** A set-up link for the first administrator, from the server's machine. Answers the token to put in the address. */
+export async function setupLink(repository: AccountsRepository, email: string, now: number) {
+  const token = random();
+  await repository.putAccountLink({ id: sha256(token), kind: "setup", email: email.toLowerCase(), issuedBy: "machine", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
+  return token;
+}
+
+/** A recovery link from the server's machine, for an owner or administrator who lost every way in. */
+export async function machineRecoveryLink(repository: AccountsRepository, userId: string, now: number) {
+  const token = random();
+  await repository.putAccountLink({ id: sha256(token), kind: "recovery", userId, issuedBy: "machine", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
+  return token;
+}

@@ -237,8 +237,36 @@ export const BRIDGE = "open-workspace.sites/1";
  * What a page may ask: its own display information, and for each binding of the Site what the visitor may do with it,
  * its records, one more record and a download. A request names a binding and never a file, a worksheet or a range.
  */
-export const bridgeActions = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check"] as const;
+export const bridgeActions = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
+
+/**
+ * What the workspace's page tells a page that asked for `binding.live` (S3), on the port of that request, for as long
+ * as the frame is open. A notice carries no data: `binding.changed` says that the workbook behind a binding changed, and
+ * the page asks for the records again, as its visitor and checked again; `binding.access` says what the visitor may do
+ * with a binding now, which takes data off the page the moment reading ends.
+ */
+export interface BridgeNotice {
+  bridge: typeof BRIDGE;
+  notice: "binding.changed" | "binding.access";
+  /** The binding's id, and the name a page declares it by. */
+  binding: string;
+  name: string;
+  access?: BindingAccess;
+}
+
+/**
+ * What only the workspace's page asks about a frame, never the page in it (`POST /workspace-api/sites/frame-data` with
+ * this action): each binding with what the visitor may do now, and, for one they may read, the workbook's file id, so
+ * that the page can tell which of the live channel's events are about it. The id is the visitor's to know, since they
+ * may read the file; it is not passed on to the Site's page.
+ */
+export const FRAME_WATCH = "binding.watch";
+export interface BindingWatch {
+  bindings: { id: string; name: string; access: BindingAccess; source?: string }[];
+}
+/** The events of the live channel that tell the workspace's page a workbook changed: Drive's copy saved, or a program's tool. */
+export const bindingLiveEvents = ["files.file.saved", "office.document.changed"] as const;
 
 export const siteEventTypes = [
   "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
@@ -517,5 +545,20 @@ export interface BoundExport {
   content: string;
 }
 
-/** How often an open page asks whether its visitor may still see a binding's data: access taken away shows within 5 seconds (SITE-14). */
+/**
+ * A record a form would add, worked out without being saved (S3): the values the visitor tried, the fields the server
+ * fills, and what the sheet's formulas make of them. Nothing of it is kept, and nobody else sees it.
+ */
+export interface BoundTrial {
+  binding: string;
+  state: "unsaved";
+  /** The record's visible and writable fields, by header, as they would be written and worked out. */
+  record: Record<string, BoundValue>;
+}
+
+/**
+ * How often the workspace's page asks whether its visitor may still see the bindings of an open frame, all of them in
+ * one request: access taken away shows within 5 seconds (SITE-14). Values themselves are not asked for on a clock; the
+ * live channel says when a workbook changed (S3).
+ */
 export const BINDING_RECHECK_MS = 4000;

@@ -31,6 +31,14 @@ export interface WorkspaceSummary {
 export type JoinPolicy = "invitation" | "domain" | "anyone";
 export const joinPolicies: readonly JoinPolicy[] = ["invitation", "domain", "anyone"];
 
+/**
+ * Who sees a group's members (PEO-009): `organization`, everyone who finds the group in the directory; `members`, only
+ * the people in the group, directly or through a group it holds. The organization's administrators and the group's own
+ * administrators always do. Its name, description and size are seen by everyone who finds the group either way.
+ */
+export type GroupMembersVisibility = "organization" | "members";
+export const groupMembersVisibilities: readonly GroupMembersVisibility[] = ["organization", "members"];
+
 /** A member's standing. A suspended member keeps their files and grants and cannot sign in to the organization. */
 export type MembershipState = "active" | "suspended";
 
@@ -39,6 +47,8 @@ export interface Organization {
   name: string;
   joinPolicy: JoinPolicy;
   createdAt: number;
+  /** Who sees a group's members (PE2). The stores always answer it; absent when made, which means `organization`. */
+  groupMembers?: GroupMembersVisibility;
 }
 
 /** A person in an organization, as its administrators see them. */

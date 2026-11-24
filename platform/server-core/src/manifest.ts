@@ -1,5 +1,6 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
 import { declarationProblems } from "@open-workspace/core/ontology";
+import { dataKinds } from "./data-policy.ts";
 import { MODEL_USE_ID, modelKinds, modelNeeds } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
@@ -39,6 +40,9 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
         if (use.kind !== "embedding" || !setting || setting.type !== "boolean" || !setting.scopes.includes("organization")) {
           problems.push(`${manifest.id}: the private connection setting of ${use.id} must be its own organization boolean for an embedding use.`);
         }
+      }
+      for (const kind of use.sends ?? []) {
+        if (!(dataKinds as readonly string[]).includes(kind)) problems.push(`${manifest.id}: the use ${use.id} sends ${kind}, which is not one of ${dataKinds.join(", ")}.`);
       }
       for (const need of use.needs ?? []) {
         if (!modelNeeds.includes(need)) problems.push(`${manifest.id}: the use ${use.id} needs ${need}, which is not one of ${modelNeeds.join(", ")}.`);

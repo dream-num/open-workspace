@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { loadDeployment } from "@open-workspace/server-core/config/loader";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
+import { createConfiguration } from "@open-workspace/server-core/config/service";
+import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
+import { memoryModels } from "./memory.ts";
+import { budgetOf, monthStart, organizationPolicy, policyKeys, policySettings } from "./policy.ts";
+import type { ModelConnection, ModelEntry } from "./repository.ts";
+
+/* The organization's policy (A2) with its settings, the usage in memory and a stand-in for the region module. */
+
+const context: ExecutionContext = { workspace: "default", role: "member", actor: { id: "grace", name: "Grace", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "r1" };
+const NOW = Date.UTC(2026, 10, 20, 12);
+const connection = (id: string, more: Partial<ModelConnection> = {}): ModelConnection => ({
+  id, name: id === "c1" ? "Cloud" : "Own", preset: "openai-compatible", address: "https://api.example.com/v1", private: false,
+  limits: { concurrency: 1, timeoutMs: 1000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "olga", ...more,
+});
+const model: ModelEntry = { connection: "c1", model: "big", name: "Big", capabilities: ["chat"], corrected: false, enabled: true };
+const use = (more: Partial<ModelUseDeclaration> = {}): ModelUseDeclaration => ({ id: "minutes.summary", kind: "chat", label: "Summaries", description: "Summarizes.", ...more });
+
+function setUp(region?: RegionPolicyService) {
+  const repository = memoryConfig();
+  const configuration = createConfiguration({ definitions: policySettings, deployment: loadDeployment(policySettings, {}), repository, secrets: sealedSecrets(repository, Buffer.alloc(32)) });
+  const models = memoryModels();
+  const policy = organizationPolicy({ configuration, repository: models, region, now: () => NOW });
+  const set = async (key: string, value: unknown) => {
+    const own = await configuration.stored(key, "organization", { organization: "default" });
+    await configuration.change(key, "organization", { organization: "default" }, { value, expectedVersion: own.version, actor: "hedy" });
+  };
+  const spend = (micros: number, actor = context.actor, at = NOW) => models.addUsage({
+    id: crypto.randomUUID(), workspace: "default", at, actor, module: "minutes", use: "minutes.summary", connection: "c1", model: "big",
+    operation: "generate", costMicros: micros, durationMs: 1, outcome: "done", requestId: "r", attempt: 0,
+  });
+  return { configuration, models, policy, set, spend };
+}
+
+test("a model the organization does not allow is refused, and so is data it keeps on its own servers", async () => {
+  const { policy, set } = setUp();
+  const candidate = { connection: connection("c1"), model };
+  assert.equal(await policy.refuses(candidate, use(), context), undefined, "nothing set: every model is allowed");
+  await set(policyKeys.allowedModels, ["c2/big"]);
+  assert.match(await policy.refuses(candidate, use(), context) ?? "", /^Big is not among the models your organization allows/);
+  await set(policyKeys.allowedModels, ["c1/big"]);
+  await set(policyKeys.privateData, ["documents"]);
+  assert.equal(await policy.refuses(candidate, use({ sends: ["typed"] }), context), undefined);
+  assert.equal(await policy.refuses(candidate, use({ sends: ["documents"] }), context), "your organization keeps documents on its own servers, and Cloud is not one of them.");
+  assert.ok(await policy.refuses(candidate, use(), context), "a use that does not say what it sends is held to every kind");
+  assert.equal(await policy.refuses({ connection: connection("c1", { private: true }), model }, use({ sends: ["documents"] }), context), undefined);
+  await assert.rejects(() => set(policyKeys.privateData, ["secrets"]), WorkspaceError);
+  await assert.rejects(() => set(policyKeys.allowedModels, ["big"]), /<connection>\/<model>/);
+});
+
+test("the region module is asked to send to an outside host and to process in the connection's region, and records only a call about to be made", async () => {
+  const asked: string[] = [];
+  const region: RegionPolicyService = {
+    async check(_context, action, target) {
+      asked.push(`check ${action} ${target.region ?? "-"} ${target.destination ?? "-"}`);
+      if (action === "process" && target.region === "us-east") throw new WorkspaceError("forbidden", "Not in us-east.");
+    },
+    async decide(_context, action: ResidencyAction, target: ResidencyTarget) {
+      asked.push(`decide ${action} ${target.region ?? "-"} ${target.destination ?? "-"}`);
+      const limited = action === "process";
+      return { allowed: !(action === "process" && target.region === "us-east"), action, organizationRegion: "eu-central", limited, reason: "Not in us-east." };
+    },
+    async regionOf() { return "eu-central"; },
+    declareProviders() {},
+  };
+  const { policy } = setUp(region);
+  assert.equal(await policy.refuses({ connection: connection("c1", { region: "us-east" }), model }, use({ sends: ["typed"] }), context, { check: true }), "Not in us-east.");
+  assert.equal(await policy.refuses({ connection: connection("c1", { region: "us-east" }), model }, use({ sends: ["typed"] }), context), "Not in us-east.");
+  assert.equal(await policy.refuses({ connection: connection("c2", { private: true }), model }, use({ sends: ["typed"] }), context, { check: true }), undefined);
+  // An outside connection that says nothing of its region is not let through where processing is limited.
+  assert.match(await policy.refuses({ connection: connection("c1"), model }, use({ sends: ["typed"] }), context) ?? "", /^Cloud declares no region/);
+  assert.deepEqual(asked, [
+    "check send us-east api.example.com", "check process us-east -",
+    "decide send us-east api.example.com", "decide process us-east -",
+    "check process - -",
+    "decide send - api.example.com", "decide process - -",
+  ]);
+});
+
+test("a hard budget refuses batch work and warns interactive work as configured; the soft limit and a person's quota warn and stop", async () => {
+  const { configuration, models, policy, set, spend } = setUp();
+  assert.deepEqual([await policy.spent(use(), context, "batch"), await policy.warns!(use(), context, "batch")], [undefined, undefined], "no budget is set until someone sets one");
+  await set(policyKeys.monthlyLimit, 10);
+  await spend(8_999_999);
+  await spend(5_000_000, context.actor, monthStart(NOW) - 1);
+  assert.equal(await policy.warns!(use(), context, "batch"), undefined, "last month does not count");
+  await spend(1);
+  assert.equal(await policy.warns!(use(), context, "batch"), "Your organization's AI budget for this month is 90% used or more ($9.00 of $10.00).");
+  assert.equal(await policy.spent(use(), context, "batch"), undefined);
+  await spend(1_000_000);
+  assert.match(await policy.spent(use(), context, "batch") ?? "", /^your organization's AI budget for this month is used up \(\$10\.00 of \$10\.00\)\. Background work start/);
+  assert.equal(await policy.spent(use(), context, "interactive"), undefined);
+  assert.match(await policy.warns!(use(), context, "interactive") ?? "", /Work you wait for goes on for now/);
+  assert.equal(await policy.spent(use({ priority: "batch" }), context), await policy.spent(use(), context, "batch"), "a use's own priority holds when the call names none");
+  await set(policyKeys.interactive, "refuse");
+  assert.ok(await policy.spent(use(), context, "interactive"));
+
+  // A person's quota: Grace reached hers, Hedy did not.
+  await set(policyKeys.monthlyLimit, 100);
+  await set(policyKeys.personMonthlyLimit, 5);
+  assert.match(await policy.spent(use(), context, "batch") ?? "", /^your own AI quota for this month is used up/);
+  const hedy = { ...context, actor: { id: "hedy", name: "Hedy", kind: "person" as const } };
+  assert.equal(await policy.spent(use(), hedy, "batch"), undefined);
+  const state = await budgetOf(configuration, models, hedy, NOW);
+  assert.deepEqual([state.state, state.spentMicros, state.limitMicros, state.personSpentMicros, state.personLimitMicros], ["ok", 10_000_000, 100_000_000, 0, 5_000_000]);
+});

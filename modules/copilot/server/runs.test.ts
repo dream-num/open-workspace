@@ -221,3 +221,27 @@ test("a delegated tool uses its current grant role and scopes", async () => {
   assert.deepEqual(observed?.scopes, ["read"]);
   assert.equal(observed?.delegation?.grant, via.grant);
 });
+
+test("past the most tools a request takes, a tool the person named by a word of it is not the one cut", async () => {
+  const entry = (id: string, module: string): Partial<CatalogEntry> => ({
+    id, module, description: "Does something.", input: { type: "object" }, effect: "none", channels: ["mcp"], availability: { state: "ready" },
+  });
+  // 140 tools of other modules come first in the catalog, and the one asked for comes last.
+  const entries = [...Array.from({ length: 140 }, (_, index) => entry(`other${index}.thing.list`, `other${index}`)), entry("fixture.text.summarize", "fixture")];
+  const offered: string[][] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
+    provider: {
+      ...scripted(async () => ({ answer: "Done.", state: "done" })),
+      start(task, tools, hooks) { offered.push(tools.map((tool) => tool.capability)); return scripted(async () => ({ answer: "Done.", state: "done" })).start(task, tools, hooks); },
+    },
+  });
+  for (const prompt of ["Summarize the notes with the summary service.", "List my things."]) {
+    const started = await runs.start({ prompt }, ada);
+    for await (const _event of runs.follow(started.id, 0, ada, new AbortController().signal)) { /* to its end */ }
+  }
+  assert.equal(offered[0].length, 128);
+  assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
+  assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
+  runs.close();
+});

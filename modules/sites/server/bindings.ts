@@ -4,7 +4,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   BINDING_NAME, bindingFieldTypes, bindingOperations, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, SUBMISSION_ID,
   type BindingAccess, type BindingField, type BindingOperation, type BindingProblem, type BindingState, type BindingTarget, type BindingView,
-  type BoundExport, type BoundFilter, type BoundQuery, type BoundRecords, type BoundSubmission, type BoundValue, type DataBinding,
+  type BindingWatch, type BoundExport, type BoundFilter, type BoundQuery, type BoundRecords, type BoundSubmission, type BoundTrial, type BoundValue, type DataBinding,
 } from "@open-workspace/sites-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -56,6 +56,7 @@ export interface BindingInput {
 interface RangeFound { state: "found"; sheet: { id: string; name: string }; range: string; headers: string[]; rows: BoundValue[][] }
 interface RangeMissing { state: "missing"; missing: "sheet" | "name" | "table" }
 interface RangeAppended { state: "appended"; row: number; record: Record<string, BoundValue> }
+interface RangeTried { state: "tried"; row: number; record: Record<string, BoundValue> }
 
 export interface BindingsOptions {
   repository: SitesRepository;
@@ -72,6 +73,7 @@ export interface BindingsOptions {
 const READ = "office.range.read";
 const APPEND = "office.range.append";
 const NAME = "office.range.name";
+const TRY = "office.range.try";
 
 const noAccess = "The data shown here is kept in a sheet that has not been shared with you. Ask the sheet's owner for access.";
 const noEdit = "Adding a record here needs permission to edit the sheet it is kept in, which you have not been given. Ask the sheet's owner to let you edit it. Access to this one form alone cannot be given yet.";
@@ -247,6 +249,41 @@ export function bindings(options: BindingsOptions) {
     if (sort) rows = [...rows].sort((left, right) => compared(value(left, sort.field), value(right, sort.field)) * (sort.descending ? -1 : 1));
     return { fields, rows: rows.map((row) => Object.fromEntries(fields.map((field) => [field.header, value(row, field)]))) };
   }
+
+  /**
+   * The record a form sends, checked against the binding: every value is for a field a form may set, of its type, and
+   * for a record to keep the required ones are there. The fields the server fills are added: who submitted, as the
+   * organization knows the caller, and the headers that take the time of the change.
+   */
+  async function recordFor(context: ExecutionContext, binding: DataBinding, values: Record<string, unknown>, complete: boolean) {
+    for (const header of Object.keys(values)) {
+      const field = binding.fields.find((entry) => entry.header === header);
+      const refuse = (why: string) => new WorkspaceError("forbidden", `${header} ${why}`, { detail: { binding: binding.id, fields: binding.fields.filter((entry) => entry.writable).map((entry) => entry.header) }, retryable: false });
+      if (!field) throw refuse("is not a field of this binding, so a record cannot set it.");
+      if (field.filledBy) throw refuse(`is filled by the server with ${field.filledBy === "time" ? "the time of the submission" : "who submitted"}; a page cannot set it.`);
+      if (!field.writable) throw refuse("is not a field a form may set.");
+    }
+    const record: Record<string, BoundValue> = {};
+    const missing: string[] = [];
+    for (const field of binding.fields.filter((entry) => entry.writable)) {
+      const value = written(field, values[field.header]);
+      if (value === null && field.required) missing.push(field.header);
+      if (value !== null) record[field.header] = value;
+    }
+    if (complete && missing.length) throw new WorkspaceError("invalid_input", `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} required.`, { detail: { fields: missing } });
+    const submitters = binding.fields.filter((field) => field.filledBy === "submitter");
+    if (submitters.length) {
+      const person = (await memberships?.people(context.workspace, [context.actor.id]).catch(() => []))?.[0];
+      const who = person?.email ? `${person.name} <${person.email}>` : person?.name ?? context.actor.name;
+      for (const field of submitters) record[field.header] = who;
+    }
+    const stamp = binding.fields.filter((field) => field.filledBy === "time").map((field) => field.header);
+    return { record, stamp };
+  }
+
+  /** A record's fields a visitor is shown: the visible and the writable ones, each as its type shows it. */
+  const shownRecord = (binding: DataBinding, record: Record<string, BoundValue>) =>
+    Object.fromEntries(binding.fields.filter((field) => field.visible || field.writable).map((field) => [field.header, shown(record[field.header] ?? null, field.type)]));
 
   /* ---- changing what a Site is bound to ---- */
 
@@ -474,29 +511,7 @@ export function bindings(options: BindingsOptions) {
       if (!await may(context, binding, "edit")) {
         throw new WorkspaceError("forbidden", await may(context, binding, "read") ? noEdit : noAccess, { detail: { binding: binding.id, name: binding.name }, retryable: false });
       }
-      for (const header of Object.keys(values)) {
-        const field = binding.fields.find((entry) => entry.header === header);
-        const refuse = (why: string) => new WorkspaceError("forbidden", `${header} ${why}`, { detail: { binding: binding.id, fields: binding.fields.filter((entry) => entry.writable).map((entry) => entry.header) }, retryable: false });
-        if (!field) throw refuse("is not a field of this binding, so a record cannot set it.");
-        if (field.filledBy) throw refuse(`is filled by the server with ${field.filledBy === "time" ? "the time of the submission" : "who submitted"}; a page cannot set it.`);
-        if (!field.writable) throw refuse("is not a field a form may set.");
-      }
-      const record: Record<string, BoundValue> = {};
-      const missing: string[] = [];
-      for (const field of binding.fields.filter((entry) => entry.writable)) {
-        const value = written(field, values[field.header]);
-        if (value === null && field.required) missing.push(field.header);
-        if (value !== null) record[field.header] = value;
-      }
-      if (missing.length) throw new WorkspaceError("invalid_input", `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} required.`, { detail: { fields: missing } });
-      // Who submitted is the caller as their organization knows them; when is the server's time, written with the record.
-      const submitters = binding.fields.filter((field) => field.filledBy === "submitter");
-      if (submitters.length) {
-        const person = (await memberships?.people(context.workspace, [context.actor.id]).catch(() => []))?.[0];
-        const who = person?.email ? `${person.name} <${person.email}>` : person?.name ?? context.actor.name;
-        for (const field of submitters) record[field.header] = who;
-      }
-      const stamp = binding.fields.filter((field) => field.filledBy === "time").map((field) => field.header);
+      const { record, stamp } = await recordFor(context, binding, values, true);
       const key = `sites.binding:${site}:${binding.id}:${submission}`;
       const added = await office<RangeAppended | RangeMissing>(context, APPEND, {
         id: binding.source.id, sheet: binding.sheet.id, ...targetInput(binding.target), record, ...(stamp.length ? { stamp } : {}),
@@ -514,8 +529,43 @@ export function bindings(options: BindingsOptions) {
       // The same submission tells of itself once, however often it is sent.
       const event = createHash("sha256").update(`${context.workspace}\u0000${context.actor.id}\u0000${key}`).digest("hex");
       await events?.publish(context, "sites.binding.submitted", { site, binding: binding.id, submission }, { subject: site, id: `sites-submission-${event}` });
-      const visible = binding.fields.filter((field) => field.visible || field.writable);
-      return { binding: binding.id, submission, state: "saved", record: Object.fromEntries(visible.map((field) => [field.header, shown(added.record[field.header] ?? null, field.type)])) };
+      return { binding: binding.id, submission, state: "saved", record: shownRecord(binding, added.record) };
+    },
+    /**
+     * Works out the record a form would add, without adding it (S3): the values are checked as a submission's are, but
+     * a record may still be incomplete, and the sheet's formulas are worked out over them in a copy of the workbook
+     * that is let go of unsaved. It needs to read the workbook, not to edit it, so a visitor who may only look can
+     * try values; what comes back are the binding's own fields of that one record, nothing else of the workbook.
+     */
+    async trial(context: ExecutionContext, site: string, given: string, values: Record<string, unknown>, version?: number): Promise<BoundTrial> {
+      const binding = bindingIn(await versionFor(context, site, version), given);
+      if (!binding.operations.includes("append")) throw new WorkspaceError("forbidden", "This binding does not take new records, so there is nothing to try.", { retryable: false });
+      if (!await may(context, binding, "read")) throw new WorkspaceError("forbidden", noAccess, { detail: { binding: binding.id, name: binding.name }, retryable: false });
+      const { record, stamp } = await recordFor(context, binding, values, false);
+      const tried = await office<RangeTried | RangeMissing>(context, TRY, {
+        id: binding.source.id, sheet: binding.sheet.id, ...targetInput(binding.target), record, ...(stamp.length ? { stamp } : {}),
+      }).catch((error: unknown) => {
+        if (!isWorkspaceError(error)) throw error;
+        if (error.code === "invalid_input" && /no column headed/.test(error.message)) throw needsRepair(binding, "field", error.message);
+        if (error.code === "not_found" || error.code === "forbidden") throw new WorkspaceError("forbidden", noAccess, { detail: { binding: binding.id, name: binding.name }, retryable: false });
+        throw error;
+      });
+      if (tried.state === "missing") throw needsRepair(binding, tried.missing);
+      return { binding: binding.id, state: "unsaved", record: shownRecord(binding, tried.record) };
+    },
+    /**
+     * What the workspace's page around an open frame asks while it stays open, for all the frame's bindings at once:
+     * what the visitor may do with each now, and the workbook of each they may read, so that the page can tell which
+     * events of the live channel are about it (S3). Never a workbook the visitor may not read.
+     */
+    async watched(context: ExecutionContext, site: string, version?: number): Promise<BindingWatch> {
+      const found = await versionFor(context, site, version);
+      const watched: BindingWatch["bindings"] = [];
+      for (const binding of bindingsOf(found)) {
+        const access = await accessTo(context, binding);
+        watched.push({ id: binding.id, name: binding.name, access, ...(access.read ? { source: binding.source.id } : {}) });
+      }
+      return { bindings: watched };
     },
     /**
      * A download of a binding's records. Checked on its own, here and not at a button: the binding offers downloads,

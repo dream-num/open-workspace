@@ -2,8 +2,8 @@ import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
-  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow,
 } from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -63,6 +63,10 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const putCallback = sql(`INSERT INTO automation_callbacks (${callbackColumns}) VALUES (${places(callbackColumns)})
     ON CONFLICT (id) DO UPDATE SET state = excluded.state, expires_at = excluded.expires_at, settled_at = excluded.settled_at, status = excluded.status, schema = excluded.schema, body = excluded.body`);
   const settleCallback = sql("UPDATE automation_callbacks SET state = ?, settled_at = ?, body = ? WHERE id = ? AND state = 'pending'");
+  const addWait = sql(`INSERT INTO automation_waits (${waitColumns}) VALUES (${places(waitColumns)}) ON CONFLICT DO NOTHING`);
+  const waitOf = sql("SELECT * FROM automation_waits WHERE run_id = ? AND step_key = ?");
+  const waitById = sql("SELECT * FROM automation_waits WHERE workspace_id = ? AND id = ?");
+  const settleWait = sql("UPDATE automation_waits SET state = ?, settled_at = ?, body = ?, settled_by = ? WHERE id = ? AND state = 'pending'");
   return repositoryOf<AutomationRepository>(database, {
     connections: (workspace) => (connections.all(workspace) as ConnectionRow[]).map(connectionRow),
     connection: (workspace, id) => { const row = connection.get(workspace, id) as ConnectionRow | undefined; return row && connectionRow(row); },
@@ -84,6 +88,18 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     callbackOf: (run, step) => { const row = callbackOf.get(run, step) as CallbackRow | undefined; return row && callbackRow(row); },
     putCallback: (wait) => void putCallback.run(...callbackValues(wait)),
     settleCallback: (id, state, at, body) => settleCallback.run(state, at, body === undefined ? null : JSON.stringify(body), id).changes > 0,
+    addWait: (wait) => addWait.run(...waitValues(wait) as never[]).changes > 0,
+    waitOf: (run, step) => { const row = waitOf.get(run, step) as WaitRow | undefined; return row && waitRow(row); },
+    wait: (workspace, id) => { const row = waitById.get(workspace, id) as WaitRow | undefined; return row && waitRow(row); },
+    waits: (workspace, { kind, state, eventType, limit }) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (kind) { where.push("kind = ?"); values.push(kind); }
+      if (state) { where.push("state = ?"); values.push(state); }
+      if (eventType) { where.push("event_type = ?"); values.push(eventType); }
+      return (database.prepare(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values as never[], limit) as WaitRow[]).map(waitRow);
+    },
+    settleWait: (id, state, at, body, by) => settleWait.run(state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id).changes > 0,
 
 
     documentFlows: (workspace) => (documentFlows.all(workspace) as DocumentFlowRow[]).map(documentFlowRow),

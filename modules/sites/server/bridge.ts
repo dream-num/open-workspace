@@ -9,8 +9,15 @@
  * is a read-only list with paging and sorting, `<form data-workspace-form="<binding>">` adds one record, and
  * `data-workspace-download="<binding>"` on a button downloads the list. A page may also ask itself, through
  * `window.workspace.bindings`. Either way a request names a binding and fields of it, nothing of the sheet. What comes
- * from a sheet is put into the page as text, never as markup, since other people wrote it. While a page stays open
- * it asks every few seconds whether its visitor may still see each binding, and takes the data off the page when not.
+ * from a sheet is put into the page as text, never as markup, since other people wrote it.
+ *
+ * Live (S3): the script asks the workspace's page for `binding.live` and keeps that request's port, on which it is told
+ * when the workbook behind a binding changed and when what the visitor may do with a binding changed. A list reads its
+ * records again on the first, as the visitor, through the same request as before; every component follows the second,
+ * so data leaves the page the moment reading ends. A change is told once whoever made it, the page itself included,
+ * and only reading follows it, so nothing a page does on a notice causes another. Where the workspace's page offers no
+ * live values, the script asks every few seconds instead, as S2 did. A form declared with `data-workspace-try` also
+ * shows what the record would be, the sheet's formulas worked out over the values typed, before anything is saved.
  *
  * Plain JavaScript, as it runs in whatever the page is; written once here and served as it is.
  */
@@ -20,7 +27,7 @@ export const bridgeScript = String.raw`(() => {
   const site = script ? script.dataset.site : undefined;
   const host = script ? script.dataset.host : undefined;
   const BRIDGE = "open-workspace.sites/1";
-  const ACTIONS = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check"];
+  const ACTIONS = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live"];
   const RECHECK = 4000;
   const ticket = window.location.pathname.split("/")[2];
   const refusal = (code, message) => Object.assign(new Error(message), { code });
@@ -50,12 +57,52 @@ export const bridgeScript = String.raw`(() => {
   const newSubmission = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => ("0" + byte.toString(16)).slice(-2)).join("");
   let described;
   const describe = () => described || (described = request("binding.list").catch((error) => { described = undefined; throw error; }));
+
+  // The live notices of the workspace's page, on the one port it keeps for this page (S3).
+  const listeners = new Set();
+  let live;
+  function openLive() {
+    if (live) return live;
+    live = new Promise((resolve) => {
+      if (window.parent === window || !host || !site || !ticket) return resolve(false);
+      const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      const channel = new MessageChannel();
+      let answered = false;
+      const timeout = setTimeout(() => { if (!answered) { answered = true; channel.port1.close(); resolve(false); } }, 10000);
+      channel.port1.onmessage = ({ data }) => {
+        if (!data || data.bridge !== BRIDGE) return;
+        if (!answered) {
+          if (data.id !== id) return;
+          answered = true;
+          clearTimeout(timeout);
+          if (!data.ok) { channel.port1.close(); return resolve(false); }
+          return resolve(true);
+        }
+        if (data.notice !== "binding.changed" && data.notice !== "binding.access") return;
+        const notice = { type: data.notice === "binding.changed" ? "changed" : "access", binding: data.binding, name: data.name, access: data.access };
+        listeners.forEach((listener) => { if (listener.binding === notice.binding || listener.binding === notice.name) listener.handle(notice); });
+        document.dispatchEvent(new CustomEvent("workspace:binding", { detail: notice }));
+      };
+      window.parent.postMessage({ bridge: BRIDGE, id, action: "binding.live", site, ticket }, host, [channel.port2]);
+    });
+    return live;
+  }
+  /** Calls handle with each notice about a binding, by its name or id: { type: "changed" } or { type: "access", access }. */
+  function listen(binding, handle) {
+    const listener = { binding, handle };
+    listeners.add(listener);
+    openLive();
+    return () => listeners.delete(listener);
+  }
+
   const bindings = Object.freeze({
     list: () => describe().then((found) => found.bindings),
     query: (binding, query) => request("binding.query", Object.assign({}, query, { binding })),
     append: (binding, values, submission) => request("binding.append", { binding, values, submission: submission || newSubmission() }),
+    try: (binding, values) => request("binding.try", { binding, values: values || {} }),
     download: (binding, query) => request("binding.export", Object.assign({}, query, { binding })),
     check: (binding) => request("binding.check", { binding }),
+    watch: (binding, handle) => listen(binding, handle),
   });
   const api = Object.freeze({ site, request, info: () => request("site.info"), bindings });
   Object.defineProperty(window, "workspace", { value: api });
@@ -72,20 +119,30 @@ export const bridgeScript = String.raw`(() => {
     host.replaceChildren(make("p", "workspace-message workspace-" + kind, text));
     host.setAttribute("data-workspace-state", kind);
   }
-  /** Asks while the page stays open whether the visitor may still use a binding, and tells the component when that changes. */
-  function watch(name, onChange) {
-    let last;
-    const ask = () => {
-      if (document.visibilityState === "hidden") return;
-      bindings.check(name).then((access) => {
-        const now = JSON.stringify([access.read, access.append, access.download]);
-        if (last !== undefined && last !== now) onChange(access);
-        last = now;
-      }, () => undefined);
-    };
-    ask();
-    setInterval(ask, RECHECK);
-    document.addEventListener("visibilitychange", ask);
+  /**
+   * Tells a component while the page stays open when the visitor's access to a binding changes, and when its workbook
+   * changed. Live, the workspace's page says both; without it, access is asked every few seconds, as S2 did.
+   */
+  function watch(name, onChange, onData) {
+    listen(name, (notice) => {
+      if (notice.type === "access" && notice.access) onChange(notice.access);
+      else if (notice.type === "changed" && onData) onData();
+    });
+    openLive().then((isLive) => {
+      if (isLive) return;
+      let last;
+      const ask = () => {
+        if (document.visibilityState === "hidden") return;
+        bindings.check(name).then((access) => {
+          const now = JSON.stringify([access.read, access.append, access.download]);
+          if (last !== undefined && last !== now) onChange(access);
+          last = now;
+        }, () => undefined);
+      };
+      ask();
+      setInterval(ask, RECHECK);
+      document.addEventListener("visibilitychange", ask);
+    });
   }
 
   function drawList(host, view, texts) {
@@ -145,8 +202,9 @@ export const bridgeScript = String.raw`(() => {
       });
     }
     if (view.access.read) load(); else message(host, texts.noAccess, "no-access");
-    // Access taken away takes the records off the page; access given shows them.
-    watch(name, (access) => { if (access.read) load(); else message(host, texts.noAccess, "no-access"); });
+    // Access taken away takes the records off the page; access given shows them; a changed workbook is read again.
+    watch(name, (access) => { if (access.read) load(); else message(host, texts.noAccess, "no-access"); },
+      () => { if (host.getAttribute("data-workspace-state") === "ready") load(); });
     host.addEventListener("workspace:refresh", () => { if (host.getAttribute("data-workspace-state") === "ready") load(); });
   }
 
@@ -181,17 +239,30 @@ export const bridgeScript = String.raw`(() => {
     status.setAttribute("role", "status");
     const say = (text, kind) => { status.textContent = text; form.setAttribute("data-workspace-state", kind); };
     const controls = () => Array.from(form.querySelectorAll("input, select, textarea, button"));
+    // What the record would be, worked out by the sheet and not saved, for a form that asks for it (S3).
+    const trying = form.hasAttribute("data-workspace-try");
+    let canAppend = false;
     const allow = (access) => {
-      controls().forEach((control) => { control.disabled = !access.append; });
+      canAppend = access.append;
+      // Someone who may read the sheet and not add to it may still type values to try them; nothing sends them.
+      controls().forEach((control) => {
+        const sends = control.tagName === "BUTTON" || control.type === "submit";
+        control.disabled = !access.append && !(trying && access.read && !sends);
+      });
       if (access.append) say("", "ready"); else say(access.read ? texts.cannotSubmit : texts.noAccess, "no-access");
     };
     allow(view.access);
-    watch(name, allow);
-    let submission = newSubmission();
-    let busy = false;
-    const submit = () => {
-      if (busy || !form.reportValidity()) return;
-      busy = true;
+    let preview = form.querySelector("[data-workspace-preview]");
+    if (trying && !preview) {
+      preview = make("div", "workspace-preview");
+      preview.setAttribute("data-workspace-preview", "");
+      form.insertBefore(preview, status);
+    }
+    if (preview) preview.setAttribute("aria-live", "polite");
+    const shownFields = view.fields.filter((field) => field.visible);
+    let tryTimer;
+    let tried = 0;
+    const formValues = () => {
       const values = {};
       writable.forEach((field) => {
         const control = form.elements.namedItem(field.header);
@@ -199,6 +270,38 @@ export const bridgeScript = String.raw`(() => {
         if (field.type === "boolean") values[field.header] = Boolean(control.checked);
         else if (control.value !== "") values[field.header] = field.type === "number" ? Number(control.value) : control.value;
       });
+      return values;
+    };
+    const tryNow = () => {
+      if (!trying) return;
+      const values = formValues();
+      if (!Object.keys(values).some((header) => values[header] !== false)) { preview.replaceChildren(); preview.removeAttribute("data-workspace-state"); return; }
+      const asked = ++tried;
+      preview.setAttribute("data-workspace-state", "trying");
+      preview.replaceChildren(make("p", "workspace-message", texts.trying));
+      bindings.try(name, values).then((found) => {
+        if (asked !== tried) return;
+        const list = make("dl", "workspace-tried");
+        shownFields.forEach((field) => { list.append(make("dt", "", field.header), make("dd", "", shown(found.record[field.header]))); });
+        preview.setAttribute("data-workspace-state", "unsaved");
+        preview.replaceChildren(make("p", "workspace-message workspace-unsaved", texts.unsaved), list);
+      }, (error) => {
+        if (asked !== tried) return;
+        preview.setAttribute("data-workspace-state", "failed");
+        preview.replaceChildren(make("p", "workspace-message", error.code === "forbidden" && !/field|server/.test(error.message) ? texts.noAccess : error.message));
+      });
+    };
+    const tryLater = () => { if (!trying) return; clearTimeout(tryTimer); tryTimer = setTimeout(tryNow, 500); };
+    form.addEventListener("input", tryLater);
+    form.addEventListener("change", tryLater);
+    // A change of the workbook may change what the sheet works out: the values typed are tried again.
+    watch(name, allow, tryLater);
+    let submission = newSubmission();
+    let busy = false;
+    const submit = () => {
+      if (busy || !canAppend || !form.reportValidity()) return;
+      busy = true;
+      const values = formValues();
       say(texts.sending, "sending");
       const sending = controls();
       sending.forEach((control) => { control.disabled = true; });
@@ -206,11 +309,15 @@ export const bridgeScript = String.raw`(() => {
         // Only a record the workspace has saved takes a new id; anything else is sent again as the same record.
         submission = newSubmission();
         form.reset();
+        if (preview) { tried++; preview.replaceChildren(); preview.removeAttribute("data-workspace-state"); }
         sending.forEach((control) => { control.disabled = false; });
         busy = false;
         say(texts.submitted, "saved");
         form.dispatchEvent(new CustomEvent("workspace:submitted", { bubbles: true, detail: saved }));
-        document.querySelectorAll("[data-workspace-list]").forEach((list) => list.dispatchEvent(new CustomEvent("workspace:refresh")));
+        // Live, the workbook's change reaches the lists as anyone's does, once; without it they are asked to read again.
+        openLive().then((isLive) => {
+          if (!isLive) document.querySelectorAll("[data-workspace-list]").forEach((list) => list.dispatchEvent(new CustomEvent("workspace:refresh")));
+        });
       }, (error) => {
         sending.forEach((control) => { control.disabled = false; });
         busy = false;

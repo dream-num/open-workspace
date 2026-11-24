@@ -72,7 +72,12 @@ export interface ConnectionsOptions {
   memberships?: Pick<Memberships, "groupsOf">;
   settings: ConnectionSettings;
   /** The run's side: waking a run that waits, and the context its work is asked for in. */
-  runner: { wake(workspace: string, run: string): Promise<unknown>; runContext(run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext };
+  runner: {
+    wake(workspace: string, run: string): Promise<unknown>;
+    runContext(run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext;
+    /** The context a run's tasks are queued in: the workspace's own for an organization's run (F3). Left out: `runContext`. */
+    taskContext?(run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext;
+  };
   /** Where requests the server makes for someone else may go. */
   rules(): Promise<AddressRules>;
   /** The server's own address, which a callback's address starts with. */
@@ -328,7 +333,7 @@ export function startConnections(options: ConnectionsOptions) {
         return { output: { state: "received", status: answer.status, body: current.body ?? null } };
       }
       const waiting = { ...made, status: answer.status };
-      await tasks.enqueue(CALLBACK_EXPIRE, { run: run.id, step: key }, runner.runContext(run, run.id), { idempotencyKey: expireKey(waiting), runAfter: waiting.expiresAt, priority: "batch" });
+      await tasks.enqueue(CALLBACK_EXPIRE, { run: run.id, step: key }, (runner.taskContext ?? runner.runContext)(run, run.id), { idempotencyKey: expireKey(waiting), runAfter: waiting.expiresAt, priority: "batch" });
       return { waiting: waitingFor(connection, waiting) };
     } catch (problem) {
       // A step that never got an answer is recorded as well, with why: the connection missing, off, not allowed, or out of reach.

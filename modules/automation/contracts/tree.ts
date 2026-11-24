@@ -11,7 +11,9 @@ import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
  *     switch naming its path; every path but the last ends with `then: exit`, so that a path leaves the block when it
  *     is done and the paths join again below it. The last case has no `when`: it is the path taken otherwise;
  *   - a loop is a `for` task, its body drawn inside a frame;
- *   - another `do` is a group drawn as a frame.
+ *   - another `do` is a group drawn as a frame;
+ *   - a `wait` (a length of time) and a `listen` (one event) are cards of durable runs (F3);
+ *   - a `try` is a frame with its steps, and below them the steps of its `catch`, taken when one of them fails (F3).
  *
  * Anything else (a `switch` that jumps elsewhere, a task kind F1 does not run) is read as `unknown`, drawn as a card
  * that names what it is, and refused by the checks. Edits only insert, move and remove whole tasks at the + points
@@ -30,6 +32,13 @@ export type FlowNode =
   | { kind: "branch"; name: string; pointer: string; task: FlowTask; condition: string; paths: FlowPath[] }
   | { kind: "loop"; name: string; pointer: string; task: FlowTask & { for: { in: string; each?: string; at?: string } }; sequence: string; body: FlowNode[] }
   | { kind: "group"; name: string; pointer: string; task: FlowTask; sequence: string; body: FlowNode[] }
+  | { kind: "wait"; name: string; pointer: string; task: FlowTask & { wait: unknown } }
+  | { kind: "listen"; name: string; pointer: string; task: FlowTask; event?: string }
+  | {
+    kind: "try"; name: string; pointer: string; task: FlowTask; sequence: string; body: FlowNode[];
+    /** The `catch`'s steps, and the variable the error is named by in them. */
+    handler: string; recovery: FlowNode[]; as: string;
+  }
   | { kind: "unknown"; name: string; pointer: string; task: FlowTask; what: string };
 
 export interface FlowPath {
@@ -92,6 +101,18 @@ export function readSequence(tasks: FlowTasks, sequence: string): FlowNode[] {
       const body = (task as { do: FlowTasks }).do ?? [];
       return { kind: "loop", name, pointer, task: task as FlowTask & { for: { in: string } }, sequence: `${pointer}/do`, body: readSequence(body, `${pointer}/do`) };
     }
+    if (kind === "wait") return { kind, name, pointer, task: task as FlowTask & { wait: unknown } };
+    if (kind === "listen") {
+      const type = (task as { listen?: { to?: { one?: { with?: { type?: unknown } } } } }).listen?.to?.one?.with?.type;
+      return { kind, name, pointer, task, ...(typeof type === "string" ? { event: type } : {}) };
+    }
+    if (kind === "try") {
+      const spec = task as { try?: FlowTasks; catch?: { as?: string; do?: FlowTasks } };
+      return {
+        kind, name, pointer, task, sequence: `${pointer}/try`, body: readSequence(Array.isArray(spec.try) ? spec.try : [], `${pointer}/try`),
+        handler: `${pointer}/catch/do`, recovery: readSequence(Array.isArray(spec.catch?.do) ? spec.catch.do : [], `${pointer}/catch/do`), as: spec.catch?.as ?? "error",
+      };
+    }
     if (kind === "do") {
       const body = (task as { do: FlowTasks }).do ?? [];
       const paths = pathsOf(body, pointer);
@@ -115,6 +136,7 @@ export function* walk(nodes: FlowNode[]): Generator<FlowNode> {
   for (const node of nodes) {
     yield node;
     if (node.kind === "loop" || node.kind === "group") yield* walk(node.body);
+    if (node.kind === "try") { yield* walk(node.body); yield* walk(node.recovery); }
     if (node.kind === "branch") for (const path of node.paths) yield* walk(path.steps);
   }
 }
@@ -130,6 +152,9 @@ export function namesOf(document: FlowDocument): Set<string> {
       const [name, task] = entryOf(entry);
       names.add(name);
       visit((task as { do?: FlowTasks }).do);
+      const guarded = task as { try?: FlowTasks; catch?: { do?: FlowTasks } };
+      if (Array.isArray(guarded.try)) visit(guarded.try);
+      if (Array.isArray(guarded.catch?.do)) visit(guarded.catch.do);
     }
   };
   visit(document.do);
@@ -223,7 +248,8 @@ function pointerOf(document: FlowDocument, wanted: Record<string, FlowTask>): st
       const [name, task] = entryOf(entry);
       const pointer = taskPointer(sequence, index, name);
       if (entry === wanted) return pointer;
-      const inner = visit((task as { do?: FlowTasks }).do, `${pointer}/do`);
+      const inner = visit((task as { do?: FlowTasks }).do, `${pointer}/do`)
+        ?? visit((task as { try?: FlowTasks }).try, `${pointer}/try`) ?? visit((task as { catch?: { do?: FlowTasks } }).catch?.do, `${pointer}/catch/do`);
       if (inner) return inner;
     }
     return undefined;
@@ -324,6 +350,30 @@ export function loopTask(document: FlowDocument, over = "${ [] }"): { name: stri
   return { name, task: { for: { each: "item", in: over, at: "index" }, do: [] } };
 }
 
+/** A wait for a length of time, an hour unless said (F3). */
+export function waitTask(document: FlowDocument, duration = "PT1H"): { name: string; task: FlowTask } {
+  return { name: uniqueName(document, "wait"), task: { wait: duration } };
+}
+
+/** A wait for one event of a type (F3); what came is the step's output. */
+export function listenTask(document: FlowDocument, type: string): { name: string; task: FlowTask } {
+  const name = uniqueName(document, "waitFor");
+  return { name, task: { listen: { to: { one: { with: { type } } } }, export: exportAs(name) } };
+}
+
+/** A block whose steps, when one fails, give way to the steps of its catch, which read the error as `$error` (F3). */
+export function tryTask(document: FlowDocument): { name: string; task: FlowTask } {
+  return { name: uniqueName(document, "tryThis"), task: { try: [], catch: { as: "error", do: [] } } };
+}
+
+/** The variables the steps of a `catch` read: the error, and its fields. */
+export const errorVariables = (as: string, label: string): Variable[] => [
+  { reference: { variable: as, path: [] }, label, schema: { type: "object" } },
+  ...(["title", "code", "type", "status", "detail"] as const).map((field): Variable => ({
+    reference: { variable: as, path: [field] }, label: `${label} › ${field}`, schema: { type: field === "status" ? "integer" : "string" },
+  })),
+];
+
 /** Whether a sequence is a path of a Check if: its block draws it beside the others. */
 export const isPath = (document: FlowDocument, sequence: string) => Boolean(blockOf(document, sequence));
 
@@ -415,6 +465,11 @@ export function variablesAt(document: FlowDocument, slot: Slot, functions: (name
         if (inside(node.body, node.sequence, loopVariables)) return true;
       } else if (node.kind === "group") {
         if (inside(node.body, node.sequence)) return true;
+      } else if (node.kind === "try") {
+        if (inside(node.body, node.sequence)) return true;
+        if (inside(node.recovery, node.handler, errorVariables(node.as, node.name))) return true;
+      } else if (node.kind === "listen" && node.task.export) {
+        found.push({ reference: { variable: "context", path: [node.name] }, label: node.name, schema: { type: "array", items: { type: "object", properties: { data: { type: "object" }, subject: { type: "string" }, type: { type: "string" } } } } });
       } else if (node.kind === "branch") {
         for (const path of node.paths) if (inside(path.steps, path.sequence)) return true;
       } else if (node.kind === "call" && node.task.export) {

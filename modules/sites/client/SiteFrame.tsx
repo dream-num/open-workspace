@@ -1,7 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { BRIDGE, bridgeActions, siteResourceAddress, type BindingView, type BoundExport, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
+import {
+  BINDING_RECHECK_MS, BRIDGE, bindingLiveEvents, bridgeActions, FRAME_WATCH, siteResourceAddress,
+  type BindingAccess, type BindingView, type BindingWatch, type BoundExport, type BridgeAnswer, type BridgeNotice, type BridgeRequest, type SiteNavigationItem,
+} from "@open-workspace/sites-contracts";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { frameData, frameInfo, openFrame, type Frame } from "./api";
 
@@ -15,10 +19,17 @@ import { frameData, frameInfo, openFrame, type Frame } from "./api";
  * server with the frame's ticket, and the server answers as the person signed in here. A download is saved by this
  * page, since the frame may not save files, and the frame is told only that it was. The texts the page's own list and
  * form show are this workspace's, in the visitor's language, handed over with the bindings.
+ *
+ * Live values (S3). A page that asks `binding.live` keeps that request's port, and this page tells it on that port when
+ * the workbook behind one of its bindings changed, and when what the visitor may do with a binding changed. It learns
+ * the first from the workspace's live channel, whose events reach only someone who may read the workbook, asked again
+ * for every event; and the second by asking the server for all the frame's bindings at once every few seconds. A notice
+ * carries no data: the page asks for the records again, through this page, as the visitor, and the server asks Drive
+ * again before it answers. The Site's page itself connects to nothing.
  */
 
 /** The texts of the list and the form the bridge draws in a page, by the names its script knows them. */
-const boundTexts = ["noAccess", "unavailable", "empty", "previous", "next", "range", "download", "downloadAll", "cannotDownload", "downloaded", "submit", "sending", "submitted", "cannotSubmit"] as const;
+const boundTexts = ["noAccess", "unavailable", "empty", "previous", "next", "range", "download", "downloadAll", "cannotDownload", "downloaded", "submit", "sending", "submitted", "cannotSubmit", "unsaved", "trying"] as const;
 /** What the script fills in itself, left in place when the text is translated. */
 const filledByPage = { from: "{from}", to: "{to}", total: "{total}", records: "{records}" };
 
@@ -33,6 +44,14 @@ function save(file: BoundExport) {
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(address), 10_000);
 }
+
+/** The access a binding has when the visitor may no longer see the Site, or the binding left it. */
+const gone: BindingAccess = { read: false, append: false, download: false, reasons: { read: "You no longer have access to this." } };
+/** How long notices about one workbook are gathered before they are sent, so that a burst of changes is read once. */
+const GATHER_MS = 250;
+
+/** What the frame shown now listens to on the live channel: the workbooks of its bindings, and what to do on a change. */
+interface Listening { changed(file: string): void; reset(): void }
 
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site: string; version?: number; page?: string }
@@ -69,6 +88,10 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   opened.current = onOpened;
   const texts = useRef(t);
   texts.current = t;
+  // The live channel is listened to while a page in the frame asked for live values, and not otherwise.
+  const [live, setLive] = useState(false);
+  const listening = useRef<Listening | undefined>(undefined);
+  useLiveEvents(live ? [...bindingLiveEvents] : [], (event) => { if (event.subject) listening.current?.changed(event.subject); }, () => listening.current?.reset());
 
   useEffect(() => {
     let live = true;
@@ -98,6 +121,65 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
     const site = frame.info.site;
     let active = true;
     let managed = false;
+
+    /* ---- live values (S3) ---- */
+    const ports = new Set<MessagePort>();
+    /** Each binding as last asked: what the visitor may do, and the workbook when they may read it. */
+    const known = new Map<string, { name: string; access: string; read: boolean; source?: string }>();
+    const notify = (notice: Omit<BridgeNotice, "bridge">) => {
+      for (const port of ports) port.postMessage({ bridge: BRIDGE, ...notice } satisfies BridgeNotice);
+    };
+    const pending = new Set<string>();
+    let gathering: number | undefined;
+    const changedLater = (binding: string) => {
+      pending.add(binding);
+      gathering ??= window.setTimeout(() => {
+        gathering = undefined;
+        for (const id of pending) {
+          const entry = known.get(id);
+          if (entry?.read) notify({ notice: "binding.changed", binding: id, name: entry.name });
+        }
+        pending.clear();
+      }, GATHER_MS);
+    };
+    let watching = false;
+    async function watch() {
+      if (!active || watching || !ports.size || document.visibilityState === "hidden") return;
+      watching = true;
+      try {
+        const answer = await frameData<BindingWatch>(site, ticket, FRAME_WATCH);
+        if (!active) return;
+        const now = new Set<string>();
+        for (const { id, name, access, source } of answer.bindings) {
+          now.add(id);
+          const before = known.get(id);
+          const key = JSON.stringify([access.read, access.append, access.download]);
+          known.set(id, { name, access: key, read: access.read, ...(source ? { source } : {}) });
+          if (before && before.access !== key) notify({ notice: "binding.access", binding: id, name, access });
+        }
+        // A binding the answer leaves out is one the visitor may no longer see at all.
+        for (const [id, entry] of known) {
+          if (now.has(id)) continue;
+          known.delete(id);
+          notify({ notice: "binding.access", binding: id, name: entry.name, access: gone });
+        }
+      } catch {
+        // Not knowing is not a refusal: the server is asked again on the next round, and every read asks it anyway.
+      } finally { watching = false; }
+    }
+    const rounds = window.setInterval(() => void watch(), BINDING_RECHECK_MS);
+    const visible = () => void watch();
+    document.addEventListener("visibilitychange", visible);
+    listening.current = {
+      changed(file) {
+        for (const [id, entry] of known) if (entry.source === file) changedLater(id);
+      },
+      // Events may have been missed: every binding is read again, and access asked again.
+      reset() {
+        for (const id of known.keys()) changedLater(id);
+        void watch();
+      },
+    };
     async function listen(event: MessageEvent) {
       const source = element.current?.contentWindow;
       if (!source || event.source !== source || event.origin !== "null") return;
@@ -110,6 +192,14 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
       };
       if (request.site !== site || !(bridgeActions as readonly string[]).includes(request.action ?? "")) {
         answer({ ok: false, error: { code: "forbidden", message: "This frame has no access to that action." } });
+        return;
+      }
+      if (request.action === "binding.live") {
+        // The port stays open for as long as the frame does: the notices go on it.
+        ports.add(port);
+        port.postMessage({ bridge: BRIDGE, id: request.id, ok: true, output: { live: true } } satisfies BridgeAnswer);
+        setLive(true);
+        void watch();
         return;
       }
       try {
@@ -138,7 +228,16 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
     }
     const handler = (event: MessageEvent) => void listen(event);
     window.addEventListener("message", handler);
-    return () => { active = false; window.removeEventListener("message", handler); };
+    return () => {
+      active = false;
+      window.removeEventListener("message", handler);
+      window.clearInterval(rounds);
+      window.clearTimeout(gathering);
+      document.removeEventListener("visibilitychange", visible);
+      for (const port of ports) port.close();
+      listening.current = undefined;
+      setLive(false);
+    };
   }, [frame]);
 
   if (failure) return <div className={`ss-frame-message ${className ?? ""}`} role="alert"><p>{failure}</p></div>;

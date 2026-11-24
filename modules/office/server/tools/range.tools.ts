@@ -1,7 +1,7 @@
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { capability, command, id, kinds, present, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
-import { appendRecord, listRanges, nameRange, readRange, removeName, type RangeTarget } from "./ranges.ts";
+import { appendRecord, listRanges, nameRange, readRange, removeName, tryRecord, type RangeTarget } from "./ranges.ts";
 import type { UnitKind } from "./session.ts";
 import { openWorkbook, previewOf, type Workbook } from "./sheets.ts";
 
@@ -11,7 +11,8 @@ import { openWorkbook, previewOf, type Workbook } from "./sheets.ts";
  * a block picked by its addresses as a named range. They are how a Site bound to a sheet reaches it (modules/sites,
  * S2): the sites module runs them through the catalog's pipeline as whoever is looking at the page, so the answer is
  * that person's, by Drive's rules for the file, and the sheet engine stays in this module. Any other program may use
- * them the same way.
+ * them the same way. A record can also be worked out without being kept (office.range.try), for a visitor who tries values
+ * before submitting them (S3): the workbook is opened to read and let go of unsaved.
  */
 
 const workbooks: UnitKind<Workbook> = {
@@ -79,6 +80,27 @@ export function rangeTools(kit: ToolKit): Capability[] {
       },
     }, async (input, context) => kit.change(context, "office.range.append", await kit.fileOf(context, input.id, "sheet"), workbooks,
       (api, workbook) => appendRecord(api, workbook, targetOf(input), input.record, input.stamp ?? []))),
+    capability<Target & { record: Record<string, unknown>; stamp?: string[] }>({
+      ...query, id: "office.range.try",
+      description: "Works out a record without saving it: as office.range.append would add it after the last row of a named range or a table, with the formulas the last record holds carried into the new row, then the formulas worked out and the range read as it would then be. Nothing is kept and nobody else sees it. Needs only read access to the spreadsheet. Answers the headers, the rows with the record among them, the row it would be in and the record as it would be written.",
+      input: {
+        type: "object", required: ["id", "sheet", "record"], additionalProperties: false,
+        properties: {
+          ...targetProperties,
+          record: { type: "object", description: "The record's values by header: text, a number, true or false. Text is kept as text, also when it starts with =.", additionalProperties: cell },
+          stamp: { type: "array", maxItems: 20, items: { type: "string" }, description: "Headers that would take the server's time." },
+        },
+      },
+      output: {
+        type: "object", required: ["state"],
+        properties: {
+          state: { enum: ["tried", "missing"] }, missing, sheet: sheetRef, range: { type: "string" }, headers: { type: "array", items: { type: "string" } },
+          rows: { type: "array", items: { type: "array", items: cell }, description: "The rows below the headers as they would be, formulas worked out." },
+          row: { type: "integer", description: "The row the record would be in, counted from 1." }, record: { type: "object", additionalProperties: cell },
+        },
+      },
+    }, async (input, context) => kit.read(context, await kit.fileOf(context, input.id, "sheet"), workbooks,
+      (api, workbook) => tryRecord(api, workbook, targetOf(input), input.record, input.stamp ?? []))),
     capability<{ id: string; sheet?: string; range: string; name?: string }>({
       ...command, id: "office.range.name", idempotent: false,
       description: "Keeps a block of cells picked by its addresses, such as A5:C20, as a named range of the workbook, so that it follows rows and columns inserted or deleted. Answers with the worksheet's id and the named range's id, which are what to bind to. Needs edit access to the spreadsheet.",

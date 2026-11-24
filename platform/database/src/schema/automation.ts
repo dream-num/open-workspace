@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "@open-workspace/automation-server/repository";
+import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -164,12 +164,38 @@ const callbacks = (big: string) => `
   );
 `;
 
+/*
+ * What the steps of durable runs wait for (F3, EVT-04): a time, one event or a person's decision, one per step of a
+ * run, so that a server that stops loses no wait. Pending waits are found by the event type they wait for.
+ */
+const waits = (big: string) => `
+  CREATE TABLE automation_waits (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    run_id TEXT NOT NULL,
+    flow_id TEXT NOT NULL,
+    step_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    until_at ${big} NOT NULL,
+    event_type TEXT,
+    details TEXT,
+    body TEXT,
+    settled_at ${big},
+    settled_by TEXT,
+    UNIQUE (run_id, step_key)
+  );
+  CREATE INDEX automation_waits_pending ON automation_waits (workspace_id, state, event_type);
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
   w7FlowUpgrade,
   { id: 74, name: "outside connections for flows and their approvals", sqlite: connections("INTEGER"), postgres: connections("BIGINT") },
   { id: 75, name: "addresses flows wait at for a callback", sqlite: callbacks("INTEGER"), postgres: callbacks("BIGINT") },
+  { id: 77, name: "what the steps of durable runs wait for", sqlite: waits("INTEGER"), postgres: waits("BIGINT") },
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
@@ -197,16 +223,17 @@ export interface DocumentFlowRow {
   enabled_by: string | null; starter_event: string | null; paused: string | null; failing: string | null; schedule: string | null;
 }
 export const documentFlowValues = (flow: DocumentFlow) => [flow.id, flow.workspace, flow.name, JSON.stringify(flow.owner), flow.createdAt, flow.enabled ? 1 : 0,
-  flow.activeRevision ?? null, json(flow.enabledBy), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
+  flow.activeRevision ?? null, json(flow.enabledBy ? { ...flow.enabledBy, ...(flow.service ? { service: flow.service } : {}) } : undefined), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
 export const documentFlowRow = (row: DocumentFlowRow): DocumentFlow => {
   const activeRevision = number(row.active_revision);
-  const enabledBy = parsed<DocumentFlow["enabledBy"]>(row.enabled_by);
+  // An organization's flow keeps who had it run as a service account beside the account (F3).
+  const { service, ...enabledBy } = parsed<NonNullable<DocumentFlow["enabledBy"]> & { service?: DocumentFlow["service"] }>(row.enabled_by) ?? {} as { service?: DocumentFlow["service"] };
   const paused = parsed<DocumentFlow["paused"]>(row.paused);
   const failing = parsed<DocumentFlow["failing"]>(row.failing);
   const schedule = parsed<DocumentFlow["schedule"]>(row.schedule ?? null);
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, owner: JSON.parse(row.owner), createdAt: Number(row.created_at), enabled: Boolean(row.enabled),
-    ...(activeRevision !== undefined ? { activeRevision } : {}), ...(enabledBy ? { enabledBy } : {}), ...(row.starter_event !== null ? { starterEvent: row.starter_event } : {}),
+    ...(activeRevision !== undefined ? { activeRevision } : {}), ...(row.enabled_by !== null ? { enabledBy: enabledBy as NonNullable<DocumentFlow["enabledBy"]> } : {}), ...(service ? { service } : {}), ...(row.starter_event !== null ? { starterEvent: row.starter_event } : {}),
     ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
   };
 };
@@ -242,18 +269,19 @@ export interface StepRow {
 }
 export const stepValues = (step: StepRecord) => [step.run, step.key, step.position, step.pointer, step.name, JSON.stringify(step.iteration), step.state, step.attempt,
   step.startedAt ?? null, step.durationMs ?? null, json(step.input), json(step.output), json(step.error),
-  step.preview || step.confirm || step.path !== undefined || step.wait ? JSON.stringify({ preview: step.preview, confirm: step.confirm, path: step.path, wait: step.wait }) : null];
+  step.preview || step.confirm || step.path !== undefined || step.wait || step.awaiting || step.caught
+    ? JSON.stringify({ preview: step.preview, confirm: step.confirm, path: step.path, wait: step.wait, awaiting: step.awaiting, caught: step.caught }) : null];
 export const stepRow = (row: StepRow): StepRecord => {
   const startedAt = number(row.started_at);
   const durationMs = number(row.duration_ms);
   const error = parsed<StepRecord["error"]>(row.error);
-  const marks = parsed<{ preview?: true; confirm?: true; path?: string; wait?: StepRecord["wait"] }>(row.marks) ?? {};
+  const marks = parsed<{ preview?: true; confirm?: true; path?: string; wait?: StepRecord["wait"]; awaiting?: StepRecord["awaiting"]; caught?: StepRecord["caught"] }>(row.marks) ?? {};
   return {
     run: row.run_id, key: row.step_key, position: Number(row.position), pointer: row.pointer, name: row.name, iteration: JSON.parse(row.iteration), state: row.state as StepRecord["state"],
     attempt: Number(row.attempt), ...(startedAt !== undefined ? { startedAt } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
     ...(row.input !== null ? { input: JSON.parse(row.input) } : {}), ...(row.output !== null ? { output: JSON.parse(row.output) } : {}), ...(error ? { error } : {}),
     ...(marks.preview ? { preview: true as const } : {}), ...(marks.confirm ? { confirm: true as const } : {}), ...(marks.path !== undefined ? { path: marks.path } : {}),
-    ...(marks.wait ? { wait: marks.wait } : {}),
+    ...(marks.wait ? { wait: marks.wait } : {}), ...(marks.awaiting ? { awaiting: marks.awaiting } : {}), ...(marks.caught ? { caught: marks.caught } : {}),
   };
 };
 
@@ -311,5 +339,27 @@ export const callbackRow = (row: CallbackRow): CallbackWait => {
     id: row.id, workspace: row.workspace_id, run: row.run_id, flow: row.flow_id, step: row.step_key, connection: row.connection_id, tokenHash: row.token_hash,
     state: row.state as CallbackWait["state"], createdAt: Number(row.created_at), expiresAt: Number(row.expires_at), ...(settledAt !== undefined ? { settledAt } : {}),
     status: Number(row.status), ...(schema ? { schema } : {}), ...(row.body !== null ? { body: JSON.parse(row.body) } : {}),
+  };
+};
+
+export interface WaitRow {
+  id: string; workspace_id: string; run_id: string; flow_id: string; step_key: string; kind: string; state: string; created_at: number | string; until_at: number | string;
+  event_type: string | null; details: string | null; body: string | null; settled_at: number | string | null; settled_by: string | null;
+}
+type WaitDetails = Pick<RunWait, "filter" | "approvers" | "message" | "actor">;
+export const waitColumns = "id, workspace_id, run_id, flow_id, step_key, kind, state, created_at, until_at, event_type, details, body, settled_at, settled_by";
+export const waitValues = (wait: RunWait) => {
+  const details: WaitDetails = { ...(wait.filter ? { filter: wait.filter } : {}), ...(wait.approvers ? { approvers: wait.approvers } : {}), ...(wait.message !== undefined ? { message: wait.message } : {}), ...(wait.actor ? { actor: wait.actor } : {}) };
+  return [wait.id, wait.workspace, wait.run, wait.flow, wait.step, wait.kind, wait.state, wait.createdAt, wait.until, wait.eventType ?? null,
+    Object.keys(details).length ? JSON.stringify(details) : null, json(wait.body), wait.settledAt ?? null, json(wait.settledBy)];
+};
+export const waitRow = (row: WaitRow): RunWait => {
+  const details = parsed<WaitDetails>(row.details) ?? {};
+  const settledAt = number(row.settled_at);
+  const settledBy = parsed<RunWait["settledBy"]>(row.settled_by);
+  return {
+    id: row.id, workspace: row.workspace_id, run: row.run_id, flow: row.flow_id, step: row.step_key, kind: row.kind as RunWait["kind"], state: row.state as RunWait["state"],
+    createdAt: Number(row.created_at), until: Number(row.until_at), ...(row.event_type !== null ? { eventType: row.event_type } : {}), ...details,
+    ...(row.body !== null ? { body: JSON.parse(row.body) } : {}), ...(settledAt !== undefined ? { settledAt } : {}), ...(settledBy ? { settledBy } : {}),
   };
 };

@@ -140,6 +140,17 @@
 .fl-folded { margin: 8px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .fl-frame { display: flex; flex-direction: column; align-items: center; padding: 0 16px 8px; border: 2px dashed var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); }
 .fl-frame > .fl-card { margin-top: -1px; }
+/* A try block (F3): its steps, and below them the steps taken when one fails. */
+.fl-try-part { display: flex; flex-direction: column; align-items: center; align-self: stretch; margin-top: 12px; }
+.fl-try-part.catch { padding-top: 12px; border-top: 2px dashed var(--ow-color-outline-variant); }
+.fl-try-part.catch .fl-path-label { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+/* Decisions a flow asks the reader for (F3), above Activity. */
+.fl-decisions { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
+.fl-decisions h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.fl-decisions ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fl-decision-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.fl-decision-item p { margin: 0; font-size: var(--ow-font-size-14); }
+.fl-decision-item .fl-field-hint { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 
 /* The panel of the selected card */
 .fl-panel-form { display: flex; flex-direction: column; gap: 8px; padding: 16px; }

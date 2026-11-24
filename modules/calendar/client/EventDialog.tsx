@@ -1,0 +1,222 @@
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { Modal } from "@open-workspace/client-core/shell";
+import { AlignLeft, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
+import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import { addDays, dateOf, timeOf } from "@open-workspace/intl/time";
+import { CalendarRefusal, calendarApi, members, type CalendarView, type EventView, type Member, type Occurrence, type Scope, type TimeInput, type Visibility } from "./api";
+import { repeatChoices } from "./layout";
+
+/*
+ * Making and changing an event, after Google Calendar's event dialog (docs/ui/calendar.md: 448px wide, radius 28px,
+ * the title in 22px, rows of 40px with a 20px icon, Save filled in the primary color). Everything the full event page
+ * has is here in one dialog: the dates and times with the time zone, all day, the repetition, guests, location,
+ * description, calendar, busy and visibility. When the clocks skip or repeat the start, the server's reason is shown
+ * with the choices it gives, and the event is saved only once the person has chosen (GLB-030).
+ */
+
+export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean }
+
+/** Which occurrences a change or a deletion of a repeating event applies to, as Google Calendar asks. */
+export function ScopeDialog({ title, onChoose, onClose }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void }) {
+  const t = useT();
+  const heading = useId();
+  const [scope, setScope] = useState<Scope>("this");
+  return <Modal className="cal-scope" labelledBy={heading} onClose={onClose}>
+    <h2 id={heading}>{title}</h2>
+    <div role="radiogroup" aria-labelledby={heading} className="cal-scope-choices">
+      {(["this", "following", "all"] as const).map((choice) => <label key={choice}>
+        <input type="radio" name="scope" checked={scope === choice} onChange={() => setScope(choice)}/> {t(`calendar.scope.${choice}`)}
+      </label>)}
+    </div>
+    <div className="cal-dialog-actions">
+      <button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.cancel")}</button>
+      <button type="button" className="cal-filled" onClick={() => onChoose(scope)}>{t("calendar.ok")}</button>
+    </div>
+  </Modal>;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
+
+export function EventDialog({ draft, event, occurrence, calendars, zone, onClose, onSaved }: {
+  draft?: Draft; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
+  onClose: () => void; onSaved: (message: string) => void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const heading = useId();
+  const titleField = useRef<HTMLInputElement>(null);
+  const writable = calendars.filter((calendar) => calendar.access === "write" || calendar.access === "manage");
+  // A timed event is edited on its own zone's wall clock, the one it is kept in.
+  // An occurrence of a series is shown at its own time; what the series is changed to is worked out when it is saved.
+  const time = occurrence?.time ?? event?.time;
+  const startMinutes = draft?.minutes ?? 9 * 60;
+  const [title, setTitle] = useState(event?.title ?? "");
+  const [allDay, setAllDay] = useState(time ? time.kind === "allDay" : Boolean(draft?.allDay));
+  const [startDate, setStartDate] = useState<string>(time ? (time.kind === "allDay" ? time.start : dateOf(time.start.replace(/Z$/, "").replace(/\.\d+$/, ""))) : draft!.date);
+  const [endDate, setEndDate] = useState<string>(time ? (time.kind === "allDay" ? addDays(time.end, -1) : dateOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, ""))) : draft!.date);
+  const [startTime, setStartTime] = useState(time && time.kind !== "allDay" ? timeOf(time.start.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(startMinutes));
+  const [endTime, setEndTime] = useState(time && time.kind !== "allDay" ? timeOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(Math.min(startMinutes + 60, 24 * 60 - 1)));
+  const [timeZone, setTimeZone] = useState<TimeZoneId>(time?.kind === "zoned" ? time.timeZone : zone);
+  const [rule, setRule] = useState<string | null>(event?.recurrence ?? null);
+  const [location, setLocation] = useState(event?.location ?? "");
+  const [description, setDescription] = useState(event?.description ?? "");
+  const [guests, setGuests] = useState<{ id: string; name?: string }[]>(event?.attendees ?? []);
+  const [guest, setGuest] = useState("");
+  const [calendar, setCalendar] = useState(event?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
+  const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
+  const [visibility, setVisibility] = useState<Visibility>(event?.visibility ?? "default");
+  const [directory, setDirectory] = useState<Member[]>([]);
+  const [problem, setProblem] = useState<string>();
+  const [choices, setChoices] = useState<{ kind: "skipped" | "repeated"; options: string[] }>();
+  const [choice, setChoice] = useState<string>();
+  const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { void members().then(setDirectory); }, []);
+  const zones = useMemo(() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return [zone]; } }, [zone]);
+  const repeats = repeatChoices(startDate as PlainDate);
+  const known = repeats.find((entry) => entry.rule === rule);
+
+  const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
+  const initial = useRef(snapshot());
+  const timeInput = (): TimeInput => {
+    if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
+    const dst: DstPolicy | undefined = choices && choice
+      ? { skipped: choices.kind === "skipped" ? choice as DstPolicy["skipped"] : "shiftForward", repeated: choices.kind === "repeated" ? choice as DstPolicy["repeated"] : "earlier" }
+      : time?.kind === "zoned" ? time.dst : undefined;
+    return { kind: "zoned", start: `${startDate}T${startTime}`, end: `${endDate}T${endTime}`, timeZone, ...(dst ? { dst } : {}) };
+  };
+  const details = () => ({
+    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id), visibility, ...(busy !== undefined ? { busy } : {}),
+  });
+  /** For every occurrence: new clock times keep the series' first day; new dates or all day move the series there. */
+  const seriesTime = (): TimeInput => {
+    const changed = timeInput();
+    const first = event?.time;
+    const [wasAllDay, wasStart, wasEnd] = JSON.parse(initial.current) as [boolean, string, string];
+    if (!first || first.kind === "allDay" || !occurrence || allDay !== wasAllDay || startDate !== wasStart || endDate !== wasEnd || changed.kind !== "zoned") return changed;
+    const day = dateOf(first.start.replace(/Z$/, "").replace(/\.\d+$/, ""));
+    const days = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
+    return { ...changed, start: `${day}T${startTime}`, end: `${addDays(day, days)}T${endTime}` };
+  };
+  async function save(scope?: Scope) {
+    setSaving(true);
+    setProblem(undefined);
+    try {
+      const touched = snapshot() !== initial.current || Boolean(choice);
+      if (!event) {
+        await calendarApi.create({ ...details(), time: timeInput(), ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+      } else {
+        const base = { event: event.id, expectedVersion: event.version };
+        const moved = calendar && calendar !== event.calendar ? { calendar } : {};
+        const rerule = rule !== (event.recurrence ?? null) ? { recurrence: rule } : {};
+        if (scope === "this") await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, time: timeInput() });
+        else if (scope === "following") {
+          await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, ...details(), ...moved, ...rerule, ...(touched ? { time: timeInput() } : {}) });
+        } else {
+          await calendarApi.update({ ...base, ...(event.recurrence ? { scope: "all" as const } : {}), ...details(), ...moved, ...rerule, ...(touched ? { time: seriesTime() } : {}) });
+        }
+      }
+      onSaved(t("calendar.saved"));
+    } catch (failure) {
+      if (failure instanceof CalendarRefusal && failure.detail?.choices && failure.detail.kind) {
+        // The clocks skip or repeat the start: the reason, and the choices. Skipping the only start leaves nothing, so it is not offered.
+        const options = failure.detail.choices.filter((option) => option !== "skip" || Boolean(rule));
+        setChoices({ kind: failure.detail.kind, options });
+        setChoice(options[0]);
+      }
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally { setSaving(false); }
+  }
+  const submit = (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    if (event?.recurrence && occurrence) setAsking(true);
+    else void save();
+  };
+  const addGuest = () => {
+    const text = guest.trim().toLowerCase();
+    const found = directory.find((member) => member.userId.toLowerCase() === text || member.name.toLowerCase() === text || member.email?.toLowerCase() === text);
+    if (found && !guests.some((entry) => entry.id === found.userId)) setGuests([...guests, { id: found.userId, name: found.name }]);
+    setGuest("");
+  };
+
+  return <Modal className="cal-event-dialog" labelledBy={heading} onClose={onClose} focus={titleField}>
+    <form onSubmit={submit}>
+      <div className="cal-dialog-head">
+        <h2 id={heading} className="cal-visually-hidden">{event ? t("calendar.editEvent") : t("calendar.newEvent")}</h2>
+        <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+      </div>
+      <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} value={title} onChange={(change) => setTitle(change.target.value)}/>
+      <div className="cal-row"><Clock3 size={20} aria-hidden/>
+        <div className="cal-fields">
+          <input type="date" aria-label={t("calendar.startDate")} value={startDate} required
+            onChange={(change) => { const next = change.target.value; if (endDate < next || endDate === startDate) setEndDate(next); setStartDate(next); }}/>
+          {!allDay && <input type="time" aria-label={t("calendar.startTime")} value={startTime} required onChange={(change) => setStartTime(change.target.value)}/>}
+          <span aria-hidden>–</span>
+          {!allDay && <input type="time" aria-label={t("calendar.endTime")} value={endTime} required onChange={(change) => setEndTime(change.target.value)}/>}
+          <input type="date" aria-label={t("calendar.endDate")} value={endDate} min={startDate} required onChange={(change) => setEndDate(change.target.value)}/>
+          <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(change) => setAllDay(change.target.checked)}/> {t("calendar.allDay")}</label>
+        </div>
+      </div>
+      {!allDay && <div className="cal-row"><Globe size={20} aria-hidden/>
+        <select aria-label={t("calendar.timeZone")} value={timeZone} onChange={(change) => setTimeZone(change.target.value)}>
+          {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+        </select>
+      </div>}
+      {choices && <div className="cal-dst" role="group" aria-label={t("calendar.dstChoice")}>
+        <p>{problem}</p>
+        {choices.options.map((option) => <label key={option}>
+          <input type="radio" name="dst" checked={choice === option} onChange={() => setChoice(option)}/> {t(`calendar.dst.${option}`)}
+        </label>)}
+      </div>}
+      <div className="cal-row"><Repeat size={20} aria-hidden/>
+        <select aria-label={t("calendar.repeat")} value={known ? known.id : "custom"} disabled={Boolean(event?.recurrence && occurrence)}
+          onChange={(change) => setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null)}>
+          {repeats.map((entry) => <option key={entry.id} value={entry.id}>{t(`calendar.repeat.${entry.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate}T12:00:00Z`)) })}</option>)}
+          {!known && <option value="custom">{rule}</option>}
+        </select>
+      </div>
+      <div className="cal-row"><Users size={20} aria-hidden/>
+        <div className="cal-fields cal-guests">
+          <input list={`${heading}-people`} aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} onChange={(change) => setGuest(change.target.value)}
+            onKeyDown={(key) => { if (key.key === "Enter") { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
+          <datalist id={`${heading}-people`}>{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
+          {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
+            {guests.map((entry) => <li key={entry.id}>{entry.name ?? entry.id}
+              <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={14}/></button>
+            </li>)}
+          </ul>}
+        </div>
+      </div>
+      <div className="cal-row"><Building size={20} aria-hidden/>
+        <input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={(change) => setLocation(change.target.value)}/>
+      </div>
+      <div className="cal-row"><AlignLeft size={20} aria-hidden/>
+        <textarea aria-label={t("calendar.addDescription")} placeholder={t("calendar.addDescription")} value={description} rows={3} onChange={(change) => setDescription(change.target.value)}/>
+      </div>
+      <div className="cal-row"><CalendarDays size={20} aria-hidden/>
+        <div className="cal-fields">
+          <select aria-label={t("calendar.calendar")} value={calendar} onChange={(change) => setCalendar(change.target.value)} disabled={Boolean(event && occurrence?.recurring)}>
+            {writable.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+          <select aria-label={t("calendar.showAs")} value={busy === undefined ? "auto" : busy ? "busy" : "free"} onChange={(change) => setBusy(change.target.value === "auto" ? undefined : change.target.value === "busy")}>
+            {!event && <option value="auto">{allDay ? t("calendar.free") : t("calendar.busy")}</option>}
+            <option value="busy">{t("calendar.busy")}</option>
+            <option value="free">{t("calendar.free")}</option>
+          </select>
+        </div>
+      </div>
+      <div className="cal-row"><Lock size={20} aria-hidden/>
+        <select aria-label={t("calendar.visibility")} value={visibility} onChange={(change) => setVisibility(change.target.value as Visibility)}>
+          {(["default", "public", "private"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.visibility.${entry}`)}</option>)}
+        </select>
+      </div>
+      {problem && !choices && <p className="cal-problem" role="alert">{problem}</p>}
+      <div className="cal-dialog-actions">
+        <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
+      </div>
+    </form>
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+  </Modal>;
+}

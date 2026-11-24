@@ -1,6 +1,6 @@
 # Calendar, compared with Google Calendar
 
-The calendar module ([modules/calendar](../../modules/calendar/README.md)) has no interface yet. This page holds Google Calendar's measures for whoever builds it.
+The calendar module ([modules/calendar](../../modules/calendar/README.md)) draws its page from these measures since L1 (`modules/calendar/client/calendar.css`); what it follows and what it does not is under [In the workspace](#in-the-workspace).
 
 Read from Google Calendar on 2026-11-20, week view, in a window 2560×1313 CSS pixels, light theme. Nothing was changed in the account: the event dialog was opened on an empty slot and closed with Esc, which saves nothing. None of the account's content is recorded here.
 
@@ -63,6 +63,20 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | The switch | Calendar's Tasks switch shows Google Tasks itself in a frame (`tasks.google.com/…/embed/fullscreen/`), the same page as tasks.google.com with Calendar's bar. Page `#f8fafd`; a 256px column (padding 12px 8px 0) with "Create" 116×56, white, radius 16px, a shadow; "All tasks" chosen (240×32, `#c2e7ff`, radius 100px, 500 14px/20px `#001d35`) and "Starred"; "Lists" 500 14px/20px with a collapse button; each list with a checkbox (shown on the board or not) and its count; "+ Create new list" |
 | The board | One card per shown list, 680px wide, white, radius 16px, 1px `#f1f3f4`: the list's name 400 18px/24px `#1f1f1f` and ⋮; "Add a task" as a 662×32 text button (500 14px `#0b57d0` with an icon); each task an 18px ring, the title 14px/20px and under it a date chip 126×24, white, radius 15px, 1px `#c4c7c5`, with a clock and "Today, 4:30 PM" 500 12px/16px `#0b57d0`; on hover a drag handle, ⋮ and a star. A click opens the task in place: the row turns `#f0f4f9`, the title becomes editable, a "Details" field (12px/16px `#444746`) appears, the date chip gets ×, and a repeat button sits at the end |
 | Side panel | From Calendar's right rail, Tasks opens as a panel 320px wide, white, radius 28px, and the grid narrows: "TASKS" over the list chosen ("My Tasks ▾"), open in a new window, close; "Add a task" and ⋮; the tasks as on the board |
+
+## In the workspace
+
+Built with L1 on 2026-11-24 from the measures above, without opening Google Calendar again: no screen of the workspace was put beside Google's at the same size, so what follows is what was taken from this page, and the comparison is still to be made.
+
+| Part | The workspace | Against Google Calendar |
+| --- | --- | --- |
+| Bar | The bar of every app (64px) with the main menu, Today 40px high, radius 20px, border `#747775`, 500 14px; 32px round arrows; the period in 400 22px/28px; the view as an outlined 40px menu of Day, Week and Month | Taken from the measures. Search, Support, Settings and the Calendar and Tasks switch are not drawn: search is not built, the switch is L2's |
+| Side column | 256px; Create 136×56, radius 16px, white with a shadow; the small month 215px with 24px days, today a `#0b57d0` circle; "Search for people"; My calendars and Other calendars, rows 221×32, radius 40px, a checkbox in the calendar's color | Taken from the measures. Booking pages and Time insights are not built. Create opens the event dialog; its menu of kinds is not drawn |
+| Week and day | The grid on a white panel, radius 28px, 8px on the left; headings 84px, the weekday 500 11px/32px `#444746`, the date 400 26px/46px, today's in a 46px `#0b57d0` circle; 48px an hour, labels 500 11px/16px in a 48px column, lines `#dde3ea`; now a 2px `#db372d` line with a 12px dot; events `#039be5` by default, radius 6px, padding 4px 8px, 500 and 400 12px/15px white | Taken from the measures. Other people's busy times are hatched blocks with their name: Google Calendar's look for them was not measured |
+| Month | Weekday heads 500 11px/20px uppercase, the date 500 12px/16px at the top centre of each cell, the first of a month as "Nov 1", today a 24px circle | Taken from the measures |
+| Event dialog | 448px, radius 28px, a 22px/28px title field, rows with a 20px icon, Save filled `#0b57d0`, 40px, radius 20px | In the middle of the page, not beside the slot; it holds every field of the full event page, which has no page of its own; the kinds Event, Task and Appointment schedule are not offered |
+| Event details | 496px on `#f0f4f9`, radius 28px, 40px round Edit, Delete and Close at the top right, a 14px square in the event's color and the title in 400 22px/28px | Email guests, Options and "Take meeting notes" are not offered |
+| Snackbar | At the bottom centre, dark, at least 288×48, 14px `#f2f2f2`, with a close button | "Undo" is not offered |
 
 ## Not measured
 

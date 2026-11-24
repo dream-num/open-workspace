@@ -46,9 +46,16 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const putInvitation = sql(`
     INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, email) DO UPDATE SET id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
-      created_at = excluded.created_at, expires_at = excluded.expires_at
+      created_at = excluded.created_at, expires_at = excluded.expires_at, link_hash = NULL
   `);
   const removeInvitation = sql("DELETE FROM invitations WHERE id = ?");
+  const setInvitationLink = sql("UPDATE invitations SET link_hash = ? WHERE id = ?");
+  const invitationByLink = sql(`
+    SELECT invitations.*, workspaces.name AS workspace_name, COALESCE(users.name, invitations.invited_by) AS invited_by_name
+    FROM invitations JOIN workspaces ON workspaces.id = invitations.workspace_id
+    LEFT JOIN users ON users.id = invitations.invited_by
+    WHERE invitations.link_hash = ? AND invitations.expires_at > ?
+  `);
   const domains = sql("SELECT * FROM workspace_domains WHERE workspace_id = ? ORDER BY added_at, domain");
   const domain = sql("SELECT * FROM workspace_domains WHERE domain = ?");
   const putDomain = sql(`
@@ -135,6 +142,17 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       .map((row): InvitationFor => ({ ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
     putInvitation: (entry: Invitation) => void putInvitation.run(entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt),
     removeInvitation: (id) => void removeInvitation.run(id),
+    setInvitationLink: (id, linkHash) => void setInvitationLink.run(linkHash, id),
+    invitationByLink(linkHash, now) {
+      const row = invitationByLink.get(linkHash, now) as (InvitationRow & { workspace_name: string; invited_by_name: string }) | undefined;
+      return row && { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+    },
+    // Read and removed within one turn, so a link is taken once.
+    takeInvitationByLink(linkHash, now) {
+      const row = invitationByLink.get(linkHash, now) as (InvitationRow & { workspace_name: string; invited_by_name: string }) | undefined;
+      if (!row || removeInvitation.run(row.id).changes === 0) return undefined;
+      return { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+    },
     domains: (workspace) => (domains.all(workspace) as DomainRow[]).map(domainRow),
     domain: (name) => {
       const row = domain.get(name.toLowerCase()) as DomainRow | undefined;

@@ -4,7 +4,7 @@ import { UniverInstanceType } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { readConfig } from "@open-workspace/server-core/config";
 import { withUniver } from "./headless.ts";
-import { appendRecord, listRanges, nameRange, parsedReference, readRange, removeName } from "./ranges.ts";
+import { appendRecord, listRanges, nameRange, parsedReference, readRange, removeName, tryRecord } from "./ranges.ts";
 import { openWorkbook, reshape, writeRows, type Workbook } from "./sheets.ts";
 
 /*
@@ -107,5 +107,31 @@ test("a table is read and grows the same way, by its id", async () => {
     assert.equal(added.state === "appended" && added.range, "B4:D7");
     assert.deepEqual((readRange(workbook, target) as { rows: unknown[][] }).rows.at(-1), ["Tripod", "Free", null]);
     assert.deepEqual(readRange(workbook, { sheet: sheet.getSheetId(), table: "no-such-table" }), { state: "missing", missing: "table" });
+  });
+});
+
+test("a column the last record computes is computed in the new record too, and a record can be worked out without being kept (S3)", async () => {
+  await inWorkbook(async (api, workbook) => {
+    await writeRows(api, workbook, undefined, "A1", [["Device", "Days", "Rate", "Cost"], ["Laptop", 2, 10, "=B2*C2"]]);
+    await writeRows(api, workbook, undefined, "F1", [["Booked days"], ["=SUM(B2:B10)"]]);
+    const named = nameRange(workbook, { range: "A1:D2", name: "Quotes" });
+    const target = { sheet: named.sheet.id, name: named.name.id };
+    const sheet = workbook.getSheets()[0];
+
+    // Trying works the record out with the sheet's own formulas, and the rest of the workbook with it.
+    const tried = await tryRecord(api, workbook, target, { Device: "Tripod", Days: 4, Rate: 2 });
+    assert.equal(tried.state, "tried");
+    if (tried.state !== "tried") return;
+    assert.deepEqual([tried.row, tried.range, tried.record], [3, "A1:D3", { Device: "Tripod", Days: 4, Rate: 2, Cost: 8 }], "the column the last record computes is computed in the new one");
+    assert.deepEqual(tried.rows, [["Laptop", 2, 10, 20], ["Tripod", 4, 2, 8]]);
+    assert.equal(sheet.getRange(2, 3, 1, 1).getFormulas()[0][0], "=B3*C3", "the formula moves down with the row");
+    assert.equal(sheet.getRange(1, 5, 1, 1).getValues()[0][0], 6, "formulas elsewhere that read the range are worked out again");
+
+    // An append does the same and answers what the formula worked out; a value sent for the column is text, never a formula.
+    const added = await appendRecord(api, workbook, target, { Device: "Lamp", Days: 1, Rate: 7 });
+    assert.deepEqual(added.state === "appended" && [added.row, added.record.Cost], [4, 7]);
+    const text = await tryRecord(api, workbook, target, { Device: "Camera", Days: 3, Rate: 5, Cost: "=1+1" });
+    assert.deepEqual(text.state === "tried" && text.record, { Device: "Camera", Days: 3, Rate: 5, Cost: "=1+1" });
+    assert.equal(sheet.getRange(4, 3, 1, 1).getFormulas()[0][0], "");
   });
 });

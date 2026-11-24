@@ -69,6 +69,17 @@ export async function argumentsOf(source: string): Promise<Set<string>> {
 }
 
 /**
+ * How a translation's arguments differ from its source's, as `-missing +extra`, or nothing when they agree. The forms
+ * of one value, such as `noun` and `lowerNoun`, count as one.
+ */
+export function argumentDifference(wanted: Set<string>, got: Set<string>): string | undefined {
+  const forms = (names: Set<string>) => new Set([...names].map(form));
+  const missing = [...forms(wanted)].filter((name) => !forms(got).has(name));
+  const extra = [...forms(got)].filter((name) => !forms(wanted).has(name));
+  return missing.length || extra.length ? [...missing.map((name) => `-${name}`), ...extra.map((name) => `+${name}`)].join(" ") : undefined;
+}
+
+/**
  * What is wrong with a translation of a catalog: ids it lacks or has in addition, messages that do not parse, and
  * messages whose arguments differ from the source's. A pack with any of these is refused (GLB-021).
  */
@@ -88,11 +99,8 @@ export async function compareCatalogs(source: Record<string, string>, translatio
       continue;
     }
     try {
-      const got = await argumentsOf(translation[id]);
-      const forms = (names: Set<string>) => new Set([...names].map(form));
-      const missing = [...forms(wanted)].filter((name) => !forms(got).has(name));
-      const extra = [...forms(got)].filter((name) => !forms(wanted).has(name));
-      if (missing.length || extra.length) problems.push(`${id}: arguments differ (${[...missing.map((name) => `-${name}`), ...extra.map((name) => `+${name}`)].join(" ")})`);
+      const difference = argumentDifference(wanted, await argumentsOf(translation[id]));
+      if (difference) problems.push(`${id}: arguments differ (${difference})`);
     } catch (error) {
       problems.push(`${id}: does not parse: ${(error as Error).message}`);
     }

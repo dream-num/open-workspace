@@ -35,6 +35,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The page calls capabilities through one client, which carries the session and reports refusals with their reason.
 - On a workspace server the page keeps one WebSocket for its account and organization (K2, `live.ts`). Listeners name the event types they want. When they need a fresh read, the page first checks that the session still belongs to the same scope. A temporary session lookup failure keeps the last known identity. The catalog follows `files.file.*`, coalesces changes during a read, and discards superseded responses.
 - What a person may do with a file arrives with the file as capabilities; menus and buttons follow them and say why something is unavailable.
+- Voice input is one component, `voice/VoiceInput.tsx`, loaded with the composer that shows it. `voice/session.ts` owns one capture and one engine and speaks in the messages of `platform/core/src/voice.ts`: with the server's engine they come over the WebSocket; with an engine on the device `voice/device.ts` makes the same messages from the browser's Web Speech API, so nothing above the session knows which one heard. Before asking the server, the component asks the browser which recognizers it has for the language (`deviceRecognizers`: `device` only with the language's pack installed, `vendor` for any browser with the API) and sends them with `models.voice.get` and the session's start; the server chooses. A session granted for the device sets `processLocally` or fails, and never continues with another engine. The capture worklet runs for every engine, for the timer, the meter, the silence rule and the longest duration; with an engine on the device its samples go nowhere. The session's end is reported to the server with `keepalive`, also on cancel and when the page is left ([design/voice-input.md, section 5](../../docs/design/voice-input.md#5-engines-on-the-device)).
 
 ## Interface
 
@@ -46,4 +47,5 @@ Google's look is one interface pack among those there can be. This part defines 
 
 ## Open
 
+- Voice input on the device opens the microphone twice, once for the capture's meter and once inside the Web Speech API. Giving the recognizer the capture's own track (`start(track)` in Chrome) would make it one; it waits for a browser to try it in.
 - Messages are in catalogs per module and language (G3.1). An administrator's overrides and published packs come with G3.2

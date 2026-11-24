@@ -31,6 +31,8 @@ export default {
   "admin.setting.copilot.agentExternalActions.option.ask": "先询问",
   "admin.setting.copilot.agentExternalActions.option.allowed": "允许",
   "admin.module.knowledge": "知识",
+  "admin.module.todos": "待办事项",
+  "admin.module.translation": "翻译",
   "admin.module.models": "模型",
   "admin.deploymentLanguages": "部署的语言和地区",
   "admin.organizationLanguages": "组织的语言和地区",

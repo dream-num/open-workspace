@@ -108,7 +108,9 @@ test.describe.serial("accounts of the workspace's own", () => {
 
     /** Signs in with the address and a password, as far as the page lets it. */
     const signIn = async (email: string, secret: string) => {
+      // The page keeps the address it was given until it is opened again.
       await olivia.goto(`${PAGE}/#/files`);
+      await olivia.reload();
       await olivia.getByLabel("Email").fill(email);
       await olivia.getByRole("button", { name: "Next" }).click();
       await expect(olivia.getByRole("heading", { name: "Welcome" })).toBeVisible();

@@ -1402,6 +1402,9 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/translation-server':
+        specifier: workspace:*
+        version: link:../../modules/translation/server
 
   platform/intl:
     dependencies:

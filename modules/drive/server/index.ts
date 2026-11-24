@@ -30,6 +30,7 @@ import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
+import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 
 /*
@@ -521,6 +522,11 @@ export const files: ServerModule = {
         const { views } = await access.visible(callerOf(context));
         return views.filter((file) => !isTrashed(views, file))
           .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role }));
+      }),
+      capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
+        // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).
+        const { views } = await access.visible(callerOf(context));
+        return searchFiles(views, input, { locale: context.localization?.uiLocale });
       }),
       capability<{ id: string }>({
         ...query, id: "drive.file.read",

@@ -1,5 +1,6 @@
 import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, ModuleSubjectKind, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ContentUse, ProtectedPlace } from "@open-workspace/core/protection";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AgentLimits } from "./agents.ts";
 import { token } from "./module.ts";
@@ -116,6 +117,22 @@ export interface Authorization {
   sharedWith(context: ExecutionContext, type: string): Promise<string[]>;
   /** Forgets the grants and settings of resources that are gone. */
   forget(workspace: string, type: string, ids: string[]): Promise<void>;
+  /**
+   * Protection as a policy extension (EN2, AUTH-12, decision 0044): refuses the content of a resource under a protected
+   * place unless the context carries a fresh proof of a browser key of the caller's that is approved for every protected
+   * place above it, verified within the protection's interval, and, for an export that asks for it, just now. Every
+   * module that serves content asks it after `check`, with what the content is for; work without a browser, a
+   * program's, an agent's, the index's, a cover's, is refused with "protected: open it in an approved browser".
+   * Openings and refusals are in the audit. Optional, for implementations made before it.
+   */
+  protect?(context: ExecutionContext, resource: ResourceRef, use: ContentUse): Promise<void>;
+  /**
+   * The protected places a resource is under, nearest first, whoever asks: for what lists names without their content,
+   * and for work that runs without a person. Empty when none is.
+   */
+  protectedPlaces?(workspace: string, resource: ResourceRef): Promise<ProtectedPlace[]>;
+  /** Which of these resources of one type are under a protected place, for a list: one read for all of them. */
+  protectedAmong?(workspace: string, type: string, placements: Map<string, Placement>): Promise<Set<string>>;
 }
 
 export const AUTHORIZATION = token<Authorization>("workspace.authorization", "who may do what to which resource");

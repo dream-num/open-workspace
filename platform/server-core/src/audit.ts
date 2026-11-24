@@ -46,6 +46,11 @@ export interface AuditRecord {
     handover?: { from: string; to: string };
     /** For a call a person's agent was refused or asked about: the rule of the agent's that decided, and who set it (decision 0042). */
     rule?: { key: string; level: string; decision: "forbidden" | "ask" };
+    /**
+     * For protected content and approved browsers (ENT-027): the browser key's thumbprint, whether it is bound to
+     * hardware, the address the request came from, and why it was refused. Never key material or a proof.
+     */
+    browser?: { key?: string; hardware?: boolean; address?: string; reason?: string; use?: string };
   };
 }
 

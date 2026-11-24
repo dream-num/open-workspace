@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W16, PE1, EN1 (a leaver handed over in one step), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W16, K7 (invitation links), PE1, EN1 (a leaver handed over in one step), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-01, ID-02, ID-05, ID-06, ADM-03; [PEO-001, PEO-002, PEO-008](../../docs/requirements-people-and-mentions.md) |
 | Read first | [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization), [Who manages](../../docs/design/permissions.md#5-who-manages) |
 | Depends on | `platform/server-core`, `platform/client-core`, `modules/identity` |
-| Today | Built: organizations, members with roles and states, invitations, verified domains, groups, admission at sign-in, and the `MEMBERSHIPS` port; every file and session belongs to an organization ([decision 0020](../../docs/decisions/0020-organizations.md)). The pages are in Admin (Users, Groups, Account settings, Admin roles, Domains, and Organizations for the deployment), and the account menu switches organizations and answers invitations. A member joining or changing publishes `organization.member.joined` or `changed` (W7). Roles given to groups and SCIM come with P1. Organization administrators can grant and revoke administration of individual groups. W16 records the assignment and its event together and rechecks an active member’s delegation on each group administration request. |
+| Today | Built: organizations, members with roles and states, invitations, verified domains, groups, admission at sign-in, and the `MEMBERSHIPS` port; every file and session belongs to an organization ([decision 0020](../../docs/decisions/0020-organizations.md)). The pages are in Admin (Users, Groups, Account settings, Admin roles, Domains, and Organizations for the deployment), and the account menu switches organizations and answers invitations. A member joining or changing publishes `organization.member.joined` or `changed` (W7). Roles given to groups and SCIM come with P1. Organization administrators can grant and revoke administration of individual groups. W16 records the assignment and its event together and rechecks an active member’s delegation on each group administration request. An invitation can carry a link, answered once by `organization.invitation.create` with `link: true` and kept as its SHA-256 (K7): it makes an account of the workspace's own once, or lets someone signed in with its address join, through `Memberships.invitationLink` and `.redeemLink`; renewing an invitation ends its link. In Users, administrators create such a link and issue members recovery links. |
 
 ## Owns
 

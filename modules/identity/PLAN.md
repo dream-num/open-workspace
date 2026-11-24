@@ -39,6 +39,20 @@ Proves: AGT-24, AGT-25, AGT-26.
 
 Left for others: a service account as a member of a shared drive (`modules/drive`), its name in the editors' version history (`modules/office`), the organization's name in MCP's server information (`protocols/mcp`).
 
+## K7: Accounts of the workspace's own
+
+Needs: K1, W4. [Decision 0059](../../docs/decisions/0059-accounts-of-the-workspaces-own.md), [requirements-accounts.md](../../docs/requirements-accounts.md).
+
+1. The design ([DESIGN.md](DESIGN.md), "Accounts of the workspace's own"), then the contracts in `platform/core/src/accounts.ts` and the ports `Memberships.invitationLink`, `.redeemLink` and `OUTBOUND_MAIL` in `platform/server-core`
+2. The credentials: scrypt passwords, TOTP and backup codes, WebAuthn with `node:crypto`; the limits on attempts shared with service accounts
+3. The store: migration 175 and its SQL in both databases, held by the contract tests of `server/testing.ts` and of `modules/organization/server/testing.ts`
+4. The routes and capabilities (`server/own-accounts.ts`), `WORKSPACE_AUTH=accounts`, the set-up link of `pnpm admin:first` and `apps/api/src/recover-account.ts`; binding to a provider
+5. The sign-in page's steps and the link pages (`platform/client-core`), Signing in and security (`client/`), invitation and recovery links in Users (`modules/organization/client`)
+
+Proves: ACT-01 to ACT-05 (`apps/api/src/own-accounts.test.ts`, `tests/own-accounts.spec.ts`).
+
+Left: an organization requiring the second step, sessions listed and ended with a new-device notice, open registration and joining by domain for own accounts; a script `account:recover` in the root package.json for the recovery command.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

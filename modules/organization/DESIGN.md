@@ -29,7 +29,7 @@ In the workspace database, in both of its forms ([platform/database](../../platf
 
 - `workspaces` (id, name, join policy, made when and by whom); the first, `default`, made by the step itself
 - `memberships` (organization, user, role, state, how they joined, when)
-- `invitations` (one per organization and address, with its role and expiry)
+- `invitations` (one per organization and address, with its role and expiry, and the SHA-256 of its link's token when it has one: migration 175, K7)
 - `workspace_domains` (one organization per domain, its verification token, when it was verified)
 - `workspace_groups`, `workspace_group_members` (people and groups in groups)
 - `files` and `file_contents` carry their organization, the content bound to its file's organization by constraint; `sessions` remember the organization their person chose; `users` whether their address was verified at the last sign-in

@@ -42,6 +42,30 @@ In the workspace database, in both of its forms ([platform/database](../../platf
 - A membership is its own: suspending someone in one organization takes it out of their list there at once and leaves their other organizations as they are (AT-04). Every request looks the membership up again, so a suspension or removal holds from the next request.
 - Groups are flat and may contain groups; a group never comes to hold itself. `groupsOf` gives every group above a person, for authorization (W5).
 
+## The directory (PE1)
+
+`organization.people.search`, `.get` and `.update` (definitions in `platform/core/src/people.ts`, implementation in `server/people.ts`) are the directory every app finds people in ([decision 0030](../../docs/decisions/0030-people-and-mentions.md)). Who may find whom is decided on every call, from the caller's context, never from the input:
+
+1. The organization is the caller's own (`context.workspace`, set from their session or token after their membership was looked up). No input names an organization, so nobody finds anyone of another one, nor learns that an id exists there.
+2. A member (owner, admin, member) finds the active members and guests, the groups, and the members' agents. Suspended and removed members are found by nobody.
+3. A guest, and a service account (a guest's standing unless administration was given to it and opened), finds only the people of the places it shares, and itself: no group, no agent. The places are other modules': Chat, Drive and to-dos register `SharedPlaces` with `DIRECTORY` (`platform/server-core/src/directory.ts`) while they start, as resolvers do with authorization; the organization cannot ask the authorization service itself, which depends on it. With no module registered a guest finds only themselves; a module that fails is left out and logged.
+4. `among` (the people of the place) and `recent` only order the answer, after the rule has cut it.
+5. `get` leaves out every id the caller may not find, so someone hidden and someone who does not exist get the same answer. A guest's card shows no groups.
+
+Matching (PEO-003, G5): from the start of the name and of each word of it, of the reading and, as aliases, the reading in one piece and its initials, and of the address before the @ (the whole address once an @ is typed), each folded by the language it is written in through `platform/intl/src/search.ts`. People rank in the place, then recent, then the directory; within each a name before a reading before an address, then by the reader's language's order. A membership is found from the moment it exists, signed in or not (PAT-10).
+
+Readings are data, not derived: a member gives their own and an administrator anyone's (`memberships.reading`, migration 177), published as `organization.member.changed` with `reading`. A dictionary (pinyin of Han characters, readings of kanji) would add readings nobody typed, polyphonic characters ranked by likelihood, and syllable initials of a reading written without spaces; it is a dependency G5 left open, so it is not added here.
+
+The card's time zone is the person's effective one from `LOCALIZATION`. Free and busy wait for a port of the calendar (PEO-051), and the card says so.
+
+## Open
+
+- **A dictionary for readings.** Readings are given by hand today. Whether to add a dictionary (and which, under decision 0019) is the owner's choice; it would fill readings and initials for names nobody gave one.
+- **The 200 ms at 50,000 members (PEO-050).** A search reads the organization's members and matches in the process; the load test is not written. An index kept per organization, or the database's own prefix search over folded terms, is the next step if it fails.
+- **Readings of groups.** Groups are found by name and address only.
+- **Telling the author before sending (PEO-005, PAT-04).** The module that keeps the text asks the authorization service whether each person named can read the place, and publishes `readable` in `MentionCreated`; the organization cannot, as said above. A shared helper in server-core for it is not built.
+- **A former member in an old mention** reads as an unknown person, since nobody finds them.
+
 ## Interface
 
 The pages are Admin pages of `client/` (`@open-workspace/organization-client`): Directory › Users and Groups, Account › Account settings, Admin roles and Domains, and for the deployment's administrators Account › Organizations. They follow the Google Admin console's pages of those names ([docs/ui/admin.md](../../docs/ui/admin.md)) and call the capabilities above, which decide whatever the page shows. The page's frame has the rest: the account menu names the organization one works in, switches to another and answers invitations; someone signed in to no organization sees a page saying so, with their invitations (`platform/client-core`, [docs/ui/sign-in.md](../../docs/ui/sign-in.md)).

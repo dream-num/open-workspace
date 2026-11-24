@@ -154,6 +154,12 @@ Google Docs opened by its address with an embedding mode, read on 2026-11-24 in 
 | Reading | A session issued to read opens the same editor, marked read-only in the head | Google has an address of its own for it, `/preview`. A session's access decides here, not the address |
 | Title bar, sharing, account | Absent | The same: the host's page carries them |
 
+### In an app's WebView
+
+A native app opens a file at `/embed/editor?host=app` in a WebView (K5). The page is the same embedded editor, on the mobile editor wherever the screen is a phone's, with one difference in its head: a Back button first, 44×44 with 6px corners and a 24px arrow in `--ow-color-on-surface-variant`, the measures of the phone editor's Back above ([On a phone](#on-a-phone)). Back saves what is pending and tells the app to close. On a 390px window the head keeps 8px padding, so Back sits at x=8, as in the phone editor; `tests/embed.spec.ts` checks that and attaches a screenshot.
+
+Not compared yet: Google Docs opened from Google Drive's app on a phone was not captured for this step (no access to Google's apps or account). Its head, its saving state and its way back are to be read at 390×844 as [references.md](references.md) says and written here beside the workspace's.
+
 ## Scripts
 
 What the page does with Chinese, Japanese, Korean and Arabic text, as built with G5 (2026-11-24). **Nothing in this section was measured on a Google product**: the step ran without a browser and without access to a Google account, so Google Docs' font menu, its line heights per script and its right-to-left paragraphs are still to be captured as [references.md](references.md) says, at 1440 and 390 wide, and the two columns of a table like those above are missing their first.

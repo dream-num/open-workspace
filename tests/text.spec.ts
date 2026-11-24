@@ -260,6 +260,8 @@ test("GLB-043: a deployment's fonts are declared by its page, fetched from its o
   await expect(row(page, "季度报告")).toBeVisible();
   // The Chinese name brought its script: the deployment's family stands behind the interface's own and before the system's.
   await expect(page.locator("html")).toHaveAttribute("data-font-scripts", "Hans Hant Jpan Kore");
+  // The manifest arrives after the first frame; once its faces are declared the stacks name its families.
+  await expect(page.locator("style#ow-fonts")).toHaveCount(1);
   const family = await name(page, "季度报告").evaluate((element) => getComputedStyle(element).fontFamily);
   expect(family).toMatch(/^"?Google Sans Variable"?, .*"Stand-in Sans SC", "?PingFang SC"?, .*sans-serif$/);
   // Its face is declared from beside the manifest; Arabic, which nothing on the page is written in, is not.
@@ -284,6 +286,8 @@ test("GLB-043: a page whose deployment declares no fonts asks for none and keeps
   });
   await listed(page);
   await expect(row(page, "Budget")).toBeVisible();
+  // The fonts are worked out once the page has drawn: nothing is in use, so nothing is declared or asked for.
+  await expect(page.locator("html")).toHaveAttribute("data-font-scripts", "");
   expect(asked.filter((url) => url.includes("/fonts/manifest"))).toEqual([]);
   await expect(page.locator("style#ow-fonts")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ow-font-family-display"))).toBe("");

@@ -32,6 +32,16 @@ Needs: R3's signaling in `modules/rtc`.
 
 Step 6 has not run anywhere yet: it needs the media service started beside the test servers and the page's server forwarding the signaling WebSocket, which the file's first comment lists. Until it has, no browser is known to have sent or received a packet, and RAT-07 over real media, RAT-33 and RAT-34 are written, not passed. RAT-33 also asks for a look at the screen beside Google Meet, which no test gives: the stage and the bar take the measured values, and the side panels are still light where Google Meet's are dark. RAT-34's physical devices, a real phone's two cameras and a real browser in the background, are stood in for by Chrome's own stand-in camera, an event of the browser sent by the test, and a frozen page.
 
+## R4: Devices and recovery in the page
+
+Needs: R4's TURN credentials and `transport.restartIce` answer in `modules/rtc`.
+
+1. `client/call/session.ts` and `device.ts` restart ICE in place, with fresh TURN credentials, when a transport's connection fails or stays disconnected, and set everything up anew only when that does not bring it back ([session.test.ts](client/call/session.test.ts))
+2. `client/call/local.ts` switches the microphone or the camera to another device in the same producer ([local.test.ts](client/call/local.test.ts))
+3. `Room.tsx`: the settings halves and their device menus, the speakers, and a person reconnecting on their tile
+
+Proves: RAT-06 and the page's part of RAT-17 in the unit tests; [calls-network.spec.ts](../../tests/calls-network.spec.ts) is written and has not run.
+
 ## R8: Calls turned off
 
 Needs: the calls port's `available()` (platform/server-core/src/calls.ts).

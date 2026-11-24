@@ -4,7 +4,7 @@ Chat and Meet can share this service. Selecting Meet installs Calls. Selecting C
 
 The install-time dependency list is in [module.json](module.json). Its [server manifest](server/index.ts) is discovered by the API entry. Leaving the feature out removes its manifest from the generated module list.
 
-R3 adds signaling and the media service's client, below. R4 adds TURN, the checks of a deployment and recovery.
+R3 adds signaling and the media service's client, below. R4 adds TURN, the checks of a deployment and recovery, after R8.
 
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).
 
@@ -88,7 +88,7 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 
 ### Left for the packages that follow
 
-- R4: the media authorization lease enforced by the service when the workspace is gone, TURN credentials in the join answer (`iceServers` is empty today; the page hands what it gets to both of its transports), ICE restarts as recovery (today a device whose connection failed joins again and sets everything up anew, in `modules/meet/client/call/session.ts`), an endpoint's `reconnecting` state and grace.
+- R4: built, [below](#r4-network-and-recovery).
 - R5: the controlled exit of tracks to a recorder.
 - R9: capacity measured on the target hardware, simulcast, active speakers.
 - R10: the protocol's conformance kit for the native apps.
@@ -116,7 +116,40 @@ What makes calls a module like the others: what it declares, what it says about 
 
 The media service's own start-up variables (its listening address, announced address, ports and workers, section 9.2) are its own, read by `services/media`, and not settings of the workspace.
 
+## R4: network and recovery
+
+What keeps a call going when the network does not, and stops it when the workspace no longer allows it (RTC-019, RTC-020, RTC-022, RTC-025, RTC-033, RTC-034, RTC-050).
+
+| Part | File | Does |
+| --- | --- | --- |
+| TURN for devices | `server/turn.ts` | `rtc.turnUrls` as RFC 7064 and 7065 write them. A join that answers a grant answers `iceServers`: the STUN addresses as they are, and the TURN addresses with a credential by the REST API for TURN services (draft-uberti-behave-turn-rest-00, section 2.2; coturn's `use-auth-secret`): the username is the expiry and the endpoint's id, never the person, and the password the HMAC-SHA-1 of it with `rtc.turnSecret`. It lasts `rtc.turnCredentialSeconds`, a day as the draft recommends. `transport.restartIce` answers a credential made then, so that a call longer than one still reaches a relay. A credential lets a device use the relay and nothing else: being in the call is the grant's |
+| The probe | `server/probe.ts` | The workspace's own small STUN and TURN client on node:dgram, node:net and node:tls: a Binding request to a STUN address; to a TURN address an Allocate that must be challenged, then one with a credential made as a device's is, then a Refresh that gives the allocation back. It says at which step an address stopped: its name, the connection, the answer, the credentials (including a TURN server that relays for anyone), the relay |
+| The checks | `server/status.ts` | `rtc.deployment.check` adds `network` (the addresses and ports the media service announces, a private address said to be one), `lease` (whether the service says it enforces the lease) and `relay` (every address probed, within `rtc.mediaTimeoutSeconds`). `turn` now says whether TURN is reachable over TCP or TLS, not only UDP. `rtc.service.get` says that devices are given the servers |
+| The lease | `server/media.ts`, `server/index.ts`, `services/media/registry.ts` | A room is made with `leaseSeconds` (`rtc.mediaLeaseSeconds`, the baseline's 5 seconds, section 9.1). The service gives each endpoint a lease from its first transport and ends everything of an endpoint whose lease runs out, reporting its transports closed with `lease_expired`. The workspace renews, in one `lease.renew` for every call with media, three times a lease, the endpoints `authorize` lets go on; a room the service no longer holds at that epoch is placed again |
+| Admission again | `server/call-service.ts` | `authorize` asks the call's origin again and, where the organization module is installed, whether the person is still an active member. Whoever is denied or suspended is removed from the call there, with `rtc.participant.removed`, so the media closes as a removal's does even when the origin's notice (`revisit`) was lost. A call of an organization that turned calls off is not renewed at all |
+| Reconnecting | `server/signaling.ts`, `server/call-service.ts` | A signaling connection that drops without `session.leave`, while the server runs, makes its endpoint `reconnecting`, raises the call's revision and publishes `rtc.endpoint.changed`. Media is not closed. Joining again with the endpoint makes it `connected`; staying away for `rtc.reconnectGraceSeconds` (30, `CALL_DEFAULTS`) makes it leave as leaving would, and its participant with it when it was their last device |
+| ICE restarts | `modules/meet/client/call/session.ts`, `device.ts` | The page restarts ICE on the same transport when its connection fails, or stays disconnected for two seconds, and takes the fresh TURN credentials with `updateIceServers`. A restart that does not connect within ten seconds, a third one within a minute, or a device that cannot restart sets everything up anew as R3 did |
+| Devices | `modules/meet/client/call/local.ts`, `Room.tsx` | The microphone and the camera are chosen in the call from the settings half beside them, the speakers where the browser lets a page choose them. The chosen device replaces the track in the same producer; one that cannot be opened turns the source off and says why |
+
+### Settings added
+
+| Setting | Scope | Default | Source |
+| --- | --- | --- | --- |
+| `rtc.turnCredentialSeconds` | The deployment's | 86400 | draft-uberti-behave-turn-rest-00, section 2.2 |
+| `rtc.mediaLeaseSeconds` | The deployment's | 5 | The requirements' baseline, section 9.1 |
+| `rtc.reconnectGraceSeconds` | The deployment's | 30 | `CALL_DEFAULTS.reconnectGraceSeconds` (RTC-034) |
+
+### Left for the packages that follow
+
+- R5: the controlled exit of tracks to a recorder; a recorder's own media is leased as a device's is.
+- R9: the two waits of an ICE restart and the renewal's cost measured under load; the share of TURN measured (RTC-052).
+
 ## Open
+
+- **The waits of an ICE restart are ours.** Two seconds disconnected before a restart and ten seconds for a restart to connect are not a published default; they are constants of the page, to be measured and made settings with R9.
+- **The labels of the new checks in Admin.** Admin › Apps › Calls names a check by `admin.calls.check.<id>` in the admin module's catalog, which R4 may not change: `network`, `lease` and `relay` show their ids until the admin module adds "Media ports", "Media authorization lease" and "TURN relays" in English and Chinese, and the three new settings' Chinese labels.
+- **Whether a TURN credential should be shorter.** The REST draft recommends a day; a credential made per endpoint and refreshed with every ICE restart could live minutes. The setting allows it from 60 seconds.
+- **A recorder or another service principal in a call** is not leased yet: only endpoints are (R5).
 
 - **A session's actions leave out what a host stopped.** `session.open` answers `you.actions` without the publishing action of a source a host stopped, though the participant may turn it on again by their own `producer.create` where the rules allow. The page therefore takes the rules from `rtc.call.get`, which answers them by role and policy alone. Whether the session's answer should say the same is to be decided with the protocol's next addition.
 - **A call's tracks are listed only over signaling.** `CallSnapshot` names `producers`, and `rtc.call.get` answers none: who publishes what is known to a device in the call and to no program. Whether a capability should answer it is a question of [the requirements on programs](../../docs/requirements-agent-friendly.md).

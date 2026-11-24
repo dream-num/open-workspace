@@ -37,5 +37,7 @@ export function sqliteRegions(database: SqliteDatabase): RegionRepository {
     activeMigration: (workspace) => { const row = active.get(workspace) as MigrationRow | undefined; return row && migrationRow(row); },
     moving: (id) => Number((moving.get(id, id) as { count: number }).count),
     putMigration: (entry) => void putMigration.run(...migrationValues(entry)),
-  });
+  // The residency check is asked by other modules wherever they are, also inside a change of their own: its reads
+  // take part in that transaction instead of being refused there.
+  }, { joins: true });
 }

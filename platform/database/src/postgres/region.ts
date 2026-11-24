@@ -44,5 +44,7 @@ export function postgresRegions(database: PostgresDatabase): RegionRepository {
         ON CONFLICT (workspace_id, id) DO UPDATE SET source_region = excluded.source_region, target_region = excluded.target_region, state = excluded.state,
           active = excluded.active, requested_at = excluded.requested_at, record = excluded.record`, migrationValues(entry));
     },
-  });
+  // The residency check is asked by other modules wherever they are, also inside a change of their own: its reads
+  // take part in that transaction instead of being refused there.
+  }, { joins: true });
 }

@@ -121,6 +121,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([nowhere.refused, nowhere.body.code], [true, "forbidden"]);
     // Refused before running: the work was done for what passed, and for nothing else.
     assert.equal(await count(), 7);
+    // A module may ask while it changes something of its own. The check answers inside that transaction, and its
+    // record of a refusal is kept though the transaction that asked is undone.
+    assert.equal((await handle({ service: "search", action: "store", transaction: true })).status, 200);
+    const inside = await handle({ service: "search", action: "store", region: "ap-south", transaction: true });
+    assert.deepEqual([inside.status, inside.body.code, inside.body.detail.region], [403, "forbidden", "ap-south"]);
+    assert.equal(await count(), 8);
 
     // Asking without doing answers the same over HTTP and MCP, and changes nothing.
     for (const question of [{ action: "store", region: "us-east" }, { action: "process", region: "us-east" }, { action: "send", destination: "api.example.com" }, { action: "send", region: "eu-west" }, { action: "store" }]) {
@@ -129,17 +135,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     assert.deepEqual((await http<Decision>("region.residency.check", { action: "send", region: "eu-west" }, grace)).allowed, false, "the organization kept one host, and no region");
     assert.deepEqual((await http<Decision>("region.residency.check", { action: "store", region: "us-east" }, grace)).code, "forbidden");
-    assert.equal(await count(), 7);
+    assert.equal(await count(), 8);
 
     // Each refusal is in the audit log twice: the check's own record, with what and where, and the call that was refused.
     const checks = (await audit("region.residency.check")).reverse();
     assert.deepEqual(checks.map((record) => [record.outcome, record.actor.id, record.channel, record.operation?.service, record.operation?.residency?.action, record.operation?.residency?.region ?? record.operation?.residency?.destination]), [
       ["forbidden", "grace", "http", "connection", "send", "files.elsewhere.example"], ["forbidden", "grace", "http", "recording", "store", "us-east"], ["forbidden", "grace", "mcp", "backup", "store", "us-east"],
       ["forbidden", "grace", "http", "models", "process", "ap-south"], ["forbidden", "grace", "http", "connection", "send", "hooks.partner.example"], ["forbidden", "grace", "mcp", "connection", "send", undefined],
+      ["forbidden", "grace", "http", "search", "store", "ap-south"],
     ]);
     assert.ok(checks.every((record) => record.operation?.residency?.organizationRegion === "eu-central"));
     const calls = await audit("regionfixture.data.handle");
-    assert.deepEqual([calls.filter((record) => record.outcome === "forbidden").length, calls.filter((record) => record.outcome === "done").length], [6, 7]);
+    assert.deepEqual([calls.filter((record) => record.outcome === "forbidden").length, calls.filter((record) => record.outcome === "done").length], [7, 8]);
 
     // What the policy is, for anyone in the organization and for a program; what changed it, as events.
     const assignment = await http<Assignment>("region.assignment.get", {}, grace);
@@ -334,3 +341,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("regionfixture.data.handle", { service: "search", action: "store" }, grace)).status, 403);
   });
 }
+
+test("the whole server starts with the region module and its fixtures, and no organization turns the residency check off", async (t) => {
+  // Every module this copy installs, as the browser tests' server has them.
+  const app = await accountsServer(t, { WORKSPACE_TESTING: "1" });
+  const hedy = await app.person("hedy", "owner");
+  const modules = (await app.capability("workspace.module.list", {}, hedy)).body as { id: string; state: string; essential: boolean; name?: string; provides: string[]; events: string[] }[];
+  const region = modules.find((module) => module.id === "region")!;
+  assert.deepEqual([region.state, region.essential, region.name, region.provides], ["running", true, "Data regions", ["region.policy"]]);
+  assert.deepEqual(region.events, ["region.policy.changed", "region.region.registered", "region.region.removed", "region.assignment.changed", "region.migration.changed"]);
+  assert.deepEqual(modules.filter((module) => module.id.startsWith("region")).map((module) => [module.id, module.state]), [["region", "running"], ["regionfixture", "running"], ["regiontarget", "running"]]);
+  const off = await app.capability("workspace.module.turn", { module: "region", on: false }, hedy);
+  assert.deepEqual([off.status, off.body.code], [403, "forbidden"]);
+  // The policy's settings are there for Admin to draw for the organization's administrators. Which region the
+  // deployment runs in is the deployment's own, and is not among what an organization may set.
+  const settings = (await app.capability("admin.setting.list", { scope: "organization" }, hedy)).body as { key: string; module: string; variable: string; scopes: string[]; narrows?: boolean }[];
+  assert.deepEqual(settings.filter((setting) => setting.module === "region").map((setting) => [setting.key, setting.variable, setting.scopes.join(), Boolean(setting.narrows)]), [
+    ["region.storeRegions", "WORKSPACE_REGION_STORE_REGIONS", "organization", true],
+    ["region.processRegions", "WORKSPACE_REGION_PROCESS_REGIONS", "organization", true], ["region.sendDestinations", "WORKSPACE_REGION_SEND_DESTINATIONS", "organization", true],
+    ["region.oldCopiesDays", "WORKSPACE_REGION_OLD_COPIES_DAYS", "organization", true],
+  ]);
+});

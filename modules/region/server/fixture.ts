@@ -2,6 +2,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY, residencyActions, type ResidencyAction } from "@open-workspace/server-core/region";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { REGION_REPOSITORY } from "./repository.ts";
 import { REGION_TRANSPORT, type RegionMove, type RegionTransport } from "./transport.ts";
@@ -24,9 +25,11 @@ const definition = (id: string, more: Pick<CapabilityDefinition, "kind" | "effec
 });
 
 export const regionFixture: ServerModule = {
-  manifest: { id: "regionfixture", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [REGION_POLICY] },
+  manifest: { id: "regionfixture", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [REGION_POLICY, AUDIT_LOG] },
   start(_context, services) {
     const policy = services.get(REGION_POLICY);
+    // A store of the platform's, to open a transaction with: the fixture keeps nothing of its own.
+    const store = services.get(AUDIT_LOG);
     const handled = new Map<string, number>();
     // Where its own stand-in providers keep and compute data, as a module with real providers declares theirs.
     policy.declareProviders("regionfixture", async () => [
@@ -44,13 +47,15 @@ export const regionFixture: ServerModule = {
             properties: {
               service: { type: "string", enum: ["models", "search", "recording", "backup", "connection"], description: "The service it stands for." },
               action: { type: "string", enum: [...residencyActions] }, region: { type: "string", maxLength: 63 }, destination: { type: "string", maxLength: 255 },
+              transaction: { type: "boolean", description: "Ask inside a change of its own, as a module that checks while it writes does." },
             },
           },
           output: { type: "object", additionalProperties: false, required: ["handled"], properties: { handled: { type: "integer", description: "How many times the work was done." } } },
         }),
         async run(input, context) {
-          const { service, action, region, destination } = input as { service: string; action: ResidencyAction; region?: string; destination?: string };
-          await policy.check(context, action, { service, ...(region ? { region } : {}), ...(destination ? { destination } : {}), resources: [{ workspace: context.workspace, type: "regionfixture.item", id: `${service}-1` }] });
+          const { service, action, region, destination, transaction } = input as { service: string; action: ResidencyAction; region?: string; destination?: string; transaction?: boolean };
+          const ask = () => policy.check(context, action, { service, ...(region ? { region } : {}), ...(destination ? { destination } : {}), resources: [{ workspace: context.workspace, type: "regionfixture.item", id: `${service}-1` }] });
+          await (transaction ? store.atomically(ask) : ask());
           handled.set(context.workspace, (handled.get(context.workspace) ?? 0) + 1);
           return { handled: handled.get(context.workspace)! };
         },

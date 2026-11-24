@@ -1354,6 +1354,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/region-server':
+        specifier: workspace:*
+        version: link:../../modules/region/server
       '@open-workspace/rtc-server':
         specifier: workspace:*
         version: link:../../modules/rtc/server

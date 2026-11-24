@@ -74,6 +74,17 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | Speech translation | "Translate speech" asks "What language do you want to hear?" (a select and Next), then "Let Gemini translate what you say for others", which translates one's speech in a voice like one's own, with a note that no voice data is kept, and "Not now" or "Translate me". Each tile then shows a "Not translating ▾" chip, and a tooltip says when others did not allow their voice to be translated. It was not turned on |
 | In-person notes | From the home page, a dark page "Take notes" with a card 360×410 on `#282a2c`, radius 16px: "Let Gemini take notes for in-person meetings" in a blue-to-violet gradient, what is captured, "Let everyone know Gemini will be taking notes", Settings, and "Start taking notes" 328×56 on `#a8c7fa`. It was not started |
 
+### What the call shows of its media (R3)
+
+Nothing here was measured anew: R3 uses the values recorded above and the classes R2 made from them, and was not compared with Google Meet on a screen, since no call carries media yet.
+
+| Part | Open Workspace |
+| --- | --- |
+| Microphone and camera | Two buttons at the start of the control bar, in the bar's own button shape, red when off as Google Meet's are. Without the "^" settings half, which is not built. Disabled, with the reason as their title, while the call has no media, while it is being set up, where the page has no media device, and where the call's rules do not let the person publish |
+| The state of the media | One line above the stage, only when media is not live: unavailable, being set up, reconnecting, not possible with this browser's formats, or not possible in this version of the page. Google Meet has no such line; it stands where a call here can be joined without any media |
+| Tiles | The muted badge at the top right of a tile whose person has no microphone on, from the call's own list of tracks. A camera's video fills its tile, one's own mirrored. A video this browser has no codec for says so on the tile instead of staying black |
+| A host's stop | A line says that a host turned the microphone or camera off, and that the person can turn it on again where the rules allow. Google Meet shows a snackbar; its measures are not recorded |
+
 ## Not measured
 
 A call with several cameras on, screen sharing by someone else, a breakout room that is open, live streaming, the notes and recording as they arrive in Drive, and a narrow window.

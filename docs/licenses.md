@@ -36,6 +36,8 @@ Copilot (C1) brought its agent runtime and its interaction adapter on 2026-11-22
 
 U1 bundles `@fontsource-variable/google-sans@5.3.2` and `@fontsource-variable/roboto@5.3.0` so the shell and product home pages have the same fonts on machines with different system fonts. Their packages unpack to 13.9 MB and 2.1 MB. The production page builds the normal weight-axis WOFF2 faces (962,836 and 231,060 bytes across its emitted subsets). Browsers fetch matching subsets by Unicode range, with 35,968 bytes for the Latin Google Sans face and 43,136 bytes for Latin Roboto. DM Sans and system fonts handle fallback. The render page reads the same color tokens without loading these UI font faces.
 
+The optional media service (R3, `services/media`) brought `mediasoup` 3.32.2 (ISC) on 2026-11-24, in the service's own `package.json` and lockfile and never in the workspace's install ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)). It installs seventeen packages with it: `h264-profile-level-id` and `@isaacs/fs-minipass` (ISC), `flatbuffers` (Apache-2.0), `tar`, `minipass`, `chownr` and `yallist` (BlueOak-1.0.0), and `debug`, `ms`, `supports-color`, `node-fetch`, `fetch-blob`, `formdata-polyfill`, `data-uri-to-buffer`, `node-domexception`, `web-streams-polyfill` and `minizlib` (MIT). Its install step fetches upstream's prebuilt `mediasoup-worker` for the platform, a C++ program run as a process of its own, whose source tree names libuv and unordered-dense (MIT), OpenSSL and FlatBuffers (Apache-2.0) and libSRTP (BSD-3-Clause) as what it is built from; its notices are confirmed against the binary when the service's image is first published. `scripts/licenses.mjs` reads the workspace's install and does not see a service's: the list above was read from `services/media/node_modules` by hand.
+
 Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (MIT or Apache-2.0). On PostgreSQL it uses built-in full-text search and the pgvector extension (PostgreSQL License) where the deployment enables it.
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
@@ -50,7 +52,8 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@openrouter/ai-sdk-provider` | OpenRouter | Apache-2.0 | Ours | Not needed so far: A1 reaches OpenRouter through `@ai-sdk/openai-compatible` |
 | node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
 | sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
-| mediasoup, mediasoup-client, libmediasoupclient | Calls (R3, R10) | ISC | Ours | Planned |
+| mediasoup | The optional media service `services/media` (R3) | ISC | Ours | Installed with R3, above, in the service alone |
+| mediasoup-client, libmediasoupclient | Calls in the page (R3) and in the native apps (R10) | ISC | Ours | Planned: the page's media device is not installed yet |
 | FFmpeg, an LGPL build | `services/recorder` (R5) | LGPL-2.1 or later, by named exception | Ours, as a program of its own | Planned |
 | OpenH264, libvpx, libopus, dav1d | Codecs in that build | BSD-2-Clause, BSD-3-Clause | Ours | Planned |
 | `matrix-js-sdk` | Chat's Matrix provider (M1) | Apache-2.0 | Ours | Installed with M1, above |

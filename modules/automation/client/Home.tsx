@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
+import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CircleAlert, CirclePause, Play, Plus, Users } from "@open-workspace/client-core/ui/icons";
+import { CircleAlert, CirclePause, Play, Plus, Sparkles, Users } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { scheduleLine } from "./Chart";
 
@@ -36,14 +37,81 @@ export function useCreateFlow(setProblem: (message: string) => void) {
   return { creating, create };
 }
 
+/** A template's words in the reader's language: its English is the server's, its translations the catalog's, by its id. */
+const templateText = (template: FlowTemplate, part: string, english: string) => translateText(`flows.template.${template.id}.${part}`, english);
+
+/**
+ * Discover (FLW-010), after Workspace Studio's: a box to describe a flow in words, the way to start from scratch, and
+ * the templates by what they are for. A described flow is drafted by a model as a proposal, saved here as a flow that
+ * is off and opened as its flowchart: nothing runs until its person has read it and turned it on. Where no model
+ * serves drafting, the box is shown disabled with the reason.
+ */
 export function Discover({ compact }: { compact?: boolean }) {
   const t = useT();
+  const id = useId();
   const [problem, setProblem] = useState("");
   const { creating, create } = useCreateFlow(setProblem);
+  const offered = useLoaded(() => api.discover(), []);
+  const [words, setWords] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [starting, setStarting] = useState("");
+  const drafts = offered.value?.drafting;
+  const ready = drafts?.state === "ready";
+  const describe = async () => {
+    if (!words.trim() || drafting) return;
+    setDrafting(true);
+    setProblem("");
+    try {
+      const proposal = await api.draft(words.trim());
+      const flow = await api.create(proposal.definition, proposal.name);
+      open(`#/flows/f/${flow.id}`);
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setDrafting(false);
+    }
+  };
+  const start = async (template: FlowTemplate) => {
+    if (!template.definition) return;
+    setStarting(template.id);
+    setProblem("");
+    try {
+      const flow = await api.create(template.definition, templateText(template, "name", template.name));
+      open(`#/flows/f/${flow.id}`);
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setStarting("");
+    }
+  };
+  const templates = offered.value?.templates ?? [];
+  const categories = [...new Set(templates.map((template) => template.category))];
   return <section className={`fl-discover ${compact ? "compact" : ""}`} aria-label={t("flows.nav.discover")}>
     {!compact && <h1>{t("flows.discover.title")}</h1>}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
-    <button type="button" className="fl-button primary" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+    <form className="fl-describe" aria-label={t("flows.describe.title")} onSubmit={(event) => { event.preventDefault(); void describe(); }}>
+      <label htmlFor={id}>{t("flows.describe.title")}</label>
+      <textarea id={id} rows={compact ? 2 : 3} maxLength={4000} value={words} placeholder={t("flows.describe.placeholder")} disabled={!ready || drafting}
+        aria-describedby={`${id}-note`} onChange={(event) => setWords(event.target.value)}/>
+      <div className="fl-describe-actions">
+        <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? drafts.reason ?? t("flows.describe.unavailable") : t("flows.describe.note")}</p>
+        <button type="submit" className="fl-button primary fl-describe-create" disabled={!ready || drafting || !words.trim()}>
+          <Sparkles size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
+      </div>
+      {drafting && <p className="fl-loading" role="status">{t("flows.describe.creating")}</p>}
+    </form>
+    <button type="button" className="fl-button" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+    {!compact && categories.map((category) => <section key={category} className="fl-templates" aria-label={t(`flows.templates.${category === "ai" ? "ai" : category === "files" ? "files" : "other"}`)}>
+      <h2>{t(`flows.templates.${category === "ai" ? "ai" : category === "files" ? "files" : "other"}`)}</h2>
+      <ul>{templates.filter((template) => template.category === category).map((template) => <li key={template.id} className="fl-template">
+        <h3>{templateText(template, "name", template.name)}</h3>
+        <p>{templateText(template, "description", template.description)}</p>
+        <ol>{template.steps.map((step, index) => <li key={index}>{templateText(template, `step${index + 1}`, step)}</li>)}</ol>
+        {!template.definition && <p className="fl-field-hint" role="note">{template.missing?.[0] ?? t("flows.templates.unavailable")}</p>}
+        <button type="button" className="fl-button" disabled={!template.definition || starting !== ""} aria-label={t("flows.templates.useNamed", { name: templateText(template, "name", template.name) })}
+          onClick={() => start(template)}>{t("flows.templates.use")}</button>
+      </li>)}</ul>
+    </section>)}
   </section>;
 }
 

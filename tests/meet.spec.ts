@@ -46,6 +46,36 @@ test("the phone lobby shows when an active camera or microphone stops", async ({
   } finally { await closeAccounts(pages); }
 });
 
+test("a call without a media service says so and keeps the microphone and camera off with the reason", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const host = pages[0];
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    await visit(host, `#/meet/${meeting.code}`);
+    await host.getByRole("button", { name: "Join now" }).click();
+    await expect(host.getByTestId("tile")).toHaveCount(1);
+    // This server has no media service (rtc.mediaUrl): the person is in the call, and is told what it cannot carry.
+    const reason = "Audio, video and screen sharing are unavailable for this call.";
+    await expect(host.locator(".mc-media-notice")).toHaveText(reason);
+    for (const name of ["Turn on microphone", "Turn on camera"]) {
+      const control = host.locator(".mc-controls").getByRole("button", { name, exact: true });
+      await expect(control).toBeDisabled();
+      await expect(control).toHaveAttribute("title", reason);
+    }
+    await expect(host.locator(".mc-tile video")).toHaveCount(0);
+    // The join says the same to a program, and hands out no grant and no signaling address.
+    const stored = await host.evaluate(() => {
+      const entry = Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint."));
+      if (!entry) throw new Error("Missing meeting endpoint");
+      return JSON.parse(entry[1]) as { call: string; endpoint: string };
+    });
+    const { join } = await call<{ join: { media: { state: string }; grant?: string; signaling?: string; call: { mediaEpoch: number } } }>(host, "meet.session.join", { code: meeting.code, endpoint: stored.endpoint });
+    expect([join.media.state, join.grant, join.signaling, join.call.mediaEpoch]).toEqual(["not_configured", undefined, undefined, 0]);
+    await host.getByRole("button", { name: "Leave call" }).click();
+    await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+  } finally { await closeAccounts(pages); }
+});
+
 test("a phone opens a device-free lobby, rotates and returns to the same call endpoint", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const host = pages[0];

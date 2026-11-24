@@ -39,6 +39,7 @@
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
     "./notifications": "./src/notifications.ts",
+    "./region": "./src/region.ts",
     "./storage": "./src/storage.ts",
     "./storage/memory": "./src/storage.memory.ts",
     "./storage/testing": "./src/storage.testing.ts",

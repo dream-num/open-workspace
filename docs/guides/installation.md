@@ -70,6 +70,20 @@ Set these variables on the deployment before it starts. Admin › Account › La
 
 English and Simplified Chinese have usable interface packs. The organization can narrow the deployment's choices. Format locales and time zones use their own validation. An empty list, an invalid zone or an unavailable default or fallback stops startup with the variable name.
 
+### Data regions
+
+A deployment is one region. Admin › Account › Data regions shows it, the regions its administrators register besides, and where each organization's data may go; an organization's administrators may only shorten what the deployment allows here.
+
+| Variable | Value |
+| --- | --- |
+| `WORKSPACE_REGION_ID` | The id of the region this deployment runs in: lower-case letters, digits and hyphens, such as `eu-central`. It defaults to `local-primary`, which is all a deployment on one machine needs. |
+| `WORKSPACE_REGION_STORE_REGIONS` | A comma-separated list of the regions an organization's data may be kept in besides its own, backups, indexes and logs included. Not set, nothing limits it. |
+| `WORKSPACE_REGION_PROCESS_REGIONS` | The same for where it may be computed on: models, speech, recording, export. |
+| `WORKSPACE_REGION_SEND_DESTINATIONS` | The outside destinations it may be sent to: regions by their id, and hosts such as `api.example.com` or `*.example.com`. |
+| `WORKSPACE_REGION_OLD_COPIES_DAYS` | How many days the copies left behind by a move to another region are kept. It defaults to 30. |
+
+A policy is a technical limit: it does not claim that any law is met. The limits apply where a module asks the residency check; `modules/region/DESIGN.md` lists which do. Moving an organization to another region needs a second deployment and what carries the data to it, which this release does not have: a move can be planned and is refused when started.
+
 ## Fonts for other scripts
 
 The page ships the fonts of its interface, which hold Latin. Chinese, Japanese, Korean and Arabic text is drawn with the fonts of each reader's own system until the deployment brings its own, which it does without the Internet and without a public font service:
@@ -89,6 +103,8 @@ A set names its family, the scripts it covers by their ISO 15924 codes (`Hans`, 
 ## Running it in a container
 
 File cards show their product icon by default. To add a renderer on the private compose network, set `WORKSPACE_COVERS_URL=http://covers:3020` and enable `--profile covers`. Its Chromium and render page are installed in the optional service image. See the [cover service setup](../../services/covers/README.md).
+
+Calls carry audio and video only where a media service is set: `WORKSPACE_RTC_MEDIA_URL`, its private address, and `WORKSPACE_RTC_MEDIA_SECRET`, a secret of at least 32 bytes that both sides have, beside `WORKSPACE_RTC_GRANT_KEY`. The project's own is the optional [media service](../../services/media/README.md), on mediasoup, with its own install and image; its media ports must be open to the people in calls. Without one, people join calls and see who is there, and the page says that audio and video are unavailable.
 
 The repository's `Dockerfile` builds one image with the server and the built page; `compose.yaml` runs it beside PostgreSQL:
 

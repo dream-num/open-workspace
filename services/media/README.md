@@ -1,0 +1,76 @@
+# Media service
+
+The optional service that forwards the audio and video of calls ([requirements](../../docs/requirements-rtc-meet.md), RTC-003, RTC-061; [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)). It runs [mediasoup](https://mediasoup.org/) 3.32.2 (ISC): the packets are forwarded by mediasoup's C++ worker subprocesses, one per CPU core, and this process only manages them. The workspace's main install carries none of it. A deployment may use any service that speaks the protocol below instead; which one is the workspace's setting `rtc.mediaUrl`.
+
+The workspace decides who may do what in a call and records it ([modules/rtc](../../modules/rtc/DESIGN.md)). This service keeps what the workspace asked for, refuses what does not belong together, and forwards. A browser never talks to its control endpoint, only to its media ports.
+
+## Run beside the workspace
+
+The service needs the secret the workspace has, and addresses people's browsers can reach.
+
+```sh
+cd services/media
+pnpm install --ignore-workspace --frozen-lockfile
+WORKSPACE_RTC_MEDIA_SECRET=… WORKSPACE_RTC_ANNOUNCED_ADDRESS=media.example.com pnpm start
+```
+
+`pnpm install` fetches the worker prebuilt for the platform, by mediasoup's own install step, which this package allows (`pnpm.onlyBuiltDependencies`). Where upstream publishes no prebuilt worker, that step compiles one, which takes Python, a C++ toolchain and many minutes: use the container image, or a platform upstream builds for.
+
+Start the workspace with the same secret and the service's private address:
+
+```sh
+WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WORKSPACE_RTC_GRANT_KEY=… pnpm serve
+```
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `WORKSPACE_RTC_MEDIA_SECRET` | The secret shared with the workspace, at least 32 bytes. Never printed | Required |
+| `HOST`, `PORT` | Where the control endpoint listens. Only the workspace reaches it | `127.0.0.1`, `3030` |
+| `WORKSPACE_RTC_LISTEN_IP` | The address the media ports bind | `0.0.0.0` |
+| `WORKSPACE_RTC_ANNOUNCED_ADDRESS` | The address browsers reach the media ports at, when it is not the one bound | None |
+| `WORKSPACE_RTC_PORTS` | One port, `44000`: each worker listens on it plus its index, UDP and TCP, through a WebRtcServer. Or a range, `40000-40199`: a port per transport | `44000` |
+| `WORKSPACE_RTC_WORKERS` | How many mediasoup workers | One per CPU core |
+| `WORKSPACE_RTC_CONSUMERS_PER_WORKER` | The most consumers a worker carries before it takes no more: mediasoup's documentation puts a worker at roughly 500 | `500` |
+| `WORKSPACE_RTC_NODE` | The node's name in the workspace's records | The host name |
+
+The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service (R4).
+
+In a container, from the repository root: `docker build -f services/media/Dockerfile -t open-workspace-media .`, then run it with the secret and the announced address, the control port on the private network and `44000-44003` published for UDP and TCP, or with host networking.
+
+## Protocol
+
+The contract is [`platform/core/src/media-service.ts`](../../platform/core/src/media-service.ts), version 1.
+
+| Request | Answer |
+| --- | --- |
+| `GET /health/ready` | 200 with `{"ready":true}`. It says nothing else |
+| `POST /rpc/<method>` with a JSON object, signed | 200 with the method's answer, signed |
+| A request without a valid signature, with a timestamp more than 60 s off, or with a nonce seen before | 401, unsigned, the same for each |
+| A refusal | 400, 404, 409, 422 or 503 with `{"error":{"code","message","subject"}}`, signed |
+
+A request is signed with HMAC-SHA-256 over the method, its timestamp, its nonce and the SHA-256 of its body, in the headers `x-workspace-media-timestamp`, `x-workspace-media-nonce` and `x-workspace-media-signature`. The answer is signed the same way over the request's nonce. A body is read up to 512 KiB.
+
+| Rule | How it holds |
+| --- | --- |
+| A room belongs to one call at one epoch | Every request names both. An older epoch is `stale_epoch`. Making a room at a newer epoch closes the older one with everything in it |
+| An object belongs to its call, endpoint and epoch | Every request that uses one names all three. A handle of another endpoint, room or kind is `not_found`, as one that never existed |
+| Nothing is made twice | A request that makes something carries an `operationId`. Sent again it answers the first answer; `operation.get` says what became of it |
+| Media is made in order | A producer needs a connected sending transport. A consumer is made paused and resumes once its receiving transport is connected |
+| Nothing is transcoded | The router speaks Opus, VP8 and H.264 constrained baseline. A receiver without a producer's codec is answered `unsupported_codec` |
+| Closing cascades | A transport takes its producers and consumers, a producer its consumers, an endpoint all of its own, a room everything |
+| What happens unasked is reported | A transport whose peer ended it and a room whose worker died are events, read with `events.read`, numbered within one start of the service |
+
+## Tests
+
+```sh
+node --experimental-strip-types --test service.test.ts mediasoup.test.ts
+```
+
+`service.test.ts` runs the registry and the signed endpoint with an engine that forwards nothing, and needs no install beyond `@open-workspace/core`. `mediasoup.test.ts` runs the same registry on a real mediasoup worker and is skipped where the worker binary was not fetched. Neither connects a browser: no DTLS handshake happens and no packet is forwarded in them. The workspace's own test of a whole call against this service is [`apps/api/src/rtc-media-service.test.ts`](../../apps/api/src/rtc-media-service.test.ts).
+
+## Not here yet
+
+- A lease on media authorization, renewed by the workspace, after which media stops when the workspace is gone (RTC-025, R4).
+- TURN credentials and the checks of a deployment's network (RTC-033, RTC-050, R4).
+- Simulcast and bandwidth adaptation, active speakers, capacity measured on the target hardware (RTC-032, R9).
+- A controlled exit of tracks to a recorder (RTC-038, R5).

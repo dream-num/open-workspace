@@ -9,7 +9,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
-import { chipLabel, scheduleLine, stepTitle, STARTER } from "./Chart";
+import { chipLabel, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
 
 /*
  * The panel of the selected card (FLW-012): a form made from the step's capability's input schema, where what earlier
@@ -357,7 +357,7 @@ export function StepPanel(props: PanelProps) {
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{stepTitle(node.function)}</h2>{actions}</div>
+      <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
       <p className="fl-panel-lead">{fn?.description ?? t("flows.panel.missingFunction", { name: node.function })}</p>
       {fn && fn.effect !== "none" && <p className="fl-panel-note">{t(`flows.effect.${fn.effect}`)}{fn.preview ? ` ${t("flows.effect.previews")}` : ""}</p>}
       <fieldset disabled={!editable}>

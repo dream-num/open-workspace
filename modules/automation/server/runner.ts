@@ -9,7 +9,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import { filled } from "./engine.ts";
+import { filled, stepInput } from "./engine.ts";
 import type { AutomationRepository, DocumentFlow, DocumentRun, StepRecord } from "./repository.ts";
 import type { Limits } from "./verify.ts";
 import { parseFunction } from "./verify.ts";
@@ -379,8 +379,7 @@ export function startRunner(options: RunnerOptions) {
         try {
           const event = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
           // W7's placeholders read the event that started the run, as they always did.
-          const placeholders = event ? filled(task.with ?? {}, event) : task.with ?? {};
-          input = inherited ? placeholders : resolve(placeholders, scopeOf(variables, null));
+          input = inherited ? (event ? filled(task.with ?? {}, event) : task.with ?? {}) : stepInput(task.with ?? {}, event, scopeOf(variables, null));
         } catch (problem) {
           const error = fail("invalid_input", `${name}'s input could not be worked out: ${problem instanceof ExpressionError || problem instanceof Error ? problem.message : String(problem)}`);
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });

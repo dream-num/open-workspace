@@ -27,7 +27,26 @@
 .fl-loading, .fl-empty, .fl-panel-empty { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); }
 .fl-field-hint { display: block; margin: 2px 0 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 
-/* Discover */
+/* Discover: the box to describe a flow and the templates, by Studio's Discover as docs/ui/flows.md records it. */
+.fl-discover { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.fl-describe { display: flex; flex-direction: column; gap: 8px; align-self: stretch; max-width: 800px; padding: 24px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); }
+.fl-describe label { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
+.fl-describe textarea { width: 100%; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); resize: vertical; }
+.fl-describe textarea:disabled { opacity: .6; }
+.fl-describe-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.fl-describe-actions .fl-field-hint { flex: 1; min-width: 200px; margin: 0; }
+.fl-describe-create { height: var(--ow-control-height-48); padding: 0 24px; border-radius: var(--ow-radius-24); }
+.fl-discover.compact .fl-describe label { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.fl-templates { align-self: stretch; }
+.fl-main .fl-templates h2 { margin: 8px 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-templates ul { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.fl-template { display: flex; flex-direction: column; gap: 8px; width: 254px; min-height: 200px; padding: 24px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
+.fl-template h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.fl-template p { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.fl-template ol { flex: 1; margin: 0; padding-left: 20px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.fl-template .fl-button { align-self: flex-start; background: var(--ow-color-page); }
+.fl-decision { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-14); }
+.fl-decision p { margin: 0; }
 .fl-discover-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .fl-panel-tabs button { height: var(--ow-control-height-32); padding: 0 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
 .fl-panel-tabs button.on { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
@@ -205,7 +224,7 @@
 /* The panel in every app's header */
 .fl-panel { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 16px; }
 .fl-panel-tabs { display: flex; gap: 8px; }
-.fl-panel .fl-describe { margin-bottom: 8px; padding: 12px; }
+.fl-panel .fl-describe { padding: 12px; }
 .fl-panel .fl-table th:nth-child(n+3), .fl-panel .fl-table td:nth-child(n+3) { white-space: nowrap; }
 .fl-panel-open { align-self: flex-start; }
 

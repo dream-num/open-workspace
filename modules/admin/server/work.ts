@@ -44,6 +44,10 @@ const auditSchema: JsonSchema = {
         service: { type: "string" }, onBehalfOf: { type: "string" }, parent: auditResource, resource: auditResource,
         resourceRevision: { type: "integer" }, model: { type: "string" },
         use: { type: "string" }, engine: { type: "string" }, connection: { type: "string" }, seconds: { type: "number" }, ending: { type: "string" },
+        residency: {
+          type: "object", description: "For a residency check that refused: what was about to be done with the organization's data, and where.",
+          properties: { action: { type: "string", enum: ["store", "process", "send"] }, organizationRegion: { type: "string" }, region: { type: "string" }, destination: { type: "string" } },
+        },
       },
     },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" } } },

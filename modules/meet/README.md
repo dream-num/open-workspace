@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | R2, G7, in the [roadmap](../../docs/roadmap.md#calls-meet-and-meeting-records) |
+| Work packages | R2, R3 (the page's media), G7, in the [roadmap](../../docs/roadmap.md#calls-meet-and-meeting-records) |
 | Requirements | COM-01, COM-04, COM-08, GLB-028, GLB-050; RTC-001, RTC-002, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
 | Read first | [The requirements on calls](../../docs/requirements-rtc-meet.md), [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [Google Meet, measured](../../docs/ui/meet.md) |
 | Depends on | `modules/rtc`, `modules/organization`, `modules/authorization`; `modules/calendar` for scheduled meetings, when it is installed; `modules/chat` only for the card that starts a meeting from a conversation |
-| Today | Meet stores meeting links, hosts, access rules and call messages on both databases. The desktop and phone pages create and join meetings, handle ringing and use RTC for admission, host controls and leaving. Audio/video transport is pending R3. |
+| Today | Meet stores meeting links, hosts, access rules and call messages on both databases. The desktop and phone pages create and join meetings, handle ringing and use RTC for admission, host controls and leaving. With a media service configured, the page opens the call's signaling session, shows what the media is doing and who has a microphone on, and keeps its microphone and camera controls disabled with the reason: its media device (mediasoup-client) is not installed, so no audio or video is carried yet. |
 
 ## Owns
 
@@ -28,6 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | R2 | Meetings with a link, joining as a member or a guest, the waiting room, host controls, the interface that follows Google Meet, the phone part of the page | in progress |
+| R3 | The page's signaling client and media session (`client/call/`), the in-call microphone and camera controls and what the page says of the media's state. The media device itself waits for mediasoup-client | in progress |
 | R5 to R7 | The entry to a meeting's recordings, transcripts and minutes | planned |
 | G7 | A meeting keeps its own time zone, the organizer's when it is made; each participant sees it in their own; the client gets the resolved context; recording, caption, transcription and interface languages kept apart (GAT-12, GAT-27) | planned |
 

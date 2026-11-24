@@ -3,9 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Region on the server",
+  "description": "Region on the server: the deployment's regions, each organization's region, the residency check and moves between regions",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./fixture": "./fixture.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts",
+    "./transport": "./transport.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -16,6 +21,32 @@
       {
         "export": "region",
         "order": 110
+      },
+      {
+        "export": "regionFixture",
+        "from": "./fixture",
+        "order": 111,
+        "display": {
+          "name": "Data regions test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "数据区域测试夹具"
+            }
+          }
+        }
+      },
+      {
+        "export": "regionTargetFixture",
+        "from": "./fixture",
+        "order": 112,
+        "display": {
+          "name": "Second region test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "第二区域测试夹具"
+            }
+          }
+        }
       }
     ]
   }

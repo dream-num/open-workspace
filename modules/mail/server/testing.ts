@@ -70,4 +70,26 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     await assert.rejects(store.atomically(async (inside) => { await inside.addSend(send("s2")); throw new Error("stop"); }), /stop/);
     assert.equal(await store.send("default", "s2"), undefined);
   });
+
+  test(`${name}: a connected mailbox keeps its credential's reference, its servers and why it waits, replaced whole when bound again`, async () => {
+    const store = await make();
+    const imap = { imap: { host: "imap.example.com", port: 993, security: "tls" as const }, smtp: { host: "smtp.example.com", port: 465, security: "tls" as const }, user: "ada@example.com" };
+    await store.putBinding({ workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "active", createdAt: 100, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", name: "Ada", server: imap });
+    await store.putBinding({ workspace: "default", user: "ada", address: "team@example.org", provider: "microsoft", state: "active", createdAt: 120, kind: "shared", via: "ada@example.org", name: "Team" });
+    assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "active", createdAt: 100, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", name: "Ada", server: imap });
+    assert.deepEqual((await store.bindings("default", "ada"))[1], { workspace: "default", user: "ada", address: "team@example.org", provider: "microsoft", state: "active", createdAt: 120, kind: "shared", via: "ada@example.org", name: "Team" });
+    await store.putBinding({ workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "reconnect", createdAt: 900, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", server: imap, reason: "The server refused the password." });
+    assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "reconnect", createdAt: 100, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", server: imap, reason: "The server refused the password." });
+  });
+
+  test(`${name}: a sign-in at a provider is taken once by its state's hash, and expired ones are removed`, async () => {
+    const store = await make();
+    const signIn = (id: string, expiresAt: number) => ({ workspace: "default", id, user: "ada", provider: "gmail" as const, verifier: `secret:${id}`, redirectUri: "http://127.0.0.1:4382/workspace-api/mail/oauth/callback", createdAt: 100, expiresAt });
+    await store.addSignIn(signIn("h1", 700));
+    await store.addSignIn(signIn("h2", 300));
+    assert.deepEqual(await store.takeSignIn("h1"), signIn("h1", 700));
+    assert.equal(await store.takeSignIn("h1"), undefined);
+    assert.deepEqual((await store.expiredSignIns(500)).map((entry) => entry.id), ["h2"]);
+    assert.equal(await store.takeSignIn("h2"), undefined);
+  });
 }

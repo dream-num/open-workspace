@@ -1,7 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
+  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedUpload, uploadColumns,
+  uploadValues, type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -100,6 +101,36 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id = ANY($2)
       `, [keys, legacyKeys(keys)])).rows.map((row) => row.key));
       return keys.filter((key) => found.has(key));
+    },
+    async putUpload(on, upload) {
+      await on.query(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map((_, index) => `$${index + 1}`).join(", ")})`, uploadValues(upload));
+    },
+    async upload(on, workspace, id) {
+      const [row] = (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows;
+      return row && storedUpload(row);
+    },
+    async claimUpload(on, workspace, id, writer, now, until) {
+      return ((await on.query(`
+        UPDATE file_uploads SET writer = $1, writing_until = $2
+        WHERE workspace_id = $3 AND id = $4 AND finished_at IS NULL AND (writer IS NULL OR writer = $1 OR writing_until <= $5)
+      `, [writer, until, workspace, id, now])).rowCount ?? 0) > 0;
+    },
+    async recordUpload(on, workspace, id, writer, kept) {
+      return ((await on.query(`
+        UPDATE file_uploads SET received = $1, pending_json = $2, writer = NULL, writing_until = NULL WHERE workspace_id = $3 AND id = $4 AND writer = $5
+      `, [kept.received, JSON.stringify(kept.pending), workspace, id, writer])).rowCount ?? 0) > 0;
+    },
+    async finishUpload(on, workspace, id, writer, at) {
+      return ((await on.query(`
+        UPDATE file_uploads SET finished_at = $1, received = size, writer = NULL, writing_until = NULL
+        WHERE workspace_id = $2 AND id = $3 AND writer = $4 AND finished_at IS NULL
+      `, [at, workspace, id, writer])).rowCount ?? 0) > 0;
+    },
+    async removeUpload(on, workspace, id) {
+      await on.query("DELETE FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    async expiredUploads(on, now, limit) {
+      return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);
     },
   }, { readJoins: ["catalog", "teamDrives"] });
 }

@@ -1,7 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
+  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -104,6 +105,36 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (SELECT key FROM requested)
       `).all(JSON.stringify(keys)) as { key: string }[]).map((row) => row.key));
       return keys.filter((key) => found.has(key));
+    },
+    putUpload(upload) {
+      database.prepare(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map(() => "?").join(", ")})`).run(...uploadValues(upload));
+    },
+    upload(workspace, id) {
+      const row = database.prepare("SELECT * FROM file_uploads WHERE workspace_id = ? AND id = ?").get(workspace, id) as UploadRow | undefined;
+      return row && storedUpload(row);
+    },
+    claimUpload(workspace, id, writer, now, until) {
+      return database.prepare(`
+        UPDATE file_uploads SET writer = ?, writing_until = ?
+        WHERE workspace_id = ? AND id = ? AND finished_at IS NULL AND (writer IS NULL OR writer = ? OR writing_until <= ?)
+      `).run(writer, until, workspace, id, writer, now).changes > 0;
+    },
+    recordUpload(workspace, id, writer, kept) {
+      return database.prepare(`
+        UPDATE file_uploads SET received = ?, pending_json = ?, writer = NULL, writing_until = NULL WHERE workspace_id = ? AND id = ? AND writer = ?
+      `).run(kept.received, JSON.stringify(kept.pending), workspace, id, writer).changes > 0;
+    },
+    finishUpload(workspace, id, writer, at) {
+      return database.prepare(`
+        UPDATE file_uploads SET finished_at = ?, received = size, writer = NULL, writing_until = NULL
+        WHERE workspace_id = ? AND id = ? AND writer = ? AND finished_at IS NULL
+      `).run(at, workspace, id, writer).changes > 0;
+    },
+    removeUpload(workspace, id) {
+      database.prepare("DELETE FROM file_uploads WHERE workspace_id = ? AND id = ?").run(workspace, id);
+    },
+    expiredUploads(now, limit) {
+      return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
     },
   }, { readJoins: ["catalog", "teamDrives"] });
 }

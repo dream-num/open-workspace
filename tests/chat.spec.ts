@@ -585,7 +585,6 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
   await openConversation(grace, room.id);
   await openConversation(ada, room.id);
-  const before = await timeline(grace).getByRole("group", { name: "Call", exact: true }).count();
   const start = ada.getByRole("button", { name: "Start a call" });
   // The entry sits with the header's other icon buttons, at their size.
   await expect(start).toHaveCSS("width", "40px");
@@ -594,21 +593,30 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   // The caller is taken to where calls are held; the other person sees the card arrive in the open conversation.
   await expect(ada).toHaveURL(/#\/meet\/call\/[\w-]+/);
   const callId = decodeURIComponent(new URL(ada.url()).hash.split("/").pop()!);
-  const cards = timeline(grace).getByRole("group", { name: "Call", exact: true });
-  await expect(cards).toHaveCount(before + 1);
-  const card = cards.last();
-  await expect(card).toContainText("Ada Lovelace is calling");
+  // The card is found by its call: the conversation may hold cards of earlier calls.
+  const card = timeline(grace).locator(`[id="message-call-${callId}"]`);
+  await expect(card).toHaveRole("group");
+  await expect(card).toHaveAccessibleName("Call");
+  // The card as Google Chat draws one: who and when above it, the state and Join inside (docs/ui/chat.md).
+  await expect(card).toContainText("Ada Lovelace");
+  await expect(card).toContainText("Call started");
+  const box = card.locator(".ch-call-card");
+  await expect(box).toHaveCSS("height", "56px");
+  await expect(box).toHaveCSS("padding", "12px 16px");
+  await expect(box).toHaveCSS("border-top-width", "2px");
+  await expect(box).toHaveCSS("border-radius", "20px");
   const join = card.getByRole("link", { name: "Join" });
   await expect(join).toHaveAttribute("href", `#/meet/call/${callId}`);
-  await expect(join).toHaveCSS("height", "40px");
+  await expect(join).toHaveCSS("height", "28px");
+  await expect(join).toHaveCSS("border-radius", "14px");
   // Declined on another of her devices: the card says so without a reload, and no longer offers to join.
   await call(grace, "rtc.call.answer", { call: callId, accept: false });
   await expect(card).toContainText("Call declined");
   await expect(card.getByRole("link")).toHaveCount(0);
-  await expect(cards).toHaveCount(before + 1);
+  await expect(card).toHaveCount(1);
   // The caller reads the same card, in her words.
   await openConversation(ada, room.id);
-  await expect(timeline(ada).getByRole("group", { name: "Call", exact: true }).last()).toContainText("Call declined");
+  await expect(timeline(ada).locator(`[id="message-call-${callId}"]`)).toContainText("Call declined");
   // On a phone's width the card stays inside the page.
   await grace.setViewportSize({ width: 390, height: 844 });
   await expect(card).toBeInViewport();

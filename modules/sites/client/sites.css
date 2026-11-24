@@ -88,8 +88,8 @@
 .ss-dialog-head h2 { flex: 1; margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/32px var(--ow-font-family-display); }
 .ss-share, .ss-history { width: min(560px, calc(100vw - 32px)); }
 /* Google Sites' publish dialog is 500px wide and its settings 707px, with a 256px list of sections in rows of 48px. */
-.ss-publish-dialog { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); }
-.ss-settings { box-sizing: border-box; width: min(707px, calc(100vw - 32px)); }
+.app-dialog.ss-publish-dialog { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); }
+.app-dialog.ss-settings { box-sizing: border-box; width: min(707px, calc(100vw - 32px)); }
 .ss-embed, .ss-small-dialog { width: min(480px, calc(100vw - 32px)); }
 .ss-share h3, .ss-publish-dialog h3, .ss-history h3 { margin: 20px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/24px var(--ow-font-family-display); }
 .ss-error { margin: 8px 0; color: var(--ow-color-error); }

@@ -176,7 +176,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     const old = await store.participantOf(c.workspace, c.id, ctx.actor.id);
     const decision = await decide(store, ctx, c, old?.admission);
     if (decision.outcome === "deny") throw hidden();
-    if (c.mode !== "meeting" && !old) throw hidden();
+    // A direct call has its two people and nobody else. A group call admits whoever its origin admits now, rung or not:
+    // a conversation's members (RTC-008, RTC-022). An origin that admits only the people called refuses the others itself.
+    if (c.mode === "direct" && !old) throw hidden();
     const invite = (await store.invitations(c.workspace, c.id)).find(i => i.invitee === ctx.actor.id);
     if (answer && !invite) throw hidden();
     if (c.emptySince !== undefined && c.emptySince <= now() - CALL_DEFAULTS.emptyGraceSeconds * 1000) throw conflict("This call has ended.");

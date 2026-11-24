@@ -16,7 +16,7 @@ R2 registers its authoritative call memberships, device ownership and media bind
 - **RAT-04.** Declining a group invitation affects that invitee. The remaining participants continue after the starter leaves unless the call's policy says to end it.
 - **RAT-08.** Concurrent answers from two devices of one person claim at most one publishing seat. Both stop ringing. A second device can listen, or take over the publishing seat explicitly. Reconnecting the same endpoint keeps the same participant.
 
-RTC evaluates the originating module's current admission decision before joining. A meeting or conversation retains its business ID when a call ends. Each new session has a separate call ID. Device joins and answers can return one-use grant material. These results are excluded from reusable command receipts.
+RTC evaluates the originating module's current admission decision before joining. A direct call has its two people and nobody else. A group call admits whoever its origin admits at that moment, rung or not: for a conversation its members, also one added after the call began; an origin that admits only the people called, as Meet's own calls do, refuses the others in its rule. A meeting or conversation retains its business ID when a call ends. Each new session has a separate call ID. Device joins and answers can return one-use grant material. These results are excluded from reusable command receipts.
 
 The last device leaving an active room starts a 30-second grace period. A return within that period clears the stored deadline. The RTC sweep ends a room still empty at the deadline, including after a process restart. Migration 122 recovers the deadline for already-empty rooms.
 

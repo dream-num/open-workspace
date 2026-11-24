@@ -65,12 +65,12 @@ export const serviceAccountSettings: ConfigDefinition[] = [{
   default: 24, minimum: 0, maximum: 168, scopes: ["organization"], narrows: true, effect: "live",
 }, {
   // Microsoft Entra smart lockout: 10 failed attempts, then 60 seconds, growing with each further failure.
-  key: "identity.credentialAttempts", version: 1, type: "integer", label: "Failed attempts before a service account's sign-in is slowed",
-  description: "How many times in a row a service account's credential may be presented wrongly before further attempts are refused for a while. An address is allowed ten times as many.",
+  key: "identity.credentialAttempts", version: 1, type: "integer", label: "Failed sign-in attempts before an account is slowed",
+  description: "How many times in a row a person's password or code, or a service account's credential, may be given wrongly before further attempts are refused for a while. An address is allowed ten times as many.",
   default: 10, minimum: 1, maximum: 100, scopes: [], effect: "live",
 }, {
   key: "identity.credentialLockoutSeconds", version: 1, type: "integer", label: "First delay after too many failed attempts",
-  description: "How many seconds attempts are refused once a service account's credential was presented wrongly too often. Each further failure doubles the delay, up to 15 minutes.",
+  description: "How many seconds attempts are refused once a password, a code or a service account's credential was given wrongly too often. Each further failure doubles the delay, up to 15 minutes.",
   default: 60, minimum: 1, maximum: 900, scopes: [], effect: "live",
 }];
 

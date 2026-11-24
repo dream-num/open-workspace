@@ -38,6 +38,7 @@
     "./surface": "./src/surface.ts",
     "./task": "./src/task.ts",
     "./office-jobs": "./src/office-jobs.ts",
+    "./office-locale": "./src/office-locale.ts",
     "./ontology": "./src/ontology.ts",
     "./translation": "./src/translation.ts",
     "./team-drives": "./src/team-drives.ts",

@@ -1,0 +1,197 @@
+import type { ConfigLayer, ConfigValue, EffectiveSetting } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  actDecisions, actRuleKeys, agentApps, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY, knownEffects, MEMORY_RULE,
+  NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, speakingCapabilities, speakRuleKey, agentRuleKeys,
+  type ActDecision, type AgentRule, type Autonomy, type PolicyExplanation, type RuleLevel,
+} from "@open-workspace/copilot-contracts";
+import type { AgentLimit } from "@open-workspace/server-core/agents";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+
+/*
+ * What a person's agent may do (WA1; WSA-011, WSA-060 to WSA-066; decision 0042). Each rule is a setting of Copilot
+ * that narrows, at four levels: the deployment (the module's default, the deployment file and the environment), the
+ * organization, the person's groups and the person. The configuration service composes them: a level may only make a
+ * rule stricter, a lock holds it for the levels below, and across a person's groups the strictest wins. This file
+ * turns the settings into what the agent may do with one capability, and says why, for the gate before every call,
+ * for the authorization service's cut of an app, and for `copilot.policy.explain`.
+ */
+
+type Effect = PolicyExplanation["effect"];
+const scopes = ["organization", "group", "user"] as ServerConfigDefinition["scopes"];
+const act = (key: string, label: string, description: string, fallback: ActDecision): ServerConfigDefinition => ({
+  key, version: 1, type: "enum", options: [...actDecisions], label, description, default: fallback, scopes, narrows: true, effect: "live",
+});
+const appNames: Record<string, string> = {
+  drive: "Drive", office: "Docs, Sheets and Slides", chat: "Chat", mail: "Mail", calendar: "Calendar", contacts: "Contacts", meet: "Meet",
+  sites: "Sites", automation: "Flows", knowledge: "Knowledge", media: "Images and videos",
+};
+const channelNames: Record<string, string> = { chat: "in Chat", mail: "by mail", invitations: "with invitations", comments: "in comments" };
+
+/** The rules, as settings. `copilot.agentExternalActions` keeps the meaning C1 gave it. */
+export const policySettings: ServerConfigDefinition[] = [
+  {
+    key: AUTONOMY_RULE, version: 1, type: "enum", options: [...autonomyLevels], default: "forMeAndOthers", scopes, narrows: true, effect: "live",
+    label: "Agent autonomy",
+    description: "How far a person's agent goes before asking (WSA-011): suggest proposes everything, forMe does what affects only its person and proposes the rest, forMeAndOthers also does what its person's rules allow toward others. A level sets the most the levels below may choose, or fixes it with a lock; a person who chose nothing has forMe.",
+  },
+  {
+    key: PROACTIVE_RULE, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Agent proactive mode", description: "Whether a person's agent works on its own, on a schedule and on events, besides answering in Copilot. On unless a level above turns it off.",
+  },
+  {
+    key: MEMORY_RULE, version: 1, type: "boolean", default: true, scopes, narrows: true, effect: "live",
+    label: "Agent memory", description: "Whether a person's agent keeps notes on its person's work and preferences, which its person reads, corrects and clears.",
+  },
+  act(actRuleKeys.none, "Agent reading", "Whether a person's agent may call capabilities that only read: allowed, ask first or forbidden.", "allowed"),
+  act(actRuleKeys.write, "Agent changes", "Whether a person's agent may call capabilities that change something in the workspace: allowed, ask first or forbidden.", "allowed"),
+  act(actRuleKeys.external, "Agent actions outside the workspace", "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.", "ask"),
+  act(actRuleKeys.destructive, "Agent actions that cannot be undone", "Whether a person's agent may call capabilities that cannot be undone, such as deleting for good: ask first by default, or forbidden.", "ask"),
+  act(OUTSIDE_MAIL_RULE, "Agent mail outside the organization", "Whether a person's agent may send mail that leaves the organization: allowed, ask first or forbidden.", "ask"),
+  ...agentChannels.map((channel) => act(speakRuleKey(channel), `Agent speaking ${channelNames[channel]}`,
+    `Whether a person's agent may speak for its person ${channelNames[channel]}: allowed, ask first or forbidden. What affects others is still proposed under the autonomy For me.`, "allowed")),
+  ...agentApps.map((app): ServerConfigDefinition => ({
+    key: appRuleKey(app), version: 1, type: "enum", options: [...appAccesses], default: "change", scopes, narrows: true, effect: "live",
+    label: `Agent use of ${appNames[app]}`, description: `How far a person's agent may use ${appNames[app]}: off, read only, or may change. It never holds more there than its person does.`,
+  })),
+  {
+    key: NAMES_SETTING, version: 1, type: "list", scopes: ["organization"], effect: "live",
+    label: "Names offered to agents", description: "The names a new agent is offered, in place of the workspace's lists by language. A member's name is never offered.",
+  },
+];
+
+const levelOf = (layer: ConfigLayer): RuleLevel => layer === "default" ? "default" : layer === "file" || layer === "environment" ? "deployment"
+  : layer === "group" ? "group" : layer === "user" ? "person" : "organization";
+const words: Record<RuleLevel, string> = { default: "the workspace's default", deployment: "the deployment", organization: "the organization", group: "a group", person: "its person" };
+export const levelWords = (level: RuleLevel, groups?: string[]) => level === "group" && groups?.length ? `the group ${groups.join(", ")}` : words[level];
+const strictness = (value: ActDecision) => actDecisions.indexOf(value);
+
+export interface Policy {
+  /** Every rule in effect for the caller's agent, with its level, its lock and what is left for the caller (WSA-064). */
+  rules(context: ExecutionContext): Promise<AgentRule[]>;
+  /** The caller changes their own value of a rule, within what the levels above leave (WSA-063). */
+  change(context: ExecutionContext, key: string, value: ConfigValue | null, expectedVersion: number): Promise<AgentRule>;
+  /** What the rules say of one capability for the caller's agent, and why. */
+  explain(context: ExecutionContext, capability: string): Promise<PolicyExplanation>;
+  /** The autonomy in effect: the person's own choice, For me when nobody chose, within the levels above. */
+  autonomy(context: ExecutionContext): Promise<{ value: Autonomy; level: RuleLevel; locked?: { level: RuleLevel; reason: string } }>;
+  /** The most the agent may do in an app now, for the authorization service. */
+  appLimit(context: ExecutionContext, module: string): Promise<AgentLimit>;
+  /** Whether the agent keeps notes for this person now. */
+  memory(context: ExecutionContext): Promise<boolean>;
+}
+
+export function createPolicy(configuration: ConfigurationService, effectOf: (capability: string) => Effect | undefined): Policy {
+  const at = (context: ExecutionContext) => placesOf(context.workspace, context.actor.id);
+  const resolve = (context: ExecutionContext, key: string) => configuration.resolve(key, at(context));
+  const lockOf = (effective: EffectiveSetting) => effective.locked && effective.locked.by !== "user" ? { level: levelOf(effective.locked.by), reason: effective.locked.reason } : undefined;
+
+  async function autonomy(context: ExecutionContext) {
+    const effective = await resolve(context, AUTONOMY_RULE);
+    const value = effective.value as Autonomy;
+    const locked = lockOf(effective);
+    // A level may make For me looser only by fixing it: otherwise a person who chose nothing has For me (WSA-011).
+    if (effective.source !== "user" && !locked && autonomyLevels.indexOf(value) > autonomyLevels.indexOf(DEFAULT_AUTONOMY)) return { value: DEFAULT_AUTONOMY, level: "default" as RuleLevel };
+    return { value, level: levelOf(effective.source), ...(locked ? { locked } : {}) };
+  }
+
+  async function rule(context: ExecutionContext, key: string): Promise<AgentRule> {
+    const definition = configuration.definition(key);
+    if (!definition) throw new WorkspaceError("not_found", `${key} is not a rule of the agent.`);
+    const [effective, own] = await Promise.all([resolve(context, key), configuration.stored(key, "user", at(context))]);
+    // What the levels above leave: the rule as it would be without the person's own value.
+    const above = own.value === undefined ? effective : await configuration.preview(key, "user", at(context), { expectedVersion: own.version, actor: context.actor.id }).catch(() => effective);
+    const locked = lockOf(effective);
+    const options: (string | boolean)[] = definition.type === "boolean" ? [false, true] : definition.options ?? [];
+    const upper = above.value;
+    const index = (value: unknown) => definition.type === "boolean" ? (value ? 1 : 0) : options.indexOf(value as string);
+    const aboveLevel = levelOf(above.source);
+    const choices = options.map((value) => {
+      if (locked) return { value, available: value === effective.value, ...(value === effective.value ? {} : { reason: `Locked by ${levelWords(locked.level)}: ${locked.reason}` }) };
+      if (upper === undefined || index(value) <= index(upper)) return { value, available: true };
+      const strictest = index(upper) === 0 && definition.type !== "boolean";
+      return { value, available: false, reason: strictest ? `${capitalized(levelWords(aboveLevel, above.sourceGroups))} forbids it.` : `${capitalized(levelWords(aboveLevel, above.sourceGroups))} allows at most ${String(upper)}.` };
+    });
+    let value = effective.value as string | boolean;
+    let level = levelOf(effective.source);
+    if (key === AUTONOMY_RULE) ({ value, level } = await autonomy(context));
+    return {
+      key, options: options.map(String), value, level, ...(effective.sourceGroups?.length && level === "group" ? { groups: effective.sourceGroups } : {}),
+      ...(locked ? { locked } : {}), ...(own.value !== undefined ? { own: own.value as string | boolean } : {}), version: own.version,
+      choices, ...(own.value !== undefined && own.value !== value ? { overridden: true } : {}),
+    };
+  }
+
+  type Applied = PolicyExplanation["rules"][number] & { groups?: string[]; locked?: { level: RuleLevel; reason: string } };
+  async function applied(context: ExecutionContext, capability: string, module: string, effect: Effect): Promise<Applied[]> {
+    const found: Applied[] = [];
+    const add = async (key: string, decide: (value: string | boolean) => ActDecision) => {
+      const effective = await resolve(context, key);
+      const locked = lockOf(effective);
+      found.push({ key, value: effective.value as string | boolean, level: levelOf(effective.source), decision: decide(effective.value as string | boolean),
+        ...(effective.sourceGroups?.length && effective.source === "group" ? { groups: effective.sourceGroups } : {}), ...(locked ? { locked } : {}) });
+    };
+    const appRule = (value: string | boolean): ActDecision => value === "off" ? "forbidden" : value === "read" && effect !== "none" ? "forbidden" : "allowed";
+    if ((agentApps as readonly string[]).includes(module)) await add(appRuleKey(module), appRule);
+    if (appsInDrive[module]) await add(appRuleKey(appsInDrive[module]), appRule);
+    await add(actRuleKeys[effect], (value) => value as ActDecision);
+    const channel = speakingCapabilities[capability];
+    if (channel) await add(speakRuleKey(channel), (value) => value as ActDecision);
+    if (module === "mail" && effect === "external") await add(OUTSIDE_MAIL_RULE, (value) => value as ActDecision);
+    const level = await autonomy(context);
+    // What affects others: what leaves the workspace and what speaks for the person. WA3's rules toward others come later.
+    const others = effect === "external" || Boolean(channel);
+    const decision: ActDecision = effect === "none" ? "allowed" : level.value === "suggest" ? "ask" : level.value === "forMe" && others ? "ask" : "allowed";
+    found.push({ key: AUTONOMY_RULE, value: level.value, level: level.level, decision, ...(level.locked ? { locked: level.locked } : {}) });
+    return found;
+  }
+
+  const policy: Policy = {
+    async rules(context) {
+      return Promise.all(agentRuleKeys.map((key) => rule(context, key)));
+    },
+    async change(context, key, value, expectedVersion) {
+      if (!agentRuleKeys.includes(key)) throw new WorkspaceError("not_found", `${key} is not a rule of the agent.`);
+      const before = await rule(context, key);
+      if (value !== null) {
+        const choice = before.choices.find((entry) => entry.value === value);
+        if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${before.options.join(", ")}.`);
+        if (!choice.available) throw new WorkspaceError("forbidden", `${key} cannot be ${String(value)} for this agent: ${choice.reason}`);
+      }
+      await configuration.change(key, "user", at(context), { ...(value === null ? {} : { value }), expectedVersion, actor: context.actor.id }, context);
+      return rule(context, key);
+    },
+    async explain(context, capability) {
+      const module = capability.split(".")[0];
+      const declared = effectOf(capability);
+      const effect = declared ?? knownEffects[capability] ?? "write";
+      const rules = await applied(context, capability, module, effect);
+      const strictest = Math.min(...rules.map((entry) => strictness(entry.decision)));
+      const deciding = rules.filter((entry) => strictness(entry.decision) === strictest);
+      // Of rules equally strict, one a level set says more than a default does.
+      const chosen = deciding.find((entry) => entry.level !== "default") ?? deciding[0];
+      const decision = actDecisions[strictest];
+      const verb = decision === "allowed" ? "may call it" : decision === "ask" ? "asks its person first" : "may not call it";
+      return {
+        capability, module, effect, installed: declared !== undefined, decision,
+        rule: { key: chosen.key, value: chosen.value, level: chosen.level, ...(chosen.groups ? { groups: chosen.groups } : {}), ...(chosen.locked ? { locked: chosen.locked } : {}) },
+        because: `The agent ${verb}: ${chosen.key} is ${String(chosen.value)}, set by ${levelWords(chosen.level, chosen.groups)}${chosen.locked ? ", locked" : ""}.`,
+        rules: rules.map(({ key, value, level, decision: each }) => ({ key, value, level, decision: each })),
+      };
+    },
+    autonomy,
+    async appLimit(context, module) {
+      if (!(agentApps as readonly string[]).includes(module)) return { access: "change" };
+      const effective = await resolve(context, appRuleKey(module));
+      return { access: effective.value as AgentLimit["access"], rule: appRuleKey(module), level: levelOf(effective.source) };
+    },
+    async memory(context) {
+      return (await configuration.value<boolean>(MEMORY_RULE, at(context))) !== false;
+    },
+  };
+  return policy;
+}
+
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);

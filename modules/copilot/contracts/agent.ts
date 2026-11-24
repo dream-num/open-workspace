@@ -130,6 +130,11 @@ export const appAccesses = ["off", "read", "change"] as const;
 /** The apps a rule names one by one: the workspace's apps that act on what people keep or send. */
 export const agentApps = ["drive", "office", "chat", "mail", "calendar", "contacts", "meet", "sites", "automation", "knowledge", "media"] as const;
 export type AgentApp = (typeof agentApps)[number];
+/**
+ * Apps whose content is kept as Drive's files: the documents of Docs, Sheets and Slides and a Site's draft are files,
+ * so Drive's rule holds for them too, and a rule that makes Drive read only stops the editors' changes at the gate.
+ */
+export const appsInDrive: Readonly<Record<string, AgentApp>> = { office: "drive", sites: "drive" };
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 /** The setting of an app's rule: `copilot.agentAppDrive`. */
 export const appRuleKey = (app: string) => `copilot.agentApp${capital(app)}`;

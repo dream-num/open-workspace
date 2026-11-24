@@ -181,7 +181,7 @@ copilotScenario("from a sheet, Copilot reads and writes the cells as the person,
   const audit = (await server.capability("admin.audit.list", { capability: "office.sheet.write" })).body as { actor: { id: string }; channel: string; correlationId?: string }[];
   assert.deepEqual(audit.map((record) => [record.actor.id, record.channel, record.correlationId]), [["local-user", "mcp", `copilot.run:${started.body.id}`]]);
   const events = ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; data: { run?: string; state?: string } }[]).filter((event) => event.type.startsWith("copilot."));
-  assert.deepEqual(events.map((event) => `${event.type} ${event.data.state ?? ""}`.trim()).sort(), ["copilot.run.ended done", "copilot.run.started"]);
+  assert.deepEqual(events.map((event) => `${event.type} ${event.data.state ?? ""}`.trim()).sort(), ["copilot.agent.created", "copilot.run.ended done", "copilot.run.started"], "the person's agent was made at their first use (WA1)");
 
   // The panel's stream: every event of the run, in order, from where it left off.
   const stream = await server.call("GET", `/workspace-api/copilot/runs/${started.body.id}/events?after=0`);

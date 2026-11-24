@@ -1,0 +1,216 @@
+import { randomUUID } from "node:crypto";
+import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
+import {
+  AGENT_NAME_MAX, AGENT_NOTE_MAX, AGENT_NOTES_MAX, agentApps, agentPersonaIds, firstFace, firstName, isAgentFace, NAMES_SETTING, namesFor,
+  type AgentChange, type AgentNote, type AgentView,
+} from "@open-workspace/copilot-contracts";
+import { agentLabel, type AgentAccounts, type AgentLimit } from "@open-workspace/server-core/agents";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Policy } from "./policy.ts";
+import type { CopilotRepository, StoredAgent } from "./repository.ts";
+
+/*
+ * Each person's Workspace Agent (WA1; WSA-001, WSA-002, WSA-004; decisions 0032, 0043, 0060, 0061): made at its
+ * person's first use, with a name from their language's list that no member goes by, a persona, and a face picked from
+ * its id. Its person changes the name, the persona and the face within the set; nobody uploads a picture. Where the
+ * deployment has accounts, the accounts module keeps its account and its id, and the name it goes by there follows
+ * every rename; a workspace without accounts has one person, and the agent's id is Copilot's own.
+ *
+ * Whether the agent may act is read at every question: it is suspended while its person is not an active member.
+ */
+
+/** How long what a call of the agent may do is kept for it: the call's own span. */
+const PREPARED_MS = 60_000;
+
+export interface AgentsOptions {
+  repository: CopilotRepository;
+  configuration: ConfigurationService;
+  policy: Policy;
+  accounts?: AgentAccounts;
+  memberships?: Memberships;
+  events?: Events;
+  now?: () => number;
+}
+
+export function createAgents(options: AgentsOptions) {
+  const { repository, configuration, accounts, memberships, events, policy } = options;
+  const now = options.now ?? Date.now;
+  const member = async (workspace: string, person: string) => !memberships || (await memberships.of(person)).some((entry) => entry.id === workspace);
+  const personName = async (workspace: string, person: string, fallback?: string) =>
+    (await memberships?.people(workspace, [person]))?.[0]?.name ?? fallback ?? person;
+
+  async function view(stored: StoredAgent, name?: string): Promise<AgentView> {
+    return {
+      id: stored.id, person: stored.person, name: stored.name, label: agentLabel(stored.name, await personName(stored.workspace, stored.person, name)),
+      persona: stored.persona, face: stored.face, firstFace: firstFace(stored.id), state: await member(stored.workspace, stored.person) ? "active" : "suspended",
+      version: stored.version, createdAt: stored.createdAt, updatedAt: stored.updatedAt,
+    };
+  }
+
+  /** Whether a name is a member's: the accounts module knows every member's; without accounts, only the one person's. */
+  async function memberName(context: ExecutionContext, name: string) {
+    const lower = name.trim().toLowerCase();
+    if (accounts) return accounts.isMemberName(context.workspace, name);
+    const own = context.actor.name.toLowerCase();
+    return own === lower || own.startsWith(`${lower} `);
+  }
+
+  /** The first name offered: from the organization's list or the person's language's, never a member's. */
+  async function offeredName(context: ExecutionContext, seed: string) {
+    const own = await configuration.value<string[]>(NAMES_SETTING, placesOf(context.workspace));
+    const names = own?.length ? own : namesFor(context.localization?.uiLocale);
+    const start = names.indexOf(firstName(seed, names));
+    for (let step = 0; step < names.length; step++) {
+      const name = names[(start + step) % names.length];
+      if (!await memberName(context, name)) return name;
+    }
+    return `${names[start]} ${seed.slice(-4)}`;
+  }
+
+  /** The caller's agent, made at their first use (WSA-002). */
+  async function ensure(context: ExecutionContext): Promise<StoredAgent> {
+    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only a person has a Workspace Agent.");
+    const found = await repository.agent(context.workspace, context.actor.id);
+    if (found) return found;
+    if (!await member(context.workspace, context.actor.id)) throw new WorkspaceError("forbidden", "Only a member of the organization has an agent in it.");
+    const seed = randomUUID();
+    const name = await offeredName(context, seed);
+    const account = accounts ? await accounts.open(context.workspace, { id: context.actor.id, name: context.actor.name }, name) : undefined;
+    const id = account?.id ?? `agent-${seed}`;
+    const at = now();
+    const made: StoredAgent = {
+      workspace: context.workspace, person: context.actor.id, id, name: account?.name ?? name, persona: "cheerful", face: firstFace(id), version: 1, createdAt: at, updatedAt: at,
+    };
+    const kept = await repository.atomically(async (store) => {
+      if (!await store.putAgent(made, 0)) return undefined;
+      await events?.publish(context, "copilot.agent.created", { agent: id, name: made.name }, { subject: id });
+      return made;
+    });
+    // Two first uses at once make one agent: the second takes the first's.
+    return kept ?? (await repository.agent(context.workspace, context.actor.id))!;
+  }
+
+  /** Why the agent a call names may not act, or nothing when it is its actor's and its person a member. */
+  async function standing(context: ExecutionContext): Promise<AgentLimit | undefined> {
+    const named = context.actor.agent;
+    const agent = named && await repository.agent(context.workspace, context.actor.id);
+    if (!agent || agent.id !== named!.id) return { access: "off", reason: "This agent does not act for you." };
+    if (!await member(context.workspace, context.actor.id)) return { access: "off", reason: "This agent is suspended: its person is not an active member of the organization." };
+    return undefined;
+  }
+  const prepared = new Map<string, { at: number; refusal?: AgentLimit; limits: Map<string, AgentLimit> }>();
+  const callKey = (context: ExecutionContext) => `${context.workspace}\n${context.requestId}\n${context.actor.id}\n${context.actor.agent?.id ?? ""}`;
+
+  return {
+    ensure,
+    async get(context: ExecutionContext): Promise<AgentView> {
+      return view(await ensure(context), context.actor.name);
+    },
+
+    async update(context: ExecutionContext, change: AgentChange): Promise<AgentView> {
+      const current = await ensure(context);
+      if (change.expectedVersion !== current.version) throw new WorkspaceError("conflict", `The agent was changed since it was read (version ${current.version}, read at ${change.expectedVersion}). Read it again.`);
+      const next: StoredAgent = { ...current, version: current.version + 1, updatedAt: now() };
+      const changed: string[] = [];
+      if (change.name !== undefined && change.name.trim() !== current.name) {
+        const name = change.name.trim();
+        if (!name || name.length > AGENT_NAME_MAX) throw new WorkspaceError("invalid_input", `An agent's name is 1 to ${AGENT_NAME_MAX} characters.`);
+        if (await memberName(context, name)) throw new WorkspaceError("conflict", `${name} is the name of a member of this organization; an agent takes a name of its own.`);
+        next.name = name;
+        changed.push("name");
+      }
+      if (change.persona !== undefined && change.persona !== current.persona) {
+        if (!agentPersonaIds.includes(change.persona)) throw new WorkspaceError("invalid_input", `A persona is one of ${agentPersonaIds.join(", ")}.`);
+        next.persona = change.persona;
+        changed.push("persona");
+      }
+      if (change.face !== undefined) {
+        // A face is a shape of the set and two colors, nothing else: no picture and no face from elsewhere (decision 0060).
+        if (!isAgentFace(change.face)) throw new WorkspaceError("invalid_input", "A face is a shape of the workspace's set, a body color and an eyes' color, each as #rrggbb.");
+        const face = { shape: change.face.shape, color: change.face.color.toLowerCase(), eyes: change.face.eyes.toLowerCase() };
+        if (JSON.stringify(face) !== JSON.stringify(current.face)) { next.face = face; changed.push("face"); }
+      }
+      if (!changed.length) return view(current, context.actor.name);
+      // The account's name first, which the accounts module checks against the members' again.
+      if (changed.includes("name")) await accounts?.rename(context.workspace, current.id, next.name);
+      await repository.atomically(async (store) => {
+        if (!await store.putAgent(next, current.version)) throw new WorkspaceError("conflict", "The agent was changed meanwhile. Read it again.");
+        await events?.publish(context, "copilot.agent.changed", { agent: current.id, changed }, { subject: current.id });
+      });
+      return view(next, context.actor.name);
+    },
+
+    /** The organization's agents with their state, for its administrators (WSA-041). */
+    async list(context: ExecutionContext): Promise<AgentView[]> {
+      if (context.actor.agent || !administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators list its agents.");
+      return Promise.all((await repository.agents(context.workspace)).map((stored) => view(stored)));
+    },
+
+    /** The name a run's calls carry on their actor: the agent, for its person (decision 0032). */
+    async acting(context: ExecutionContext): Promise<AgentActor> {
+      const agent = await ensure(context);
+      return { id: agent.id, name: agentLabel(agent.name, context.actor.name) };
+    },
+
+    /**
+     * Reads, before a call of the agent's runs, what the authorization service will ask of it during the call: whether
+     * the agent is its actor's, and its rule for every app. A module that decides inside its own transaction cannot read
+     * Copilot's store or the settings there, so the call's answers are kept for it, by its request, for the call alone.
+     */
+    async prepare(context: ExecutionContext): Promise<void> {
+      const limits = new Map<string, AgentLimit>();
+      const refusal = await standing(context);
+      if (!refusal) for (const app of agentApps) limits.set(app, await policy.appLimit(context, app));
+      const at = now();
+      for (const [key, entry] of prepared) if (entry.at < at - PREPARED_MS) prepared.delete(key);
+      prepared.set(callKey(context), { at, ...(refusal ? { refusal } : {}), limits });
+    },
+    /** For the authorization service: the agent a call names must be its actor's and active, then its app's rule holds. */
+    async limit(context: ExecutionContext, module: string): Promise<AgentLimit> {
+      const kept = prepared.get(callKey(context));
+      if (kept) return kept.refusal ?? kept.limits.get(module) ?? { access: "change" };
+      return await standing(context) ?? policy.appLimit(context, module);
+    },
+
+    async notes(context: ExecutionContext): Promise<AgentNote[]> {
+      await ensure(context);
+      return (await repository.notes(context.workspace, context.actor.id)).map(({ id, text, createdAt, updatedAt }) => ({ id, text, createdAt, updatedAt }));
+    },
+    async saveNote(context: ExecutionContext, input: { id?: string; text: string }): Promise<AgentNote> {
+      const agent = await ensure(context);
+      if (!await policy.memory(context)) throw new WorkspaceError("forbidden", "The agent keeps no memory here: copilot.agentMemory is off.");
+      const text = input.text.trim();
+      if (!text || text.length > AGENT_NOTE_MAX) throw new WorkspaceError("invalid_input", `A note is 1 to ${AGENT_NOTE_MAX} characters.`);
+      const at = now();
+      const note = { workspace: context.workspace, person: context.actor.id, id: input.id ?? randomUUID(), text, createdAt: at, updatedAt: at };
+      return repository.atomically(async (store) => {
+        const kept = await store.notes(context.workspace, context.actor.id);
+        const existing = kept.find((entry) => entry.id === note.id);
+        if (input.id && !existing) throw new WorkspaceError("not_found", "There is no such note of your agent's.");
+        if (!existing && kept.length >= AGENT_NOTES_MAX) throw new WorkspaceError("conflict", `The agent keeps at most ${AGENT_NOTES_MAX} notes. Remove some first.`);
+        if (!await store.putNote(note)) throw new WorkspaceError("not_found", "There is no such note of your agent's.");
+        await events?.publish(context, "copilot.memory.changed", { agent: agent.id, note: note.id, change: existing ? "corrected" : "added" }, { subject: agent.id });
+        return { id: note.id, text, createdAt: existing?.createdAt ?? at, updatedAt: at };
+      });
+    },
+    async removeNotes(context: ExecutionContext, id?: string): Promise<number> {
+      const agent = await ensure(context);
+      return repository.atomically(async (store) => {
+        const removed = await store.removeNotes(context.workspace, context.actor.id, id);
+        if (removed) await events?.publish(context, "copilot.memory.changed", { agent: agent.id, ...(id ? { note: id } : {}), change: id ? "removed" : "cleared" }, { subject: agent.id });
+        return removed;
+      });
+    },
+    /** What the agent knows of its person, for a run's instructions; nothing when memory is off. */
+    async remembered(context: ExecutionContext): Promise<string[]> {
+      if (!await policy.memory(context)) return [];
+      return (await repository.notes(context.workspace, context.actor.id)).slice(0, 50).map((note) => note.text);
+    },
+  };
+}
+
+export type Agents = ReturnType<typeof createAgents>;

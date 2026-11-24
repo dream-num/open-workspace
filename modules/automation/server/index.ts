@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
+import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE, CONNECTIONS_PAGE } from "@open-workspace/automation-contracts/connectors";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
 import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
-import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -23,6 +26,7 @@ import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
+import { startConnectors, type Connectors } from "./connectors.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
@@ -78,6 +82,8 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Flows call only the company's own services", description: "Keeps flows to outside connections marked as running on the company's own machines, so that what a flow sends does not leave the company. A step through any other connection stops and names this setting." },
   { key: "automation.waitDays", version: 1, type: "integer", default: 30, minimum: 1, maximum: 365, scopes: ["organization"], narrows: true, effect: "live",
     label: "Longest wait in a run", description: "The most days a run waits at one step: for a time, an event or a person's approval. A wait for an event or an approval that nobody answers ends after it. 30 days is how long Power Automate lets a flow run, and when its approvals time out." },
+  { key: PEOPLE_ADD_SERVERS, version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+    label: "People may add their own MCP servers", description: "Whether people may add MCP servers for their own use in Settings › Connections (AGF-025). Each serves its person alone, under the same policy on data, and is listed for administrators in Admin › Apps › Connections, who can turn it off. Off unless an administrator turns it on." },
   { key: "automation.researchWeb", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Research in flows may search the web", description: "Whether a flow's research step may search the web as well as the workspace's knowledge. Off, a report is written from the workspace's knowledge only and says so. No web search is connected to the workspace yet, so today a report says which of the two kept it from the web." },
 ];
@@ -199,8 +205,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, REGION_POLICY],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
@@ -241,11 +247,25 @@ export const automation: ServerModule = {
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
       on: (workspace) => context.isOn(workspace),
     }) : undefined;
+    // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
+    const connectors: Connectors | undefined = secrets && documents ? startConnectors({
+      repository, secrets, events, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+      settings: {
+        peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
+        // The models module declares the policy on kinds of data; without it nothing is held back by that policy.
+        privateKinds: async (workspace) => (await configuration?.value<string[]>(PRIVATE_DATA_SETTING, { organization: workspace }).catch(() => undefined)) ?? undefined,
+        privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
+      },
+      runner: { wake: (workspace, run) => runner.wake(workspace, run) },
+      rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
+      origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
+    }) : undefined;
+    services.find(REGION_POLICY)?.declareProviders("automation", async (workspace) => connectors ? connectors.placements(workspace) : []);
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
-    const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}) };
+    const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const runner = startRunner({
       repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
@@ -263,7 +283,7 @@ export const automation: ServerModule = {
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
     const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 
@@ -284,6 +304,38 @@ export const automation: ServerModule = {
         return reply.code(answer.status).send(answer.body);
       });
     });
+
+    // Where an outside service sends a person back after they signed in (X8): the person's own session finishes the
+    // connection through the capability, and the page shows how it went.
+    if (connectors) {
+      context.app.get<{ Querystring: { state?: string; code?: string; error?: string; error_description?: string } }>(SIGNED_IN_ROUTE, {
+        preHandler: context.allow("write"),
+        schema: {
+          summary: "Come back from signing in to an outside service", tags: ["automation"],
+          description: "Where an outside MCP server's sign-in sends its person back with a code, or an error, and the state the workspace gave. Finishes the connection as automation.connector.finish does and goes on to Settings › Connections.",
+          querystring: { type: "object", properties: { state: { type: "string", maxLength: 200 }, code: { type: "string", maxLength: 4000 }, error: { type: "string", maxLength: 200 }, error_description: { type: "string", maxLength: 1000 } } },
+        },
+      }, async (request, reply) => {
+        const { state, code, error, error_description: errorDescription } = request.query;
+        const asked = contextFor(request.principal!, "http", request.id);
+        let returnTo = "/";
+        let outcome = "connected";
+        try {
+          const finished = await registry.execute("automation.connector.finish", { state: state ?? "", ...(code ? { code } : {}), ...(error ? { error } : {}), ...(errorDescription ? { errorDescription } : {}) }, asked) as { connection: { state: string }; returnTo?: string };
+          if (finished.returnTo) returnTo = finished.returnTo;
+          outcome = finished.connection.state;
+        } catch {
+          outcome = "failed";
+        }
+        return reply.redirect(`${returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/"}#${CONNECTIONS_PAGE}?signIn=${encodeURIComponent(outcome)}`, 303);
+      });
+      // A person who leaves a group or the organization stops being offered what was offered through it (AGF-024).
+      events.subscribe({
+        name: "automation.connectors.audience", types: ["*"],
+        wants: async (event) => event.type === "organization.member.changed" || event.type.startsWith("organization.group."),
+        handle: (event) => connectors.pruneAll(event.workspace, { workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() }),
+      });
+    }
 
     // Events start the runs of the flows kept as files whose active revision they match.
     events.subscribe({
@@ -341,6 +393,7 @@ export const automation: ServerModule = {
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
+        ...(connectors?.capabilities ?? []),
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,
         ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),

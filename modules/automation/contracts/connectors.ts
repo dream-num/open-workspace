@@ -331,6 +331,7 @@ export const connectorOperations = {
     input: shape({
       id, expectedVersion: { type: "integer", minimum: 1 }, name: connectorFields.name, description: { type: ["string", "null"], maxLength: 500 }, address: connectorFields.address,
       signIn, clientSecret: { type: ["string", "null"], maxLength: 4000 }, ...allowing,
+      enabled: { type: "boolean", description: "false turns the server off for yourself. A server that is off is turned on again by an administrator only." },
     }, ["id", "expectedVersion"]),
     output: connectorView,
   },

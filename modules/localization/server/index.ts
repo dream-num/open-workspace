@@ -14,7 +14,7 @@ import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-p
 import { LOCALIZATION, subjectOf } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { manageGlossaries } from "./glossaries.ts";
-import { currentPack, manageCatalogs } from "./packs.ts";
+import { currentPacks, manageCatalogs } from "./packs.ts";
 import { createPreferences, defaultLanguage, offeredLanguages, places } from "./preferences.ts";
 import { catalogModeKey, fallbackKey, settings, timeZone } from "./settings.ts";
 
@@ -47,7 +47,8 @@ export const localization: ServerModule = {
       throw new SettingError("WORKSPACE_I18N_DEFAULT_UI_LOCALE needs a language offered by WORKSPACE_I18N_SUPPORTED_UI_LOCALES.");
     }
 
-    const read = createPreferences(configuration, (workspace, locale) => currentPack(packs, mode, workspace, locale));
+    const current = currentPacks(packs, mode);
+    const read = createPreferences(configuration, (workspace, locale) => current.pack(workspace, locale));
     services.provide(LOCALIZATION, {
       resolve: async (subject) => (await read(subject)).context,
       defaultLanguage: (organization) => defaultLanguage(configuration, organization),
@@ -94,7 +95,7 @@ export const localization: ServerModule = {
         return { context: resolved, trace };
       },
     }];
-    capabilities.push(...manageGlossaries(glossaries, events), ...manageCatalogs({ repository: packs, events, glossaries, mode }));
+    capabilities.push(...manageGlossaries(glossaries, events), ...manageCatalogs({ repository: packs, events, glossaries, mode, changed: current.changed }));
     return { capabilities, status: () => ({ allowedUiLocales, fallback }) };
   },
 };

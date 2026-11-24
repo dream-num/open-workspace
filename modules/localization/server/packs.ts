@@ -27,6 +27,8 @@ interface Dependencies {
   glossaries?: GlossaryReader;
   mode: CatalogMode;
   now?: () => Date;
+  /** Told after an organization's packs changed, so that what is read of them is read again. */
+  changed?(workspace: string): void;
 }
 
 const hashOf = (entries: StoredPack["entries"]) => createHash("sha256").update(canonicalEntries(entries)).digest("hex");
@@ -42,7 +44,7 @@ function languageOf(locale: string): { tag?: LocaleTag; problem?: PackFinding } 
 /** A release that translates a language completely is overridden; any other needs packs the deployment manages. */
 export const packKind = (locale: LocaleTag): PackKind => interfaceLanguages.find(({ tag }) => tag === locale)?.state === "complete" ? "override" : "managed";
 
-export function manageCatalogs({ repository, events, glossaries, mode, now = () => new Date() }: Dependencies): Capability[] {
+export function manageCatalogs({ repository, events, glossaries, mode, now = () => new Date(), changed }: Dependencies): Capability[] {
   async function validate(draft: LanguagePackDraft, context: ExecutionContext): Promise<PackValidation & { locale?: LocaleTag }> {
     const problems: PackFinding[] = [];
     const { tag, problem } = languageOf(draft.locale);
@@ -65,7 +67,7 @@ export function manageCatalogs({ repository, events, glossaries, mode, now = () 
   }
 
   async function publish(context: ExecutionContext, pack: StoredPack, expectedVersion: number) {
-    return repository.atomically(async (store) => {
+    const published = await repository.atomically(async (store) => {
       const latest = await store.latest(context.workspace, pack.version.locale);
       if ((latest?.version ?? 0) !== expectedVersion) {
         throw new WorkspaceError("conflict", `The ${pack.version.locale} pack is at version ${latest?.version ?? 0}, not ${expectedVersion}. Read it again before publishing.`);
@@ -76,6 +78,8 @@ export function manageCatalogs({ repository, events, glossaries, mode, now = () 
       await events.publish<PackPublished>(context, catalogPublished.type, { locale, version: version.version, hash, ...(restores ? { restores } : {}) });
       return version;
     });
+    changed?.(context.workspace);
+    return published;
   }
 
   function language(locale: string) {
@@ -156,12 +160,35 @@ export function manageCatalogs({ repository, events, glossaries, mode, now = () 
   }];
 }
 
+/** How long the organizations' current packs are read from memory before they are read again, on another machine. */
+const CURRENT_FOR_MS = 10_000;
+
 /**
  * The revision of the texts one context resolves with: the organization's current pack for its language, so that a
  * page loads that version and caches by it, or the release's alone.
+ *
+ * A context is resolved on many paths, some of them inside another module's transaction, such as handing an event to
+ * its subscribers, where SQLite allows no other read. So the current packs are kept in memory by organization, read
+ * again after a publish here or after a few seconds, and a read that cannot be made then answers the release's texts:
+ * only a page shows texts, and a page's own read is never inside a transaction.
  */
-export async function currentPack(repository: LanguagePackRepository, mode: CatalogMode, workspace: string, locale: LocaleTag) {
-  const pack = await repository.latest(workspace, locale);
-  // A pack that provides a language of its own counts only while the deployment manages its packs.
-  return pack && (pack.kind === "override" || mode === "managed") ? pack : undefined;
+export function currentPacks(repository: LanguagePackRepository, mode: CatalogMode, now: () => number = Date.now) {
+  const known = new Map<string, { at: number; packs: LanguagePackVersion[] }>();
+  return {
+    changed(workspace: string) { known.delete(workspace); },
+    async pack(workspace: string, locale: string) {
+      let entry = known.get(workspace);
+      if (!entry || now() - entry.at > CURRENT_FOR_MS) {
+        try {
+          entry = { at: now(), packs: await repository.current(workspace) };
+          known.set(workspace, entry);
+        } catch {
+          if (!entry) return undefined;
+        }
+      }
+      const pack = entry.packs.find((candidate) => candidate.locale === locale);
+      // A pack that provides a language of its own counts only while the deployment manages its packs.
+      return pack && (pack.kind === "override" || mode === "managed") ? pack : undefined;
+    },
+  };
 }

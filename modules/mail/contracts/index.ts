@@ -48,6 +48,13 @@ export interface Mailbox {
    * server. Stalwart answers all of them; IMAP, for one, has no condition on attachments (E3).
    */
   conditions?: MailConditionState[];
+  /**
+   * A mailbox a person connected at Gmail, Microsoft 365 or by IMAP (E3): `reconnect` when its provider stopped
+   * taking the workspace's credential, until the person signs in or gives the password again (MAIL-007).
+   */
+  state?: "active" | "reconnect";
+  /** What its provider can do here, each with why not where it cannot (MAIL-001, COM-08). */
+  abilities?: MailAbilityState[];
 }
 
 /** What a person finds mail by (MAIL-027): any of these together. `text` is anywhere in the message. */
@@ -64,7 +71,15 @@ export type MailFolder = (typeof mailFolders)[number];
  * which on Stalwart is a group that cannot sign in, through the mailbox of the member who asks (`via`), in which the
  * provider shows it as a shared account. Whether the person may use it is the module's to check before it asks.
  */
-export interface MailboxAccess { address: string; via?: string }
+export interface MailboxAccess {
+  address: string;
+  via?: string;
+  /**
+   * The person whose connection reaches it (E3): a mailbox at Gmail, Microsoft 365 or on an IMAP server is reached
+   * with the credential that person's binding keeps sealed, never another's.
+   */
+  owner?: string;
+}
 
 /** Finding mail in one mailbox (MAIL-027). Dates are milliseconds since 1970; `before` is not included. */
 export interface MailSearch {
@@ -116,6 +131,35 @@ export interface Binding {
   address: string;
   secret?: string;
   state: "active" | "reconnect";
+  createdAt: number;
+}
+
+/** The providers a person connects a mailbox of their own at (E3, MAIL-007); Stalwart's are given by administrators. */
+export const mailConnectKinds = ["gmail", "microsoft", "imap"] as const;
+export type MailConnectKind = (typeof mailConnectKinds)[number];
+
+/** Whether a person may connect a mailbox at a provider now, and if not, why (MAIL-007). */
+export interface MailConnectOption { provider: MailConnectKind; available: boolean; reason?: string }
+
+/** How a connection to an IMAP or SMTP server is protected. `none` is taken only for a server on this machine. */
+export const mailSecurities = ["tls", "starttls", "none"] as const;
+export type MailSecurity = (typeof mailSecurities)[number];
+export interface MailServerAddress { host: string; port: number; security: MailSecurity }
+
+/**
+ * A mailbox a person connected, as they and programs see it (E3): never its credential. `via` names the person's own
+ * mailbox through which a shared or delegated one is reached.
+ */
+export interface MailAccount {
+  address: string;
+  name: string;
+  provider: MailConnectKind;
+  kind: "personal" | "shared" | "delegated";
+  state: "active" | "reconnect";
+  reason?: string;
+  via?: string;
+  imap?: MailServerAddress;
+  smtp?: MailServerAddress;
   createdAt: number;
 }
 
@@ -240,6 +284,8 @@ export interface MailStatus {
   reason?: string;
   provider?: MailProviderKind;
   abilities: MailAbilityState[];
+  /** Where the caller may connect a mailbox of their own (E3): Gmail, Microsoft 365, IMAP with SMTP. */
+  connect?: MailConnectOption[];
 }
 
 /** What `mail.admin.overview.get` answers, for the organization's administrators (MAIL-010). */
@@ -254,6 +300,16 @@ export interface MailOverview extends MailStatus {
   testCommand: string;
   /** Who has which mailbox on the instance, as administrators bound them (E2). */
   bindings?: { user: string; name: string; address: string }[];
+  /**
+   * The mailboxes people connect themselves (E3): the address the organization's applications at Google and Microsoft
+   * send people back to, whether each application is set, the IMAP servers allowed, and how many are connected.
+   */
+  connected?: {
+    redirectUri: string;
+    providers: (MailConnectOption & { application?: boolean })[];
+    imapServers: string[];
+    accounts: { user: string; name: string; address: string; provider: MailConnectKind; state: "active" | "reconnect" }[];
+  };
 }
 
 /** One step of a connection test and how it went. */
@@ -326,6 +382,18 @@ export const mailEvents: EventDefinition[] = [{
       address: string("The shared mailbox's address."), user: string("The member's id."),
       read: { type: "boolean", description: "Whether they may read its mail." }, sendAs: { type: "boolean", description: "Whether they may send as its address." },
       manage: { type: "boolean", description: "Whether they may manage its members." },
+    },
+  },
+}, {
+  type: "mail.account.changed", version: 1, resource: "mail.mailbox",
+  description: "A person connected a mailbox of their own at Gmail, Microsoft 365 or by IMAP, or opened one the provider shares with them; its provider stopped taking the credential and it waits to be reconnected; or it was removed, by the person or by an administrator. Never carries a credential.",
+  data: {
+    type: "object", required: ["user", "address", "provider", "state"],
+    properties: {
+      user: string("The person's id."), address: string("The mailbox's address."),
+      provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "Where the mailbox lives." },
+      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, or one the provider shares with them." },
+      state: { type: "string", enum: ["connected", "reconnect", "removed"], description: "connected: it works; reconnect: the person signs in or gives the password again; removed: it is gone from the workspace." },
     },
   },
 }, {

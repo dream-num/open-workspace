@@ -24,6 +24,21 @@ Proves: AT-13, AT-28, AT-29.
 
 Can run beside: `protocols/mcp`, `apps/cli`.
 
+## K6: Service accounts and consent
+
+Needs: K1, W4. [Decision 0056](../../docs/decisions/0056-service-accounts-and-consent.md).
+
+1. Contracts in `platform/core/src/`: the principal kind `service`, `service-account.ts` with the capabilities, the events and what the consent page is told; the port `SERVICE_ACCOUNTS` in `platform/server-core`
+2. The store: migration 170 and its SQL in both databases, held together by the contract tests of `server/testing.ts`
+3. The client credentials grant with a secret or a signed assertion, the limits on attempts, the audit of sign-ins (`server/service-accounts.ts`)
+4. Consent that names the account and the organization and takes an approval only with both; a grant listed under its organization
+5. Grants to a service account and what a subject was given (`modules/authorization`)
+6. Admin › Security › App access control with people's apps and service accounts apart (`client/ServiceAccounts.tsx`)
+
+Proves: AGT-24, AGT-25, AGT-26.
+
+Left for others: a service account as a member of a shared drive (`modules/drive`), its name in the editors' version history (`modules/office`), the organization's name in MCP's server information (`protocols/mcp`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

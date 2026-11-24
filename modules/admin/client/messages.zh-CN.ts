@@ -765,4 +765,12 @@ export default {
   "admin.setting.models.personal.model.description": "用户为 Copilot 和写作帮助选择的模型，写作 <连接>/<模型>。仅在组织允许自选且允许该模型时使用；否则使用组织的模型，并说明原因。",
   "admin.setting.models.budget.interactive.option.refuse": "拒绝",
   "admin.setting.models.budget.interactive.option.warn": "提醒并继续",
+  "admin.setting.identity.ownSignIn.label": "成员可使用工作区密码或通行密钥登录",
+  "admin.setting.identity.ownSignIn.description": "关闭后，账号已关联到公司登录服务的成员只能在该服务登录：工作区密码或通行密钥会被拒绝并说明原因。未关联的账号不受影响。",
+  "admin.setting.identity.providerBinding.label": "将账号关联到公司的登录服务",
+  "admin.setting.identity.providerBinding.description": "address：首次通过公司服务登录时，经验证的地址与某成员的工作区账号相同的身份会成为该账号，保留其文件和成员身份。off：不进行关联，该服务中的人会成为新账号。",
+  "admin.setting.identity.recoveryLinkMinutes.label": "邮件中的恢复链接的有效时间",
+  "admin.setting.identity.recoveryLinkMinutes.description": "通过邮件发送的、用于重新进入账号的链接的有效分钟数。链接只能使用一次。",
+  "admin.setting.identity.administratorLinkHours.label": "管理员签发的恢复链接的有效时间",
+  "admin.setting.identity.administratorLinkHours.description": "管理员签发的恢复链接的有效小时数。链接只能使用一次。",
 } satisfies Record<string, string>;

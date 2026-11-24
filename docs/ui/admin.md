@@ -99,6 +99,19 @@ Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opene
 
 What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
 
+## Cluster (N2)
+
+Account › Cluster was built with N2 on 2026-11-25, for the deployment's administrators alone (`console.cluster`, `modules/admin/client/cluster.tsx`). Google's console has no page for the machines a deployment runs on, so there is no Google screen to follow, and none was opened: the agent that built it had no browser. It follows the console's own sections, fact tables, data tables, status chips, buttons and dialogs, already measured ([below](#measured-on-2026-11-23)), and adds no measure of its own. It was not put side by side with the console's other pages at 1440×900 or 390×844; whoever reviews the pull request does that and records here what differs.
+
+| Part | Here | From |
+| --- | --- | --- |
+| Where | Account › Cluster, after Data regions | The deployment's own infrastructure, beside where its data lives |
+| This cluster | A fact table: cluster ID, version, features (folded), the authority's fingerprint, database and storage with a chip saying whether every machine can share them | Reporting › Operations' runtime table |
+| Machines | A data table: name, roles, address, version, status chip (running, unreachable, draining, left, removed), last heartbeat, CPU and memory, Remove. It reads the roster again every ten seconds, as often as heartbeats come | Reporting › Tasks' table and status chips |
+| Remove | A confirmation dialog that says what happens: the certificate revoked, refused at once, tasks back to the queues, stopped at the next heartbeat | Security › Developer tools' revoke dialog |
+| Join tokens | A primary button, then a dialog: roles as check boxes, expiry (1 hour, the default of decision 0017; 1 day; 7 days), how many machines may use it, a note. Roles that share the stores are disabled with the reason on a cluster that keeps them on one machine. The token is shown once, inside the command to run on the new machine, with Copy | The console's dialogs and fields |
+| Phone | The tables scroll sideways inside their section; the page does not widen | [The Admin console on a phone](#the-admin-console-on-a-phone) |
+
 ## Mail (E1)
 
 Admin › Apps › Mail (MAIL-010) is Mail's own settings page: rows of the console's measured settings ("A service's settings" below) above Mail's settings, which the console draws. Before a mail server is connected, a Status row says "Not configured" and three rows offer the ways on: the local test's command, an instance of the organization's own (the settings below), and a production instance by the deployment guide, disabled with the step that brings it (E5). Once connected: the status with "Test the connection" and each check's result, the address, the domains with the number of accounts, and in test mode the test mailboxes, with "Open in Web Mail" disabled until E2.

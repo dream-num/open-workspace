@@ -64,6 +64,10 @@ Needs: R8 of `modules/rtc`.
 
 Proves: what a person sees of RAT-02 and RTC-050, in `tests/calls-platform.spec.ts`.
 
+## N2: Cluster
+
+Account › Cluster for the deployment's administrators, on the host's capabilities `workspace.cluster.get`, `.token.create`, `.token.list`, `.token.revoke` and `.node.remove` (platform/server-core, N2). Roles that share the stores are shown disabled with the reason where the cluster keeps them on one machine. Proves: `tests/cluster.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

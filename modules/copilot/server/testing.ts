@@ -67,6 +67,20 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.deepEqual((await store.unfinished()).map((entry) => entry.id), ["r2"]);
   });
 
+  test(`${name}: a run keeps that its prompt was spoken, and a typed one stays unmarked (VOI-020)`, async () => {
+    const store = await make();
+    await store.putSession(session("s1"));
+    const said = run("r1", { input: "voice", state: "running", answer: "" });
+    await store.putRun(said);
+    await store.putRun(run("r2", { startedAt: 200 }));
+    assert.deepEqual(await store.run("default", "r1"), said);
+    assert.equal("input" in (await store.run("default", "r2"))!, false);
+    // The mark stays while the run is changed in place, as its answer is written and it ends.
+    await store.putRun({ ...said, state: "done", answer: "42." });
+    assert.deepEqual((await store.runs("default", "s1", "ada")).map((entry) => [entry.id, entry.input, entry.state]), [["r1", "voice", "done"], ["r2", undefined, "done"]]);
+    assert.deepEqual((await store.unfinished()).map((entry) => entry.id), []);
+  });
+
   test(`${name}: what the organization keeps no longer is purged, and a change that fails leaves nothing`, async () => {
     const store = await make();
     await store.putSession(session("s1", { updatedAt: 100 }));

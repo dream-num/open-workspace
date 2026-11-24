@@ -232,6 +232,69 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
   assert.equal((await server.capability("copilot.run.read", { id: "not-a-run" })).status, 404);
 });
 
+copilotScenario("a spoken prompt runs with the open file's context as a typed one does and is kept as spoken, over HTTP and MCP; speaking during a run steers it (VAT-01, VOI-020, VOI-021)", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  // The composer's microphone asks by a use Copilot declares; with no speech model it says why it cannot listen.
+  const voice = await server.capability("models.voice.get", { use: "copilot.voice" });
+  assert.equal(voice.status, 200, JSON.stringify(voice.body));
+  assert.deepEqual([voice.body.use, voice.body.state, voice.body.refusal], ["copilot.voice", "unavailable", "no_engine"]);
+
+  const id = await budget(server);
+  await script([{ text: "The costs add up to 1300." }, { text: "Rent is the largest." }]);
+  const started = await server.capability("copilot.run.start", { prompt: "What do the costs add up to?", input: "voice", context: sheetContext(id) });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.deepEqual([started.body.input, started.body.state, started.body.target.name, started.body.context.sight], ["voice", "running", "Budget", "content"]);
+  const run = await until(server, started.body.id, ended) as unknown as { state: string; answer: string; input?: string; session: string };
+  assert.deepEqual([run.state, run.answer, run.input], ["done", "The costs add up to 1300.", "voice"]);
+  // The model was given the words and what is open, exactly as for a typed prompt: nothing says they were spoken.
+  const [request] = await asked();
+  assert.match(String(request.messages[0].content), /<context>[\s\S]*"name": "Budget"[\s\S]*<\/context>/);
+  assert.deepEqual(request.messages.at(-1), { role: "user", content: "What do the costs add up to?" });
+  assert.ok(request.tools.includes("office_sheet_read"));
+  // The panel's stream says it with the run's first event, and subscribers hear it with the run.
+  const stream = await server.call("GET", `/workspace-api/copilot/runs/${started.body.id}/events?after=0`);
+  const first = JSON.parse(String(stream.body).split("\n").find((line) => line.startsWith("data: "))!.slice(6)) as { type: string; input?: string };
+  assert.deepEqual([first.type, first.input], ["run.started", "voice"]);
+  const heard = () => server.capability("admin.event.list", { limit: 50 }).then((answer) => (answer.body as { type: string; data: { run: string; input?: string } }[]).filter((event) => event.type === "copilot.run.started"));
+  assert.deepEqual((await heard()).map((event) => [event.data.run, event.data.input]), [[started.body.id, "voice"]]);
+
+  // A typed turn of the same conversation stays unmarked, said so or not; the conversation keeps which was which.
+  const typed = await server.capability("copilot.run.start", { prompt: "Which cost is the largest?", input: "text", session: run.session });
+  assert.equal(typed.status, 200, JSON.stringify(typed.body));
+  assert.equal("input" in typed.body, false);
+  await until(server, typed.body.id, ended);
+  const kept = await server.capability("copilot.session.read", { id: run.session });
+  assert.deepEqual((kept.body.turns as { prompt: string; input?: string }[]).map((turn) => [turn.prompt, turn.input]), [["What do the costs add up to?", "voice"], ["Which cost is the largest?", undefined]]);
+  assert.equal((await heard()).filter((event) => event.data.run === typed.body.id && !("input" in event.data)).length, 1);
+  const refused = await server.capability("copilot.run.start", { prompt: "Hum it.", input: "sung" });
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+
+  // The same over MCP: a program that wrote down what a person said sends it as their spoken prompt, and speaks up
+  // while the run works, which neither stops the run nor starts another.
+  const call = async (name: string, args: object) => {
+    const answer = await server.mcp("tools/call", { name, arguments: args });
+    assert.ok(!answer.error && !answer.result?.isError, `${name}: ${JSON.stringify(answer)}`);
+    return (answer.result!.structuredContent ?? JSON.parse(answer.result!.content![0].text)) as { id: string; session: string; state: string; input?: string; run?: { input?: string }; events?: { type: string; input?: string; text?: string }[] };
+  };
+  await script([
+    { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Rent 1000, food 300." } }] },
+    { text: "Rent and food." },
+    { text: "- Rent 1000\n- Food 300" },
+  ]);
+  const spoken = await call("copilot_run_start", { prompt: "Summarize the budget.", input: "voice" });
+  assert.equal(spoken.input, "voice");
+  const waiting = await until(server, spoken.id, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
+  const steered = await call("copilot_run_steer", { id: spoken.id, text: "Use bullet points.", input: "voice" });
+  assert.deepEqual([steered.id, steered.state], [spoken.id, "waiting"]);
+  await call("copilot_run_answer", { id: spoken.id, ask: waiting.ask.id, allow: true });
+  assert.equal((await until(server, spoken.id, ended) as unknown as { state: string }).state, "done");
+  assert.deepEqual((await asked()).at(-1)!.messages.at(-1), { role: "user", content: "Use bullet points." });
+  const read = await call("copilot_run_read", { id: spoken.id, after: 0 });
+  assert.equal(read.run!.input, "voice");
+  assert.deepEqual(read.events!.filter((event) => event.type === "steered").map((event) => [event.text, event.input]), [["Use bullet points.", "voice"]]);
+});
+
 copilotScenario("the external-action ceiling is rechecked when a pending tool is confirmed", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);

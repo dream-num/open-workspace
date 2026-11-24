@@ -1,6 +1,6 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
-import { INSTRUCTIONS_MAX, profileItems, runStates, stepOutcomes } from "@open-workspace/copilot-contracts";
+import { INSTRUCTIONS_MAX, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Contexts } from "./context.ts";
@@ -33,6 +33,11 @@ const step: JsonSchema = {
     reason: { type: "string" }, at: { type: "number" }, endedAt: { type: "number" },
   },
 };
+/** How a prompt was given, as a caller says it (VOI-020). */
+const promptInput: JsonSchema = {
+  type: "string", enum: [...promptInputs],
+  description: "How the person gave it: text when typed, the default, or voice when it was said and a speech engine wrote it down. A spoken one is treated exactly as a typed one; the conversation only marks it as spoken.",
+};
 const ask: JsonSchema = {
   type: "object", required: ["id", "call", "capability", "effect", "question"], description: "A call the run waits to be allowed: answer it with copilot.run.answer.",
   properties: { id: { type: "string" }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" } },
@@ -41,7 +46,8 @@ const run: JsonSchema = {
   type: "object", required: ["id", "session", "state", "prompt", "answer", "profileVersion", "provider", "use", "startedAt", "steps"],
   properties: {
     id: { type: "string" }, session: { type: "string", description: "The conversation it belongs to." }, state: { type: "string", enum: [...runStates] },
-    prompt: { type: "string" }, answer: { type: "string", description: "The answer as far as it is written." }, target,
+    prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
+    answer: { type: "string", description: "The answer as far as it is written." }, target,
     context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
@@ -128,13 +134,14 @@ export function copilotCapabilities({ runs, contexts, profiles, models }: Capabi
       },
     }, (input, call) => profiles.change(input, call)),
 
-    define<{ prompt: string; session?: string; context?: ContextEnvelope }>({
+    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope }>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
-      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. Answers at once with the run; follow it with copilot.run.read.",
+      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. Answers at once with the run; follow it with copilot.run.read.",
       input: {
         type: "object", required: ["prompt"], additionalProperties: false,
         properties: {
           prompt: { type: "string", minLength: 1, maxLength: 8000 },
+          input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
         },
@@ -160,12 +167,12 @@ export function copilotCapabilities({ runs, contexts, profiles, models }: Capabi
       output: run,
     }, ({ id: runId, ask: question, allow }, call) => runs.answer(runId, question, allow, call)),
 
-    define<{ id: string; text: string }>({
+    define<{ id: string; text: string; input?: PromptInput }>({
       ...command, id: "copilot.run.steer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
-      description: "Tells a run of the caller's something while it works, as a person speaks up while Copilot is busy: it is taken in at the run's next step, without stopping it. Answers with the run.",
-      input: { type: "object", required: ["id", "text"], additionalProperties: false, properties: { id, text: { type: "string", minLength: 1, maxLength: 4000 } } },
+      description: "Tells a run of the caller's something while it works, as a person speaks up while Copilot is busy: it is taken in at the run's next step, without stopping it, whether it was typed or said (input voice). Answers with the run.",
+      input: { type: "object", required: ["id", "text"], additionalProperties: false, properties: { id, text: { type: "string", minLength: 1, maxLength: 4000 }, input: promptInput } },
       output: run,
-    }, ({ id: runId, text }, call) => runs.steer(runId, text, call)),
+    }, ({ id: runId, text, input }, call) => runs.steer(runId, text, call, input)),
 
     define<{ id: string }>({
       ...command, id: "copilot.run.cancel", idempotent: true,

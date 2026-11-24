@@ -7,7 +7,8 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./chat.css";
@@ -15,6 +16,7 @@ import { chatApi } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
 import { NewConversationDialog, NewSpaceDialog } from "./Dialogs";
+import { ChatSettings } from "./Settings";
 import { Avatar } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./Views";
 
@@ -52,15 +54,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const ready = status && "configured" in status && status.configured;
-  const [translationScope, setTranslationScope] = useState<string>();
+  // Translation is offered only where a translator serves Chat (CAT-46); the answer belongs to the account it was read for.
+  const [translation, setTranslation] = useState<{ scope: string; status: TranslationStatus }>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
     if (!ready || !storage) return;
-    const request = new AbortController();
-    void chatApi.canTranslate(request.signal).then(available => {
-      if (!request.signal.aborted) setTranslationScope(available ? storage.scope : undefined);
-    }).catch(() => {});
-    return () => request.abort();
+    let live = true;
+    void chatApi.translation().then((status) => { if (live) setTranslation({ scope: storage.scope, status }); }, () => { if (live) setTranslation(undefined); });
+    return () => { live = false; };
   }, [ready, storage]);
+  const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
   const load = useCallback(() => void chatApi.conversations().then(setConversations, () => setConversations([])), []);
   useEffect(() => { if (ready) { load(); void chatApi.preference({}).then((answer) => setPausedUntil(answer.pausedUntil), () => {}); } }, [ready, load]);
 
@@ -129,6 +132,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         </>}
         {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
       </Popover>}
+      {offered && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={22}/></button>}
       <AppsLauncher current={app.id}/>
       <AccountMenu/>
     </div>
@@ -186,7 +190,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} canTranslate={translationScope === storage.scope}
+        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>
@@ -195,6 +199,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : <><HomeList conversations={conversations} me={me} title={t("chat.home")}/><EmptyPanel text={t("chat.noConversationOpen")}/></>}
       </div>
     </div>
+    {settingsOpen && offered && <ChatSettings automatic={offered.automatic} onClose={() => setSettingsOpen(false)}
+      onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
     {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
     {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
   </main>;

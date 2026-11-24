@@ -42,6 +42,8 @@ export interface VerifyOptions {
   time?: ITimeService;
   /** The longest a run waits at one step, in days (`automation.waitDays`, F3). */
   waitDays?: number;
+  /** What a starter of a module's own finds, as the owner: a table starter reads its table (F4). */
+  starter?(context: ExecutionContext, definition: FlowDocument): Promise<FlowFinding[]>;
 }
 /** A finding of a step's own check; `path` is a JSON Pointer into the step's `with`. */
 export type StepFinding = Omit<FlowFinding, "pointer"> & { path?: string };
@@ -192,6 +194,19 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       if (!declared) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another starter: the list shows every event the installed modules publish.", "/schedule");
       else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another starter, or ask an administrator.", "/schedule");
       eventData = declared?.data as Record<string, unknown> | undefined;
+    }
+  }
+
+  // A flow offered to other agents over A2A (F4) is one a person starts: an agent's message is what starts it.
+  const offer = definition.document?.metadata?.agent as { offered?: unknown; description?: unknown; examples?: unknown } | undefined;
+  if (offer !== undefined) {
+    if (typeof offer !== "object" || offer === null || typeof offer.offered !== "boolean") error("agent_offer", "document.metadata.agent does not say whether the flow is offered to agents.", "Give offered: true or false.", "/document/metadata/agent");
+    else if (offer.offered && schedule) error("agent_starter", "Only a flow a person starts can be offered to other agents: an agent's message is what starts it.", "Make it start by a person, or stop offering it to agents.", "/document/metadata/agent");
+    if (offer && typeof offer === "object" && offer.description !== undefined && (typeof offer.description !== "string" || offer.description.length > 1000)) {
+      error("agent_description", "What the flow does for agents is text of at most 1,000 characters.", "Shorten the description.", "/document/metadata/agent/description");
+    }
+    if (offer && typeof offer === "object" && offer.examples !== undefined && (!Array.isArray(offer.examples) || offer.examples.length > 10 || offer.examples.some((example) => typeof example !== "string" || example.length > 500))) {
+      error("agent_examples", "Examples for agents are at most 10 texts of at most 500 characters.", "Remove or shorten examples.", "/document/metadata/agent/examples");
     }
   }
 
@@ -361,6 +376,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     }
   }
   await Promise.all(checks);
+  if (options.starter) findings.push(...await options.starter(context, definition));
   findings.sort((left, right) => (left.severity === right.severity ? 0 : left.severity === "error" ? -1 : 1));
   return { findings, functions };
 }

@@ -27,12 +27,12 @@ Proves: AT-36, GAT-14 to GAT-17, through HTTP and MCP on both databases (`apps/a
 
 Needs: L1, K2, and the `todos` module's place made in the same package.
 
-1. The port for busy time in the core, in a commit of its own
-2. The Calendar and Tasks switch at the top
-3. Due marks and planned blocks drawn from `todos.item.list`; dragging a block, moving a Due mark, removing from the calendar
-4. Live updates from `todos.item.*` events
+1. The port for busy time in the core, in a commit of its own. Done (`BUSY_TIME`, `platform/server-core/src/busy.ts`), provided by this module and asked in `calendar.freebusy.query`
+2. The Calendar and Tasks switch at the top. Done, remembered per person; Tasks is `client/Tasks.tsx`
+3. Due marks and planned blocks drawn from `todos.item.list`; dragging a block, moving a Due mark, removing from the calendar. Done (`client/TodoMarks.tsx`, `client/tasks-layout.ts`), from the keyboard too
+4. Live updates from `todos.item.*` events. Done
 
-Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12 to LAT-16.
+Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12 to LAT-16, over HTTP and MCP on both databases (`apps/api/src/todos.test.ts`) and in the page (`tests/todos.spec.ts`, written for CI).
 
 ## Every step
 

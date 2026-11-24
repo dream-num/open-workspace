@@ -133,7 +133,7 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     const store = await make();
     await store.putUser(ada, 1, true);
     await store.putSession("s1", ada.id, 10, 100);
-    assert.deepEqual(plain(await store.session("s1", 50)), { user: ada, emailVerified: true });
+    assert.deepEqual(plain(await store.session("s1", 50)), { user: ada, emailVerified: true, signedInAt: 10 });
     await store.setSessionWorkspace("s1", "w-2");
     assert.equal((await store.session("s1", 50))?.workspace, "w-2");
     await store.putUser(ada, 2);
@@ -372,5 +372,81 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     assert.equal(await apps.useAssertion("j-1", 2000), true);
     await apps.sweep(200 + 24 * 60 * 60 * 1000);
     assert.equal(await apps.credentialAttempts("address:b"), undefined);
+  });
+
+  test(`${name}: a sign-in app is a client of its organization, changed by version, and removed with its grants and tokens (K8)`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1, true);
+    await apps.putClient(app);
+    const wiki = {
+      id: "sso-1", workspace: "default", name: "Team wiki", uri: "https://wiki.example.com", redirectUris: ["https://wiki.example.com/callback"],
+      logoutUris: ["https://wiki.example.com/"], claims: ["profile", "email"], secretHash: "bb".repeat(32), secretSetAt: 2, state: "active" as const, version: 1,
+      createdBy: ada.id, createdAt: 2,
+    };
+    await apps.atomically((store) => store.createSsoApp(wiki));
+    const made = await apps.ssoApp("sso-1");
+    assert.deepEqual(plain(made), { ...wiki, workspaceName: made!.workspaceName, people: 0 });
+    assert.ok(made!.workspaceName, "its organization's name is read with it");
+    assert.deepEqual(plain(await apps.client("sso-1")), { id: "sso-1", name: "Team wiki", uri: "https://wiki.example.com", redirectUris: wiki.redirectUris, createdAt: 2 });
+    assert.equal(await apps.ssoApp(app.id), undefined, "an app that registered itself is not a sign-in app");
+    assert.deepEqual((await apps.ssoAppsIn("default")).map((entry) => entry.id), ["sso-1"]);
+    assert.deepEqual(await apps.ssoAppsIn("elsewhere"), []);
+
+    // A person's grant to it is theirs to see; it is not among the apps the organization trusts or blocks.
+    await apps.putGrant({ id: "g-sso", workspace: "default", userId: ada.id, clientId: "sso-1", scopes: ["openid", "email"], createdAt: 3 });
+    await apps.putGrant({ id: "g-app", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 3 });
+    assert.deepEqual((await apps.clientsIn("default")).map((entry) => entry.client.id), [app.id]);
+    assert.deepEqual((await apps.grantsOf(ada.id)).map((entry) => entry.grant.id).sort(), ["g-app", "g-sso"]);
+    await apps.touchGrant("g-sso", 7);
+    assert.deepEqual([(await apps.ssoApp("sso-1"))!.people, (await apps.ssoApp("sso-1"))!.usedAt], [1, 7]);
+
+    // A code carries the nonce and the time of signing in; a token says it is a sign-in app's and whether the address was verified.
+    await apps.putCode({ id: "c-sso", kind: "code", clientId: "sso-1", scopes: ["openid"], redirectUri: wiki.redirectUris[0], challenge: "ch", state: "approved", grantId: "g-sso",
+      createdAt: 4, expiresAt: 50, nonce: "n-0S6", authTime: 3 });
+    assert.deepEqual([(await apps.code("c-sso"))!.nonce, (await apps.code("c-sso"))!.authTime], ["n-0S6", 3]);
+    await apps.putToken("t-sso", "g-sso", "access", 5, 100);
+    await apps.putToken("t-app", "g-app", "access", 5, 100);
+    const held = await apps.token("t-sso");
+    assert.deepEqual([held!.signIn, held!.emailVerified, held!.client.id], [true, true, "sso-1"]);
+    assert.equal((await apps.token("t-app"))!.signIn, undefined);
+
+    // A change is kept against the version it was read at, and the client follows.
+    const changed = { ...wiki, name: "Wiki", uri: undefined, redirectUris: ["https://wiki.example.com/oidc"], logoutUris: [], claims: ["profile"], secretHash: undefined, state: "disabled" as const };
+    assert.equal(await apps.updateSsoApp(changed, 2), false);
+    assert.equal(await apps.updateSsoApp(changed, 1), true);
+    const kept = await apps.ssoApp("sso-1");
+    assert.deepEqual(plain([kept!.name, kept!.uri, kept!.redirectUris, kept!.logoutUris, kept!.claims, kept!.secretHash, kept!.state, kept!.version]),
+      ["Wiki", null, ["https://wiki.example.com/oidc"], [], ["profile"], null, "disabled", 2]);
+    assert.deepEqual((await apps.client("sso-1"))!.redirectUris, ["https://wiki.example.com/oidc"]);
+
+    // Removing it takes its grants, codes and tokens, and no other app's.
+    assert.equal(await apps.removeSsoApp(app.id), false, "an app that registered itself is not removed here");
+    assert.ok(await apps.grant("g-app"));
+    assert.equal(await apps.removeSsoApp("sso-1"), true);
+    assert.equal(await apps.removeSsoApp("sso-1"), false);
+    assert.deepEqual([await apps.ssoApp("sso-1"), await apps.client("sso-1"), await apps.grant("g-sso"), await apps.code("c-sso"), await apps.token("t-sso")],
+      [undefined, undefined, undefined, undefined, undefined]);
+    assert.ok(await apps.token("t-app"));
+  });
+
+  test(`${name}: signing keys are published until withdrawn or long retired, and dropping one answers its sealed reference (K8)`, async () => {
+    const { apps } = await make();
+    const key = (kid: string, signsFrom: number) => ({ kid, algorithm: "RS256", publicKey: `{"kid":"${kid}"}`, privateKey: `secret:${kid}`, createdAt: signsFrom - 1, signsFrom });
+    await apps.putSigningKey(key("k-2", 20));
+    await apps.putSigningKey(key("k-1", 10));
+    await apps.putSigningKey(key("k-3", 90));
+    assert.deepEqual(plain(await apps.signingKeys()), [key("k-1", 10), key("k-2", 20), key("k-3", 90)]);
+    // k-2 takes over at 30: k-1 retires then, and k-3, which signs only later, does not.
+    await apps.retireSigningKeys("k-2", 30);
+    assert.deepEqual((await apps.signingKeys()).map((entry) => [entry.kid, entry.retiredAt ?? null]), [["k-1", 30], ["k-2", null], ["k-3", null]]);
+    await apps.retireSigningKeys("k-2", 40);
+    assert.equal((await apps.signingKeys())[0].retiredAt, 30, "a retired key keeps when it retired");
+    assert.deepEqual(await apps.dropSigningKeys(29), []);
+    assert.deepEqual(await apps.dropSigningKeys(30), ["secret:k-1"]);
+    // Withdrawing takes every other key out of the published set at once, and they are dropped next.
+    assert.deepEqual(await apps.withdrawSigningKeys("k-3", 50), ["k-2"]);
+    assert.deepEqual((await apps.signingKeys()).map((entry) => entry.kid), ["k-3"]);
+    assert.deepEqual(await apps.dropSigningKeys(0), ["secret:k-2"]);
+    assert.deepEqual((await apps.signingKeys()).map((entry) => entry.kid), ["k-3"]);
   });
 }

@@ -15,7 +15,7 @@ import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
-import { Avatar, Card, External, MessageView, type MessageActions } from "./Message";
+import { Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
 /*
  * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
@@ -101,8 +101,47 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
   return <>{shown}</>;
 }
 
-export function Conversation({ storage, id, thread, message, me, catalog, canTranslate, onLeft, onChanged }: {
-  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; canTranslate: boolean; onLeft(): void; onChanged(): void;
+/** Translation where a translator serves Chat (CAT-46): by hand always, and automatically when the reader turned it on. */
+export interface TranslationOffer { automatic: boolean }
+
+/**
+ * The translations of the messages a reader sees, asked for together as they are drawn: one request for up to a page
+ * of messages, each version of a message once (CHAT-016). A refusal is said once, by `refused`.
+ */
+function shownTranslations(conversation: string, locale: string, refused: (reason: string) => void) {
+  const asked = new Map<string, Promise<Translation | undefined>>();
+  let waiting: { key: string; id: string; resolve(found: Translation | undefined): void; reject(failure: unknown): void }[] = [];
+  let timer: number | undefined;
+  async function flush() {
+    timer = undefined;
+    const batch = waiting.splice(0, 50);
+    if (waiting.length) timer = window.setTimeout(() => void flush(), 0);
+    try {
+      const answer = await chatApi.translateShown(conversation, [...new Set(batch.map((entry) => entry.id))], locale);
+      const byId = new Map(answer.messages.map((entry) => [entry.message, entry]));
+      for (const entry of batch) {
+        const found = byId.get(entry.id);
+        entry.resolve(found?.state === "translated" ? { text: found.text, from: found.from, mentions: found.mentions } : undefined);
+      }
+    } catch (failure) {
+      refused(errorText(failure));
+      for (const entry of batch) { asked.delete(entry.key); entry.reject(failure); }
+    }
+  }
+  return (message: ChatMessage) => {
+    const key = JSON.stringify([message.id, message.edited, message.text]);
+    let found = asked.get(key);
+    if (!found) {
+      found = new Promise((resolve, reject) => { waiting = [...waiting, { key, id: message.id, resolve, reject }]; });
+      asked.set(key, found);
+      timer ??= window.setTimeout(() => void flush(), 30);
+    }
+    return found;
+  };
+}
+
+export function Conversation({ storage, id, thread, message, me, catalog, translation, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -118,6 +157,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
   const [side, setSide] = useState<"threads" | "files">();
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
+  const [translationRefused, setTranslationRefused] = useState("");
+  const automatic = useMemo(() => translation?.automatic ? shownTranslations(id, locale, setTranslationRefused) : undefined, [id, locale, translation?.automatic]);
   /** Starts a call here, or goes to the one that runs, and opens it where calls are held: Meet's call page. */
   async function startCall() {
     setCalling(true);
@@ -431,7 +472,14 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
 
   const threadLink = (root: ChatMessage) => `#${chatRoute({ conversation: id, thread: root.id })}`;
   const actions = (inThread: boolean): MessageActions => ({
-    ...(canTranslate ? { translate: chatApi.translate } : {}),
+    // An end-to-end encrypted conversation is never sent to a translator.
+    ...(translation && !view?.encrypted ? {
+      translate: async (entry: ChatMessage) => {
+        const found = await chatApi.translate(id, entry.id, locale);
+        return { text: found.text, from: found.from, mentions: found.mentions ?? [] };
+      },
+      ...(automatic ? { automatic } : {}),
+    } : {}),
     react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
       applyMessage(fresh);
     }, (failure) => setError(errorText(failure))),
@@ -494,6 +542,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
       </div>
     </header>
     {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
+    {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
     {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
     {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
     <div className="ch-conversation-body">

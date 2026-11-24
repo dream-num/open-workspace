@@ -78,6 +78,19 @@ test("AI-10: the upgrade keeps on, for each organization written down, the featu
   assert.deepEqual(await state("default"), ["minutes.notes false ada"]);
 });
 
+test("the upgrade keeps a feature that runs by itself on only where one of its uses was called before", async () => {
+  const repository = await deployment(["default", "other"]);
+  await repository.putDefault({ kind: "transcription", model: { connection: "c1", model: "ears" }, changedAt: 1, changedBy: "ada" });
+  // Both organizations' voice messages resolve through the default; only the first organization's were ever transcribed.
+  await repository.addUsage({ id: "u1", workspace: "default", at: 1, actor: context.actor, module: "chat", use: "chat.voiceMessage", connection: "c1", model: "ears", operation: "transcribe", durationMs: 10, outcome: "done", requestId: "r0", attempt: 1 });
+  const { features } = await setUp(repository, [chat]);
+  await features.introduce();
+  const on = async (workspace: string) => (await repository.features(workspace)).filter((entry) => entry.enabled).map((entry) => entry.feature);
+  assert.deepEqual(await on("default"), ["chat.dictation", "chat.voiceTranscripts"]);
+  // Dictation runs when asked, so it is kept as the rule before features had it; transcripts never ran there and wait.
+  assert.deepEqual(await on("other"), ["chat.dictation"]);
+});
+
 test("a new deployment starts with every feature off, and a feature that comes later is news until noticed", async () => {
   const repository = await deployment([]);
   await repository.putDefault({ kind: "chat", model: { connection: "c1", model: "big" }, changedAt: 1, changedBy: "ada" });

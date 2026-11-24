@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { after, before, beforeEach, type TestContext } from "node:test";
+import { copilotScenario } from "./copilot-testing.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+
+/*
+ * The Workspace Agent at work on its own (WA2) through the server's ways in, over HTTP and MCP, on SQLite and
+ * PostgreSQL: WAT-10 to WAT-13 and what the Agent page reads of WAT-19, as far as the server holds them. The engine's
+ * own scenarios (WAT-02, WAT-11, WAT-18's budget, WAT-20, WAT-21, working hours, bursts) are
+ * modules/copilot/server/work.test.ts; what a person sees is tests/agent.spec.ts. The model is the stand-in of
+ * tests/support, and every wake runs on the server's own queue.
+ */
+
+const KEY = "stub-key-for-tests";
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+let stub: { port: number; url: string; stop(): void };
+before(async () => {
+  const child = spawn(process.execPath, [join(root, "tests/support/model-stub.mjs")], { stdio: ["ignore", "pipe", "inherit"] });
+  const [line] = await new Promise<string[]>((resolve) => createInterface({ input: child.stdout! }).once("line", (text) => resolve([text])));
+  const { port } = JSON.parse(line) as { port: number };
+  stub = { port, url: `http://127.0.0.1:${port}/v1`, stop: () => child.kill() };
+});
+after(() => stub.stop());
+beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+const completions = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { path: string }[]).filter((request) => request.path === "/v1/chat/completions").length;
+
+const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,copilot";
+interface Proposal { id: string; state: string; capability: string; input: Record<string, unknown>; to: string[]; rule?: { key: string; level: string }; answeredBy?: string; activity?: string }
+interface Activity { id: string; capability: string; outcome: string; undo: { available: boolean; reason?: string }; undoneAt?: number; undoneBy?: string; resource?: { type: string; id: string }; proposal?: string }
+interface Status { state: string; reason: string; proactive: { on: boolean }; current: { run: string }[]; budget: { used: number; limit: number }; waiting: number; outputs: Activity[]; failures: object[]; stoppedAt?: number }
+
+async function workspace(context: TestContext, db: Record<string, string>) {
+  const server = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES });
+  const { capability, database, mcp } = server;
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const ada = await server.person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const ok = async <T = Record<string, unknown>>(id: string, input: object, who: Headers): Promise<T> => {
+    const answer = await capability(id, input, who);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  const tool = async <T = Record<string, unknown>>(name: string, args: object, headers: Headers) => {
+    const result = (await mcp("tools/call", { name, arguments: args }, headers)).body.result as { isError?: boolean; structuredContent?: unknown; content: { text: string }[] };
+    let value: unknown = result.structuredContent;
+    if (value === undefined) { try { value = JSON.parse(result.content[0].text); } catch { value = result.content[0].text; } }
+    return { value: value as T, isError: result.isError };
+  };
+  const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY }, ada);
+  await ok("models.connection.test", { id: made.id }, ada);
+  await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } }, ada);
+  await ok("models.default.set", { kind: "fast", model: { connection: made.id, model: "gpt-4.1-mini" } }, ada);
+  // Copilot and the agent's work are turned on with the defaults (decision 0054).
+  const turned = await turnOnWithDefaults((id, input) => capability(id, input, ada));
+  assert.ok(turned.includes("copilot.agentWork"), `the agent's work is a feature an administrator turns on: ${turned.join(", ")}`);
+  await ok("copilot.agent.get", {}, ada);
+  /** Waits until `check` holds, reading again every 50 ms. */
+  const until = async <T>(read: () => Promise<T>, check: (value: T) => boolean, what: string): Promise<T> => {
+    for (let tries = 0; tries < 300; tries++) {
+      const value = await read();
+      if (check(value)) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`never: ${what}`);
+  };
+  const idle = (who: Headers) => until(() => ok<Status>("copilot.agent.status", {}, who), (status) => !status.current.length, "the agent's work ended");
+  return { ...server, ada, ok, tool, until, idle };
+}
+
+copilotScenario("wakes with nothing new make no model call; the Agent page reads proactive mode, its state and budget, and the mode turned off says so (WAT-11, WAT-19, WSA-016)", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, ada } = server;
+  const status = await ok<Status>("copilot.agent.status", {}, ada);
+  assert.deepEqual([status.proactive.on, status.budget.used, status.budget.limit, status.waiting], [true, 0, 250, 0]);
+  assert.ok(["idle", "outsideHours"].includes(status.state), status.state);
+  const before = await completions();
+  for (let wake = 0; wake < 3; wake++) await ok("copilot.agent.wake", {}, ada);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(await completions(), before, "no model was called for wakes with nothing new");
+  assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).budget.used, 0);
+  // Proactive mode off: the page says so, and the entry in the launcher goes (its `offered` reads this).
+  const rule = (await ok<{ key: string; version: number }[]>("copilot.policy.get", {}, ada)).find((entry) => entry.key === "copilot.agentProactive")!;
+  await ok("copilot.policy.update", { key: "copilot.agentProactive", value: false, expectedVersion: rule.version }, ada);
+  const off = await ok<Status>("copilot.agent.status", {}, ada);
+  assert.deepEqual([off.proactive.on, off.state], [false, "off"]);
+  assert.equal((await server.capability("copilot.agent.wake", { task: "Anything." }, ada)).status, 409, "an agent with proactive mode off is not woken");
+});
+
+copilotScenario("an outside program lists and accepts Ada's proposals over MCP with her token: the same list, and the acceptance is recorded as Ada's (WAT-12, WSA-012, WSA-040)", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, ada, app } = server;
+  const agent = await ok<{ id: string; label: string }>("copilot.agent.get", {}, ada);
+  const bob = await server.person("bob", "member");
+  // Under For me, inviting someone speaks for Ada: the agent proposes it and goes on.
+  await script([
+    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Acme review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" }, attendees: ["bob"] } }] },
+    { text: "I proposed the review to Ada." },
+  ]);
+  await ok("copilot.agent.wake", { task: "Set up the Acme review with Bob." }, ada);
+  const listed = await server.until(() => ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada), (found) => found.length === 1, "a proposal");
+  assert.deepEqual([listed[0].capability, listed[0].to, listed[0].rule?.key], ["calendar.event.create", ["bob"], "copilot.agentAutonomy"]);
+  await server.idle(ada);
+  assert.equal((await ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada)).occurrences.length, 0, "nothing was done before Ada's yes");
+
+  const assistant = await app("Ada's assistant", ada);
+  const overMcp = await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers);
+  assert.deepEqual(overMcp.value, listed, "the same list over MCP");
+  const accepted = await tool<{ proposal: Proposal; output: { id: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
+  assert.equal(accepted.isError, undefined, JSON.stringify(accepted.value));
+  assert.deepEqual([accepted.value.proposal.state, accepted.value.proposal.answeredBy], ["accepted", "ada"]);
+  assert.equal((await tool("copilot_proposal_accept", { id: listed[0].id }, assistant.headers)).isError, true, "accepted once");
+  // The acceptance is Ada's in the audit; the act is her agent's, tied to the proposal.
+  const acceptance = await ok<{ actor: { id: string; agent?: object }; outcome: string; delegation?: object }[]>("admin.audit.list", { capability: "copilot.proposal.accept" }, ada);
+  assert.deepEqual(acceptance.map((record) => [record.actor.id, record.actor.agent, record.outcome]).reverse(), [["ada", undefined, "done"], ["ada", undefined, "conflict"]]);
+  const act = await ok<{ actor: { id: string; agent?: { id: string } }; correlationId?: string }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada);
+  assert.deepEqual([act[0].actor.id, act[0].actor.agent?.id, act[0].correlationId], ["ada", agent.id, `copilot.proposal:${listed[0].id}`]);
+  const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.proposal."));
+  assert.deepEqual(events.map((event) => [event.type, event.data.state ?? null, event.data.by ?? null]).reverse(), [["copilot.proposal.created", null, null], ["copilot.proposal.answered", "accepted", "ada"]]);
+
+  // Bob sees nothing of Ada's proposals, and declining is Ada's too.
+  await ok("copilot.agent.get", {}, bob);
+  assert.deepEqual(await ok<Proposal[]>("copilot.proposal.list", {}, bob), []);
+  assert.equal((await server.capability("copilot.proposal.decline", { id: listed[0].id }, bob)).status, 404);
+});
+
+copilotScenario("Ada undoes a calendar block and a draft Mochi made: both are gone and the activity list shows them undone (WAT-13, WSA-013)", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, ada, app } = server;
+  // For me and others: a block in Ada's own calendar is done directly, as is a folder in her Drive.
+  const rule = (await ok<{ key: string; version: number }[]>("copilot.policy.get", {}, ada)).find((entry) => entry.key === "copilot.agentAutonomy")!;
+  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: rule.version }, ada);
+  await script([
+    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Focus: Acme brief", time: { kind: "zoned", start: "2027-06-02T10:00", end: "2027-06-02T11:00", timeZone: "UTC" } } }] },
+    { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Acme brief draft" } }] },
+    { text: "I blocked time and made a folder for the draft." },
+  ]);
+  await ok("copilot.agent.wake", { task: "Plan time for the Acme brief." }, ada);
+  const done = await server.until(() => ok<Activity[]>("copilot.activity.list", {}, ada), (found) => found.filter((entry) => entry.outcome === "done").length === 2, "two acts");
+  await server.idle(ada);
+  const [folder, block] = ["drive.folder.create", "calendar.event.create"].map((id) => done.find((entry) => entry.capability === id)!);
+  assert.deepEqual([block.undo.available, folder.undo.available, block.resource?.type, folder.resource?.type], [true, true, "calendar.event", "drive.file"]);
+  const status = await ok<Status>("copilot.agent.status", {}, ada);
+  assert.deepEqual(status.outputs.map((entry) => entry.capability).sort(), ["calendar.event.create", "drive.folder.create"], "what it made is listed as its outputs");
+
+  // The block over HTTP, the folder over MCP by Ada's assistant.
+  const undone = await ok<Activity>("copilot.activity.undo", { id: block.id }, ada);
+  assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
+  assert.equal((await server.capability("calendar.event.get", { event: block.resource!.id }, ada)).status, 404);
+  const assistant = await app("Ada's assistant", ada);
+  assert.equal((await tool("copilot_activity_undo", { id: folder.id }, assistant.headers)).isError, undefined);
+  assert.ok(!(await ok<{ id: string }[]>("drive.file.list", {}, ada)).some((file) => file.id === folder.resource!.id), "the draft's folder is in the trash");
+  const after = await ok<Activity[]>("copilot.activity.list", {}, ada);
+  assert.deepEqual(after.filter((entry) => entry.outcome === "done").map((entry) => [entry.capability, entry.undoneBy]).sort(), [["calendar.event.create", "ada"], ["drive.folder.create", "ada"]]);
+  assert.equal((await server.capability("copilot.activity.undo", { id: block.id }, ada)).status, 409, "undone once");
+  assert.deepEqual((await ok<Status>("copilot.agent.status", {}, ada)).outputs, []);
+});
+
+copilotScenario("Ada stops her agent: it is stopped until she resumes it, and an administrator stops another's; a member cannot (WAT-10, WSA-032)", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, tool, ada, app } = server;
+  const bob = await server.person("bob", "member");
+  const bobs = await ok<{ id: string }>("copilot.agent.get", {}, bob);
+  const assistant = await app("Ada's assistant", ada);
+  const stopped = await tool<{ stopped: string[] }>("copilot_agent_stop", {}, assistant.headers);
+  assert.equal(stopped.value.stopped.length, 1);
+  const status = await ok<Status>("copilot.agent.status", {}, ada);
+  assert.equal(status.state, "stopped");
+  assert.equal(typeof status.stoppedAt, "number");
+  assert.equal((await server.capability("copilot.agent.wake", { task: "Send the report." }, ada)).status, 409, "a stopped agent is not woken");
+  // Bob may not stop Ada's agent; Ada, an owner, stops Bob's.
+  assert.equal((await server.capability("copilot.agent.stop", { person: "ada" }, bob)).status, 403);
+  assert.deepEqual((await ok<{ stopped: string[] }>("copilot.agent.stop", { person: "bob" }, ada)).stopped, [bobs.id]);
+  assert.equal((await ok<Status>("copilot.agent.status", {}, bob)).state, "stopped");
+  await ok("copilot.agent.resume", {}, ada);
+  assert.notEqual((await ok<Status>("copilot.agent.status", {}, ada)).state, "stopped");
+  const events = (await ok<{ type: string }[]>("admin.event.list", { limit: 100 }, ada)).map((event) => event.type).filter((type) => type === "copilot.agent.stopped" || type === "copilot.agent.resumed");
+  assert.deepEqual(events.reverse(), ["copilot.agent.stopped", "copilot.agent.stopped", "copilot.agent.resumed"]);
+});

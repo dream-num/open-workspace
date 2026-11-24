@@ -21,6 +21,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
+import { TODO_REPOSITORY } from "@open-workspace/todos-server/repository";
 import { REGION_REPOSITORY } from "@open-workspace/region-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
@@ -28,6 +29,7 @@ import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
+import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
 import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
@@ -279,6 +281,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
+    .bind(TODO_REPOSITORY, database.todos)
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
@@ -289,6 +292,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MEET_REPOSITORY, database.meet)
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
+    .bind(TRANSLATION_REPOSITORY, database.translations)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)

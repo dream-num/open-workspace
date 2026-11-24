@@ -1,0 +1,40 @@
+# Todos
+
+To-dos people and agents keep: lists, due dates and planned times, repeats, steps, related members and where each came from. The interface calls them **Tasks**; in code they are to-dos, never tasks, which are the platform's background work and an agent's ([decision 0029](../../docs/decisions/0029-calendar-and-todos.md)).
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work packages | L2, L3, L4, in the [roadmap](../../docs/roadmap.md#calendar-and-to-dos) |
+| Requirements | [CAL-002 to CAL-007, CAL-010 to CAL-013, CAL-020 to CAL-032, CAL-040 to CAL-042](../../docs/requirements-calendar-todos.md); AGF-001 to AGF-006 |
+| Depends on | `platform/server-core`, `platform/intl`; the authorization service for who sees what; the calendar's `BUSY_TIME`, the directory, notifications and tasks where they are there |
+| Today | L2: `server/` keeps lists and to-dos on both databases (migration 181) and serves `todos.list.*` and `todos.item.*` over HTTP, MCP, the command line and flows, each change a declared event: a due date or a due time in its zone, a planned block apart from it, repetitions that make their next occurrence, steps one level deep, related members added as mentions, assigning through the assignee's pending, proposals waiting in pending, and a source shown only to who may read it now. Planned blocks count as busy in the calendar's free and busy (`BUSY_TIME`), the people a to-do is shared with are registered with the directory, related members are told of dates and done, and a due time is reminded before it. The page is the calendar's: Open Calendar's Tasks view and the Due marks and planned blocks in its grid (`modules/calendar/client`). L3 and L4 are not built. |
+
+## Owns
+
+- Lists of to-dos, "My tasks" first, shared at read or write
+- To-dos with their due date, planned time, repetition, steps, related members, assignee, source and who made them
+- The events `todos.item.*`, `todos.list.*` and `todos.mention.created`
+
+## Offers to others
+
+- `todos.list.*` and `todos.item.*` capabilities, for the calendar, Copilot, agents, flows and programs
+- Its planned blocks as busy time through `BUSY_TIME`, and the people it shares to-dos with through `DIRECTORY`
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| L2 | The module's place; lists, to-dos with a source, a due date with or without a time and a planned time, repeating to-dos, steps, related members and assigning with @; the capabilities, events and commands; the port for busy time | done |
+| L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item | planned |
+| L4 | The Workspace Agent takes the to-dos over: doing a to-do as an agent task, managing the list within its autonomy, confirming by rule | later |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- A due date and a planned time are two fields: moving or removing one never changes the other
+- A to-do's source is a reference, checked against the reader's own access each time it is read; adding someone to a to-do grants them nothing else
+- Pending to-dos are nowhere in the calendar until they are confirmed
+- The calendar reads to-dos through these capabilities, never these tables

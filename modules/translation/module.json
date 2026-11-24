@@ -1,11 +1,11 @@
 {
   "name": "Translation",
-  "description": "Translate documents and chat messages when a person asks, using the organization’s chosen models and glossary.",
+  "description": "Translate documents when a person asks, and chat messages for their reader, by hand or automatically, using the organization’s chosen models and glossary.",
   "order": 100,
   "translations": {
     "zh-CN": {
       "name": "翻译",
-      "description": "按需使用组织选择的模型和术语表翻译文档和聊天消息。"
+      "description": "使用组织选择的模型和术语表，按需翻译文档，并为读者手动或自动翻译聊天消息。"
     }
   }
 }

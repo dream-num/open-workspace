@@ -31,7 +31,8 @@ import type { FeatureSetting, KindDefault, ModelRef, ModelsRepository, UseSettin
  *   it on or turn it off.
  * - The step that introduces features keeps on what was used (point 6): for every organization its migration wrote
  *   down, a feature one of whose uses was on and resolved to a model, by the rules before features, is turned on, and
- *   each such use keeps the model it resolved to, written down. Nothing that did not work starts.
+ *   each such use keeps the model it resolved to, written down. Nothing that did not work starts, and a feature that
+ *   runs by itself is kept on only if one of its uses was called: none starts acting on its own with an upgrade.
  *
  * How the switches that were there before map. A feature off is the one reason that turns its uses off for everyone;
  * the settings that narrow a feature keep their meaning inside it:
@@ -291,7 +292,12 @@ export function createFeatures(options: FeatureOptions) {
         if (!(await store.pendingMoves()).includes(workspace)) return;
         const defaults = await store.defaults();
         const at = now();
+        // Every call the organization made before features, by use, since its first.
+        const called = await store.calls(workspace, 0);
         for (const feature of sorted) {
+          // A feature that runs by itself starts only if one of its uses was called: one that never ran, such as work
+          // that arrived with the upgrade, would otherwise begin to act on its own without anyone turning it on.
+          if (feature.declaration.runs === "itself" && !feature.declaration.uses.some((id) => (called[id] ?? 0) > 0)) continue;
           const keep: UseSetting[] = [];
           let used = false;
           for (const id of feature.declaration.uses) {

@@ -37,6 +37,7 @@
     "./people": "./src/people.ts",
     "./resource": "./src/resource.ts",
     "./service-account": "./src/service-account.ts",
+    "./sign-in-service": "./src/sign-in-service.ts",
     "./subscription": "./src/subscription.ts",
     "./surface": "./src/surface.ts",
     "./task": "./src/task.ts",

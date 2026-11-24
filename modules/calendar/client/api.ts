@@ -50,7 +50,7 @@ export class CalendarRefusal extends CapabilityRefusal {
   }
 }
 /** Calls a capability as callCapability does, by its id, keeping the refusal's detail, which the event dialog shows as choices (GLB-030). */
-async function capability<T>(id: string, input: object): Promise<T> {
+export async function capability<T>(id: string, input: object): Promise<T> {
   const response = await fetch(routes.capability(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });
   const body = await response.json().catch(() => ({ code: "internal" }));
   if (!response.ok) throw new CalendarRefusal(body.code ?? "internal", body.message ?? response.statusText, typeof body.detail === "object" ? body.detail : undefined);

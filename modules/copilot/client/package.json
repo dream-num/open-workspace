@@ -19,6 +19,10 @@
       {
         "export": "copilot",
         "order": 60
+      },
+      {
+        "export": "agent",
+        "order": 61
       }
     ],
     "admin": [

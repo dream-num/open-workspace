@@ -78,6 +78,53 @@ A ceremony in progress (a passkey's challenge, a password that waits for its cod
 - **Binding to a provider.** When a company's provider is offered beside the own accounts, an organization's administrators confirm the rule `identity.providerBinding`: `address` binds an identity the provider vouches for, with a verified address, to the account of the workspace's own with that address when that account is an active member of the organization, at its first sign-in through the provider. Without the rule nothing is bound, and the provider's person is a new account, as before (ID-04). `identity.ownSignIn` off then refuses a password or a passkey for a bound account that is a member, with the reason, once the password or passkey was right. Binding keeps the account's id, so its files, memberships and agent stay where they were.
 - **The second step is not required yet by an organization** (Open).
 
+## The workspace as a sign-in service for other tools (K8)
+
+[Decision 0059](../../docs/decisions/0059-accounts-of-the-workspaces-own.md), point 5; [requirements-accounts.md](../../docs/requirements-accounts.md) ACC-009 and ACT-06. The company's other tools sign people in with their workspace account over OpenID Connect, on the authorization server the workspace already is for its apps ([decision 0023](../../docs/decisions/0023-apps-sign-in-with-oauth.md)). Built after OpenID Connect Core 1.0, Discovery 1.0 and RP-Initiated Logout 1.0.
+
+### What a sign-in app is
+
+A tool that signs people in here is a **sign-in app**: registered by an organization's administrators, for that organization alone, in Admin › Apps › Web and mobile apps (after Google's console, where custom SAML apps are) or with `identity.ssoapp.create`. It is not an app that registered itself (K1): an app that registered itself cannot ask for `openid`, and a sign-in app cannot ask for `read`, `write` or `administer`. Its token reaches the user's details and nothing else of the workspace. An administrator gives it:
+
+- a name, and optionally its home page;
+- the addresses it comes back to after signing in, and after signing out, each compared exactly as registered: HTTPS, or HTTP at a loopback address for a tool on the same machine. No port is left open, no fragment is taken;
+- the details it may receive, any of `profile` (name and picture), `email` (address and whether it is verified) and `groups` (the ids of the organization's groups the person is in, directly or through other groups);
+- whether it is a server that keeps a secret (`confidential`, the default) or runs where nothing can be kept (`public`). A secret is 32 random bytes of the server's making, shown once when the app is made or its secret is rotated, kept as its SHA-256, and compared in constant time, as a service account's is (K6). Rotating ends the old secret at once: the administrator changes it in the tool as they rotate.
+
+### Signing in
+
+1. The tool sends the browser to the authorization endpoint with `response_type=code`, `scope=openid …`, a registered `redirect_uri`, `state`, a PKCE challenge (S256, required of every client as OAuth 2.1 has it, confidential ones included), and optionally `nonce`, `prompt` and `max_age`. A client id nobody registered, an address it did not register, or a disabled app gets an error page and no redirect (RFC 6749, 4.1.2.1). `openid` from an app that registered itself is `invalid_scope`.
+2. The page names the tool, the account and the organization the tool is registered for, and lists the details it would receive: those the request asks for that the administrator allowed, and no others. A person who is not an active member of that organization is refused, with the reason, and Cancel sends the tool `access_denied`. Once the person allowed the tool, a later sign-in asks nothing until the tool asks for more, `prompt=consent` asks again, or the person removed the tool from "Apps with access to your account".
+3. `prompt=none` answers at the authorization endpoint without showing anything: `login_required` without a session or with one too old, `consent_required` when the person has not allowed it yet, else a code. `prompt=login`, and `max_age` past, ask the person to sign in again: the page signs them out and comes back to the same request. The authorization endpoint turns `prompt=login` into `auth_after`, the time it saw the request, which the page hands back with the request; a sign-in before it, or before `max_age` allows, is not taken.
+4. The code is good once for five minutes, bound to the app, the redirect address, the PKCE challenge, the `nonce` and the time the person signed in (`auth_time`, the session's start).
+5. At the token endpoint a confidential app proves itself with its secret, by HTTP Basic or in the form (`client_secret_basic`, `client_secret_post`); a public one sends none. Failed secrets count under the app and the address with the limits on attempts of K6 and K7 (`server/attempts.ts`). The answer is an access token for an hour, which the user-details endpoint alone takes, and an ID token. No refresh token is given: a tool signs in again.
+
+### The ID token
+
+A JSON Web Token signed with RS256, the algorithm every OpenID Connect library supports and Core requires of a provider, with a key named by `kid`. It carries `iss` (the page's origin, the issuer of the discovery document), `sub` (the person's account id, which never changes), `aud` and `azp` (the app's client id), `iat`, `exp` (an hour later, as Google's ID tokens), `auth_time`, `nonce` when the request had one, `at_hash`, and the claims of the scopes granted: `name` and `picture`, `email` and `email_verified`, `groups`. A claim the administrator did not allow is never there, whatever the request asks for. The user-details endpoint (`userinfo`) answers the same claims, read afresh: the administrator's choice and the person's membership as they are now; a token of an app that was disabled or removed, of a grant taken back, or of a person no longer an active member is refused with `WWW-Authenticate: Bearer error="invalid_token"`.
+
+### Signing keys
+
+- An RSA key of 2048 bits, made with `node:crypto`. Its private half is kept in the sealed secrets (`SECRETS`, AES-256-GCM with the server's key) and only a reference to it in `signing_keys`; its public half is published at the JWKS address as a JSON Web Key. Nothing else ever holds the private half, and it is never logged, returned or put in an event.
+- A key signs for `identity.signingKeyRotationDays` (90 days, after Okta, which rotates its keys about four times a year). Before its time ends a new key is made and published, and signs only an hour later, the time a JWKS may be cached here, so a tool that keeps the old set finds the new key in time. The key it replaced stays published a day longer than the last ID token it signed can live, then is dropped and its sealed secret forgotten.
+- A deployment's administrators rotate at once with `identity.signingkey.rotate`; with `withdraw` the previous keys leave the JWKS at once, for a key that may have leaked, and the ID tokens they signed stop verifying. `identity.signingkey.list` shows the keys, never a private half.
+- Several machines may make a key at the same moment; both are published, and the newest signs.
+
+### Signing out
+
+RP-Initiated Logout 1.0 at the end-session endpoint, by GET or POST, with `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state`. The address to return to must be one the app registered for signing out, compared exactly, and the app is known by `client_id` or by the hint's audience; otherwise nothing is redirected. A hint is checked with the workspace's own keys and issuer; it may have expired, since it only names who it was for. When the hint names the account the browser's session is, the workspace ends that session and returns to the tool. Without such a hint the page asks the person whether to sign out, since a link on any site could otherwise sign them out; their answer is taken only from the workspace's own page. Without a session nothing is ended and the tool is returned to. Back-channel logout is not built (EN1).
+
+### Data (migration 183)
+
+- `sso_apps` (client id, organization, the addresses to return to after signing out, the details allowed, the secret's SHA-256 or none, when it was set, state, version, who made it, when): the app's name, home page and sign-in addresses are its row of `oauth_clients`, its grants rows of `oauth_grants`
+- `signing_keys` (kid, algorithm, the public key as a JSON Web Key, the private key as a reference to the sealed secrets, made, signs from, retired, withdrawn)
+- `oauth_codes.nonce`, `oauth_codes.auth_time`
+- A session's start, `sessions.created_at`, is read as the time its person signed in
+
+### Contracts
+
+`platform/core/src/sign-in-service.ts`: the routes, the details (`ssoClaims`), `SsoApp` and what a creation or a rotation answers, the capabilities `identity.ssoapp.list`, `.create`, `.update`, `.rotate`, `.remove`, `identity.signingkey.list`, `.rotate`, and the events `identity.ssoapp.created`, `.changed`, `.rotated`, `.removed` and `identity.signingkey.rotated`. `ConsentRequestView` gains, by addition, `signIn`, `granted` and `reauthenticate`. Managing sign-in apps is administration: over HTTP and the command line, and over MCP where an organization opened administration to programs (decision 0024). Signing in itself is the protocol's and no capability; each sign-in a tool completes is in the organization's audit log as `identity.ssoapp.signin`.
+
 ## Interface
 
 The sign-in page and the account menu follow Google's: the account chooser, and the panel under the account picture (measured). The sign-in page itself is not measured yet.
@@ -98,4 +145,9 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - Open registration (ACC-004) and joining by a verified address at an organization's domain with an account of the workspace's own both need an address proved by mail. Nothing in the workspace sends mail yet (`OUTBOUND_MAIL` has no provider), so neither is built
 - The commonly used passwords are a short list kept here. A check against a larger list, such as Have I Been Pwned's by k-anonymity, would call outside and is a choice for the owner
 - Chrome refuses an IP address as a relying party, so the browser tests, which run at 127.0.0.1, cannot make a passkey; the passkey ceremony is tested over HTTP with a software authenticator
+- Sign-in apps (K8) that cannot send PKCE. OAuth 2.1 lets a confidential OpenID Connect client rely on `nonce` instead; some older tools do. Today every sign-in app must use PKCE (decision 0023); allowing a confidential app without it, by an administrator's choice per app, is the owner's to decide
+- The `groups` claim carries the ids of the organization's groups, as Microsoft Entra's does by default. Their names would need a port from `modules/organization` that answers a group's name, which K8 could not add (the module is outside its parts)
+- `sub` is the account's id, the same for every tool and organization (`subject_types_supported: public`). Pairwise subjects, one per organization or per tool, would keep tools of two organizations from matching a person; whether to offer them is the owner's to decide
+- Whether an administrator may let a sign-in app skip the person's consent altogether, as Google's console does for apps it trusts. Today each person allows each app once
+- Back-channel and front-channel logout (EN1): a tool is not told when the workspace's session ends
 - Settled: no personal access tokens (the owner, 2026-11-21; decision 0023)

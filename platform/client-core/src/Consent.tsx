@@ -20,11 +20,16 @@ import { CircleAlert, ShieldCheck } from "./ui/icons";
  * here; another of their organizations from the list, which asks the server again, since what an app may be given
  * differs between organizations. The answer carries the account and the organization that were on the screen, and
  * the server takes no approval without them. Nothing but the request's own parameters is read from the address.
+ *
+ * A tool an organization's administrators registered as a sign-in app (K8) asks to sign the person in instead: the
+ * page says "Sign in to {app}", names the app's organization, which cannot be changed, and lists the details the app
+ * would receive. Once the person allowed it, the page answers for them without asking, unless the tool asked to be
+ * asked again; a tool that wants a sign-in newer than the session's has the person sign in again first.
  */
 
 type Asked = ConsentRequestView;
 /** The parameters of an authorization request. Whatever else the address carries is not part of the request. */
-const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"];
+const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce", "prompt", "max_age", "auth_after"];
 
 const at = (path: string) => window.location.origin + path;
 async function post<T>(path: string, body: object): Promise<T> {
@@ -60,6 +65,10 @@ export default function Consent({ route, user }: { route: string; user: User }) 
       .catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => { live = false; };
   }, [request, organization]);
+  // A tool the person allowed already signs them in without asking again, as Google's does.
+  useEffect(() => {
+    if (asked?.signIn && asked.granted && !asked.reauthenticate && !asked.refusal) void answer(true);
+  }, [asked]);
 
   async function answer(approve: boolean) {
     if (!request || !asked) return;
@@ -85,9 +94,14 @@ export default function Consent({ route, user }: { route: string; user: User }) 
 
   const scopeText: Record<string, string> = {
     read: t("workspace.consentRead"), write: t("workspace.consentWrite"), administer: t("workspace.consentAdminister", { name: asked?.workspace.name ?? "" }),
+    openid: t("workspace.consentOpenid"), profile: t("workspace.consentProfile"), email: t("workspace.consentEmail"),
+    groups: t("workspace.consentGroups", { name: asked?.workspace.name ?? "" }),
   };
+  const signIn = asked?.signIn === true;
   const heading = finished === "approved" ? t("workspace.consentDone") : finished === "declined" ? t("workspace.consentDeclined")
-    : asked ? t("workspace.consentAsks", { app: asked.app.name }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
+    : asked ? t(signIn ? "workspace.consentSignInTo" : "workspace.consentAsks", { app: asked.app.name }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
+  // Allowed already: the answer is on its way, and the page says so instead of asking.
+  const answering = signIn && asked?.granted && !asked.reauthenticate && !asked.refusal && !error;
 
   return <main className="sign-in">
     <div className="sign-in-card consent">
@@ -106,7 +120,15 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           <input id="consent-code" value={code} autoFocus autoComplete="off" spellCheck={false} onChange={(event) => setCode(event.target.value)}/>
           <div className="consent-actions"><button type="submit" className="primary" disabled={!code.trim()}>{t("workspace.next")}</button></div>
         </form>}
-        {asked && !finished && <>
+        {answering && <p role="status">{t("workspace.consentSigningIn", { app: asked.app.name })}</p>}
+        {asked && !finished && !answering && asked.reauthenticate && !asked.refusal && <>
+          <p>{t("workspace.consentSignInAgain", { app: asked.app.name })}</p>
+          <div className="consent-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => void answer(false)}>{t("workspace.cancel")}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void signOut()}>{t("workspace.next")}</button>
+          </div>
+        </>}
+        {asked && !finished && !answering && !(asked.reauthenticate && !asked.refusal) && <>
           <div className="consent-organization">
             <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
             {asked.workspaces.length > 1
@@ -114,10 +136,10 @@ export default function Consent({ route, user }: { route: string; user: User }) 
                 {asked.workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
               </select>
               : <output id="consent-organization">{asked.workspace.name}</output>}
-            <p className="consent-note">{t("workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
+            <p className="consent-note">{t(signIn ? "workspace.consentSignInOnly" : "workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
           </div>
           {asked.refusal ? <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{asked.refusal}</p> : <>
-            <h2>{t("workspace.consentWillAllow", { app: asked.app.name })}</h2>
+            <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name })}</h2>
             <ul className="consent-scopes">
               {asked.scopes.map((scope) => <li key={scope}><ShieldCheck size={20}/>{scopeText[scope] ?? scope}</li>)}
             </ul>

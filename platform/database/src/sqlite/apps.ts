@@ -1,6 +1,7 @@
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type {
-  AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, CredentialAttempts, ServiceAccountEntry, StoredServiceAccount, StoredServiceCredential, TokenHolder,
+  AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, CredentialAttempts, ServiceAccountEntry, SsoAppEntry, StoredServiceAccount, StoredServiceCredential,
+  StoredSigningKey, StoredSsoApp, TokenHolder,
 } from "@open-workspace/identity-server/apps-repository";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -8,7 +9,7 @@ interface ClientRow { id: string; name: string; redirect_uris: string; uri: stri
 interface GrantRow { id: string; workspace_id: string; user_id: string; client_id: string; scopes: string; created_at: number; used_at: number | null; revoked_at: number | null }
 interface CodeRow {
   id: string; kind: string; client_id: string; scopes: string; user_code: string | null; redirect_uri: string | null; challenge: string | null;
-  state: string; grant_id: string | null; created_at: number; expires_at: number; polled_at: number | null;
+  state: string; grant_id: string | null; created_at: number; expires_at: number; polled_at: number | null; nonce: string | null; auth_time: number | null;
 }
 
 export const clientOf = (row: ClientRow): AppClient => ({
@@ -23,7 +24,11 @@ export const codeOf = (row: CodeRow): AppCode => ({
   ...(row.user_code ? { userCode: row.user_code } : {}), ...(row.redirect_uri ? { redirectUri: row.redirect_uri } : {}), ...(row.challenge ? { challenge: row.challenge } : {}),
   ...(row.grant_id ? { grantId: row.grant_id } : {}), createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
   ...(row.polled_at !== null ? { polledAt: Number(row.polled_at) } : {}),
+  ...(row.nonce !== null && row.nonce !== undefined ? { nonce: row.nonce } : {}), ...(row.auth_time !== null && row.auth_time !== undefined ? { authTime: Number(row.auth_time) } : {}),
 });
+/** A code's columns in the order putCode writes them, the same on both databases. */
+export const codeColumns = (entry: AppCode) => [entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null, entry.redirectUri ?? null,
+  entry.challenge ?? null, entry.state, entry.grantId ?? null, entry.createdAt, entry.expiresAt, entry.polledAt ?? null, entry.nonce ?? null, entry.authTime ?? null];
 const grantColumns = "oauth_grants.id, oauth_grants.workspace_id, oauth_grants.user_id, oauth_grants.client_id, oauth_grants.scopes, oauth_grants.created_at, oauth_grants.used_at, oauth_grants.revoked_at";
 const clientColumns = "oauth_clients.id AS c_id, oauth_clients.name AS c_name, oauth_clients.redirect_uris AS c_redirect_uris, oauth_clients.uri AS c_uri, oauth_clients.created_at AS c_created_at";
 type Joined = GrantRow & { c_id: string; c_name: string; c_redirect_uris: string; c_uri: string | null; c_created_at: number };
@@ -31,20 +36,23 @@ export const joinedClient = (row: Joined) => clientOf({ id: row.c_id, name: row.
 /** The query that answers what a token stands for, the same on both databases but for the placeholder. */
 export const tokenQuery = (placeholder: string) => `
   SELECT oauth_tokens.kind AS t_kind, oauth_tokens.expires_at AS t_expires_at, oauth_tokens.revoked_at AS t_revoked_at, ${grantColumns}, ${clientColumns},
-    users.name AS u_name, users.email AS u_email, users.picture AS u_picture, service_accounts.state AS s_state, workspaces.name AS s_workspace_name
+    users.name AS u_name, users.email AS u_email, users.picture AS u_picture, users.email_verified AS u_email_verified,
+    service_accounts.state AS s_state, workspaces.name AS s_workspace_name, sso_apps.id AS o_id
   FROM oauth_tokens JOIN oauth_grants ON oauth_grants.id = oauth_tokens.grant_id JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
   JOIN users ON users.id = oauth_grants.user_id
   LEFT JOIN service_accounts ON service_accounts.grant_id = oauth_grants.id LEFT JOIN workspaces ON workspaces.id = service_accounts.workspace_id
+  LEFT JOIN sso_apps ON sso_apps.id = oauth_grants.client_id
   WHERE oauth_tokens.id = ${placeholder}`;
 export type TokenRow = Joined & {
   t_kind: string; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null;
-  s_state: string | null; s_workspace_name: string | null;
+  s_state: string | null; s_workspace_name: string | null; u_email_verified: number | null; o_id: string | null;
 };
 export const holderOf = (row: TokenRow): TokenHolder => ({
   kind: row.t_kind as TokenHolder["kind"], expiresAt: Number(row.t_expires_at), ...(row.t_revoked_at !== null ? { revokedAt: Number(row.t_revoked_at) } : {}),
   grant: grantOf(row), client: joinedClient(row),
   user: { id: row.user_id, name: row.u_name, ...(row.u_email ? { email: row.u_email } : {}), ...(row.u_picture ? { picture: row.u_picture } : {}) },
   ...(row.s_state ? { service: { state: row.s_state as StoredServiceAccount["state"], workspaceName: row.s_workspace_name ?? "" } } : {}),
+  ...(row.o_id ? { signIn: true as const } : {}), ...(Number(row.u_email_verified) ? { emailVerified: true as const } : {}),
 });
 export const clientsInQuery = (placeholder: string) => `
   SELECT ${clientColumns}, oauth_client_policies.policy,
@@ -53,6 +61,7 @@ export const clientsInQuery = (placeholder: string) => `
   WHERE (oauth_client_policies.policy IS NOT NULL
     OR EXISTS (SELECT 1 FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder}))
     AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.id = oauth_clients.id)
+    AND NOT EXISTS (SELECT 1 FROM sso_apps WHERE sso_apps.id = oauth_clients.id)
   ORDER BY oauth_clients.name, oauth_clients.id`;
 export type ClientsInRow = Joined & { policy: string | null; people: number };
 
@@ -107,6 +116,36 @@ export const serviceCredentialOf = (row: ServiceCredentialRow): StoredServiceCre
 });
 export const serviceCredentialColumns = (entry: StoredServiceCredential) => [entry.id, entry.accountId, entry.kind, entry.secretHash ?? null, entry.publicKey ?? null,
   entry.algorithm ?? null, entry.createdBy, entry.createdAt, entry.expiresAt ?? null, entry.revokedAt ?? null, entry.usedAt ?? null];
+/* ---- sign-in apps and signing keys (K8): the same statements on both databases but for the placeholders ---- */
+
+export interface SsoAppRow {
+  id: string; workspace_id: string; logout_uris: string; claims: string; secret_hash: string | null; secret_set_at: number | null; state: string; version: number;
+  created_by: string; created_at: number; name: string; uri: string | null; redirect_uris: string; people: number; used_at: number | null; workspace_name: string | null;
+}
+export const ssoAppOf = (row: SsoAppRow): SsoAppEntry => ({
+  id: row.id, workspace: row.workspace_id, name: row.name, ...(row.uri ? { uri: row.uri } : {}), redirectUris: JSON.parse(row.redirect_uris) as string[],
+  logoutUris: JSON.parse(row.logout_uris) as string[], claims: row.claims.split(" ").filter(Boolean),
+  ...(row.secret_hash ? { secretHash: row.secret_hash } : {}), ...(row.secret_set_at !== null ? { secretSetAt: Number(row.secret_set_at) } : {}),
+  state: row.state as StoredSsoApp["state"], version: Number(row.version), createdBy: row.created_by, createdAt: Number(row.created_at),
+  workspaceName: row.workspace_name ?? "", people: Number(row.people), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}),
+});
+export const ssoAppQuery = (where: string) => `
+  SELECT sso_apps.*, oauth_clients.name, oauth_clients.uri, oauth_clients.redirect_uris, workspaces.name AS workspace_name,
+    (SELECT COUNT(*) FROM oauth_grants WHERE oauth_grants.client_id = sso_apps.id AND oauth_grants.revoked_at IS NULL) AS people,
+    (SELECT MAX(oauth_grants.used_at) FROM oauth_grants WHERE oauth_grants.client_id = sso_apps.id) AS used_at
+  FROM sso_apps JOIN oauth_clients ON oauth_clients.id = sso_apps.id LEFT JOIN workspaces ON workspaces.id = sso_apps.workspace_id
+  WHERE ${where} ORDER BY oauth_clients.name, sso_apps.id`;
+export const ssoAppColumns = (entry: StoredSsoApp) => [entry.id, entry.workspace, JSON.stringify(entry.logoutUris), entry.claims.join(" "), entry.secretHash ?? null,
+  entry.secretSetAt ?? null, entry.state, entry.version, entry.createdBy, entry.createdAt];
+export interface SigningKeyRow {
+  kid: string; algorithm: string; public_key: string; private_key: string; created_at: number; signs_from: number; retired_at: number | null; withdrawn_at: number | null;
+}
+export const signingKeyOf = (row: SigningKeyRow): StoredSigningKey => ({
+  kid: row.kid, algorithm: row.algorithm, publicKey: row.public_key, privateKey: row.private_key, createdAt: Number(row.created_at), signsFrom: Number(row.signs_from),
+  ...(row.retired_at !== null ? { retiredAt: Number(row.retired_at) } : {}), ...(row.withdrawn_at !== null ? { withdrawnAt: Number(row.withdrawn_at) } : {}),
+});
+export const signingKeyColumns = (key: StoredSigningKey) => [key.kid, key.algorithm, key.publicKey, key.privateKey, key.createdAt, key.signsFrom, key.retiredAt ?? null, key.withdrawnAt ?? null];
+
 export interface AttemptsRow { failures: number; last_at: number; blocked_until: number }
 export const attemptsOf = (row: AttemptsRow): CredentialAttempts => ({ failures: Number(row.failures), lastAt: Number(row.last_at), blockedUntil: Number(row.blocked_until) });
 
@@ -126,8 +165,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const grantsIn = database.prepare(grantsInQuery("sqlite"));
   const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
-  const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at,
+    nonce, auth_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const code = database.prepare("SELECT * FROM oauth_codes WHERE id = ?");
   const codeByUserCode = database.prepare("SELECT * FROM oauth_codes WHERE user_code = ?");
   const moveCode = database.prepare("UPDATE oauth_codes SET state = ?, grant_id = COALESCE(?, grant_id) WHERE id = ? AND state = ?");
@@ -168,6 +207,27 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const useAssertion = database.prepare("INSERT INTO service_account_assertions (id, expires_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING");
   const oldAttempts = database.prepare("DELETE FROM credential_attempts WHERE blocked_until <= ?1 AND last_at <= ?2");
   const oldAssertions = database.prepare("DELETE FROM service_account_assertions WHERE expires_at <= ?");
+  // Sign-in apps and signing keys (K8).
+  const putSsoApp = database.prepare(`INSERT INTO sso_apps (id, workspace_id, logout_uris, claims, secret_hash, secret_set_at, state, version, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateSsoApp = database.prepare(`UPDATE sso_apps SET logout_uris = ?, claims = ?, secret_hash = ?, secret_set_at = ?, state = ?, version = version + 1
+    WHERE id = ? AND version = ?`);
+  const reclient = database.prepare("UPDATE oauth_clients SET name = ?, uri = ?, redirect_uris = ? WHERE id = ?");
+  const ssoApp = database.prepare(ssoAppQuery("sso_apps.id = ?"));
+  const ssoAppsIn = database.prepare(ssoAppQuery("sso_apps.workspace_id = ?"));
+  const dropAppTokens = database.prepare("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE client_id = ?)");
+  const dropAppCodes = database.prepare("DELETE FROM oauth_codes WHERE client_id = ?");
+  const dropAppGrants = database.prepare("DELETE FROM oauth_grants WHERE client_id = ?");
+  const dropAppPolicies = database.prepare("DELETE FROM oauth_client_policies WHERE client_id = ?");
+  const dropSsoApp = database.prepare("DELETE FROM sso_apps WHERE id = ?");
+  const dropClient = database.prepare("DELETE FROM oauth_clients WHERE id = ?");
+  const signingKeys = database.prepare("SELECT * FROM signing_keys WHERE withdrawn_at IS NULL ORDER BY signs_from, kid");
+  const putSigningKey = database.prepare("INSERT INTO signing_keys (kid, algorithm, public_key, private_key, created_at, signs_from, retired_at, withdrawn_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const retireKeys = database.prepare("UPDATE signing_keys SET retired_at = ?1 WHERE kid <> ?2 AND retired_at IS NULL AND signs_from <= ?1");
+  const withdrawable = database.prepare("SELECT kid FROM signing_keys WHERE kid <> ? AND withdrawn_at IS NULL ORDER BY kid");
+  const withdrawKey = database.prepare("UPDATE signing_keys SET withdrawn_at = ? WHERE kid = ?");
+  const droppable = database.prepare("SELECT kid, private_key FROM signing_keys WHERE withdrawn_at IS NOT NULL OR retired_at <= ?");
+  const dropKey = database.prepare("DELETE FROM signing_keys WHERE kid = ?");
 
   return repositoryOf<AppsRepository>(database, {
     putClient: (entry) => void putClient.run(entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt),
@@ -189,8 +249,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       revokeGrant.run(now, id);
       revokeTokensOf.run(now, id);
     },
-    putCode: (entry) => void putCode.run(entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null, entry.redirectUri ?? null,
-      entry.challenge ?? null, entry.state, entry.grantId ?? null, entry.createdAt, entry.expiresAt, entry.polledAt ?? null),
+    putCode: (entry) => void putCode.run(...codeColumns(entry)),
     code: (id) => { const row = code.get(id) as CodeRow | undefined; return row && codeOf(row); },
     codeByUserCode: (userCode) => { const row = codeByUserCode.get(userCode) as CodeRow | undefined; return row && codeOf(row); },
     moveCode: (id, from, to, grantId) => moveCode.run(to, grantId ?? null, id, from).changes > 0,
@@ -236,6 +295,41 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     blockCredentialAttempts: (key, until) => void blockAttempts.run(until, key),
     clearCredentialAttempts: (key) => void clearAttempts.run(key),
     useAssertion: (id, expiresAt) => useAssertion.run(id, expiresAt).changes > 0,
+    createSsoApp(entry) {
+      putClient.run(entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt);
+      putSsoApp.run(...ssoAppColumns(entry));
+    },
+    updateSsoApp(entry, expectedVersion) {
+      if (!updateSsoApp.run(JSON.stringify(entry.logoutUris), entry.claims.join(" "), entry.secretHash ?? null, entry.secretSetAt ?? null, entry.state, entry.id, expectedVersion).changes) return false;
+      reclient.run(entry.name, entry.uri ?? null, JSON.stringify(entry.redirectUris), entry.id);
+      return true;
+    },
+    ssoApp: (id) => { const row = ssoApp.get(id) as SsoAppRow | undefined; return row && ssoAppOf(row); },
+    ssoAppsIn: (workspace) => (ssoAppsIn.all(workspace) as SsoAppRow[]).map(ssoAppOf),
+    removeSsoApp(id) {
+      // Only a sign-in app is removed here: a client of another kind keeps its grants.
+      if (!ssoApp.get(id)) return false;
+      dropAppTokens.run(id);
+      dropAppCodes.run(id);
+      dropAppGrants.run(id);
+      dropAppPolicies.run(id);
+      dropSsoApp.run(id);
+      dropClient.run(id);
+      return true;
+    },
+    signingKeys: () => (signingKeys.all() as SigningKeyRow[]).map(signingKeyOf),
+    putSigningKey: (key) => void putSigningKey.run(...signingKeyColumns(key)),
+    retireSigningKeys: (except, at) => void retireKeys.run(at, except),
+    withdrawSigningKeys(except, at) {
+      const ids = (withdrawable.all(except) as { kid: string }[]).map((row) => row.kid);
+      for (const kid of ids) withdrawKey.run(at, kid);
+      return ids;
+    },
+    dropSigningKeys(retiredBefore) {
+      const rows = droppable.all(retiredBefore) as { kid: string; private_key: string }[];
+      for (const row of rows) dropKey.run(row.kid);
+      return rows.map((row) => row.private_key);
+    },
     sweep(now) {
       oldCodes.run(now);
       // An ended token is kept a day, so that one used again after it ended is still told apart from one never made.

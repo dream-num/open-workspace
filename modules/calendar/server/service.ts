@@ -8,6 +8,7 @@ import { expandSeries, overrideOccurrence, parseRecurrence, splitSeries, type Ev
 import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
 } from "@open-workspace/intl/time";
+import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -73,8 +74,10 @@ const unescapeText = (value: string) => value.replace(/\\([\\;,nN])/g, (_all, ch
 
 export function eventCapabilities(options: {
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
+  /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
+  busySources?: BusySource[];
 }): Capability[] {
-  const { repository, access, events, time, memberships } = options;
+  const { repository, access, events, time, memberships, busySources = [] } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const now = () => epochMilliseconds(time.now());
 
@@ -583,6 +586,14 @@ export function eventCapabilities(options: {
         for (const record of await repository.events(context.workspace, [id], from, to)) {
           if (!record.busy) continue;
           for (const occurrence of occurrencesOf(record, from, to, viewerZone)) spans.push([Math.max(from, epochMilliseconds(occurrence.start)), Math.min(to, epochMilliseconds(occurrence.end))]);
+        }
+        // Busy time kept elsewhere counts for a person's own calendar: when, never what (CAL-023). A source that fails
+        // leaves its time out rather than the whole answer.
+        if (person) {
+          for (const source of busySources) {
+            const found = await source.busy(context, [person], { from: instant(from), to: instant(to) }).catch(() => undefined);
+            for (const span of found?.get(person) ?? []) spans.push([Math.max(from, epochMilliseconds(span.start)), Math.min(to, epochMilliseconds(span.end))]);
+          }
         }
         spans.sort((left, right) => left[0] - right[0]);
         const merged: [number, number][] = [];

@@ -4,6 +4,7 @@ import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, ty
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import { startsOnTable } from "@open-workspace/automation-contracts/tables";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -686,6 +687,8 @@ export function startRunner(options: RunnerOptions) {
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
+      // A flow on a table is started by its watch, which reads the record as its runner (F4; tables.ts), never by the event alone.
+      if (startsOnTable(revision.definition)) continue;
       const limits = await options.limits(flow.workspace);
       const at = now();
       const run: DocumentRun = {
@@ -731,7 +734,22 @@ export function startRunner(options: RunnerOptions) {
     return "started" as const;
   }
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold };
+  /**
+   * Starts one run of a live flow inside a change of the store, by the rules every starter keeps (EVT-06): a run in a
+   * chain of work the flow already ran in (`looped`), or over the organization's pace, is kept as suppressed with the
+   * reason; a run whose event the flow has a run for already is not added again. Used by the table starter (F4).
+   */
+  async function begin(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, looped: boolean, runsPerDay: number) {
+    let reason: "loop" | "limit" | "day" | undefined = looped ? "loop" : undefined;
+    if (!reason && await store.documentRunsSince(flow.id, run.at - 60_000) >= PER_MINUTE) reason = "limit";
+    else if (!reason && await store.documentRunsSince(flow.id, run.at - DAY) >= runsPerDay) reason = "day";
+    if (reason) return await store.addDocumentRun({ ...run, state: "suppressed", reason }) ? reason : "duplicate" as const;
+    if (!await store.addDocumentRun(run)) return "duplicate" as const;
+    await queueIn(store, run, `${flow.id}:${run.event}`);
+    return "started" as const;
+  }
+
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, begin };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

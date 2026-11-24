@@ -2,6 +2,8 @@ import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant } from "@open-workspace/client-core/ui/icons";
+import { AgentLauncherMark } from "./agent-mark";
+import { agentOffered, launcherAgent } from "./work-store";
 
 registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -17,4 +19,21 @@ export const copilot: AppManifest = {
   Page: lazy(() => import("./Page")),
   sidePanel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
+};
+
+/**
+ * The Agent entry (WA2; WSA-016, WAT-19): the person's agent under its own name and face in the launcher, offered while
+ * its proactive mode is on, with its page at `#/agent`. It is Copilot's, so it goes when Copilot is turned off.
+ */
+export const agent: AppManifest = {
+  id: "agent",
+  get name() { return launcherAgent.name ?? "Agent"; },
+  messages: "copilot",
+  service: "copilot",
+  color: "#0b57d0",
+  icon: Assistant,
+  Mark: AgentLauncherMark,
+  Page: lazy(() => import("./AgentPage")),
+  offered: () => agentOffered().catch(() => false),
+  title: (_route, _files, t) => t("copilot.work.title"),
 };

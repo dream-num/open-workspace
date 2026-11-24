@@ -64,7 +64,9 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   await page.goto("/#/calendar/week/2026-11-20");
   await expect(page.locator(".cal-today")).toHaveText("今天");
   for (const entry of await missing(page)) found.set(entry.id, entry);
+  // Create offers an event or a task (L2); the event's dialog is the one read here.
   await page.locator(".cal-create").click();
+  await page.getByRole("menuitem").first().click();
   await expect(page.locator(".cal-event-dialog")).toBeVisible();
   for (const entry of await missing(page)) found.set(entry.id, entry);
   await page.keyboard.press("Escape");

@@ -216,3 +216,49 @@
 .cp-admin-agents { border-collapse: collapse; width: 100%; }
 .cp-admin-agents th, .cp-admin-agents td { padding: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; vertical-align: middle; }
 .cp-admin-agents td .cp-face { vertical-align: middle; }
+
+/*
+ * The Agent page (WA2; docs/ui/copilot.md, "The agent"): no Google page to follow; its lists follow Workspace Studio's
+ * Activity, a column of rows on the surface with an outlined chip for each state. Values are the interface pack's.
+ */
+.ag-main { flex: 1; min-height: 0; overflow: auto; width: 100%; max-width: 840px; margin: 0 auto; padding: 24px 24px 48px; box-sizing: border-box; }
+.ag-head { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ag-who { flex: 1; min-width: 0; }
+.ag-name { margin: 0; font: 400 22px/28px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ag-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 0; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ag-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; white-space: nowrap;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ag-state[data-state="working"] .ag-chip, .ag-chip[data-outcome="done"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.ag-state[data-state="stopped"] .ag-chip, .ag-state[data-state="outOfBudget"] .ag-chip, .ag-state[data-state="notConfigured"] .ag-chip,
+.ag-chip[data-outcome="refused"], .ag-chip[data-outcome="failed"] { border-color: transparent; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.ag-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.ag-actions button, .ag-buttons button, .ag-row > button { display: inline-flex; align-items: center; gap: 6px; }
+.ag-section { padding: 16px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ag-section h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ag-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: var(--ow-color-primary); color: var(--ow-color-on-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/20px var(--ow-font-family-body); }
+.ag-list { margin: 0; padding: 0; list-style: none; }
+.ag-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 48px; padding: 8px 12px; border-radius: 8px; box-sizing: border-box; }
+.ag-row:hover { background: var(--ow-color-state-hover-variant); }
+.ag-text { display: flex; flex-direction: column; flex: 1; min-width: 200px; margin: 0; overflow-wrap: anywhere; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.ag-text strong { font-weight: var(--ow-font-weight-medium); }
+.ag-detail { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ag-time { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); white-space: nowrap; }
+.ag-buttons { display: flex; gap: 8px; }
+.ag-empty { margin: 0; padding: 8px 12px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ag-link { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); text-decoration: none; }
+.ag-link:hover { text-decoration: underline; }
+.ag-failure { color: var(--ow-color-error); }
+.ag-button { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border-radius: 18px; text-decoration: none; }
+.ag-meter { height: 8px; margin: 8px 12px 0; border-radius: 4px; background: var(--ow-color-surface-container); overflow: hidden; }
+.ag-meter span { display: block; height: 100%; border-radius: 4px; background: var(--ow-color-primary); }
+/* What the agent does on its own, above the conversation (WAT-02). */
+.ag-background { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.ag-background-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ag-background-text:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+  .ag-main { padding: 16px 12px 32px; }
+  .ag-head { flex-wrap: wrap; }
+  .ag-actions { width: 100%; }
+}

@@ -1,0 +1,57 @@
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { capability } from "./api";
+
+/*
+ * What Open Calendar asks the to-dos module (L2): its capabilities, the same programs call, never its tables
+ * (decision 0029). The shapes are those its schemas say (modules/todos/server/definitions.ts); they are repeated
+ * here until the module has contracts a client can import.
+ */
+
+export type TodoState = "pending" | "open" | "done" | "dismissed";
+export interface PersonRef { id: string; name?: string }
+export interface TodoList { id: string; title: string; owner: PersonRef; primary: boolean; access: "manage" | "write" | "read"; version: number }
+export interface Todo {
+  id: string; list: string; owner: PersonRef; title: string; notes?: string; state: TodoState;
+  due?: { date: PlainDate; time?: string; timeZone?: TimeZoneId; at?: Instant }; overdue: boolean;
+  planned?: { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean };
+  busy: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
+  related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
+  source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
+  createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
+}
+export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
+export interface TodoChanges {
+  title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; repeat?: string | null; busy?: boolean; position?: number;
+  related?: string[]; membersCanEdit?: boolean; parent?: string | null; expectedVersion?: number;
+}
+
+export const todosApi = {
+  lists: () => callCapability<TodoList[]>("todos.list.list"),
+  createList: (title: string) => callCapability<TodoList>("todos.list.create", { title }),
+  deleteList: (list: string) => callCapability<{ deleted: boolean }>("todos.list.delete", { list }),
+  items: (input: { list?: string; view?: TodoView; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) =>
+    callCapability<{ items: Todo[] }>("todos.item.list", input).then((answer) => answer.items),
+  get: (item: string) => callCapability<Todo>("todos.item.get", { item }),
+  create: (input: TodoChanges & { title: string; planned?: { start: string; end: string; timeZone?: TimeZoneId }; proposed?: boolean }) => callCapability<Todo>("todos.item.create", input),
+  update: (item: string, changes: TodoChanges) => callCapability<Todo>("todos.item.update", { item, ...changes }),
+  schedule: (item: string, start: string, end: string, timeZone: TimeZoneId) => callCapability<Todo>("todos.item.schedule", { item, start, end, timeZone }),
+  unschedule: (item: string) => callCapability<Todo>("todos.item.unschedule", { item }),
+  /** Keeps the refusal's detail: with open steps, the server asks whether to finish them too (CAL-006). */
+  complete: (item: string, options: { steps?: "complete" | "leave"; skip?: boolean } = {}) => capability<{ item: Todo; next?: Todo }>("todos.item.complete", { item, ...options }),
+  reopen: (item: string) => callCapability<Todo>("todos.item.reopen", { item }),
+  confirm: (item: string) => callCapability<Todo>("todos.item.confirm", { item }),
+  dismiss: (item: string) => callCapability<Todo>("todos.item.dismiss", { item }),
+  assign: (item: string, to: string) => callCapability<Todo>("todos.item.assign", { item, to }),
+  remove: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
+};
+
+/** The address of a to-do's source, for the kinds of resource the page opens; none for the others. */
+export function sourceLink(source: Todo["source"]): string | undefined {
+  if (!source?.available || !source.id) return undefined;
+  return source.type === FILE_RESOURCE ? `#/file/${encodeURIComponent(source.id)}` : undefined;
+}
+
+/** A due date as the server takes it: a date, or a date and a time on the wall clock. */
+export const dueInput = (date: PlainDate, time?: string) => time ? `${date}T${time}` : date;

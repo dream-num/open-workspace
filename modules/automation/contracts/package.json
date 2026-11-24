@@ -6,10 +6,12 @@
   "description": "Shared Open Workflow documents and Flows operations",
   "exports": {
     ".": "./index.ts",
+    "./agents": "./agents.ts",
     "./ai": "./ai.ts",
     "./connections": "./connections.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
+    "./tables": "./tables.ts",
     "./tree": "./tree.ts"
   },
   "dependencies": {

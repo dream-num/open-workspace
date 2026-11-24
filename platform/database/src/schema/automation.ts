@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "@open-workspace/automation-server/repository";
+import type { Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -189,6 +189,27 @@ const waits = (big: string) => `
   CREATE INDEX automation_waits_pending ON automation_waits (workspace_id, state, event_type);
 `;
 
+/*
+ * What a flow that starts on a table has seen of it (F4): one row per flow, found by the spreadsheet a change was
+ * made to. The table is named by ids that stay through renames, kept as JSON text.
+ */
+const watches = (big: string) => `
+  CREATE TABLE automation_table_watches (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    flow_id TEXT NOT NULL,
+    revision ${big} NOT NULL,
+    file_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    seen INTEGER NOT NULL,
+    added INTEGER NOT NULL,
+    armed_at ${big} NOT NULL,
+    checked_at ${big} NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, flow_id)
+  );
+  CREATE INDEX automation_table_watches_file ON automation_table_watches (workspace_id, file_id);
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
@@ -196,6 +217,7 @@ export const automationMigrations: Migration[] = [
   { id: 74, name: "outside connections for flows and their approvals", sqlite: connections("INTEGER"), postgres: connections("BIGINT") },
   { id: 75, name: "addresses flows wait at for a callback", sqlite: callbacks("INTEGER"), postgres: callbacks("BIGINT") },
   { id: 77, name: "what the steps of durable runs wait for", sqlite: waits("INTEGER"), postgres: waits("BIGINT") },
+  { id: 78, name: "what flows that start on a table have seen of it", sqlite: watches("INTEGER"), postgres: watches("BIGINT") },
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
@@ -363,3 +385,15 @@ export const waitRow = (row: WaitRow): RunWait => {
     ...(row.body !== null ? { body: JSON.parse(row.body) } : {}), ...(settledAt !== undefined ? { settledAt } : {}), ...(settledBy ? { settledBy } : {}),
   };
 };
+
+export interface WatchRow {
+  workspace_id: string; flow_id: string; revision: number | string; file_id: string; target: string; seen: number | string; added: number | string;
+  armed_at: number | string; checked_at: number | string; version: number | string;
+}
+export const watchColumns = "workspace_id, flow_id, revision, file_id, target, seen, added, armed_at, checked_at, version";
+export const watchValues = (watch: TableWatch) =>
+  [watch.workspace, watch.flow, watch.revision, watch.file, JSON.stringify(watch.target), watch.seen, watch.added, watch.armedAt, watch.checkedAt, watch.version];
+export const watchRow = (row: WatchRow): TableWatch => ({
+  workspace: row.workspace_id, flow: row.flow_id, revision: Number(row.revision), file: row.file_id, target: JSON.parse(row.target) as TableWatch["target"],
+  seen: Number(row.seen), added: Number(row.added), armedAt: Number(row.armed_at), checkedAt: Number(row.checked_at), version: Number(row.version),
+});

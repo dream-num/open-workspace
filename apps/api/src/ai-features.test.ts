@@ -241,14 +241,15 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   // The upgrade: Copilot and translation in Chat are on with the models they used, and nothing else started.
   const upgraded = await serve(context, database, data, modules);
   const listed = await upgraded.features();
-  // The Workspace Agent's work on its own (WA2) resolves through the chat default as Copilot does, so the step keeps it
-  // on too, though it never ran before: a feature that runs by itself should not be (reported to the models module).
-  assert.deepEqual(on(listed), ["copilot.agentWork", "copilot.assistant", "translation.chat"]);
+  // The Workspace Agent's work on its own (WA2) would resolve through the chat default as Copilot does, but it runs by
+  // itself and never ran before: the upgrade does not start it.
+  assert.deepEqual(on(listed), ["copilot.assistant", "translation.chat"]);
   const copilot = listed.find((entry) => entry.id === "copilot.assistant")!;
   assert.deepEqual([copilot.changedBy, copilot.new, copilot.uses.map((use) => [use.id, use.model?.model, use.availability.state])], ["upgrade", false, [["copilot.chat", "gpt-4.1", "ready"]]]);
   assert.deepEqual(listed.find((entry) => entry.id === "translation.chat")!.uses.map((use) => [use.id, use.model?.model]), [["translation.message", "gpt-4.1-mini"]]);
-  // Voice input in Copilot was turned off, and document translation had no model: both stay off, as before.
-  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.answersAloud", "copilot.dictation", "models.tidying", "translation.documents"]);
+  // Voice input in Copilot was turned off, and document translation had no model: both stay off, as before, and so does
+  // the agent's work on its own.
+  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.agentWork", "copilot.answersAloud", "copilot.dictation", "models.tidying", "translation.documents"]);
   assert.equal(listed.find((entry) => entry.id === "copilot.dictation")!.uses[0].enabled, false);
   assert.ok(listed.every((entry) => !entry.new), "what the deployment had when features came is not news");
   await upgraded.close();
@@ -259,7 +260,7 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   const arrived = await later.tool("models_feature_list");
   assert.deepEqual((arrived.features as Feature[]).filter((entry) => entry.new).map((entry) => `${entry.id} ${entry.enabled}`),
     ["modelsfixture.dictation false", "modelsfixture.documents false", "modelsfixture.indexing false", "modelsfixture.summaries false"]);
-  assert.deepEqual(on(arrived.features), ["copilot.agentWork", "copilot.assistant", "translation.chat"]);
+  assert.deepEqual(on(arrived.features), ["copilot.assistant", "translation.chat"]);
   assert.equal((await later.offered("modelsfixture.text.summarize"))?.state, "not_enabled");
   assert.deepEqual(await later.tool("models_feature_acknowledge"), { acknowledged: ["modelsfixture.dictation", "modelsfixture.documents", "modelsfixture.indexing", "modelsfixture.summaries"] });
   assert.ok((await later.features()).every((entry) => !entry.new));

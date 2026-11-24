@@ -1,0 +1,85 @@
+/*
+ * The skin's contract (U2, docs/design/interface.md, section 4). The components keep their behavior and their class
+ * names; a skin is a stylesheet over those names that takes its values from the pack's tokens. These are the names a
+ * skin may style, and the data attributes it may select on: a stylesheet that styles another fails the check
+ * (skin.test.ts), so that a skin cannot come to depend on how a component happens to be built. A component that gives
+ * itself a new name for a skin to style lists it here.
+ *
+ * The platform's own skin, Google's, is still the stylesheets beside the components; the check reads them, and the
+ * stylesheets of every pack's `skin/` folder.
+ */
+
+/** The class names of the components, as a skin styles them. */
+export const skinClasses: readonly string[] = [
+  "account", "account-brand", "account-brand-logo", "account-brand-mark", "account-brand-name", "account-close",
+  "account-group", "account-invitation", "account-note", "account-organization", "account-panel", "account-person",
+  "account-row", "account-text", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card", "apps-count",
+  "apps-dialog", "apps-link-mark", "apps-links", "apps-list", "avatar", "bare", "branded", "consent",
+  "consent-actions", "consent-code", "consent-note", "consent-organization", "consent-other", "consent-scopes",
+  "current", "destructive", "dialog-actions", "disabled", "dr-card-thumb", "dr-details", "editor-caret",
+  "editor-error", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
+  "editor-mobile", "editor-name", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
+  "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-canvas", "emb-editor", "emb-file",
+  "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
+  "file-cover-icon", "group", "icon-button", "labeled", "list", "me", "menus-hidden", "message", "move-list",
+  "move-place", "nested", "open", "ow-colors", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
+  "ow-menu-arrow", "ow-menu-item", "ow-menu-mark", "ow-menu-separator", "ow-menubar", "ow-menubar-button", "ow-mirror",
+  "ow-mode", "ow-mode-item", "ow-panel", "ow-panel-body", "ow-panel-button", "ow-panel-close", "ow-panel-head",
+  "ow-popover-custom", "ow-popover-reset", "ow-popup", "ow-search", "ow-search-path", "ow-search-results", "ow-split",
+  "ow-split-arrow", "ow-step", "ow-step-value", "ow-stepper", "ow-stepper-group", "ow-swatch", "ow-swatches",
+  "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
+  "ow-toolbar-separator", "ow-toolbar-side", "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
+  "ow-voice-send", "ow-voice-settings", "ow-voice-status", "ow-voice-time", "ow-voice-words", "own", "panel-button",
+  "panel-open", "pc-action", "pc-actions", "pc-card", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
+  "pc-mention", "pc-name", "pc-names", "pc-popup", "pc-trigger", "pc-unavailable", "ph", "ph-bar", "ph-bar-end",
+  "ph-bar-navigation", "ph-bar-start", "ph-brand-logo", "ph-card", "ph-card-meta", "ph-card-row", "ph-card-thumb",
+  "ph-card-title", "ph-check", "ph-drawer", "ph-drawer-foot", "ph-drawer-head", "ph-empty", "ph-fab", "ph-file-home",
+  "ph-file-menu", "ph-frame-sheet", "ph-frame-slide", "ph-gallery-button", "ph-grid", "ph-help", "ph-icon-button",
+  "ph-language", "ph-list", "ph-list-more", "ph-list-owner", "ph-list-row", "ph-logo", "ph-margins", "ph-menu",
+  "ph-menu-button", "ph-owner", "ph-picker", "ph-picker-list", "ph-picker-path", "ph-planned-body", "ph-planned-note",
+  "ph-recent", "ph-recent-head", "ph-recent-tools", "ph-scrim", "ph-search", "ph-select", "ph-separator",
+  "ph-settings", "ph-sort-label", "ph-switch", "ph-template", "ph-template-blank", "ph-template-caption",
+  "ph-template-preview", "ph-template-row", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
+  "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
+  "phone-drawer-head", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar",
+  "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-option", "pp-popup",
+  "pp-who", "primary", "product-icon", "save-status", "secondary", "sh-add", "sh-avatar", "sh-check", "sh-chip",
+  "sh-dialog", "sh-error", "sh-field", "sh-filled", "sh-fixed", "sh-foot", "sh-general", "sh-head", "sh-icon",
+  "sh-locked", "sh-note", "sh-outlined", "sh-people", "sh-plain", "sh-role", "sh-setting", "sh-settings", "sh-small",
+  "sh-suggestions", "sh-text", "sh-toast", "sh-who", "side-panel", "side-panel-loading", "sign-in", "sign-in-actions",
+  "sign-in-card", "sign-in-check", "sign-in-chip", "sign-in-error", "sign-in-field", "sign-in-foot",
+  "sign-in-invitation", "sign-in-or", "sign-in-out", "sign-in-person", "sign-in-text", "sign-in-ways", "small",
+  "sr-only", "starred", "styled", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow",
+];
+
+/**
+ * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
+ * the behavior kit (Base UI) sets on its parts.
+ */
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-popup-open", "data-print-restricted"];
+
+/** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
+function preludes(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  return [...text.matchAll(/([^{};]*)\{/g)].map((match) => match[1].trim()).filter((prelude) => !prelude.startsWith("@"));
+}
+
+/** The class names a stylesheet's selectors name. */
+export function styledClasses(css: string): Set<string> {
+  return new Set(preludes(css).flatMap((prelude) => [...prelude.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((match) => match[1])));
+}
+
+/** The data attributes a stylesheet's selectors name. */
+export function styledAttributes(css: string): Set<string> {
+  return new Set(preludes(css).flatMap((prelude) => [...prelude.matchAll(/\[(data-[\w-]+)/g)].map((match) => match[1])));
+}
+
+/** What a stylesheet styles that the contract does not list: empty for a skin that keeps to it. */
+export function offContract(css: string): string[] {
+  const classes = new Set(skinClasses);
+  const attributes = new Set(skinAttributes);
+  return [
+    ...[...styledClasses(css)].filter((name) => !classes.has(name)).map((name) => `.${name}`),
+    ...[...styledAttributes(css)].filter((name) => !attributes.has(name)).map((name) => `[${name}]`),
+  ];
+}

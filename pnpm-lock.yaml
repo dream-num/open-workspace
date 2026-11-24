@@ -818,7 +818,11 @@ importers:
         specifier: workspace:*
         version: link:../../platform/server-core
 
-  interfaces/google: {}
+  interfaces/google:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../platform/client-core
 
   modules/admin/client:
     dependencies:

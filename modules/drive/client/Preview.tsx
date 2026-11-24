@@ -8,6 +8,7 @@ import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from 
 import { createFromUpload, readUpload, updateFile } from "@open-workspace/client-core/storage";
 import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
+import { UserText } from "@open-workspace/client-core/text";
 
 // The Markdown renderer is the largest part of the viewer; it loads when a Markdown file opens.
 // If it cannot be loaded the file is still readable as the text it is.
@@ -83,7 +84,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
       {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={22}/></a>
         : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22}/></a>}
       <Icon size={22} className="dv-kind" aria-hidden/>
-      <h1 title={file.name}>{file.name}</h1>
+      <h1 title={file.name}><UserText>{file.name}</UserText></h1>
       {editors.length > 0 && <div className="dv-open">
         <button type="button" disabled={awaitingBytes} onClick={() => void openWith(editors[0])}>
           <ProductIcon kind={editors[0]} size={20}/>{t("drive.openWithApp", { app: productName(editors[0]) })}

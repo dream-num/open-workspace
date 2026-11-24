@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { byName, nameFilter } from "@open-workspace/client-core/text";
 import { TeamDrivePanel, type TeamDriveView } from "./TeamDrive";
 import "./admin-files.css";
 
@@ -36,10 +37,10 @@ export default function AdminTeamDrives() {
   </div>;
 
   const title = t("drive.teamDrives.title");
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const shown = drives?.filter((drive) => drive.name.toLocaleLowerCase(locale).includes(needle)
+  const matches = nameFilter(query, locale);
+  const shown = drives?.filter((drive) => matches(drive.name)
     && (!withoutManagers || !drive.members?.some(({ role, inactive }) => role === "manager" && !inactive)))
-    .sort((left, right) => left.name.localeCompare(right.name, locale));
+    .sort(byName(locale));
 
   return <div className="td-admin">
     <h1>{title}</h1>

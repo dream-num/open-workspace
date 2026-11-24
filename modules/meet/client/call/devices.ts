@@ -4,6 +4,8 @@
  * unplugged is said as it is. Joining without any device is allowed: the person listens and watches.
  */
 
+import type { Captured, LocalChoice, LocalSource } from "./local.ts";
+
 export type DeviceProblem = "denied" | "missing" | "busy" | "unsupported" | "failed";
 export interface Devices { microphones: MediaDeviceInfo[]; cameras: MediaDeviceInfo[]; speakers: MediaDeviceInfo[] }
 
@@ -42,6 +44,31 @@ export async function capture(constraints: MediaStreamConstraints): Promise<{ st
   } catch (error) {
     return { problem: problemOf(error) };
   }
+}
+
+/** Whether this browser can share a screen at all: a phone's cannot. */
+export const canShareScreen = () => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
+
+/**
+ * What a call's control asks the browser for (call/local.ts): the microphone, the camera, or a screen with its sound
+ * where the browser offers one. The browser's own picker chooses what is shared, and closing it without choosing is
+ * no problem: the person changed their mind.
+ */
+export async function captureSource(source: LocalSource, choice: LocalChoice, phone: boolean): Promise<Captured> {
+  if (source === "screen") {
+    if (!canShareScreen()) return { tracks: {}, problem: "unsupported" };
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const [screen] = stream.getVideoTracks(), [sound] = stream.getAudioTracks();
+      return { tracks: { ...(screen ? { screen } : {}), ...(sound ? { "screen-audio": sound } : {}) } };
+    } catch (error) {
+      const problem = problemOf(error);
+      return { tracks: {}, ...(problem === "denied" ? {} : { problem }) };
+    }
+  }
+  const captured = await capture(source === "microphone" ? { audio: audioConstraints(choice.microphone) } : { video: videoConstraints(choice.camera, phone ? choice.facing ?? "user" : undefined) });
+  const track = source === "microphone" ? captured.stream?.getAudioTracks()[0] : captured.stream?.getVideoTracks()[0];
+  return { tracks: track ? { [source]: track } : {}, ...(captured.problem ? { problem: captured.problem } : {}) };
 }
 
 /** Calls `changed` when a device is plugged in or out. */

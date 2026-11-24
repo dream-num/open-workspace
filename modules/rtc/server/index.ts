@@ -1,34 +1,53 @@
-import { CALL_RESOURCE, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
+import { CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { JOIN_GRANT_USES, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
-import { CALLS } from "@open-workspace/server-core/calls";
-import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import type { Availability } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { rtcCapabilities } from "./capabilities.ts";
 import { createCallService } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
 import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
 import { RTC_REPOSITORY } from "./repository.ts";
+import { mediaResidency } from "./residency.ts";
 import { rtcSettings } from "./settings.ts";
 import { serveSignaling } from "./signaling.ts";
+import { rtcStatus, statusCapabilities } from "./status.ts";
 
 /** How often the calls that have media are reconciled with their rows, in milliseconds: the lease of section 9.1. */
 const MEDIA_SWEEP_MS = 5000;
+/** What starting or joining a call is told where the organization turned calls off (RTC-001). */
+export const callsTurnedOff = "Your organization has turned calls off: nobody can start or join a call, and text chat goes on. An administrator can turn Calls on in Admin › Apps.";
 
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION], provides: [RTC_PERMISSIONS, CALLS] },
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY], provides: [RTC_PERMISSIONS, CALLS] },
     start(server, services) {
       const { app } = server;
       const directory = services.find(MEMBERSHIPS) ?? { async of() { return []; }, async people() { return []; } };
       const repository = services.get(RTC_REPOSITORY), bus = services.get(EVENTS), configuration = services.get(CONFIGURATION);
       // The media needs the calls and the permissions, and a join needs the media: it is bound once all three exist.
       let media: CallMedia | undefined;
-      const calls = createCallService(repository, directory, bus, Date.now, (ctx, answer) => media ? media.prepare(ctx, answer) : Promise.resolve(answer));
+      // Where the media is computed is asked of the organization's residency policy before its room is placed (RTC-050).
+      const region = services.find(REGION_POLICY);
+      const residency = mediaResidency(configuration, region);
+      const calls = createCallService(repository, directory, bus, Date.now, async (ctx, answer) => {
+        if (!media) return answer;
+        if (answer.endpoint && await configuration.value<string>("rtc.mediaUrl")) {
+          const refused = await residency.refusal(ctx, answer.call.id);
+          if (refused) return { ...answer, media: refused };
+        }
+        return media.prepare(ctx, answer);
+      });
+      region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
         log: (error, message) => app.log.error(error, message) });
@@ -48,7 +67,26 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, MEDIA_SWEEP_MS);
       mediaTimer.unref();
       services.provide(RTC_PERMISSIONS, permissions);
-      services.provide(CALLS, calls);
+      // What the modules that start calls reach (RTC-001, RTC-006). Starting, joining and answering are refused where the
+      // organization turned calls off, though Chat and Meet reach them through this port and not through rtc's own
+      // capabilities, which the registry refuses by itself. A new call takes the organization's defaults (RTC-049).
+      const available = async (ctx: ExecutionContext): Promise<Availability> =>
+        await server.isOn(ctx.workspace) ? { state: "ready" } : { state: "not_enabled", reason: callsTurnedOff };
+      const enabled = async (ctx: ExecutionContext) => {
+        if ((await available(ctx)).state !== "ready") throw new WorkspaceError("not_enabled", callsTurnedOff);
+      };
+      const withDefaults = async (ctx: ExecutionContext, input: StartCall): Promise<StartCall> => {
+        if (input.policy?.publish?.screen) return input;
+        const screen = await configuration.value<"everyone" | "hosts">("rtc.screenSharing", placesOf(ctx.workspace));
+        return screen ? { ...input, policy: { ...input.policy, publish: { ...defaultCallPolicy.publish, ...input.policy?.publish, screen } } } : input;
+      };
+      const port: Calls = {
+        ...calls, available,
+        async start(ctx, input) { await enabled(ctx); return calls.start(ctx, await withDefaults(ctx, input)); },
+        async join(ctx, call, options) { await enabled(ctx); return calls.join(ctx, call, options); },
+        async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },
+      };
+      services.provide(CALLS, port);
       const authorization = services.find(AUTHORIZATION);
       for (const type of [CALL_RESOURCE, LOBBY_RESOURCE]) {
         authorization?.register({ type, async resolve(workspace, ids, ctx) {
@@ -72,7 +110,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, 1000);
       timer.unref();
       return {
-        capabilities: rtcCapabilities(calls),
+        capabilities: [...rtcCapabilities(calls), ...statusCapabilities(rtcStatus({ configuration, residency }))],
         async close() {
           clearInterval(timer); clearInterval(mediaTimer);
           unlisten();

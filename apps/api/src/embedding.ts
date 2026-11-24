@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { EMBED_LIMITS, embedRoutes, isEmbedOrigin, issueEmbedSession, type EmbedContent, type EmbedGrant, type EmbedRequest, type EmbedSessionView, type EmbedWrite } from "@open-workspace/core/embedding";
+import { appAudience, appOfAudience, createAppEmbedSession, EMBED_LIMITS, embedRoutes, isAppAudience, isEmbedOrigin, issueEmbedSession, type AppEmbedRequest, type AppEmbedSession, type EmbedContent, type EmbedGrant, type EmbedRequest, type EmbedSessionView, type EmbedWrite } from "@open-workspace/core/embedding";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision } from "@open-workspace/core/files";
 import { type Collaboration, unitTypes } from "@open-workspace/office-server/collaboration";
@@ -20,6 +20,8 @@ interface EmbedServices {
   documents?: Documents;
   collaboration?: Collaboration;
   editorInstalled: boolean;
+  /** Whether apps sign in for people here (K1). Without them no app asks for a session, and its capability is not offered. */
+  apps?: boolean;
   memberships?: Memberships;
   delegation(grant: string, user: { id: string; name: string }): Promise<Principal | null>;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
@@ -30,40 +32,74 @@ const invalid = () => new WorkspaceError("unauthenticated", "The embedded sessio
 const denied = () => new WorkspaceError("forbidden", "This embedded session does not permit that operation.");
 const hidden = () => new WorkspaceError("not_found", "The requested resource is unavailable.");
 
-export function serveEmbedding(app: FastifyInstance, services: EmbedServices): Capability {
+export function serveEmbedding(app: FastifyInstance, services: EmbedServices): Capability[] {
   const { sessions, documents, collaboration } = services;
   async function available(workspace: string, target: EmbedRequest) {
     if (!documents) throw new WorkspaceError("not_enabled", "The file service is not installed.");
-    if (!isEmbedOrigin(target.audience)) throw new WorkspaceError("invalid_input", "Supply an exact HTTPS portal origin or a local development origin.");
-    if (!(await services.enabledOrigins(workspace)).includes(target.audience)) throw new WorkspaceError("forbidden", "This organization has not enabled the portal origin.");
+    // A native app's WebView has no origin to compare (K5): the app's grant, checked on every request, stands in for it.
+    if (!isAppAudience(target.audience)) {
+      if (!isEmbedOrigin(target.audience)) throw new WorkspaceError("invalid_input", "Supply an exact HTTPS portal origin or a local development origin.");
+      if (!(await services.enabledOrigins(workspace)).includes(target.audience)) throw new WorkspaceError("forbidden", "This organization has not enabled the portal origin.");
+    }
     const off = await services.modulesOff(workspace);
     if (off.has("files") || (target.entry === "editor" && (!services.editorInstalled || off.has("office") || (collaboration && off.has("exchange"))))) {
       throw new WorkspaceError("not_enabled", "The organization has turned off a service this entry uses.");
     }
     return documents;
   }
+  const ready = () => documents ? { state: "ready" as const } : { state: "not_enabled" as const, reason: "The file service is not installed." };
+  /** Checks what a session would open and keeps it under the hash of a fresh credential, which only the answer carries. */
+  async function grant(input: EmbedRequest, context: ExecutionContext): Promise<EmbedGrant> {
+    if (context.actor.kind !== "person" || (input.access === "edit" && !context.scopes.includes("write"))) throw denied();
+    // Idempotency results are persisted and cannot carry plaintext session credentials.
+    if (context.idempotencyKey) throw new WorkspaceError("invalid_input", "Issue a fresh frame credential without an idempotency key.");
+    const store = await available(context.workspace, input);
+    const caller = callerOf(context);
+    for (const id of input.resourceIds) {
+      const file = await store.find(caller, id);
+      if (!file) throw hidden();
+      if (input.entry === "editor" && !Object.hasOwn(unitTypes, file.kind)) throw new WorkspaceError("unsupported", "This resource has no embedded Office editor.");
+      if (input.access === "edit" && !await store.allowed(caller, id, "edit")) throw denied();
+    }
+    const now = Date.now(), expiresAt = now + (input.lifetimeSeconds ?? EMBED_LIMITS.lifetimeSeconds) * 1000;
+    const token = "owe_" + randomBytes(32).toString("base64url");
+    await sessions.atomically(async store => {
+      await store.expire(now);
+      await store.issue(digest(token), { workspace: context.workspace, actor: context.actor, grantId: context.delegation?.grant, request: input, expiresAt });
+    });
+    return { token, expiresAt, entry: input.entry, audience: input.audience };
+  }
   const issue: Capability<EmbedRequest, EmbedGrant> = {
     definition: issueEmbedSession,
-    availability: () => documents ? { state: "ready" } : { state: "not_enabled", reason: "The file service is not installed." },
+    availability: ready,
+    run: (input, context) => {
+      // A portal names an origin. An app's audience comes only from its own token, through the capability below.
+      if (isAppAudience(input.audience)) throw new WorkspaceError("invalid_input", "Supply an exact HTTPS portal origin or a local development origin.");
+      return grant(input, context);
+    },
+  };
+  /*
+   * A native app's WebView (K5, MOD-02): one file, for the person the app's token acts for, bound to that app's grant.
+   * What the session may do is the person's role on the file, narrowed by the grant's scopes.
+   */
+  const openInApp: Capability<AppEmbedRequest, AppEmbedSession> = {
+    definition: createAppEmbedSession,
+    availability: ready,
     async run(input, context) {
-      if (context.actor.kind !== "person" || (input.access === "edit" && !context.scopes.includes("write"))) throw denied();
-      // Idempotency results are persisted and cannot carry plaintext session credentials.
-      if (context.idempotencyKey) throw new WorkspaceError("invalid_input", "Issue a fresh frame credential without an idempotency key.");
-      const store = await available(context.workspace, input);
-      const caller = callerOf(context);
-      for (const id of input.resourceIds) {
-        const file = await store.find(caller, id);
-        if (!file) throw hidden();
-        if (input.entry === "editor" && !Object.hasOwn(unitTypes, file.kind)) throw new WorkspaceError("unsupported", "This resource has no embedded Office editor.");
-        if (input.access === "edit" && !await store.allowed(caller, id, "edit")) throw denied();
+      const via = context.delegation;
+      if (context.actor.kind !== "person" || !via) {
+        throw new WorkspaceError("forbidden", "Only an app signed in for a person creates this session. A portal page uses workspace.embed.issue.");
       }
-      const now = Date.now(), expiresAt = now + (input.lifetimeSeconds ?? EMBED_LIMITS.lifetimeSeconds) * 1000;
-      const token = "owe_" + randomBytes(32).toString("base64url");
-      await sessions.atomically(async store => {
-        await store.expire(now);
-        await store.issue(digest(token), { workspace: context.workspace, actor: context.actor, grantId: context.delegation?.grant, request: input, expiresAt });
-      });
-      return { token, expiresAt, entry: input.entry, audience: input.audience };
+      const audience = appAudience(via.client);
+      let access = input.access;
+      if (!access) {
+        const store = await available(context.workspace, { audience, entry: "editor", access: "read", resourceIds: [input.fileId] });
+        access = context.scopes.includes("write") && await store.allowed(callerOf(context), input.fileId, "edit") ? "edit" : "read";
+      }
+      const request: EmbedRequest = { audience, entry: "editor", access, resourceIds: [input.fileId] };
+      if (input.lifetimeSeconds !== undefined) request.lifetimeSeconds = input.lifetimeSeconds;
+      const granted = await grant(request, context);
+      return { ...granted, entry: "editor", access, page: embedRoutes.app };
     },
   };
 
@@ -74,11 +110,15 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
     if (!record) throw invalid();
     const target = record.request;
     if (target.audience !== request.headers["x-workspace-embed-audience"]) throw denied();
+    // An app's session stands only on that app's grant: without one, or with another app's, it opens nothing.
+    const client = appOfAudience(target.audience);
+    if (client !== undefined && !record.grantId) throw denied();
     const store = await available(record.workspace, target);
     const context: ExecutionContext = { workspace: record.workspace, actor: record.actor, channel: "http", requestId: request.id, scopes: target.access === "edit" ? ["read", "write"] : ["read"] };
     if (record.grantId) {
       const granted = await services.delegation(record.grantId, record.actor);
       if (!granted?.via || granted.workspace?.id !== record.workspace || granted.user.id !== record.actor.id || !granted.scopes.includes("read")) throw denied();
+      if (client !== undefined && granted.via.client !== client) throw denied();
       context.scopes = context.scopes.filter(scope => granted.scopes.includes(scope));
       context.role = granted.workspace.role;
       context.delegation = granted.via;
@@ -165,5 +205,5 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
       }
     });
   });
-  return issue as Capability;
+  return services.apps ? [issue as Capability, openInApp as Capability] : [issue as Capability];
 }

@@ -493,7 +493,28 @@ export function startRunner(options: RunnerOptions) {
     }
   }
 
-  return { start, resume, wake, end, starting, runContext };
+  /**
+   * Starts the run of one planned occurrence of a flow on a schedule, inside the change that plans the next one. The
+   * occurrence's local time is what the run is named by, so it is added at most once per flow whatever asks again: a
+   * task tried again, a server that came back, a rule turned on anew (GLB-032). `suppress` records it as not run.
+   */
+  async function scheduled(store: AutomationRepository, flow: DocumentFlow, planned: { occurrence: string; at: string; timeZone: string }, runsPerDay: number, suppress?: "expired") {
+    if (flow.activeRevision === undefined || !flow.enabledBy) return "off" as const;
+    const at = now();
+    const run: DocumentRun = {
+      id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.occurrence}`,
+      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: planned },
+    };
+    let reason: string | undefined = suppress;
+    if (!reason && await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
+    else if (!reason && await store.documentRunsSince(flow.id, at - DAY) >= runsPerDay) reason = "day";
+    if (reason) return await store.addDocumentRun({ ...run, state: "suppressed", reason }) ? reason as "expired" | "limit" | "day" : "duplicate" as const;
+    if (!await store.addDocumentRun(run)) return "duplicate" as const;
+    await queueIn(store, run, `${flow.id}:${run.event}`);
+    return "started" as const;
+  }
+
+  return { start, resume, wake, end, starting, scheduled, runContext };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

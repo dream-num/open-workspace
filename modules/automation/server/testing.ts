@@ -58,6 +58,31 @@ export function automationRepositoryContract(name: string, make: () => Automatio
   const documentRun = (id: string, change: Partial<DocumentRun> = {}): DocumentRun =>
     ({ id, flow: "d1", workspace: "default", revision: 10, mode: "live", state: "queued", at: 100, correlationId: "c1", actor: { id: "ada", name: "Ada" }, ...change });
 
+  test(`${name}: a flow's schedule is kept as it was fixed, and the schedules that are on are found across organizations (GAT-16)`, async () => {
+    const store = await make();
+    const schedule: NonNullable<DocumentFlow["schedule"]> = {
+      cron: "0 9 * * 1-5", timeZone: "America/New_York", dst: { skipped: "skip", repeated: "earlier" }, calendar: { id: "company", version: 2 }, expired: "cancel",
+      defaults: ["dst", "expired"], revision: 20, tzdb: "2026a", armedAt: 1_000, task: "t1", next: { occurrence: "2026-03-09T09:00:00", at: "2026-03-09T13:00:00.000Z" },
+    };
+    const on = documentFlow("s1", { enabled: true, activeRevision: 20, enabledBy: { id: "ada", name: "Ada" }, schedule });
+    await store.putDocumentFlow(on);
+    await store.putDocumentFlow(documentFlow("s2", { createdAt: 200, enabled: false, activeRevision: 5, schedule: { ...schedule, revision: 5 } }));
+    await store.putDocumentFlow(documentFlow("s3", { createdAt: 300, workspace: "other", enabled: true, activeRevision: 7, enabledBy: { id: "bob", name: "Bob" }, schedule: { ...schedule, revision: 7, timeZone: "Asia/Tokyo" } }));
+    await store.putDocumentFlow(documentFlow("e1", { createdAt: 400, enabled: true, starterEvent: "files.file.created" }));
+    assert.deepEqual(await store.documentFlow("default", "s1"), on);
+    assert.deepEqual((await store.scheduledDocuments()).map((entry) => [entry.workspace, entry.id, entry.schedule?.timeZone]), [["default", "s1", "America/New_York"], ["other", "s3", "Asia/Tokyo"]]);
+    // The next occurrence moves on, and a flow turned off keeps what it ran by without being planned.
+    const { task: _task, ...rest } = schedule;
+    const moved = { ...on, schedule: { ...rest, next: { occurrence: "2026-03-10T09:00:00", at: "2026-03-10T13:00:00.000Z" } } };
+    await store.putDocumentFlow(moved);
+    assert.deepEqual(await store.documentFlow("default", "s1"), moved);
+    await store.putDocumentFlow({ ...moved, enabled: false });
+    assert.deepEqual((await store.scheduledDocuments()).map((entry) => entry.id), ["s3"]);
+    const { schedule: _schedule, ...without } = moved;
+    await store.putDocumentFlow(without);
+    assert.deepEqual(await store.documentFlow("default", "s1"), without);
+  });
+
   test(`${name}: flows kept as files, their revisions and whom they run as are kept, and the enabled ones an event starts are found`, async () => {
     const store = await make();
     await store.putDocumentFlow(documentFlow("d1"));

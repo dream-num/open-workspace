@@ -855,6 +855,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -885,6 +888,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1303,6 +1309,9 @@ importers:
       '@open-workspace/automation-server':
         specifier: workspace:*
         version: link:../../modules/automation/server
+      '@open-workspace/calendar-server':
+        specifier: workspace:*
+        version: link:../../modules/calendar/server
       '@open-workspace/chat-contracts':
         specifier: workspace:*
         version: link:../../modules/chat/contracts

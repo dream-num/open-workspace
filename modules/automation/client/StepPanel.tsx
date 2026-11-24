@@ -9,7 +9,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
-import { chipLabel, stepTitle, STARTER } from "./Chart";
+import { chipLabel, scheduleLine, stepTitle, STARTER } from "./Chart";
 
 /*
  * The panel of the selected card (FLW-012): a form made from the step's capability's input schema, where what earlier
@@ -422,16 +422,21 @@ export function StepPanel(props: PanelProps) {
 
 const FIELD_TYPES = ["string", "number", "boolean"] as const;
 
+/** The starter select's value for a flow on a schedule, which no event type can be. */
+const TIMED = " schedule";
+
 function StarterPanel({ definition, starters, editable, onChange, findings }: PanelProps) {
   const t = useT();
-  const schedule = definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined;
+  const schedule = definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
   const filter = schedule?.on?.one?.with;
-  const type = filter?.type as string | undefined;
+  // A flow on a schedule is shown as one; its times are not edited here yet, and choosing another starter replaces them.
+  const timed = typeof schedule?.cron === "string";
+  const type = timed ? TIMED : filter?.type as string | undefined;
   const starter = starters.find((entry) => entry.type === type);
   const input = definition.input?.schema?.document as Schema | undefined;
   const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
   const required = (input?.required ?? []) as string[];
-  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule"));
+  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule"));
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
@@ -448,11 +453,14 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
           onChange(next);
         }}>
           <option value="">{t("flows.starter.manual")}</option>
+          {timed && <option value={TIMED} disabled>{t("flows.starter.schedule")}</option>}
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type}</option>)}
           </optgroup>)}
         </select>
         {starter && <p className="fl-field-hint">{starter.description}</p>}
+        {timed && <p className="fl-field-hint">{scheduleLine(definition, t)}</p>}
+        {timed && <p className="fl-field-hint">{t("flows.starter.scheduleHint")}</p>}
         {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
       </div>
       {starter && <div className="fl-object">

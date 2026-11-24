@@ -16,10 +16,13 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
+import { TIME } from "@open-workspace/server-core/time";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
 import { EXECUTE, matchesFilter, startRunner } from "./runner.ts";
+import { startSchedules } from "./schedule.ts";
 
 /*
  * Flows across modules (W7, F1; docs/design/automation.md). A flow's starter is an event some module declares or
@@ -100,7 +103,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       });
       return flow;
     }),
-    capability<{ format?: "document"; starter?: "manual" | "event" }>({
+    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
       ...query, id: ops.list.id, input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs.",
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
@@ -176,13 +179,18 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
   ];
 }
 
+const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.3.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS],
+    id: "automation", version: "0.3.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents)], configuration: automationSettings,
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
+    // One clock for what is planned and for what is recorded: the one the server was given, or the system's.
+    const time = services.find(TIME) ?? createTimeService();
+    const now = () => epochMilliseconds(time.now());
     const tasks = services.get(TASKS);
     const events = services.get(EVENTS);
     const registry = services.get(CAPABILITIES);
@@ -214,8 +222,9 @@ export const automation: ServerModule = {
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
       on: (workspace) => context.isOn(workspace),
     }) : undefined;
-    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, ...(connections ? { steps: connections.steps } : {}) });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, ...(connections ? { stepVerifiers: Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) } : {}) });
+    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, ...(connections ? { steps: connections.steps } : {}) });
+    const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, ...(connections ? { stepVerifiers: Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) } : {}) });
 
     // Where an outside service calls a waiting step back (AGF-014). No session and no token can be asked of it: who
     // calls is asked by the address, which only the service was given, and by the connection's signature over the
@@ -281,11 +290,16 @@ export const automation: ServerModule = {
       return { deleted: id };
     };
     const withRemove = { ...flows, remove };
+    // Schedules that were on when the server stopped get their waiting tasks back, and new time zone rules their new instants.
+    for (const problem of (await schedules.reconcile()).problems) context.app.log.warn({ flow: problem.flow }, `A flow's schedule could not be looked after: ${problem.message}`);
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
+        capability<Parameters<typeof schedules.preview>[0]>({
+          ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
+        }, (input, context) => schedules.preview(input, context)),
       ],
     };
   },

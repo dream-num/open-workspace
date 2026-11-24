@@ -191,21 +191,23 @@ const parsed = <T>(value: string | null): T | undefined => value === null ? unde
 /** A row's BIGINT as a number: PostgreSQL's driver gives it as text. */
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
 
+/** `schedule` came with step 166 (schema/calendar.ts): what a flow on a schedule runs by and its next planned occurrence, as JSON text. */
 export interface DocumentFlowRow {
   id: string; workspace_id: string; name: string; owner: string; created_at: number | string; enabled: number | boolean; active_revision: number | string | null;
-  enabled_by: string | null; starter_event: string | null; paused: string | null; failing: string | null;
+  enabled_by: string | null; starter_event: string | null; paused: string | null; failing: string | null; schedule: string | null;
 }
 export const documentFlowValues = (flow: DocumentFlow) => [flow.id, flow.workspace, flow.name, JSON.stringify(flow.owner), flow.createdAt, flow.enabled ? 1 : 0,
-  flow.activeRevision ?? null, json(flow.enabledBy), flow.starterEvent ?? null, json(flow.paused), json(flow.failing)];
+  flow.activeRevision ?? null, json(flow.enabledBy), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
 export const documentFlowRow = (row: DocumentFlowRow): DocumentFlow => {
   const activeRevision = number(row.active_revision);
   const enabledBy = parsed<DocumentFlow["enabledBy"]>(row.enabled_by);
   const paused = parsed<DocumentFlow["paused"]>(row.paused);
   const failing = parsed<DocumentFlow["failing"]>(row.failing);
+  const schedule = parsed<DocumentFlow["schedule"]>(row.schedule ?? null);
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, owner: JSON.parse(row.owner), createdAt: Number(row.created_at), enabled: Boolean(row.enabled),
     ...(activeRevision !== undefined ? { activeRevision } : {}), ...(enabledBy ? { enabledBy } : {}), ...(row.starter_event !== null ? { starterEvent: row.starter_event } : {}),
-    ...(paused ? { paused } : {}), ...(failing ? { failing } : {}),
+    ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
   };
 };
 

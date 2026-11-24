@@ -2,11 +2,21 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+## G4: Time and business calendars
+
+Needs: G1, G2.
+
+1. The server side starts: `calendar.timezone.list` and `calendar.time.resolve`. Done
+2. Business calendars with versions on both databases, their capabilities and event. Done (migration 166)
+3. The event types, series, exceptions and iCalendar for L1. Done in `platform/intl`
+
+Proves: GAT-13, GAT-15 and GAT-17 through HTTP and MCP; GAT-14 to GAT-16 for events at the level of `platform/intl`, to be shown again with stored events by L1.
+
 ## L1: The calendar on its own store
 
 Needs: W5, W7, G4.
 
-1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract
+1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract, stored as `EventSeries` of `platform/intl` with their `uid`, kind of time, zone and policy
 2. The grid following Google Calendar: day, week and month, the small month, the event dialog
 3. Creating and changing events, free and busy, details visible apart from busy
 4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows

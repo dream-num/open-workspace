@@ -5,9 +5,9 @@ import { flowDslVersion } from "@open-workspace/automation-contracts";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CircleAlert, CirclePause, Play, Plus, Sparkles, Users } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Users, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
-import { scheduleLine } from "./Chart";
+import { isTimed, scheduleLine } from "./Chart";
 
 /*
  * Discover, My flows and Activity (FLW-001), after Workspace Studio's pages: start a new flow; one's own flows and those shared, on or off, with their last runs; and the runs, newest first,
@@ -116,9 +116,9 @@ export function Discover({ compact }: { compact?: boolean }) {
 }
 
 /** What a flow's starter is, in a few words. */
-export function starterLine(flow: FlowView, t: (id: string) => string) {
+export function starterLine(flow: FlowView, t: (id: string, params?: Record<string, string>) => string) {
   const schedule = flow.definition.schedule as { cron?: string; on?: { one?: { with?: { type?: string } } } } | undefined;
-  if (typeof schedule?.cron === "string") return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
+  if (isTimed(flow.definition)) return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
 }
 
@@ -202,6 +202,41 @@ export function RunValues({ flow, onClose }: { flow: FlowView; onClose(): void }
 
 const STATES = ["done", "failed", "waiting", "running", "queued", "cancelled", "suppressed"] as const;
 
+/**
+ * The decisions flows ask the reader for (F3), above their runs: what each asks, which flow and who asks, and the
+ * answer, approve or decline. Only the people a step names see it; the first answer decides.
+ */
+export function Decisions({ compact, onAnswered }: { compact?: boolean; onAnswered?(): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const decisions = useLoaded(() => api.decisions(), []);
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState("");
+  const answer = async (id: string, approved: boolean) => {
+    setBusy(id); setProblem("");
+    try { await api.answer(id, approved); await decisions.reload(); onAnswered?.(); }
+    catch (error) { setProblem(errorText(error)); }
+    finally { setBusy(""); }
+  };
+  if (!decisions.value?.length) return null;
+  return <section className="fl-decisions" aria-label={t("flows.decision.title")}>
+    <h2>{t("flows.decision.title")}</h2>
+    <ul>{decisions.value.map((decision) => <li key={decision.id} className="fl-decision-item">
+      <div>
+        <p>{decision.message}</p>
+        <p className="fl-field-hint"><a href={`#/flows/r/${decision.run}`}>{decision.name ?? t("flows.activity.deleted")}</a>{" · "}
+          {t("flows.decision.asked", { name: decision.asker.name, when: formatWhen(decision.askedAt, locale) })}
+          {!compact && ` · ${t("flows.decision.until", { when: formatWhen(decision.until, locale) })}`}</p>
+      </div>
+      <div className="fl-waiting-actions">
+        <button type="button" className="fl-button primary" disabled={busy === decision.id} onClick={() => answer(decision.id, true)}><Check size={18}/>{t("flows.decision.approve")}</button>
+        <button type="button" className="fl-button" disabled={busy === decision.id} onClick={() => answer(decision.id, false)}><X size={18}/>{t("flows.decision.decline")}</button>
+      </div>
+    </li>)}</ul>
+    {problem && <p className="fl-error" role="alert">{problem}</p>}
+  </section>;
+}
+
 export function Activity({ compact }: { compact?: boolean }) {
   const t = useT();
   const locale = useLocale();
@@ -225,6 +260,7 @@ export function Activity({ compact }: { compact?: boolean }) {
   </tr>;
   return <section className={`fl-activity ${compact ? "compact" : ""}`} aria-label={t("flows.nav.activity")}>
     {!compact && <h1>{t("flows.activity.title")}</h1>}
+    <Decisions compact={compact} onAnswered={() => void runs.reload()}/>
     <div className="fl-filters">
       <select aria-label={t("flows.activity.flow")} value={flow} onChange={(event) => setFlow(event.target.value)}>
         <option value="">{t("flows.activity.allFlows")}</option>

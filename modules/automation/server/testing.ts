@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -215,5 +215,46 @@ export function automationRepositoryContract(name: string, make: () => Automatio
       wait: { for: "callback", connection: "c1", reason: "Waiting for Service c1 to call back.", until: 500 } };
     await store.putStep(step);
     assert.deepEqual(await store.steps("r1"), [step]);
+  });
+
+  test(`${name}: what the steps of durable runs wait for is kept once per step, found by kind and event, and ends once (F3, EVT-04)`, async () => {
+    const store = await make();
+    const hold = (id: string, change: Partial<RunWait> = {}): RunWait =>
+      ({ id, workspace: "default", run: "r1", flow: "d1", step: `/do/0/${id}`, kind: "time", state: "pending", createdAt: 100, until: 500, ...change });
+    assert.equal(await store.addWait(hold("w1")), true);
+    assert.equal(await store.addWait(hold("w1b", { step: "/do/0/w1" })), false, "one wait per step of a run");
+    const listen = hold("w2", { kind: "event", eventType: "flowsfixture.mail.received", filter: { data: { from: "ada@example.com" } }, createdAt: 200 });
+    const decision = hold("w3", { kind: "decision", approvers: [{ id: "bob", name: "Bob" }, { id: "hedy" }], message: "Pay the invoice?", actor: { id: "sa1", name: "Invoices", kind: "service" }, createdAt: 300, until: 900 });
+    await store.addWait(listen);
+    await store.addWait(decision);
+    await store.addWait(hold("w4", { workspace: "other", run: "r9", kind: "event", eventType: "flowsfixture.mail.received" }));
+    assert.deepEqual(await store.waitOf("r1", "/do/0/w2"), listen);
+    assert.deepEqual(await store.wait("default", "w3"), decision);
+    assert.equal(await store.wait("other", "w3"), undefined);
+    assert.deepEqual((await store.waits("default", { limit: 10 })).map((entry) => entry.id), ["w3", "w2", "w1"], "newest first");
+    assert.deepEqual((await store.waits("default", { kind: "event", state: "pending", eventType: "flowsfixture.mail.received", limit: 10 })).map((entry) => entry.id), ["w2"]);
+    assert.equal(await store.settleWait("w3", "received", 400, { approved: true }, { id: "bob", name: "Bob" }), true);
+    assert.equal(await store.settleWait("w3", "received", 410, { approved: false }, { id: "hedy", name: "Hedy" }), false, "the first answer decides");
+    assert.equal(await store.settleWait("w3", "expired", 950), false);
+    assert.deepEqual(await store.wait("default", "w3"), { ...decision, state: "received", settledAt: 400, body: { approved: true }, settledBy: { id: "bob", name: "Bob" } });
+    assert.equal(await store.settleWait("w1", "expired", 500), true);
+    assert.deepEqual(await store.waitOf("r1", "/do/0/w1"), hold("w1", { state: "expired", settledAt: 500 }));
+    assert.deepEqual((await store.waits("default", { state: "pending", limit: 10 })).map((entry) => entry.id), ["w2"]);
+
+    // A step keeps what it waits for and the failure its catch took; an organization's flow keeps whom it runs as and who chose that.
+    const step: StepRecord = { run: "r1", key: "/do/1/approve", position: 2, pointer: "/do/1/approve", name: "approve", iteration: [], state: "waiting", attempt: 1,
+      awaiting: { for: "decision", reason: "Waiting for Bob to approve.", until: 900, decision: "w3", approvers: [{ id: "bob", name: "Bob" }] } };
+    const caught: StepRecord = { run: "r1", key: "/do/0/guard", position: 1, pointer: "/do/0/guard", name: "guard", iteration: [], state: "done", attempt: 1, path: "catch",
+      caught: { key: "/do/0/guard/try/0/addRow", error: { code: "forbidden", message: "No.", hint: "Ask." } } };
+    await store.putStep(step);
+    await store.putStep(caught);
+    assert.deepEqual(await store.steps("r1"), [caught, step]);
+    const organization: DocumentFlow = { id: "o1", workspace: "default", name: "Invoices", owner: { id: "ada", name: "Ada" }, createdAt: 100, enabled: true, activeRevision: 3,
+      enabledBy: { id: "sa1", name: "Invoices", kind: "service" }, service: { by: { id: "hedy", name: "Hedy" }, at: 150 } };
+    await store.putDocumentFlow(organization);
+    assert.deepEqual(await store.documentFlow("default", "o1"), organization);
+    const run: DocumentRun = { id: "r5", flow: "o1", workspace: "default", revision: 3, mode: "live", state: "queued", at: 100, correlationId: "c5", actor: { id: "sa1", name: "Invoices", kind: "service" } };
+    await store.addDocumentRun(run);
+    assert.deepEqual(await store.documentRun("default", "r5"), run);
   });
 }

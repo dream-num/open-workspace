@@ -6,6 +6,7 @@
   "description": "Flows across modules on the server: flows kept as files, checked before they run, run step by step as tasks",
   "exports": {
     ".": "./index.ts",
+    "./durable": "./durable.ts",
     "./fixture": "./fixture.ts",
     "./flows": "./flows.ts",
     "./memory": "./memory.ts",
@@ -37,7 +38,7 @@
           "name": "Flows test fixture",
           "translations": {
             "zh-CN": {
-              "name": "流程测试夹具"
+              "name": "\u6d41\u7a0b\u6d4b\u8bd5\u5939\u5177"
             }
           }
         }

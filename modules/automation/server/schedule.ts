@@ -2,16 +2,18 @@ import { randomUUID } from "node:crypto";
 import {
   FLOW_SCHEDULE_METADATA, flowEvents, type FlowCalendarRef, type FlowDocument, type FlowFinding, type FlowSchedule, type FlowScheduleOccurrence, type FlowScheduleSettings,
 } from "@open-workspace/automation-contracts";
+import { durationParts, isoDuration, type DurationParts, type FlowDuration } from "@open-workspace/automation-contracts/durable";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { automationDstPolicy, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
 import { isWorkingDay, type BusinessCalendarRules } from "@open-workspace/intl/business";
 import { cronOccurrences, parseCron, planOccurrence } from "@open-workspace/intl/recurrence";
-import { dateOf, epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
+import { dateOf, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import type { ArmedSchedule, AutomationRepository, DocumentFlow } from "./repository.ts";
+import { addDuration } from "./durations.ts";
+import type { ArmedSchedule, AutomationRepository, DocumentFlow, DocumentRun } from "./repository.ts";
 import type { startRunner } from "./runner.ts";
 
 /*
@@ -36,13 +38,26 @@ export const FIRE = "automation.schedule.fire";
 /** How far ahead a schedule is searched for a time that runs, through skipped hours and days off: a rule that gives nothing in so many is taken to have none. */
 const SEARCH = 5000;
 
-/** The schedule a definition has, when its starter is a cron expression: the rule and how the document says to read it. */
-export function scheduleOf(definition: FlowDocument): { cron: string; settings: FlowScheduleSettings } | undefined {
-  const schedule = definition.schedule as { cron?: unknown } | undefined;
-  if (typeof schedule?.cron !== "string") return undefined;
+/**
+ * The schedule a definition has, when its starter is a time: a cron expression (G4), or a length of time between
+ * runs (`every`) or after the last one ended (`after`, F3), with how the document says to read it.
+ */
+export function scheduleOf(definition: FlowDocument): { cron?: string; every?: FlowDuration; after?: FlowDuration; settings: FlowScheduleSettings } | undefined {
+  const schedule = definition.schedule as { cron?: unknown; every?: unknown; after?: unknown } | undefined;
+  const timed = typeof schedule?.cron === "string" ? { cron: schedule.cron } : schedule?.every !== undefined ? { every: schedule.every as FlowDuration }
+    : schedule?.after !== undefined ? { after: schedule.after as FlowDuration } : undefined;
+  if (!timed) return undefined;
   const settings = definition.document?.metadata?.[FLOW_SCHEDULE_METADATA];
-  return { cron: schedule.cron, settings: settings && typeof settings === "object" && !Array.isArray(settings) ? settings as FlowScheduleSettings : {} };
+  return { ...timed, settings: settings && typeof settings === "object" && !Array.isArray(settings) ? settings as FlowScheduleSettings : {} };
 }
+
+/** The shortest length of time between two runs of a flow on `every`: one minute, Power Automate's shortest recurrence. */
+const SHORTEST = 60_000;
+/** The parts of an `every` or `after`, when the schedule is one. */
+const intervalOf = (schedule: Pick<FlowSchedule, "every" | "after">): DurationParts | undefined => {
+  const given = schedule.every ?? schedule.after;
+  return given === undefined ? undefined : durationParts(given);
+};
 
 /** What is wrong with a definition's schedule, each with how to put it right: the checks before turning on (FLW-020). */
 export function scheduleFindings(definition: FlowDocument, time: ITimeService): FlowFinding[] {
@@ -50,8 +65,16 @@ export function scheduleFindings(definition: FlowDocument, time: ITimeService): 
   const error = (code: string, message: string, fix: string, pointer: string) => { findings.push({ severity: "error", code, message, fix, pointer }); };
   const found = scheduleOf(definition);
   if (!found) return findings;
-  try { parseCron(found.cron); } catch (problem) {
-    error("schedule_cron", isWorkspaceError(problem) ? problem.message : "The schedule is not a cron expression.", "Write minute, hour, day of the month, month and day of the week, such as 0 9 * * 1-5 for weekdays at nine.", "/schedule/cron");
+  if (found.cron !== undefined) {
+    try { parseCron(found.cron); } catch (problem) {
+      error("schedule_cron", isWorkspaceError(problem) ? problem.message : "The schedule is not a cron expression.", "Write minute, hour, day of the month, month and day of the week, such as 0 9 * * 1-5 for weekdays at nine.", "/schedule/cron");
+    }
+  } else {
+    const field = found.every !== undefined ? "every" : "after";
+    const parts = durationParts(found.every ?? found.after);
+    if (!parts) error("schedule_duration", `schedule.${field} is not a length of time.`, "Give an ISO 8601 duration such as PT15M or P1D, or days, hours, minutes and seconds. Months and years are no fixed length: use a cron expression for them.", `/schedule/${field}`);
+    else if (field === "every" && parts.days === 0 && parts.ms < SHORTEST) error("schedule_duration", "A flow runs once a minute at most.", "Give a minute or more.", "/schedule/every");
+    if (found.settings.calendar !== undefined) error("schedule_calendar", "A business calendar applies to the times of a cron expression, not to a length of time.", "Remove the calendar, or give the times as a cron expression.", `/document/metadata/${FLOW_SCHEDULE_METADATA}/calendar`);
   }
   const at = `/document/metadata/${FLOW_SCHEDULE_METADATA}`;
   const raw = definition.document?.metadata?.[FLOW_SCHEDULE_METADATA];
@@ -103,14 +126,14 @@ export function startSchedules(options: ScheduleOptions) {
   }
 
   /** A schedule's occurrences after a local time, in the order of the wall clock, each with why it runs or does not. */
-  function* planned(schedule: Pick<FlowSchedule, "cron" | "timeZone" | "dst">, after: LocalDateTime, rules: BusinessCalendarRules | undefined): Generator<FlowScheduleOccurrence> {
+  function* planned(schedule: Pick<FlowSchedule, "timeZone" | "dst"> & { cron: string }, after: LocalDateTime, rules: BusinessCalendarRules | undefined): Generator<FlowScheduleOccurrence> {
     for (const occurrence of cronOccurrences(time, parseCron(schedule.cron), schedule.timeZone, schedule.dst, after)) {
       if (rules && !isWorkingDay(rules, dateOf(occurrence.occurrence))) yield { occurrence: occurrence.occurrence, applied: "nonWorkingDay" };
       else yield occurrence;
     }
   }
   /** The first occurrence after a local time that runs, and after an instant when one is given. */
-  function nextRun(schedule: Pick<FlowSchedule, "cron" | "timeZone" | "dst">, after: LocalDateTime, rules: BusinessCalendarRules | undefined, later?: Instant) {
+  function nextRun(schedule: Pick<FlowSchedule, "timeZone" | "dst"> & { cron: string }, after: LocalDateTime, rules: BusinessCalendarRules | undefined, later?: Instant) {
     let looked = 0;
     for (const occurrence of planned(schedule, after, rules)) {
       if (++looked > SEARCH) break;
@@ -120,7 +143,7 @@ export function startSchedules(options: ScheduleOptions) {
     return undefined;
   }
 
-  const settingsOf = (cron: string, settings: FlowScheduleSettings, context: ExecutionContext) => {
+  const settingsOf = (rule: { cron?: string; every?: FlowDuration; after?: FlowDuration }, settings: FlowScheduleSettings, context: ExecutionContext) => {
     const defaults: FlowSchedule["defaults"] = [];
     const or = <T,>(name: FlowSchedule["defaults"][number], given: T | undefined, fallback: () => T): T => { if (given !== undefined) return given; defaults.push(name); return fallback(); };
     const timeZone = or<TimeZoneId>("timeZone", settings.timeZone, () => {
@@ -132,8 +155,12 @@ export function startSchedules(options: ScheduleOptions) {
     if (!time.isZone(timeZone)) throw new WorkspaceError("invalid_input", `"${timeZone}" is not a time zone this server knows.`);
     const dst = or<DstPolicy>("dst", settings.dst, () => ({ ...automationDstPolicy }));
     const expired = or<"cancel" | "keep">("expired", settings.expired, () => "cancel");
-    parseCron(cron);
-    return { cron, timeZone, dst, ...(settings.calendar ? { calendar: { id: settings.calendar.id, version: settings.calendar.version } } : {}), expired, defaults };
+    const interval = rule.every ?? rule.after;
+    const parts = interval === undefined ? undefined : durationParts(interval);
+    if (rule.cron !== undefined) parseCron(rule.cron);
+    else if (!parts) throw new WorkspaceError("invalid_input", "The schedule's length of time is not an ISO 8601 duration.");
+    const timed = rule.cron !== undefined ? { cron: rule.cron } : rule.every !== undefined ? { every: isoDuration(parts!) } : { after: isoDuration(parts!) };
+    return { ...timed, timeZone, dst, ...(settings.calendar ? { calendar: { id: settings.calendar.id, version: settings.calendar.version } } : {}), expired, defaults };
   };
 
   /** What a definition's schedule runs by when it is turned on now, by this caller: every default fixed, the first occurrence planned. */
@@ -142,12 +169,20 @@ export function startSchedules(options: ScheduleOptions) {
     if (!found) return undefined;
     // Authoritative scheduling runs where the zones can be trusted and their release is known, or not at all (GLB-034, GLB-060).
     time.assertAuthoritative();
-    const fixed = settingsOf(found.cron, found.settings, context);
-    const rules = await rulesOf(fixed.calendar, context);
+    const fixed = settingsOf(found, found.settings, context);
     const now = time.now();
-    const next = nextRun(fixed, time.toLocal(now, fixed.timeZone), rules, now);
+    if (fixed.cron === undefined) {
+      // `every` runs first one length of time after it is turned on; `after` runs at once, and again that long after each run ends.
+      const at = fixed.every !== undefined ? addDuration(time, epochMilliseconds(now), intervalOf(fixed)!, fixed.timeZone, fixed.dst) : epochMilliseconds(now);
+      return { ...fixed, revision, tzdb: time.databaseVersion(), armedAt: epochMilliseconds(now), next: occurrenceAt(at, fixed.timeZone) };
+    }
+    const rules = await rulesOf(fixed.calendar, context);
+    const next = nextRun(fixed as typeof fixed & { cron: string }, time.toLocal(now, fixed.timeZone), rules, now);
     return { ...fixed, revision, tzdb: time.databaseVersion(), armedAt: epochMilliseconds(now), ...(next ? { next } : {}) };
   }
+
+  /** An occurrence of a schedule by a length of time: the wall clock it shows in the zone, and its instant. */
+  const occurrenceAt = (ms: number, zone: TimeZoneId) => ({ occurrence: time.toLocal(instant(ms), zone), at: instant(ms) });
 
   const keyOf = (flow: DocumentFlow, schedule: ArmedSchedule) => `${flow.id}:${schedule.revision}:${schedule.armedAt}:${schedule.next!.occurrence}:${schedule.next!.at}`;
 
@@ -159,7 +194,7 @@ export function startSchedules(options: ScheduleOptions) {
       await store.putDocumentFlow(flow);
       return flow;
     }
-    const context = runner.runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
+    const context = runner.taskContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
     const task = await tasks.enqueue(FIRE, { flow: flow.id, revision: schedule.revision, armedAt: schedule.armedAt, occurrence: schedule.next.occurrence, at: schedule.next.at }, context,
       { idempotencyKey: keyOf(flow, schedule), runAfter: epochMilliseconds(schedule.next.at), priority: "batch" });
     const kept = { ...flow, schedule: { ...schedule, task: task.id } };
@@ -180,11 +215,13 @@ export function startSchedules(options: ScheduleOptions) {
   async function replan(flow: DocumentFlow): Promise<boolean> {
     const schedule = flow.schedule;
     if (!schedule?.next || !flow.enabledBy || schedule.tzdb === time.databaseVersion()) return false;
+    // A length of time is counted from instants: new rules move no instant already planned.
+    if (schedule.cron === undefined) return false;
     const context = runner.runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: randomUUID() });
     // Past instants stay; a future local time gets the instant the rules in force give it.
     const again = planOccurrence(time, schedule.next.occurrence, schedule.timeZone, schedule.dst);
     const rules = again.at ? undefined : await rulesOf(schedule.calendar, context);
-    const next = again.at ? { occurrence: again.occurrence, at: again.at } : nextRun(schedule, schedule.next.occurrence, rules);
+    const next = again.at ? { occurrence: again.occurrence, at: again.at } : nextRun(schedule as ArmedSchedule & { cron: string }, schedule.next.occurrence, rules);
     const moved = next?.occurrence !== schedule.next.occurrence || next.at !== schedule.next.at;
     await repository.atomically(async (store) => {
       const { next: _next, task: _task, ...rest } = schedule;
@@ -219,15 +256,32 @@ export function startSchedules(options: ScheduleOptions) {
       // against the rules here before anything runs. A server with older data than the schedule's leaves the plan as it is.
       if (older(flow.schedule.tzdb, time.databaseVersion()) && await replan(flow)) return { skipped: "The time zone rules changed, and the occurrence was planned again." };
       const schedule = flow.schedule;
-      const rules = await rulesOf(schedule.calendar, context);
-      const following = nextRun(schedule, input.occurrence, rules);
-      // Its time passed and the one after it is due as well: it expired while nothing could run it.
-      const expired = Boolean(following && following.at <= now);
+      let following: { occurrence: LocalDateTime; at: Instant } | undefined;
+      let expired: boolean;
+      const interval = intervalOf(schedule);
+      if (schedule.cron !== undefined) {
+        const rules = await rulesOf(schedule.calendar, context);
+        following = nextRun(schedule as ArmedSchedule & { cron: string }, input.occurrence, rules);
+        // Its time passed and the one after it is due as well: it expired while nothing could run it.
+        expired = Boolean(following && following.at <= now);
+      } else if (schedule.every !== undefined && interval) {
+        // As with cron: when the one after is due as well, this one expired. Those missed in between are passed over,
+        // so that a server that was down runs the newest missed one late and does not work through every one of them.
+        const add = (from: number) => addDuration(time, from, interval, schedule.timeZone, schedule.dst);
+        let at = add(epochMilliseconds(input.at));
+        for (let passed = 0; add(at) <= epochMilliseconds(now) && passed < SEARCH; passed++) at = add(at);
+        expired = at <= epochMilliseconds(now);
+        following = occurrenceAt(at, schedule.timeZone);
+      } else {
+        // `after`: the next run is planned when this one ends.
+        expired = false;
+      }
       const runsPerDay = await options.runsPerDay(context.workspace);
       return repository.atomically(async (store) => {
         const latest = await store.documentFlow(context.workspace, input.flow);
         if (!waiting(latest)) return { skipped: "The flow no longer waits for this occurrence." };
-        const outcome = await runner.scheduled(store, latest, { occurrence: input.occurrence, at: input.at, timeZone: schedule.timeZone }, runsPerDay, expired && schedule.expired === "cancel" ? "expired" : undefined);
+        // A schedule by a length of time names its runs by their instants: its wall-clock times may come twice.
+        const outcome = await runner.scheduled(store, latest, { occurrence: input.occurrence, at: input.at, timeZone: schedule.timeZone, ...(schedule.cron === undefined ? { name: input.at } : {}) }, runsPerDay, expired && schedule.expired === "cancel" ? "expired" : undefined);
         const { next: _next, task: _task, ...rest } = latest.schedule;
         await wait(store, { ...latest, schedule: { ...rest, tzdb: time.databaseVersion(), ...(following ? { next: following } : {}) } });
         return { occurrence: input.occurrence, outcome, ...(following ? { next: following.occurrence } : {}) };
@@ -272,14 +326,14 @@ export function startSchedules(options: ScheduleOptions) {
 
   /** When a schedule would run, without saving anything: its next occurrences, with the settings that were left to their defaults. */
   async function preview(input: { cron: string; timeZone?: TimeZoneId; dst?: DstPolicy; calendar?: FlowCalendarRef; after?: Instant; count?: number }, context: ExecutionContext) {
-    const fixed = settingsOf(input.cron, { ...(input.timeZone ? { timeZone: input.timeZone } : {}), ...(input.dst ? { dst: input.dst } : {}), ...(input.calendar ? { calendar: input.calendar } : {}) }, context);
+    const fixed = settingsOf({ cron: input.cron }, { ...(input.timeZone ? { timeZone: input.timeZone } : {}), ...(input.dst ? { dst: input.dst } : {}), ...(input.calendar ? { calendar: input.calendar } : {}) }, context);
     if (fixed.dst.skipped === "reject" || fixed.dst.repeated === "reject") throw new WorkspaceError("invalid_input", "A schedule cannot ask anyone: set dst.skipped to skip or shiftForward and dst.repeated to earlier or later.");
     const rules = await rulesOf(fixed.calendar, context);
     const after = input.after ?? time.now();
     const count = input.count ?? 5;
     const occurrences: FlowScheduleOccurrence[] = [];
     let runs = 0, looked = 0;
-    for (const occurrence of planned(fixed, time.toLocal(after, fixed.timeZone), rules)) {
+    for (const occurrence of planned({ ...fixed, cron: input.cron }, time.toLocal(after, fixed.timeZone), rules)) {
       if (++looked > SEARCH || runs >= count || occurrences.length >= count * 4) break;
       if (occurrence.at && occurrence.at <= after) continue;
       occurrences.push(occurrence);
@@ -289,7 +343,22 @@ export function startSchedules(options: ScheduleOptions) {
     return { ...shown, defaults: fixed.defaults.filter((name) => name !== "expired"), tzdb: time.databaseVersion(), occurrences };
   }
 
-  return { arm, wait, release, reconcile, preview };
+  /**
+   * A run of a flow on `schedule.after` ended (F3): the next one is planned that long after, if the flow still runs
+   * by the same arming and nothing is planned yet. A run that was not started by the schedule changes nothing.
+   */
+  async function ended(run: DocumentRun) {
+    if (!run.event?.startsWith("schedule:")) return;
+    await repository.atomically(async (store) => {
+      const flow = await store.documentFlow(run.workspace, run.flow);
+      const schedule = flow?.schedule;
+      if (!flow?.enabled || !schedule || schedule.after === undefined || schedule.next || schedule.revision !== run.revision || run.at < schedule.armedAt) return;
+      const at = addDuration(time, run.endedAt ?? epochMilliseconds(time.now()), intervalOf(schedule)!, schedule.timeZone, schedule.dst);
+      await wait(store, { ...flow, schedule: { ...schedule, next: occurrenceAt(at, schedule.timeZone) } });
+    });
+  }
+
+  return { arm, wait, release, reconcile, preview, ended };
 }
 
 /** A schedule as a flow's readers see it: what it runs by, and its next occurrence while it is on. */

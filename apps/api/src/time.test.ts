@@ -175,9 +175,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const off = await http<FlowView>("automation.flow.turnoff", { id: flow.id });
     assert.deepEqual([off.enabled, off.schedule?.timeZone, off.schedule?.next], [false, NEW_YORK, undefined]);
     assert.equal((await app.database.work.tasks.get(waiting.id))?.state, "cancelled");
-    // Every so often and some time after the last run are not times of the day: they wait for durable runs.
+    // Every so often is a length of time, not a time of the day (F3): its zone is fixed too, here the caller's, and it is shown as ISO 8601.
     const every = await http<FlowView>("automation.flow.create", { definition: { ...definition("0 9 * * *"), schedule: { every: { hours: 1 } } } });
-    assert.deepEqual(await findings(every), [["schedule_time", "/schedule"]]);
+    assert.deepEqual(await findings(every), []);
+    const everyOn = await http<FlowView>("automation.flow.turnon", { id: every.id, revision: every.draftRevision });
+    assert.deepEqual([everyOn.schedule?.every, everyOn.schedule?.cron, everyOn.schedule?.timeZone], ["PT1H", undefined, mine]);
   });
 
   test(`${engine}: GAT-17: a business calendar changes by versions; the change lists the days and deadlines it moves, and only administrators make it`, async (t) => {

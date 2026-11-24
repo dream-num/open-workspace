@@ -4,6 +4,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { taskStates, type TaskHandle, type TaskState } from "@open-workspace/core/task";
+import type { FlowDuration, FlowStepAwait } from "./durable.ts";
 
 export const flowDslVersion = "1.0.0";
 
@@ -37,7 +38,12 @@ export interface FlowScheduleSettings {
 
 /** What a schedule that is on runs by: its settings as they were fixed, and its next planned occurrence (GLB-032). */
 export interface FlowSchedule {
-  cron: string;
+  /** The cron expression, for a schedule of times of the day. Absent for one that repeats by a length of time (F3). */
+  cron?: string;
+  /** For `schedule.every` (F3): the length of time between two runs, as ISO 8601. Days are natural days in `timeZone`. */
+  every?: string;
+  /** For `schedule.after` (F3): how long after a run ends the next one starts, as ISO 8601. */
+  after?: string;
   timeZone: TimeZoneId;
   dst: DstPolicy;
   calendar?: FlowCalendarRef;
@@ -84,19 +90,23 @@ export interface FlowDocument {
   schedule?: { cron: string; on?: never } | {
     cron?: never;
     on: { one: { with: { type: string } & Record<string, unknown> } };
-  };
+  } | { every: FlowDuration; cron?: never; on?: never } | { after: FlowDuration; cron?: never; on?: never };
   do: FlowTasks;
 }
 
 /** Each map has exactly one entry. Its name is the target of any `then` directive in the sequence. */
 export type FlowTasks = Record<string, FlowTask>[];
-export type FlowTask = { if?: string; then?: string; export?: { as: string | Record<string, unknown> }; metadata?: Record<string, unknown> } & (
+export type FlowTask = { if?: string; then?: string; export?: { as: string | Record<string, unknown> }; metadata?: Record<string, unknown>; timeout?: { after: FlowDuration } } & (
   | { call: string; with?: Record<string, unknown> }
   | { switch: Record<string, { when?: string; then: string }>[] }
   | { for: { in: string; each?: string; at?: string }; while?: string; do: FlowTasks }
   | { do: FlowTasks }
   | { set: Record<string, unknown> }
   | { raise: { error: { type: string; status: number; title?: string; detail?: string; instance?: string } } }
+  // Durable runs (F3): a wait for a time, a wait for one event, and a failure path.
+  | { wait: FlowDuration }
+  | { listen: { to: { one: { with: { type: string } & Record<string, unknown> } } } }
+  | { try: FlowTasks; catch: { errors?: { with?: Record<string, unknown> }; as?: string; when?: string; exceptWhen?: string; do?: FlowTasks } }
 );
 
 export interface FlowFunction extends Pick<CatalogEntry, "id" | "version" | "description" | "input" | "output" | "effect" | "preview" | "availability"> {
@@ -129,6 +139,11 @@ export interface FlowView {
   lastRun?: { id: string; state: FlowRunState; at: number };
   /** For a flow on a schedule that is on: what it runs by and when it runs next. */
   schedule?: FlowSchedule;
+  /**
+   * An organization's flow (F3): it runs as this service account of the organization, which an administrator chose
+   * when turning it on. `enabledBy` names the account; `by` is the administrator, recorded apart.
+   */
+  service?: { id: string; name: string; by: { id: string; name: string }; at: number };
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -203,6 +218,8 @@ export interface FlowRunStep {
    * connection (AGF-015), or for the service to call back before `until` (AGF-014). `reason` says it in words.
    */
   waiting?: FlowStepWait;
+  /** A step of a durable run that waits: until a time, for an event or for a person's decision (F3). */
+  awaiting?: FlowStepAwait;
   error?: FlowRunError;
 }
 
@@ -244,11 +261,14 @@ export const flowDocumentSchema = {
 const calendarRef = shape({ id, version: { type: "integer", minimum: 1 } }, ["id", "version"]);
 const expiredPolicy = { enum: ["cancel", "keep"], description: "What becomes of an occurrence whose time passed unrun once a later one is due: cancel records it as not run, keep runs it late." };
 const flowSchedule = shape({
-  cron: { ...text, description: "The five fields of cron, read on the wall clock of timeZone." }, timeZone: timeZoneSchema, dst: dstPolicySchema, calendar: calendarRef, expired: expiredPolicy,
+  cron: { ...text, description: "The five fields of cron, read on the wall clock of timeZone. Absent for a schedule that repeats by a length of time." },
+  every: { ...text, description: "For a flow that runs every so often: the length of time between runs, as ISO 8601; days are natural days in timeZone." },
+  after: { ...text, description: "For a flow that starts again some time after its last run ended: that time, as ISO 8601." },
+  timeZone: timeZoneSchema, dst: dstPolicySchema, calendar: calendarRef, expired: expiredPolicy,
   defaults: { ...list({ enum: ["timeZone", "dst", "expired"] }), description: "The settings the flow left out, which took their defaults when it was turned on." },
   revision, tzdb: { ...text, description: "The release of the IANA time zone database the next occurrence was worked out with." },
   next: shape({ occurrence: localDateTimeSchema, at: instantSchema }, ["occurrence", "at"]),
-}, ["cron", "timeZone", "dst", "expired", "defaults", "revision", "tzdb"]);
+}, ["timeZone", "dst", "expired", "defaults", "revision", "tzdb"]);
 const scheduleOccurrence = shape({
   occurrence: localDateTimeSchema, at: instantSchema, applied: { enum: ["exact", "skip", "shiftForward", "earlier", "later", "nonWorkingDay"] }, shownAs: localDateTimeSchema,
 }, ["occurrence", "applied"]);
@@ -264,6 +284,7 @@ const flowView = shape({
   canEdit: { type: "boolean" }, shared: { type: "boolean" },
   lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
   schedule: flowSchedule,
+  service: shape({ id, name: text, by: person, at: time }, ["id", "name", "by", "at"]),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
@@ -289,6 +310,9 @@ const runStep = shape({
   inputValue: { description: "What went in, for whom the run ran as." }, outputValue: { description: "What came out, for whom the run ran as." },
   preview: { const: true }, confirm: { const: true }, path: text, error,
   waiting: shape({ for: { enum: ["approval", "callback"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
+  awaiting: shape({
+    for: { enum: ["time", "event", "decision"] }, reason: text, until: time, event: text, decision: id, approvers: list(shape({ id, name: text }, ["id"])),
+  }, ["for", "reason"]),
 }, ["pointer", "state", "attempt"]);
 const summaryFields = { id, flow: id, name: text, actor: person, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };
 const summaryRequired = ["id", "flow", "revision", "mode", "state", "at"];
@@ -385,7 +409,11 @@ export const flowOperations = {
     id: "automation.flow.verify", input: atRevision,
     output: shape({ id, revision, findings: list(finding) }, ["id", "revision", "findings"]),
   },
-  turnOn: { id: "automation.flow.turnon", input: atRevision, output: flowView },
+  turnOn: {
+    id: "automation.flow.turnon",
+    input: shape({ id, revision, serviceAccount: { ...id, description: "For an organization's flow: the id of the service account of the organization it runs as. Only the organization's administrators may give one." } }, ["id", "revision"]),
+    output: flowView,
+  },
   turnOff: { id: "automation.flow.turnoff", input: byId, output: flowView },
   run: {
     id: "automation.flow.run",

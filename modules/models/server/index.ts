@@ -10,7 +10,7 @@ import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { reading } from "./speech.ts";
-import { tidying, tidyUse } from "./tidy.ts";
+import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
 import { readingChoices, voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
 
@@ -31,6 +31,7 @@ export const models: ServerModule = {
     configuration: voiceSettings,
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
+    aiFeatures: [tidyFeature],
   },
   start(context, services) {
     const { config, modules = [] } = context;

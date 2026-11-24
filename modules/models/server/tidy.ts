@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { TIDY_MAX_CHARACTERS, VOICE_TIDY, voiceTidiedSchema, type VoiceTidied } from "@open-workspace/core/voice";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
-import type { ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { DeclaredUse } from "./calls.ts";
 import { voiceChoices } from "./voice-settings.ts";
 
@@ -31,6 +31,15 @@ export const TIDY_USE = "models.voiceTidy";
 export const tidyUse: ModelUseDeclaration = {
   id: TIDY_USE, kind: "fast", priority: "interactive", label: "Tidying what was said",
   description: "Removes filler words and false starts from what a person said into a composer and fixes its punctuation, before it is sent, where the organization turned tidying on for that voice input. It is sent the words said and nothing else, and its answer is taken only when it adds no word.",
+};
+
+/**
+ * Tidying as a feature an administrator turns on (decision 0054). `models.voice.tidy` keeps its meaning inside it: the
+ * voice inputs it tidies, a list that is empty unless set, so the quick set-up does not propose it ticked.
+ */
+export const tidyFeature: ModelFeatureDeclaration = {
+  id: "models.tidying", name: "Tidying what was said", uses: [TIDY_USE], sends: ["typed"], runs: "asked",
+  description: "Removes filler words and false starts from what a person said into a composer before it is sent, sending the words said.",
 };
 
 const INSTRUCTIONS = [

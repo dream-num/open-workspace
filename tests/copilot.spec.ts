@@ -648,7 +648,8 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     expect(await voiceFixture(page)).toMatchObject({ speaking: false, said: [{ text: "You have no files." }, { text: "You have no files." }, { text: "You have no files." }] });
     // Leaving the conversation: a new one, and the panel closed.
     await readButton(page, 1).click();
-    await expect(stopButton(page, 1)).toBeVisible();
+    // The stop control shows while the reading is set up; what is said is known once the voice speaks.
+    await expect(readStatus(page, 1)).toHaveText("Reading aloud with this device's voice");
     expect((await voiceFixture(page)).said.at(-1)).toMatchObject({ text: "You're welcome.", local: true });
     await side.getByRole("button", { name: "New conversation" }).click();
     await expect(side.locator(".cp-turn")).toHaveCount(0);

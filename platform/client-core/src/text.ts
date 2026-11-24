@@ -1,14 +1,12 @@
 import { createElement, useEffect, type ReactNode } from "react";
-import type { LocaleTag } from "@open-workspace/core/localization";
-import { contentLanguage, indexText, searchQuery } from "@open-workspace/intl/search";
 import { hasDirectionControls, hasRightToLeft, isolate, text } from "@open-workspace/intl/text";
-import { needFontsFor } from "./fonts.ts";
 
 /*
  * Text that people wrote, shown and taken by the page (G5; GLB-044 to GLB-047). A name may be in any language and
  * direction whatever the interface is in, so wherever one is shown it is isolated: its direction comes from itself
  * and it does not reorder what stands beside it. Keys pressed while an input method composes belong to the input
- * method; a length is counted in what a person sees; an order of names is the interface language's, stated.
+ * method, and a length is counted in what a person sees. The order and the search of names are in names.ts, which
+ * only the pages that list files load.
  */
 
 /**
@@ -19,7 +17,10 @@ import { needFontsFor } from "./fonts.ts";
  */
 export function UserText({ children, className }: { children: ReactNode; className?: string }) {
   // A name in a script the interface language does not use brings that script's fonts with it (GLB-043).
-  useEffect(() => { if (typeof children === "string") needFontsFor(children); }, [children]);
+  // The fonts load apart from the first script, and only once a text beyond Latin is on screen.
+  useEffect(() => {
+    if (typeof children === "string" && /[^\u0000-\u024F]/.test(children)) void import("./fonts.ts").then(({ needFontsFor }) => needFontsFor(children));
+  }, [children]);
   return createElement("bdi", { className }, children);
 }
 
@@ -60,23 +61,4 @@ export const limited = (value: string, max: number) => text.limit(value, max);
  */
 export function limitedInput(event: { target: { value: string }; nativeEvent: Event }, max: number): string {
   return (event.nativeEvent as InputEvent).isComposing ? event.target.value : limited(event.target.value, max);
-}
-
-/**
- * The order of names in a language, the interface's: by its collation, digits by their value. It is the order the
- * server pages by when a program asks Drive's search for the same language, so a list reads the same in both.
- */
-export function byName(locale: LocaleTag): (left: { name: string }, right: { name: string }) => number {
-  const { compare } = text.collation(locale, { numeric: true });
-  return (left, right) => compare(left.name, right.name);
-}
-
-/**
- * Whether a name answers a question, by the rules of the name's own language: every piece of the question begins
- * a word of the name. Nothing asked matches everything. The server finds by the same rules.
- */
-export function nameFilter(query: string, locale: LocaleTag): (name: string) => boolean {
-  const question = searchQuery(query);
-  if (question.empty) return () => true;
-  return (name) => Boolean(question.match([indexText("name", name, contentLanguage(name, locale))]));
 }

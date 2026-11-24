@@ -29,6 +29,7 @@
     "./live/channel": "./src/live/channel.ts",
     "./localization": "./src/localization.ts",
     "./model": "./src/model.ts",
+    "./names": "./src/names.ts",
     "./panels": "./src/panels.tsx",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",

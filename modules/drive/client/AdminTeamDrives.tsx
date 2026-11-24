@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { byName, nameFilter } from "@open-workspace/client-core/text";
+import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { TeamDrivePanel, type TeamDriveView } from "./TeamDrive";
 import "./admin-files.css";
 

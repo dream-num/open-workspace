@@ -5,7 +5,8 @@ import { useLocale, useT } from "../i18n";
 import { ProductIcon } from "../shell";
 import { Search } from "../ui/icons";
 import { type EmbedConnection } from "./connection";
-import { nameFilter, UserText } from "../text";
+import { nameFilter } from "../names";
+import { UserText } from "../text";
 
 export function Picker({ session, connection }: { session: EmbedSessionView; connection: EmbedConnection }) {
   const t = useT();

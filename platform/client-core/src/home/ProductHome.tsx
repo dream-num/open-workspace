@@ -14,7 +14,8 @@ import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesPlace, updateFile } from "../storage";
-import { byName, composing, nameFilter, UserText } from "../text";
+import { byName, nameFilter } from "../names";
+import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 

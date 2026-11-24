@@ -26,6 +26,8 @@ import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
 import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { agentAccounts } from "./agents.ts";
+import { signInServiceSettings } from "./openid.ts";
+import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -68,8 +70,8 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
-      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings],
-      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents)],
+      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings],
+      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
@@ -208,6 +210,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
   const apps = extra.apps && appsServer({
     page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
+    secrets: extra.secrets,
+    // A tool signing the person out ends this browser's session, as signing out on the page does (K8).
+    async endSession(request) {
+      const token = readCookie(request.headers.cookie, sessionCookie);
+      if (token) await repository.removeSession(sessionId(token));
+      return cookie(sessionCookie, "", { seconds: 0, secure });
+    },
   });
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
   async function startSession(userId: string, now: number) {
@@ -348,7 +357,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       apps?.serve(app);
       selfKept?.serve(app);
       return {
-        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+        capabilities: extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
         notes: () => installation ? [] : [
           ...(own ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),

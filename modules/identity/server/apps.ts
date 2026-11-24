@@ -10,13 +10,17 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
+import { OPENID_SCOPE, ssoClaims } from "@open-workspace/core/sign-in-service";
+import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
-import { CredentialsError, serviceAccounts } from "./service-accounts.ts";
+import { basicCredentials, CredentialsError, serviceAccounts } from "./service-accounts.ts";
+import { signedInAfter, signInParameters, SignInRefusal, signInScopes, signInService, SigningUnavailable, type SignInParameters } from "./openid.ts";
+import type { SsoAppEntry } from "./apps-repository.ts";
 
 /*
  * The workspace as an OAuth 2.1 authorization server for apps and programs (K1; docs/design/clients.md). An app
@@ -39,6 +43,11 @@ import { CredentialsError, serviceAccounts } from "./service-accounts.ts";
  *
  * A service account, an organization's own caller, signs in at the same token endpoint with the client credentials
  * grant (service-accounts.ts). It is not an app: no person can sign in through its client.
+ *
+ * A sign-in app, a tool an organization's administrators registered, signs people in here with OpenID Connect (K8,
+ * openid.ts): the same authorization endpoint, page and token endpoint, with what is its own asked of openid.ts. It
+ * comes back only to an address it registered, compared exactly, signs in only its organization's members, and its
+ * token reaches the user's details and nothing else.
  */
 
 /** What a grant can name. `administer` lets an app use what its person may administer; nothing does without it. */
@@ -85,6 +94,9 @@ function registered(client: AppClient, uri: string) {
   });
 }
 
+/** Every scope a grant can hold, in the order a grant keeps them: an app's, then a sign-in's (K8). */
+const grantOrder: string[] = [...appScopes, OPENID_SCOPE, ...ssoClaims];
+
 /** The scopes asked for, in their order; the default is reading and writing. */
 function scopesOf(value: unknown): string[] | undefined {
   if (value === undefined || value === null || value === "") return ["read", "write"];
@@ -108,9 +120,13 @@ class OAuthError extends Error {
 export interface AuthorizationRequest {
   response_type?: string; client_id?: string; redirect_uri?: string; scope?: string; state?: string;
   code_challenge?: string; code_challenge_method?: string; resource?: string;
+  /** OpenID Connect's, for a sign-in app (K8). `auth_after` is the authorization endpoint's own, made from `prompt=login`. */
+  nonce?: string; prompt?: string; max_age?: string; auth_after?: string;
 }
 /** The parameters of an authorization request the page is handed: whatever else an app adds to its address is dropped. */
-const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"] as const;
+const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce", "prompt", "max_age", "auth_after"] as const;
+/** The parameters only a sign-in app's request carries (K8): an app's request reaches the page without them. */
+const signInOnly: readonly string[] = ["nonce", "prompt", "max_age", "auth_after"];
 
 export interface AppsOptions {
   /** The page's address: the issuer, and where the person answers. */
@@ -124,6 +140,10 @@ export interface AppsOptions {
   audit?: AuditRepository;
   /** The person a request's session is, for the page's own steps. */
   holderOf(request: IncomingMessage): Promise<SessionHolder | undefined>;
+  /** Where the private halves of the keys that sign ID tokens are sealed (K8). */
+  secrets?: SecretStore;
+  /** Ends the session of a request's browser, for signing out from a tool, and answers the cookie that forgets it (K8). */
+  endSession(request: IncomingMessage): Promise<string>;
 }
 
 export function appsServer(options: AppsOptions) {
@@ -135,6 +155,14 @@ export function appsServer(options: AppsOptions) {
   });
   /** An app by its id. A service account's client is not one: nobody signs in through it. */
   const appClient = async (id: string | undefined) => id && !await repository.serviceAccount(id) ? repository.client(id) : undefined;
+  // The workspace as a sign-in service for tools (K8, openid.ts).
+  const sso = signInService({
+    page, repository, memberships, configuration, secrets: options.secrets, events: options.events, audit: options.audit, holderOf: options.holderOf, endSession: options.endSession,
+  });
+  /** The sign-in app a client is, when an organization's administrators registered it. */
+  const ssoApp = async (id: string | undefined) => id ? repository.ssoApp(id) : undefined;
+  /** Whether a client may come back to this address: a sign-in app only to one it registered, compared exactly. */
+  const returnsTo = async (client: AppClient, uri: string) => await ssoApp(client.id) ? client.redirectUris.includes(uri) : registered(client, uri);
 
   /** Whether the organization lets people use the app now. */
   async function admitted(workspace: string, clientId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -157,6 +185,8 @@ export function appsServer(options: AppsOptions) {
     const now = Date.now();
     const held = await repository.token(hash(match[1]));
     if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
+    // A sign-in app's token reaches the user's details alone, never the API or MCP (K8).
+    if (held.signIn) return null;
     // A service account's token is its own: it stands for the account, never for a person.
     const principal = held.service ? await services.standing(held.grant, held.client, held.user, held.service) : await standing(held.grant, held.client, held.user);
     if (principal) await repository.touchGrant(held.grant.id, now);
@@ -184,7 +214,7 @@ export function appsServer(options: AppsOptions) {
     const grant = await repository.grant(grantId);
     if (!grant || grant.userId !== user.id) return null;
     const client = await repository.client(grant.clientId);
-    if (!client) return null;
+    if (!client || await repository.ssoApp(grant.clientId)) return null;
     // Work a service account asked for runs while the account stands, as an app's does while its grant stands.
     const account = await repository.serviceAccount(grant.clientId);
     if (account) return account.grantId === grant.id ? services.standing(grant, client, user, { state: account.state, workspaceName: account.workspaceName }) : null;
@@ -206,13 +236,13 @@ export function appsServer(options: AppsOptions) {
   }
 
   /** The person's grant to the app in their organization, made or widened to `scopes`. */
-  async function grantTo(holder: SessionHolder, workspace: WorkspaceSummary, client: AppClient, scopes: string[], now: number) {
+  async function grantTo(holder: SessionHolder, workspace: { id: string }, client: AppClient, scopes: string[], now: number) {
     return repository.atomically(async (store) => {
       const known = await store.grantOf(workspace.id, holder.user.id, client.id);
       const kept = known && !known.revokedAt ? known.scopes : [];
       const grant: AppGrant = {
         id: known?.id ?? randomUUID(), workspace: workspace.id, userId: holder.user.id, clientId: client.id,
-        scopes: appScopes.filter((scope) => kept.includes(scope) || scopes.includes(scope)), createdAt: known && !known.revokedAt ? known.createdAt : now,
+        scopes: grantOrder.filter((scope) => kept.includes(scope) || scopes.includes(scope)), createdAt: known && !known.revokedAt ? known.createdAt : now,
       };
       await store.putGrant(grant);
       return grant;
@@ -237,18 +267,56 @@ export function appsServer(options: AppsOptions) {
     return { client, workspace, workspaces, scopes, refusal: admission.ok ? undefined : admission.reason };
   }
 
+  /**
+   * What the page needs to ask the person about a sign-in app's request (K8): the organization is the app's, and only
+   * its active members sign in; the details are those asked for that the administrators allowed.
+   */
+  async function describedSignIn(holder: SessionHolder, client: AppClient, app: SsoAppEntry, asked: string[], parameters: SignInParameters) {
+    const workspaces = await memberships.of(holder.user.id);
+    const membership = workspaces.find((entry) => entry.id === app.workspace);
+    const workspace: WorkspaceSummary = membership ?? { id: app.workspace, name: app.workspaceName, role: "guest" };
+    const scopes = asked.filter((scope) => scope === OPENID_SCOPE || app.claims.includes(scope));
+    const grant = await repository.grantOf(app.workspace, holder.user.id, app.id);
+    const granted = Boolean(grant && !grant.revokedAt && scopes.every((scope) => grant.scopes.includes(scope)))
+      && !parameters.prompt.some((value) => value === "consent" || value === "select_account");
+    const refusal = membership ? undefined : `${app.name} signs in members of ${app.workspaceName} only, and ${holder.user.email ?? holder.user.name} is not an active member there.`;
+    return {
+      client, workspace, workspaces: [workspace], scopes, signIn: true as const, granted, refusal,
+      reauthenticate: (holder.signedInAt ?? 0) < signedInAfter(parameters, Date.now()),
+    };
+  }
+
   /** Checks an authorization request the way the authorization endpoint does, for the page's steps. */
   async function checkedRequest(input: AuthorizationRequest) {
     if (input.response_type !== "code") throw new OAuthError("unsupported_response_type", "Only response_type=code is supported.");
     const client = await appClient(input.client_id);
     if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
-    if (!input.redirect_uri || !registered(client, input.redirect_uri)) throw new OAuthError("invalid_request", "The app asked to come back to an address it did not register.");
+    const app = await ssoApp(client.id);
+    if (app && app.state !== "active") throw new OAuthError("invalid_client", "Your organization's administrators turned this app off.");
+    if (!input.redirect_uri || !await returnsTo(client, input.redirect_uri)) throw new OAuthError("invalid_request", "The app asked to come back to an address it did not register.");
     if (!input.code_challenge || input.code_challenge_method !== "S256" || !/^[\w-]{43,128}$/.test(input.code_challenge)) {
       throw new OAuthError("invalid_request", "The app must use PKCE with S256 (RFC 7636).");
     }
-    const scopes = scopesOf(input.scope);
-    if (!scopes) throw new OAuthError("invalid_scope", `The app asked for scopes this workspace does not have. They are: ${appScopes.join(", ")}.`);
-    return { client, redirectUri: input.redirect_uri, scopes, challenge: input.code_challenge };
+    // A sign-in app asks for openid and the details; an app that registered itself cannot ask for openid at all.
+    const scopes = app ? signInScopes(input.scope) : scopesOf(input.scope);
+    if (!scopes) {
+      throw new OAuthError("invalid_scope", app ? `A sign-in asks for ${OPENID_SCOPE}, and may ask for ${ssoClaims.join(", ")}.` : `The app asked for scopes this workspace does not have. They are: ${appScopes.join(", ")}.`);
+    }
+    const parameters = app ? signInParameters(input) : { prompt: [] };
+    if (typeof parameters === "string") throw new OAuthError("invalid_request", parameters);
+    return { client, app, redirectUri: input.redirect_uri, scopes, challenge: input.code_challenge, parameters };
+  }
+  type Checked = Awaited<ReturnType<typeof checkedRequest>>;
+
+  /** A code for an approved request, bound to the app, the address, the challenge, and for a sign-in the nonce and when the person signed in. */
+  async function codeFor(holder: SessionHolder, checked: Checked, grantId: string, scopes: string[], now: number) {
+    const code = secret();
+    await repository.putCode({
+      id: hash(code), kind: "code", clientId: checked.client.id, scopes, redirectUri: checked.redirectUri, challenge: checked.challenge,
+      state: "approved", grantId, createdAt: now, expiresAt: now + CODE_LIFE,
+      ...(checked.app ? { authTime: holder.signedInAt ?? now, ...(checked.parameters.nonce !== undefined ? { nonce: checked.parameters.nonce } : {}) } : {}),
+    });
+    return code;
   }
 
   const back = (redirectUri: string, values: Record<string, string | undefined>) => {
@@ -258,7 +326,13 @@ export function appsServer(options: AppsOptions) {
   };
 
   /* ---- the token endpoint's grants ---- */
-  async function exchangeCode(body: Record<string, string | undefined>, now: number) {
+  async function exchangeCode(body: Record<string, string | undefined>, now: number, request: { secret?: string; address: string; id: string }) {
+    // A sign-in app proves itself first, with its secret or, a public one, with none; nothing about the code is said before.
+    const app = await ssoApp(body.client_id);
+    if (app) {
+      await sso.authenticate(app, request.secret, request.address, now);
+      await sso.keys.current(now);
+    }
     const code = body.code ? await repository.code(hash(body.code)) : undefined;
     if (!code || code.kind !== "code" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The code is not one this app was given.");
     if (code.state === "used") {
@@ -274,7 +348,23 @@ export function appsServer(options: AppsOptions) {
     }
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
     if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
-    return tokensFor(grant, now);
+    return app ? signedIn(app, grant, code, now, request.id) : tokensFor(grant, now);
+  }
+
+  /**
+   * What a sign-in app gets for its code (K8): an access token for the user's details, for an hour, and the ID token.
+   * No refresh token: the tool signs the person in again. The person must still be an active member of the app's organization.
+   */
+  async function signedIn(app: SsoAppEntry, grant: AppGrant, code: AppCode, now: number, requestId: string) {
+    if (grant.workspace !== app.workspace || !await sso.member(app, grant.userId)) throw new OAuthError("invalid_grant", "The person is no longer a member of the app's organization.");
+    const access = secret();
+    await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE);
+    const held = (await repository.token(hash(access)))!;
+    const scopes = code.scopes.filter((scope) => scope === OPENID_SCOPE || app.claims.includes(scope));
+    const idToken = await sso.idToken(app, held.user, held.emailVerified === true, scopes, code, access, now);
+    await repository.touchGrant(grant.id, now);
+    await sso.recordSignIn(app, held.user, grant.id, requestId, now);
+    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, scope: scopes.join(" "), id_token: idToken };
   }
 
   async function refresh(body: Record<string, string | undefined>, now: number) {
@@ -307,6 +397,7 @@ export function appsServer(options: AppsOptions) {
   }
 
   function serve(app: FastifyInstance) {
+    sso.serve(app);
     const metadata = {
       issuer,
       authorization_endpoint: `${issuer}${routes.oauthAuthorize}`,
@@ -377,16 +468,25 @@ export function appsServer(options: AppsOptions) {
         const client = await appClient(query.client_id);
         const refuse = (message: string) => reply.code(400).type("text/plain; charset=utf-8").send(`This app's request cannot be used: ${message}`);
         if (!client) return refuse("there is no app with this id. Ask its maker to register it again.");
-        if (!query.redirect_uri || !registered(client, query.redirect_uri)) return refuse("the app asked to come back to an address it did not register.");
+        if ((await ssoApp(client.id))?.state === "disabled") return refuse("your organization's administrators turned this app off.");
+        if (!query.redirect_uri || !await returnsTo(client, query.redirect_uri)) return refuse("the app asked to come back to an address it did not register.");
+        let checked: Checked;
         try {
-          await checkedRequest(query);
+          checked = await checkedRequest({ ...query, auth_after: undefined });
         } catch (error) {
           if (error instanceof OAuthError) return reply.redirect(back(query.redirect_uri, { error: error.error, error_description: error.message, state: query.state, iss: issuer }));
           throw error;
         }
+        // prompt=none is answered here, without the page (OpenID Connect Core 1.0, 3.1.2.1).
+        if (checked.app && checked.parameters.prompt.includes("none")) return reply.redirect(await silently(request.raw, checked, query.state));
         const address = new URL(page);
         // Only the request's own parameters reach the page: an app's address cannot carry an answer, an account or an organization.
-        const kept = requestParameters.flatMap((name): [string, string][] => typeof query[name] === "string" ? [[name, query[name]]] : []);
+        // `auth_after` is this endpoint's own: prompt=login and max_age ask for a sign-in after a time it sets now.
+        const names = checked.app ? requestParameters.filter((name) => name !== "auth_after") : requestParameters.filter((name) => !signInOnly.includes(name));
+        const kept = names.flatMap((name): [string, string][] => typeof query[name] === "string" ? [[name, query[name]]] : []);
+        if (checked.app && (checked.parameters.prompt.includes("login") || checked.parameters.maxAge !== undefined)) {
+          kept.push(["auth_after", String(signedInAfter(checked.parameters, Date.now()))]);
+        }
         address.hash = `/authorize?${new URLSearchParams(kept)}`;
         return reply.redirect(address.href);
       });
@@ -409,13 +509,30 @@ export function appsServer(options: AppsOptions) {
           }
         }
         try {
+          // A sign-in app may prove itself with HTTP Basic, which names the client too (RFC 6749, 2.3.1).
+          const basic = basicCredentials(request.headers.authorization);
+          if (basic && body.client_id && basic.id !== body.client_id) throw new OAuthError("invalid_client", "client_id does not match the credential.", 401);
+          if (basic) body.client_id = basic.id;
           if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
-          const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now)
+          const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id };
+          const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now, presented)
             : body.grant_type === "refresh_token" ? await refresh(body, now)
               : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now)
                 : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token, the device code grant or client_credentials."); })();
-          return reply.header("Cache-Control", "no-store").send(answer);
-        } catch (error) { return send(reply, error); }
+          return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(answer);
+        } catch (error) {
+          if (error instanceof SignInRefusal) {
+            reply.code(error.status).header("Cache-Control", "no-store");
+            if (error.status === 401) reply.header("WWW-Authenticate", "Basic realm=\"sign-in apps\"");
+            if (error.retryAfter !== undefined) reply.header("Retry-After", String(error.retryAfter));
+            return reply.send({ error: error.error, error_description: error.message });
+          }
+          if (error instanceof SigningUnavailable) {
+            console.warn(`Signing an ID token is not possible: ${error.message}`);
+            return reply.code(503).header("Cache-Control", "no-store").send({ error: "temporarily_unavailable", error_description: "This workspace cannot sign ID tokens now." });
+          }
+          return send(reply, error);
+        }
       });
 
       scope.post(routes.oauthRevoke, { schema: { summary: "Revoke a token", description: "RFC 7009. Revoking a refresh token ends its grant.", tags: ["oauth"] } }, async (request, reply) => {
@@ -434,7 +551,8 @@ export function appsServer(options: AppsOptions) {
         const body = bodyOf(request.body);
         try {
           const client = await appClient(body.client_id);
-          if (!client) throw new OAuthError("invalid_client", "There is no app with this id.", 401);
+          // A sign-in app signs people in through their browser, never with a device code.
+          if (!client || await ssoApp(client.id)) throw new OAuthError("invalid_client", "There is no app with this id.", 401);
           const scopes = scopesOf(body.scope);
           if (!scopes) throw new OAuthError("invalid_scope", `The scopes are: ${appScopes.join(", ")}.`);
           const now = Date.now();
@@ -470,14 +588,17 @@ export function appsServer(options: AppsOptions) {
         return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes }, wanted(body)) };
       }
       const checked = await checkedRequest(body);
+      if (checked.app) return { holder, checked, ...await describedSignIn(holder, checked.client, checked.app, checked.scopes, checked.parameters) };
       return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes }, wanted(body)) };
     };
-    const view = (found: { client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string }, holder: SessionHolder): ConsentRequestView => ({
+    type Found = { client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string; signIn?: true; granted?: boolean; reauthenticate?: boolean };
+    const view = (found: Found, holder: SessionHolder): ConsentRequestView => ({
       app: { id: found.client.id, name: found.client.name, ...(found.client.uri ? { uri: found.client.uri } : {}) },
       workspace: { id: found.workspace.id, name: found.workspace.name },
       workspaces: found.workspaces.map(({ id, name }) => ({ id, name })),
       person: { id: holder.user.id, name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
       scopes: found.scopes, ...(found.refusal ? { refusal: found.refusal } : {}),
+      ...(found.signIn ? { signIn: true, granted: found.granted === true, reauthenticate: found.reauthenticate === true } : {}),
     });
     const answerError = (reply: FastifyReply, error: unknown) => {
       if (error instanceof OAuthError) return reply.code(error.status === 400 ? 400 : error.status).send({ code: error.error, message: error.message });
@@ -516,18 +637,34 @@ export function appsServer(options: AppsOptions) {
         if (!("checked" in found)) throw new OAuthError("invalid_request", "The request names neither a code nor an app.");
         const { checked } = found;
         if (!approve) return reply.send({ redirect: back(checked.redirectUri, { error: "access_denied", state: body.state, iss: issuer }) });
+        // A tool that asked for a sign-in more recent than the session's gets none until the person signs in again.
+        if ("reauthenticate" in found && found.reauthenticate) throw new OAuthError("login_required", "Sign in again to continue.", 401);
         const grant = await grantTo(found.holder, found.workspace, found.client, found.scopes, now);
-        const code = secret();
-        await repository.putCode({
-          id: hash(code), kind: "code", clientId: checked.client.id, scopes: found.scopes, redirectUri: checked.redirectUri, challenge: checked.challenge,
-          state: "approved", grantId: grant.id, createdAt: now, expiresAt: now + CODE_LIFE,
-        });
+        const code = await codeFor(found.holder, checked, grant.id, found.scopes, now);
         return reply.send({ redirect: back(checked.redirectUri, { code, state: body.state, iss: issuer }) });
       } catch (error) { return answerError(reply, error); }
     });
   }
 
-  return { identify, delegation, serve, admitted, issuer, services };
+  /**
+   * A sign-in with prompt=none, answered at the authorization endpoint without the page: a code when the person is
+   * signed in recently enough, a member of the app's organization and allowed the app already; otherwise the error
+   * that says which (OpenID Connect Core 1.0, 3.1.2.6).
+   */
+  async function silently(raw: IncomingMessage, checked: Checked, state: string | undefined) {
+    const answer = (values: Record<string, string>) => back(checked.redirectUri, { ...values, state, iss: issuer });
+    const holder = await options.holderOf(raw);
+    if (!holder || !checked.app) return answer({ error: "login_required" });
+    const found = await describedSignIn(holder, checked.client, checked.app, checked.scopes, checked.parameters);
+    if (found.reauthenticate) return answer({ error: "login_required" });
+    if (found.refusal) return answer({ error: "access_denied" });
+    if (!found.granted) return answer({ error: "consent_required" });
+    const now = Date.now();
+    const grant = await grantTo(holder, found.workspace, found.client, found.scopes, now);
+    return answer({ code: await codeFor(holder, checked, grant.id, found.scopes, now) });
+  }
+
+  return { identify, delegation, serve, admitted, issuer, services, sso };
 }
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */
@@ -546,7 +683,8 @@ const appSchema: JsonSchema = {
   properties: {
     grant: { type: "string" }, app: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, workspace: { type: "string" },
     workspaceName: { type: "string", description: "The name of the organization the grant is for." },
-    scopes: { type: "array", items: { enum: [...appScopes] } }, grantedAt: { type: "number" }, usedAt: { type: "number" },
+    // A sign-in app's grant (K8) names openid and the details the person shared instead.
+    scopes: { type: "array", items: { enum: grantOrder } }, grantedAt: { type: "number" }, usedAt: { type: "number" },
   },
 };
 const clientSchema: JsonSchema = {
@@ -630,7 +768,8 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
       output: clientSchema,
     }, async ({ id, policy }, context) => {
       administering(context);
-      const client = await repository.serviceAccount(id) ? undefined : await repository.client(id);
+      // A service account and a sign-in app are not among the apps people choose: each has its own page.
+      const client = await repository.serviceAccount(id) || await repository.ssoApp(id) ? undefined : await repository.client(id);
       if (!client) throw new WorkspaceError("not_found", "There is no such app.");
       await repository.setPolicy(context.workspace, id, policy ?? undefined, context.actor.id, Date.now());
       const entry = (await repository.clientsIn(context.workspace)).find((each) => each.client.id === id);

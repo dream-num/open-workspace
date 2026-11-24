@@ -1,5 +1,5 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
@@ -7,6 +7,7 @@ export function memoryCopilot(): CopilotRepository {
     sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
     work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(), proposals: new Map<string, StoredProposal>(),
     activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
+    skills: new Map<string, StoredSkill>(), skillStates: new Map<string, StoredSkillState>(),
   };
   const mine = <T extends { workspace: string; person: string }>(entry: T, workspace: string, person: string) => entry.workspace === workspace && entry.person === person;
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
@@ -126,6 +127,20 @@ export function memoryCopilot(): CopilotRepository {
       return [...state.failures.values()].filter((entry) => mine(entry, workspace, person) && entry.resolvedAt === undefined)
         .sort((left, right) => right.lastAt - left.lastAt || right.key.localeCompare(left.key)).map(copy);
     },
+    async skill(workspace, id) { const found = state.skills.get(key(workspace, id)); return found && copy(found); },
+    async skills(workspace, scope) {
+      return [...state.skills.values()].filter((entry) => entry.workspace === workspace && (!scope || entry.scope === scope))
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);
+    },
+    async putSkill(skill) { state.skills.set(key(skill.workspace, skill.id), copy(skill)); },
+    async removeSkill(workspace, id) {
+      for (const [at, entry] of state.skillStates) if (entry.workspace === workspace && entry.skill === id) state.skillStates.delete(at);
+      return state.skills.delete(key(workspace, id));
+    },
+    async skillStates(workspace, person) {
+      return [...state.skillStates.values()].filter((entry) => mine(entry, workspace, person)).sort((left, right) => left.skill.localeCompare(right.skill)).map(copy);
+    },
+    async putSkillState(entry) { state.skillStates.set(`${key(entry.workspace, entry.person)}\n${entry.skill}`, copy(entry)); },
     async atomically(change) {
       const previous = queue;
       let release!: () => void;

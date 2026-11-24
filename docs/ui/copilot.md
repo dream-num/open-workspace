@@ -103,3 +103,21 @@ The person's Workspace Agent (WA1): its face and label above the greeting, its s
 | The face | A placeholder: a rounded body in its color with two eyes, drawn still, named by the agent's label, carrying its shape and state as data. Open Bot Avatar replaces it behind `modules/copilot/client/face.tsx` | Decision 0061; the package is not a dependency yet |
 
 Held by `tests/workspace-agent.spec.ts`, written and not run in the batch that built it.
+
+### The Agent page and the work on its own (WA2)
+
+There is no Google page to follow for the Agent page; its lists follow Workspace Studio's Activity, as the brief says. **Not measured.** The batch that built WA2 had no browser and no access to Google's products, so neither Workspace Studio's Activity nor anything else was captured at 1440x900 or 390x844, and nothing below is a measure of Google's. Every value is the interface pack's token; a reviewer with access compares the lists with Workspace Studio's Activity and records the measures here, with the date and the window width.
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| The launcher's entry | "Agent" at `#/agent`, under the agent's own name, its face 40×40 still as the tile, offered only while proactive mode is on, gone when it is off | WSA-016, WAT-19 |
+| The page | Under the product bar, one column at most 840 px wide with 24 px around it (16 px and 12 px at 600 px and below) | The interface pack's spacing |
+| Its head | The face 56×56, its state following the work; the label 22px/28px/400 in the display family; a chip 24 px high, radius 8 px, 12px/16px/500, filled with the secondary container while working and the error container while stopped, out of budget or not set up, outlined otherwise; the reason in 14px/20px; "Check now", "Stop" or "Resume", and the settings as a 40×40 icon button | Copilot's own chips above |
+| Each section | A heading 16px/24px/500 over rows at least 48 px high, padding 8 px 12 px, radius 8 px, the hover color of the pack, a 1 px divider in the outline variant under the section: Now, Waiting for you (with the count as a 20 px pill in the primary color), Needs your attention, Activity, Made by your agent, Today's budget, Settings | Workspace Studio's Activity, not compared |
+| A proposal | Its title in 14px/20px/500, to whom and why in 12px/16px, Accept (filled) and Decline (outlined) | WSA-012 |
+| An activity | Its title, why in 12px/16px, its outcome as a chip (Done, Not allowed, Proposed, Failed, Undone), the time, Open where it lives and Undo where it can be undone | WSA-013 |
+| A failure | In the error color with its icon, the sentence the person can act on ("Mochi can no longer read Sales 2026; ask for access"), how many times it failed and whether it is paused, and the button "Ask for access" where there is one | WSA-017, WAT-20 |
+| The budget | "12 of 250 model calls used today" and a meter 8 px high, radius 4 px, the primary color on the surface container | WSA-015 |
+| Above the conversation | While the agent works on its own: a line on the secondary container, radius 8 px, 16 px from the panel's sides, "Mochi is working on: …" 13px/20px/500 as a link to the Agent page, and a 40×40 Stop | WSA-003, WAT-02 |
+
+Held by `tests/agent.spec.ts`, written and not run in the batch that built it.

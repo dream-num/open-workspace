@@ -49,6 +49,7 @@
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/knowledge-server": "workspace:*",
+    "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/notifications-server": "workspace:*",

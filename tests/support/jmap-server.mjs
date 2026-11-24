@@ -13,6 +13,13 @@
 // Started without --config it keeps its state in memory and listens on 127.0.0.1:$PORT; JMAP_SEED=1 makes the
 // demonstration domain with Alice and Bob and turns relaying off, as `open-workspace add mail --test` does.
 // The first line it prints is `JMAP stand-in at <address>`.
+//
+// For Web Mail (E2) it also keeps group accounts, which cannot sign in and which their members see as shared accounts
+// in their own session, as Stalwart 1.x does (a user's `memberGroupIds`); searching by the conditions of RFC 8621's
+// Email/query; conversations by In-Reply-To and References; reading and marking; blobs uploaded and downloaded;
+// Email/copy and Blob/copy between accounts; identities a member makes for a group's address. JMAP_SLOW_SUBMISSION_MS
+// holds back the answer to the first request that submits mail by that many milliseconds, after the mail is sent, as
+// a submission that times out at the workspace does.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -35,13 +42,19 @@ function addDomain(name) {
   state.domains.push(domain);
   return domain;
 }
-function addAccount(name, domainId, secret) {
+function addAccount(name, domainId, secret, type = "User", description) {
   const domain = state.domains.find((entry) => entry.id === domainId);
   if (!domain) return undefined;
-  const account = { id: id("a"), name: name.toLowerCase(), domainId, emailAddress: `${name.toLowerCase()}@${domain.name}`, secret, emails: [] };
+  const account = {
+    id: id("a"), type, name: name.toLowerCase(), domainId, emailAddress: `${name.toLowerCase()}@${domain.name}`, secret, emails: [],
+    ...(type === "User" ? { memberGroupIds: {} } : {}), ...(description ? { description } : {}),
+  };
   state.accounts.push(account);
   return account;
 }
+const typeOf = (account) => account.type ?? "User";
+state.blobs ??= {};
+state.identities ??= [];
 if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
   addAccount("alice", domain.id, "alice-secret");
@@ -63,19 +76,25 @@ function caller(request) {
   if (master !== undefined) {
     if (master !== adminUser || secret !== adminSecret) return undefined;
     const account = accountByAddress(as);
-    return account ? { account } : undefined;
+    // A group cannot sign in, not even through the master login: its members reach it from their own sessions.
+    return account && typeOf(account) === "User" ? { account } : undefined;
   }
   if (login === adminUser && secret === adminSecret) return { admin: true };
   const account = accountByAddress(login);
-  return account && account.secret === secret ? { account } : undefined;
+  return account && typeOf(account) === "User" && account.secret === secret ? { account } : undefined;
 }
 
 const MAIL = "urn:ietf:params:jmap:mail";
 const SUBMISSION = "urn:ietf:params:jmap:submission";
 const STALWART = "urn:stalwart:jmap";
 
+/** The groups an account belongs to. */
+const groupsOf = (account) => Object.keys(account.memberGroupIds ?? {}).map((groupId) => state.accounts.find((entry) => entry.id === groupId)).filter(Boolean);
+
 function session(who) {
   const accounts = who.account ? { [who.account.id]: { name: who.account.emailAddress, isPersonal: true, isReadOnly: false, accountCapabilities: { [MAIL]: {}, [SUBMISSION]: {} } } } : {};
+  // A member sees each of its groups as an account shared with it, named by the group's address.
+  for (const group of who.account ? groupsOf(who.account) : []) accounts[group.id] = { name: group.emailAddress, isPersonal: false, isReadOnly: false, accountCapabilities: { [MAIL]: {} } };
   return {
     capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet: 500 }, [MAIL]: {}, [SUBMISSION]: {}, [STALWART]: {} },
     accounts,
@@ -92,15 +111,34 @@ const MAILBOXES = [{ id: "inbox", name: "Inbox", role: "inbox" }, { id: "drafts"
 const addresses = (list) => (list ?? []).map((entry) => String(entry.email).toLowerCase());
 const domainOf = (address) => address.slice(address.lastIndexOf("@") + 1);
 const relayAllowed = () => state.relay.trim() !== "false";
+const bare = (messageId) => String(messageId).trim().replace(/^<|>$/g, "");
+
+/** The conversation a message joins in an account: the one of a message it answers or refers to, or a new one. */
+function threadFor(account, email) {
+  const related = new Set([...(email.inReplyTo ?? []), ...(email.references ?? [])].map(bare));
+  const earlier = account.emails.find((entry) => (entry.messageId ?? []).some((messageId) => related.has(bare(messageId))));
+  return earlier?.threadId ?? id("t");
+}
+/** Keeps a message in an account, in its conversation. */
+function keep(account, email) {
+  const kept = { ...email, id: id("m") };
+  kept.threadId = threadFor(account, kept);
+  account.emails.push(kept);
+  return kept;
+}
 
 function deliver(from, email, recipients) {
   const status = {};
+  // Bcc is not delivered as a header, only as an envelope recipient.
+  const { bcc: _bcc, mailboxIds: _mailboxIds, keywords: _keywords, id: _id, threadId: _threadId, ...copy } = email;
   for (const rcpt of recipients) {
     const local = state.domains.some((domain) => domain.name === domainOf(rcpt));
     if (local) {
       const target = accountByAddress(rcpt);
       if (!target) { status[rcpt] = { smtpReply: "550 5.1.2 Mailbox does not exist.", delivered: "no", displayed: "unknown" }; continue; }
-      target.emails.push({ ...email, id: id("m"), mailboxIds: { inbox: true }, keywords: {}, receivedAt: new Date().toISOString() });
+      // The recipient's copy names the same files, which the recipient's account may now read.
+      for (const file of copy.attachments ?? []) if (state.blobs[file.blobId] && !state.blobs[file.blobId].accounts.includes(target.id)) state.blobs[file.blobId].accounts.push(target.id);
+      keep(target, { ...copy, mailboxIds: { inbox: true }, keywords: {}, receivedAt: new Date().toISOString() });
       status[rcpt] = { smtpReply: "250 2.1.5 Queued", delivered: "yes", displayed: "unknown" };
     } else if (relayAllowed()) {
       status[rcpt] = { smtpReply: "250 2.1.5 Queued", delivered: "queued", displayed: "unknown" };
@@ -117,6 +155,7 @@ function resolveReference(reference, responses) {
   if (!earlier) throw new Error(`No result for ${reference.resultOf}`);
   if (reference.path === "/ids") return earlier[1].ids;
   if (reference.path === "/list/*/id") return earlier[1].list.map((entry) => entry.id);
+  if (reference.path === "/list/*/emailIds") return earlier[1].list.flatMap((entry) => entry.emailIds);
   throw new Error(`Unsupported path ${reference.path}`);
 }
 
@@ -125,13 +164,61 @@ function registryGet(list, args, shape) {
   return { list: wanted.map(shape), notFound: (args.ids ?? []).filter((wantedId) => !list.some((entry) => entry.id === wantedId)), state: String(state.next) };
 }
 
+/** Whether an email meets an Email/query FilterCondition (RFC 8621, section 4.4.1): every property given, together. */
+function matches(email, filter) {
+  if (!filter) return true;
+  if (filter.operator) {
+    const results = (filter.conditions ?? []).map((condition) => matches(email, condition));
+    return filter.operator === "AND" ? results.every(Boolean) : filter.operator === "OR" ? results.some(Boolean) : !results.some(Boolean);
+  }
+  const has = (haystack, needle) => String(haystack ?? "").toLowerCase().includes(String(needle).toLowerCase());
+  const people = (list) => (list ?? []).map((entry) => `${entry.name ?? ""} ${entry.email}`).join(" ");
+  if (filter.inMailbox && !email.mailboxIds[filter.inMailbox]) return false;
+  if (filter.inMailboxOtherThan && filter.inMailboxOtherThan.some((box) => email.mailboxIds[box])) return false;
+  if (filter.from && !has(people(email.from), filter.from)) return false;
+  if (filter.to && !has(people(email.to), filter.to)) return false;
+  if (filter.cc && !has(people(email.cc), filter.cc)) return false;
+  if (filter.bcc && !has(people(email.bcc), filter.bcc)) return false;
+  if (filter.subject && !has(email.subject, filter.subject)) return false;
+  if (filter.body && !has(email.text, filter.body)) return false;
+  if (filter.text && ![people(email.from), people(email.to), people(email.cc), email.subject, email.text].some((part) => has(part, filter.text))) return false;
+  if (filter.after && !(email.receivedAt >= new Date(filter.after).toISOString())) return false;
+  if (filter.before && !(email.receivedAt < new Date(filter.before).toISOString())) return false;
+  if (filter.hasAttachment !== undefined && Boolean(email.attachments?.length) !== filter.hasAttachment) return false;
+  if (filter.header && !(filter.header[0].toLowerCase() === "message-id" && (email.messageId ?? []).map(bare).includes(bare(filter.header[1])))) return false;
+  return true;
+}
+
+/** An email as Email/get answers it, with the body values when they were asked for. */
+function shown(email, args) {
+  const text = email.text ?? "";
+  const parts = email.html ? [{ partId: "html", type: "text/html" }] : [{ partId: "text", type: "text/plain" }];
+  return {
+    id: email.id, threadId: email.threadId, mailboxIds: email.mailboxIds, keywords: email.keywords, messageId: email.messageId,
+    inReplyTo: email.inReplyTo ?? null, references: email.references ?? null, from: email.from, to: email.to, cc: email.cc ?? [], bcc: email.bcc ?? [], replyTo: email.replyTo ?? null,
+    subject: email.subject, receivedAt: email.receivedAt, sentAt: email.receivedAt, preview: email.preview, size: text.length,
+    hasAttachment: Boolean(email.attachments?.length), attachments: (email.attachments ?? []).map((file) => ({ ...file, disposition: "attachment" })),
+    textBody: parts, htmlBody: parts,
+    ...(args.fetchTextBodyValues || args.fetchAllBodyValues ? { bodyValues: { [parts[0].partId]: { value: email.html ?? text, isEncodingProblem: false, isTruncated: false } } } : {}),
+  };
+}
+
+/** The account a call names: the caller's own, or a group it belongs to. */
+function target(who, accountId) {
+  if (!accountId || accountId === who.account.id) return who.account;
+  return groupsOf(who.account).find((group) => group.id === accountId);
+}
+
 function run(name, args, who, responses, created) {
   if (name === "Core/echo") return args;
   if (name.startsWith("x:")) {
     if (!who.admin) return ["error", { type: "forbidden", description: "Administration is for administrators." }];
     switch (name) {
       case "x:Domain/get": return registryGet(state.domains, args, (domain) => ({ id: domain.id, "@type": "Domain", name: domain.name, enable: domain.enable }));
-      case "x:Account/get": return registryGet(state.accounts, args, (account) => ({ id: account.id, "@type": "User", name: account.name, domainId: account.domainId, emailAddress: account.emailAddress }));
+      case "x:Account/get": return registryGet(state.accounts, args, (account) => ({
+        id: account.id, "@type": typeOf(account), name: account.name, domainId: account.domainId, emailAddress: account.emailAddress,
+        ...(typeOf(account) === "User" ? { memberGroupIds: { ...account.memberGroupIds } } : {}), ...(account.description ? { description: account.description } : {}),
+      }));
       case "x:NetworkListener/get": return registryGet(state.listeners, args, (listener) => listener);
       case "x:MtaStageRcpt/get": return { list: [{ id: "singleton", allowRelaying: { match: {}, else: state.relay } }], notFound: [], state: String(state.next) };
       case "x:Domain/set": case "x:Account/set": case "x:NetworkListener/set": case "x:MtaStageRcpt/set": {
@@ -143,9 +230,9 @@ function run(name, args, who, responses, created) {
           } else if (name === "x:Account/set") {
             const secret = Object.values(value.credentials ?? {}).find((credential) => credential["@type"] === "Password")?.secret;
             const domain = state.domains.find((entry) => entry.id === value.domainId);
-            if (value["@type"] !== "User" || !value.name || !domain) { out.notCreated[key] = { type: "invalidProperties" }; continue; }
+            if (!["User", "Group"].includes(value["@type"]) || !value.name || !domain) { out.notCreated[key] = { type: "invalidProperties" }; continue; }
             if (accountByAddress(`${value.name}@${domain.name}`)) { out.notCreated[key] = { type: "alreadyExists" }; continue; }
-            const account = addAccount(String(value.name), value.domainId, secret);
+            const account = addAccount(String(value.name), value.domainId, secret, value["@type"], value.description);
             out.created[key] = { id: account.id, emailAddress: account.emailAddress };
           } else if (name === "x:NetworkListener/set") {
             const listener = { id: id("l"), ...value };
@@ -159,11 +246,27 @@ function run(name, args, who, responses, created) {
           if (name === "x:MtaStageRcpt/set" && key === "singleton" && value.allowRelaying) {
             state.relay = String(value.allowRelaying.else);
             out.updated[key] = null;
+          } else if (name === "x:Account/set" && state.accounts.some((account) => account.id === key && typeOf(account) === "User")) {
+            // A user's groups, set whole or one at a time by a patch (RFC 8620, section 5.3).
+            const account = state.accounts.find((entry) => entry.id === key);
+            account.memberGroupIds ??= {};
+            for (const [path, flag] of Object.entries(value)) {
+              if (path === "memberGroupIds") account.memberGroupIds = { ...flag };
+              else if (path.startsWith("memberGroupIds/")) {
+                const group = path.slice("memberGroupIds/".length);
+                if (flag) account.memberGroupIds[group] = true; else delete account.memberGroupIds[group];
+              }
+            }
+            out.updated[key] = null;
           } else out.notUpdated[key] = { type: "notFound" };
         }
         for (const gone of args.destroy ?? []) {
           if (name === "x:NetworkListener/set" && state.listeners.some((listener) => listener.id === gone)) {
             state.listeners = state.listeners.filter((listener) => listener.id !== gone);
+            out.destroyed.push(gone);
+          } else if (name === "x:Account/set" && state.accounts.some((account) => account.id === gone)) {
+            state.accounts = state.accounts.filter((account) => account.id !== gone);
+            for (const account of state.accounts) delete account.memberGroupIds?.[gone];
             out.destroyed.push(gone);
           } else out.notDestroyed[gone] = { type: "notFound" };
         }
@@ -173,50 +276,130 @@ function run(name, args, who, responses, created) {
       default: return ["error", { type: "unknownMethod" }];
     }
   }
-  if (!who.account || (args.accountId && args.accountId !== who.account.id)) return ["error", { type: "accountNotFound" }];
-  const account = who.account;
+  if (!who.account) return ["error", { type: "accountNotFound" }];
+  const account = target(who, args.accountId);
+  if (!account) return ["error", { type: "accountNotFound" }];
+  const own = account === who.account;
   switch (name) {
-    case "Mailbox/get": return { accountId: account.id, list: MAILBOXES.map((box) => ({ ...box, totalEmails: account.emails.filter((email) => email.mailboxIds[box.id]).length })), notFound: [], state: "1" };
-    case "Identity/get": return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name }], notFound: [], state: "1" };
+    case "Mailbox/get": return { accountId: account.id, list: MAILBOXES.map((box) => ({ ...box, totalEmails: account.emails.filter((email) => email.mailboxIds[box.id]).length, unreadEmails: account.emails.filter((email) => email.mailboxIds[box.id] && !email.keywords.$seen).length })), notFound: [], state: "1" };
+    case "Identity/get": {
+      const made = state.identities.filter((identity) => identity.accountId === account.id);
+      return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: "1" };
+    }
+    case "Identity/set": {
+      // An account may send as its own address and, as Stalwart lets members since its issue 485, as its groups'.
+      const out = { accountId: account.id, created: {}, notCreated: {} };
+      for (const [key, value] of Object.entries(args.create ?? {})) {
+        const email = String(value.email ?? "").toLowerCase();
+        if (!own || ![account.emailAddress, ...groupsOf(account).map((group) => group.emailAddress)].includes(email)) { out.notCreated[key] = { type: "forbiddenFrom", description: `${account.emailAddress} may not send as ${email}.` }; continue; }
+        const identity = { id: id("i"), accountId: account.id, email, name: value.name ?? "" };
+        state.identities.push(identity);
+        out.created[key] = { id: identity.id };
+      }
+      save();
+      return out;
+    }
+    case "Thread/get": {
+      const list = (args.ids ?? []).map((threadId) => ({ id: threadId, emailIds: account.emails.filter((email) => email.threadId === threadId).sort((left, right) => left.receivedAt.localeCompare(right.receivedAt)).map((email) => email.id) })).filter((thread) => thread.emailIds.length);
+      return { accountId: account.id, list, notFound: (args.ids ?? []).filter((wanted) => !list.some((thread) => thread.id === wanted)), state: "1" };
+    }
     case "Email/query": {
-      const inMailbox = args.filter?.inMailbox;
-      const header = args.filter?.header;
-      const found = account.emails.filter((email) => (!inMailbox || email.mailboxIds[inMailbox])
-        && (!header || (header[0].toLowerCase() === "message-id" && (email.messageId ?? []).includes(String(header[1]).replace(/^<|>$/g, "")))))
-        .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt));
-      return { accountId: account.id, ids: found.slice(0, args.limit ?? 50).map((email) => email.id), total: found.length, position: 0, queryState: "1" };
+      const found = account.emails.filter((email) => matches(email, args.filter)).sort((left, right) => right.receivedAt.localeCompare(left.receivedAt));
+      const position = args.position ?? 0;
+      return { accountId: account.id, ids: found.slice(position, position + (args.limit ?? 50)).map((email) => email.id), ...(args.calculateTotal ? { total: found.length } : { total: found.length }), position, queryState: "1", canCalculateChanges: false };
     }
     case "Email/get": {
       const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids ?? account.emails.map((email) => email.id);
-      const list = ids.map((wanted) => account.emails.find((email) => email.id === wanted)).filter(Boolean).map((email) => ({
-        id: email.id, threadId: email.id, mailboxIds: email.mailboxIds, keywords: email.keywords, messageId: email.messageId, from: email.from, to: email.to, cc: email.cc ?? [],
-        subject: email.subject, receivedAt: email.receivedAt, preview: email.preview,
-      }));
-      return { accountId: account.id, list, notFound: [], state: "1" };
+      const list = ids.map((wanted) => account.emails.find((email) => email.id === wanted)).filter(Boolean).map((email) => shown(email, args));
+      return { accountId: account.id, list, notFound: ids.filter((wanted) => !account.emails.some((email) => email.id === wanted)), state: "1" };
     }
     case "Email/set": {
-      const out = { accountId: account.id, created: {}, notCreated: {}, updated: {} };
+      const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {}, destroyed: [], notDestroyed: {} };
       for (const [key, value] of Object.entries(args.create ?? {})) {
         const text = Object.values(value.bodyValues ?? {}).map((part) => part.value).join("\n");
-        const email = {
-          id: id("m"), mailboxIds: value.mailboxIds ?? {}, keywords: value.keywords ?? {}, messageId: value.messageId ?? [`${randomUUID()}@stand-in`],
-          from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], subject: value.subject ?? "", preview: text.slice(0, 256), receivedAt: new Date().toISOString(),
-        };
-        account.emails.push(email);
-        out.created[key] = { id: email.id, threadId: email.id, blobId: `blob-${email.id}` };
+        const files = [];
+        for (const file of value.attachments ?? []) {
+          const blob = state.blobs[file.blobId];
+          if (!blob || !blob.accounts.includes(account.id)) { files.length = 0; out.notCreated[key] = { type: "blobNotFound", notFound: [file.blobId] }; break; }
+          files.push({ blobId: file.blobId, name: file.name ?? null, type: file.type ?? blob.type, size: Buffer.from(blob.data, "base64").length });
+        }
+        if (out.notCreated[key]) continue;
+        const email = keep(account, {
+          mailboxIds: value.mailboxIds ?? {}, keywords: value.keywords ?? {}, messageId: value.messageId ?? [`${randomUUID()}@stand-in`],
+          inReplyTo: value.inReplyTo ?? undefined, references: value.references ?? undefined,
+          from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], subject: value.subject ?? "", text, preview: text.slice(0, 256),
+          attachments: files, receivedAt: value.receivedAt ? new Date(value.receivedAt).toISOString() : new Date().toISOString(),
+        });
+        out.created[key] = { id: email.id, threadId: email.threadId, blobId: `blob-${email.id}` };
         created[`#${key}`] = email.id;
+      }
+      for (const [emailId, patch] of Object.entries(args.update ?? {})) {
+        const email = account.emails.find((entry) => entry.id === emailId);
+        if (!email) { out.notUpdated[emailId] = { type: "notFound" }; continue; }
+        for (const [path, flag] of Object.entries(patch)) {
+          const [field, which] = path.split("/");
+          if (field === "keywords" && which === undefined) email.keywords = { ...flag };
+          else if (field === "keywords") { if (flag) email.keywords[which] = true; else delete email.keywords[which]; }
+          if (field === "mailboxIds" && which === undefined) email.mailboxIds = { ...flag };
+          else if (field === "mailboxIds") { if (flag) email.mailboxIds[which] = true; else delete email.mailboxIds[which]; }
+        }
+        out.updated[emailId] = null;
+      }
+      for (const gone of args.destroy ?? []) {
+        if (account.emails.some((email) => email.id === gone)) { account.emails = account.emails.filter((email) => email.id !== gone); out.destroyed.push(gone); }
+        else out.notDestroyed[gone] = { type: "notFound" };
+      }
+      save();
+      return out;
+    }
+    case "Email/copy": {
+      // RFC 8620, section 5.4: from an account the caller may read into another, and the original gone on request.
+      const from = target(who, args.fromAccountId);
+      if (!from) return ["error", { type: "fromAccountNotFound" }];
+      const out = { fromAccountId: from.id, accountId: account.id, created: {}, notCreated: {} };
+      const extra = [];
+      const destroyed = [];
+      for (const [key, value] of Object.entries(args.create ?? {})) {
+        const original = from.emails.find((email) => email.id === value.id);
+        if (!original) { out.notCreated[key] = { type: "notFound" }; continue; }
+        for (const file of original.attachments ?? []) if (state.blobs[file.blobId] && !state.blobs[file.blobId].accounts.includes(account.id)) state.blobs[file.blobId].accounts.push(account.id);
+        const { id: _id, threadId: _threadId, ...rest } = original;
+        const copy = keep(account, { ...rest, mailboxIds: value.mailboxIds ?? {}, keywords: value.keywords ?? original.keywords, receivedAt: value.receivedAt ?? original.receivedAt });
+        out.created[key] = { id: copy.id, threadId: copy.threadId };
+        destroyed.push(original.id);
+      }
+      if (args.onSuccessDestroyOriginal && destroyed.length) {
+        from.emails = from.emails.filter((email) => !destroyed.includes(email.id));
+        extra.push(["Email/set", { accountId: from.id, destroyed }]);
+      }
+      save();
+      return [out, ...extra];
+    }
+    case "Blob/copy": {
+      const from = target(who, args.fromAccountId);
+      if (!from) return ["error", { type: "fromAccountNotFound" }];
+      const out = { fromAccountId: from.id, accountId: account.id, copied: {}, notCopied: {} };
+      for (const blobId of args.blobIds ?? []) {
+        const blob = state.blobs[blobId];
+        if (!blob || !blob.accounts.includes(from.id)) { out.notCopied[blobId] = { type: "blobNotFound" }; continue; }
+        if (!blob.accounts.includes(account.id)) blob.accounts.push(account.id);
+        out.copied[blobId] = blobId;
       }
       save();
       return out;
     }
     case "EmailSubmission/set": {
+      if (!own) return ["error", { type: "accountNotSupportedByMethod", description: "Mail is submitted from the member's own account." }];
       const out = { accountId: account.id, created: {}, notCreated: {} };
       const extra = [];
       for (const [key, value] of Object.entries(args.create ?? {})) {
         const emailId = created[value.emailId] ?? value.emailId;
         const email = account.emails.find((entry) => entry.id === emailId);
         if (!email) { out.notCreated[key] = { type: "invalidProperties", description: "No such email." }; continue; }
-        const recipients = value.envelope?.rcptTo?.map((rcpt) => String(rcpt.email).toLowerCase()) ?? [...addresses(email.to), ...addresses(email.cc)];
+        const identity = value.identityId === `identity-${account.id}` ? { email: account.emailAddress } : state.identities.find((entry) => entry.id === value.identityId && entry.accountId === account.id);
+        if (!identity) { out.notCreated[key] = { type: "invalidProperties", description: "No such identity." }; continue; }
+        if (addresses(email.from)[0] !== identity.email) { out.notCreated[key] = { type: "forbiddenFrom", description: "The From address is not the identity's." }; continue; }
+        const recipients = value.envelope?.rcptTo?.map((rcpt) => String(rcpt.email).toLowerCase()) ?? [...addresses(email.to), ...addresses(email.cc), ...addresses(email.bcc)];
         const deliveryStatus = deliver(account, email, recipients);
         const accepted = Object.values(deliveryStatus).some((status) => status.smtpReply.startsWith("2"));
         const submission = id("s");
@@ -238,16 +421,46 @@ function run(name, args, who, responses, created) {
   }
 }
 
+/** The first request that submits mail is answered this much later, once, as a submission that times out. */
+let slowSubmission = Number(process.env.JMAP_SLOW_SUBMISSION_MS ?? 0);
+
 const server = createServer((request, response) => {
   const send = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
   const who = caller(request);
   if (!who) { response.writeHead(401, { "www-authenticate": "Basic realm=\"Stalwart\"" }); response.end(); return; }
-  if (request.method === "GET" && request.url === "/.well-known/jmap") {
+  const path = new URL(request.url, "http://stand-in").pathname;
+  if (request.method === "GET" && path === "/.well-known/jmap") {
     if (!who.account) { send(404, { type: "about:blank", status: 404, detail: "The administrator has no mail account." }); return; }
     send(200, session(who));
     return;
   }
-  if (request.method === "POST" && request.url === "/jmap/") {
+  // Blobs (RFC 8620, section 6): uploaded into an account the caller may write, downloaded from one it may read.
+  const upload = /^\/jmap\/upload\/([^/]+)\/?$/.exec(path);
+  if (request.method === "POST" && upload) {
+    const account = who.account && target(who, decodeURIComponent(upload[1]));
+    if (!account) { send(404, { type: "about:blank", status: 404 }); return; }
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const bytes = Buffer.concat(chunks);
+      const blobId = `B${randomUUID().replaceAll("-", "")}`;
+      const type = request.headers["content-type"] ?? "application/octet-stream";
+      state.blobs[blobId] = { data: bytes.toString("base64"), type, accounts: [account.id] };
+      save();
+      send(201, { accountId: account.id, blobId, type, size: bytes.length });
+    });
+    return;
+  }
+  const download = /^\/jmap\/download\/([^/]+)\/([^/]+)\/([^/]*)$/.exec(path);
+  if (request.method === "GET" && download) {
+    const account = who.account && target(who, decodeURIComponent(download[1]));
+    const blob = state.blobs[decodeURIComponent(download[2])];
+    if (!account || !blob || !blob.accounts.includes(account.id)) { send(404, { type: "about:blank", status: 404 }); return; }
+    response.writeHead(200, { "content-type": new URL(request.url, "http://stand-in").searchParams.get("accept") || blob.type });
+    response.end(Buffer.from(blob.data, "base64"));
+    return;
+  }
+  if (request.method === "POST" && path === "/jmap/") {
     let body = "";
     request.on("data", (chunk) => { body += chunk; });
     request.on("end", () => {
@@ -267,7 +480,12 @@ const server = createServer((request, response) => {
           responses.push(["error", { type: "serverFail", description: String(error.message) }, callId]);
         }
       }
-      send(200, { methodResponses: responses, sessionState: String(state.next) });
+      const answer = () => send(200, { methodResponses: responses, sessionState: String(state.next) });
+      if (slowSubmission > 0 && (parsed.methodCalls ?? []).some(([name]) => name === "EmailSubmission/set")) {
+        const delay = slowSubmission;
+        slowSubmission = 0;
+        setTimeout(answer, delay);
+      } else answer();
     });
     return;
   }

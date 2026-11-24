@@ -3,10 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail on the server: the contract's service, its capabilities and settings, and the Stalwart provider over JMAP",
+  "description": "Mail on the server: the contract's service, its capabilities and settings, Web Mail's people's and shared mailboxes and sends, and the Stalwart provider over JMAP",
   "exports": {
     ".": "./index.ts",
-    "./stalwart": "./providers/stalwart.ts"
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./stalwart": "./providers/stalwart.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

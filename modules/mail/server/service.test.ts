@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigValue } from "@open-workspace/core/configuration";
+import { memoryMail } from "./memory.ts";
 import { stalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import { createMail, OUTSIDE_ADDRESS } from "./service.ts";
 import { addressProblem, mailSettingsOf } from "./settings.ts";
@@ -84,7 +85,7 @@ test("Mail says it is not configured, shows its instance to administrators, test
   const events = { publish: async (_context: unknown, type: string, data: unknown) => { published.push({ type, data }); } };
   const make = (values: Record<string, ConfigValue | undefined>, secret?: string) => {
     const settings = mailSettingsOf(reader(values, secret));
-    return createMail({ settings, provider: stalwartProvider((workspace) => settings.connection(workspace)), events: events as never, wait: async () => {} });
+    return createMail({ settings, provider: stalwartProvider((workspace) => settings.connection(workspace)), repository: memoryMail(), events: events as never, wait: async () => {} });
   };
 
   // Nothing set: Mail is off and says what to do.

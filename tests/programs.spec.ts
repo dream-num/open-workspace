@@ -71,6 +71,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_schedule_preview",
     // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).
     "automation_table_find", "automation_agent_list",
+    // What a person's agent decided about a flow that starts on its judgment (WA4).
+    "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -126,6 +128,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
     "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline", "copilot_activity_list", "copilot_activity_undo",
+    // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
+    "copilot_approvals_get", "copilot_approvals_set",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

@@ -10,6 +10,7 @@ import { Bell, Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, G
 import { decisionSteps, durationParts } from "@open-workspace/automation-contracts/durable";
 import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { agentSteps } from "@open-workspace/automation-contracts/agents";
+import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -81,6 +82,7 @@ export function stepName(fn: string, t: (id: string) => string) {
   if (id === tableSteps.find.id) return t("flows.step.findRecords");
   if (id === ADD_RECORD) return t("flows.step.addRecord");
   if (id === agentSteps.send.id) return t("flows.step.sendToAgent");
+  if (id === AGENT_STEP) return t("flows.step.askMyAgent");
   return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
 }
 
@@ -127,7 +129,7 @@ function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
   pointers.sort((left, right) => right.length - left.length);
   const found = new Map<string, FlowFinding[]>();
   for (const finding of findings) {
-    const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") || finding.pointer?.startsWith("/document/metadata/schedule") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
+    const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith("/document/metadata/agentStarter") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
     const key = !nodes.length && finding.pointer === "/do" ? "/do" : at || STARTER;
     found.set(key, [...found.get(key) ?? [], finding]);
   }
@@ -285,6 +287,9 @@ export function Chart(props: ChartProps) {
   const starterProblems = findings.get(STARTER) ?? [];
   const filter = Object.entries((schedule?.on?.one?.with?.data ?? {}) as Record<string, unknown>).map(([key, value]) => `${key} = ${String(value)}`).join(", ");
   const starterApp = type ? appOfModule(type.split(".")[0]) : undefined;
+  // A flow on its owner's agent's judgment (WA4) says its condition, and how many kinds of change the agent watches.
+  const judged = agentStarterOf(props.definition);
+  const watched = ((schedule?.on as { any?: unknown[] } | undefined)?.any ?? []).length;
   return <ol className="fl-seq fl-root" aria-label={t("flows.chart.steps")}>
     <li className="fl-node fl-starter">
       <div className={`fl-card starter ${props.selected === STARTER ? "selected" : ""} ${starterProblems.some((finding) => finding.severity === "error") ? "invalid" : ""}`}>
@@ -292,9 +297,9 @@ export function Chart(props: ChartProps) {
           <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : <Bolt size={20}/>}</span>
           <span className="fl-card-text">
             <span className="fl-card-heading"><span className="fl-card-kicker">{t("flows.chart.starter")}</span>
-              <span className="fl-card-title">{timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+              <span className="fl-card-title">{judged ? t("flows.starter.agent") : timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
             </span>
-            <span className="fl-card-line">{timed ? scheduleLine(props.definition, t) : type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
+            <span className="fl-card-line">{judged ? t("flows.starter.agentLine", { condition: judged.condition, count: String(watched) }) : timed ? scheduleLine(props.definition, t) : type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
           </span>
         </button>
         {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}

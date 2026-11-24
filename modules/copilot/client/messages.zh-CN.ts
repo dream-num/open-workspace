@@ -284,4 +284,11 @@ export default {
   "copilot.work.hoursCalendar": "工作时间来自你的日历：{hours}（{zone}）",
   "copilot.work.hoursDefault": "工作时间：周一至周五 {hours}（{zone}）。可在日历中设置自己的工作时间。",
   "copilot.work.background": "{name}正在处理：{work}",
+  "copilot.work.source.flow": "在流程中",
+  "copilot.work.outcome.decided": "已决定",
+  "copilot.work.sources": "查看了 {count} 个来源",
+  "copilot.work.approvals": "你的智能体代你给出的审批",
+  "copilot.work.approvalsLead": "当你选择的流程请你审批时，你的智能体会代你批准，并注明这是你的智能体的答复。",
+  "copilot.work.approvalsEvery": "所有流程",
+  "copilot.work.approvalsNone": "还没有流程请你审批。",
 } satisfies Record<string, string>;

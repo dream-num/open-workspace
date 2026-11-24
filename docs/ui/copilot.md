@@ -121,3 +121,13 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 | Above the conversation | While the agent works on its own: a line on the secondary container, radius 8 px, 16 px from the panel's sides, "Mochi is working on: …" 13px/20px/500 as a link to the Agent page, and a 40×40 Stop | WSA-003, WAT-02 |
 
 Held by `tests/agent.spec.ts`, written and not run in the batch that built it.
+
+With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not measured** either:
+
+| Part | Copilot | From |
+| --- | --- | --- |
+| A decision about a flow | An activity row as above, with the outcome chip Decided when the flow does not run now, its reasons after the source ("After a change · Not yet: …"), and "Read 2 sources" as a second 12px/16px line; Open goes to the flow in Flows | WSA-027, WAT-14 |
+| Work done in a flow's step | The source line says "In a flow" | WSA-028 |
+| Approvals your agent gives for you | Under Settings, a group headed so in 14px/20px, its line in 12px/16px, then checkboxes 14px/20px with 8 px between box and words: "Every flow", then each flow that asked the person, by name | WSA-029 |
+
+Held by `tests/agent-flows.spec.ts`, written and not run in the batch that built it.

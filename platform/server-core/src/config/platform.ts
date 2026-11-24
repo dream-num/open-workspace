@@ -43,6 +43,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("androidApps", "WORKSPACE_ANDROID_APPS", "list", "Android apps", "The Android apps that open the workspace's links, each as its package and the SHA-256 fingerprint of its signing certificate: com.example.workspace@AB:CD:….", { default: [] }),
   deployment("worker", "WORKSPACE_WORKER", "enum", "Worker", "Whether this process delivers events and runs tasks: embedded beside the API, off for the API alone, only for the worker alone. Several processes share the queues.", { options: ["embedded", "off", "only"], default: "embedded" }),
   deployment("workerInterval", "WORKSPACE_WORKER_INTERVAL", "integer", "Worker interval", "How often, in milliseconds, the worker looks for work nobody told it of.", { default: 1000, minimum: 50 }),
+  deployment("journal", "WORKSPACE_JOURNAL", "string", "Journal of revocations", "Where every revocation and its audit record is also written as it happens, outside the machine: a directory on another volume, syslog://host:514, or s3://bucket/prefix. A restore applies again what it holds newer than the backup. Required for an enterprise deployment."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ];
 

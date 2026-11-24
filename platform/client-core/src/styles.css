@@ -72,11 +72,27 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
   background: var(--ow-color-error); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); text-align: center; }
 /* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
 .popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
+/* The links an organization adds (brand.ts): a second card under the apps, each with its initial where an app has its mark. */
+.popover.apps .apps-links { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; margin-top: 8px; padding: 12px 0; border-radius: var(--ow-radius-24); background: var(--ow-color-page); }
+.popover.apps .apps-links a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; overflow: hidden; border-radius: var(--ow-radius-16); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: normal; }
+.popover.apps .apps-links a:hover { background: var(--ow-color-surface-container); }
+.popover.apps .apps-links a > span:last-child { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.apps-link-mark { display: grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: .55; }
 
 /* The account picture and its panel, with the measures of Google's: a 32px picture in a 40px button, and a
    400px panel that hangs 14px under it, its edge 29px in from the button's. */
 .avatar { display: grid; place-items: center; flex: none; border-radius: var(--ow-radius-circle); object-fit: cover; color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: 1; user-select: none; }
+/* The organization's own mark before the account (brand.ts): its logo within the height of a header's controls. */
+.account-brand { display: inline-flex; align-items: center; flex: none; min-width: 0; margin-inline: 8px 4px; }
+.account-brand-logo { display: block; max-width: 160px; max-height: var(--ow-control-height-40); object-fit: contain; }
+.account-brand-name { max-width: 200px; overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.account-brand-mark { display: none; width: 32px; height: var(--ow-control-height-32); object-fit: contain; }
+@media (max-width: 600px) {
+  .account-brand { margin-inline: 4px 0; }
+  .account-brand-logo, .account-brand-name { display: none; }
+  .account-brand-mark { display: block; }
+}
 .popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); }
 .popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
 .popover.account.open > .popover-trigger { background: var(--ow-color-state-active); }

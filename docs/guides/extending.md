@@ -2,7 +2,7 @@
 
 How to extend the code as it is today. The target structure, with per-organization installation and contracts packages, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
 
-For a company-owned repository, the [extension SDK and Northstar example](../../apps/sdk/README.md) show how to add a brand, navigation and a permission-checked file action. For a customer portal that opens a picker or editor, see [embedding](embedding.md).
+A company that only wants the workspace to carry its name, logo, color, font, corner shape and links to its own systems needs no code: its administrators set them in Admin › Account › Brand, as configuration of the organization ([interfaces/DESIGN.md](../../interfaces/DESIGN.md#brand)). For a company-owned repository, the [extension SDK and Northstar example](../../apps/sdk/README.md) show how to add a brand, navigation and a permission-checked file action. For a customer portal that opens a picker or editor, see [embedding](embedding.md).
 
 ## Three kinds of extension
 

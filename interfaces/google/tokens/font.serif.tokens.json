@@ -1,0 +1,10 @@
+{
+  "$description": "A brand's serif font (U4): the interface in a serif typeface of the person's device. Nothing is fetched.",
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "display": {"$value": ["ui-serif", "Georgia", "Cambria", "Times New Roman", "Times", "serif"]},
+      "body": {"$value": ["ui-serif", "Georgia", "Cambria", "Times New Roman", "Times", "serif"]}
+    }
+  }
+}

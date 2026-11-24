@@ -6,6 +6,7 @@ import { sessionScope, useSession } from "./account";
 import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
+import { useBrand } from "./brand";
 import { useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -123,7 +124,10 @@ function LauncherApps({ current }: { current: string }) {
   }, []);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
-  return (
+  // The links the organization adds stand under the apps, as a company's own apps do in Google's launcher.
+  const brand = useBrand();
+  const links = brand?.navigation ?? [];
+  return <>
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
         className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
@@ -131,7 +135,12 @@ function LauncherApps({ current }: { current: string }) {
         {app.count && app.state !== "planned" && <LauncherCount count={app.count}/>}
       </a>)}
     </div>
-  );
+    {links.length > 0 && <div className="apps-links" role="group" aria-label={brand?.name ?? undefined}>
+      {links.map((link) => <a key={`${link.label}|${link.href}`} href={link.href} {...(link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+        <span className="apps-link-mark" aria-hidden>{[...link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{link.label}</UserText></span>
+      </a>)}
+    </div>}
+  </>;
 }
 
 /** The number on an app's tile in the launcher, read as the launcher opens: nothing when there is nothing waiting. */

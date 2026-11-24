@@ -24,12 +24,24 @@ interface AdminContribution {
 In the workspace database, in both of its forms, every row with its workspace.
 
 - Uses `config_values`, `secrets` and `audit` of the server core
+- The brand's images are bytes in the area `brand` of the workspace's storage (`BLOB_STORAGE`), each under a key made of a hash of its organization's id and the SHA-256 of its bytes. Nothing but the settings `workspace.brand.logo` and `.mark` refers to them, and one nothing refers to is removed after the next change of an image, once it is a minute old
 
 ## How it works
 
 - A setting is shown with its description, default, value, value in effect, source, lock and reason, and saved with the version it was read at.
 - A secret is shown as set or not set, never as its value.
 - None of these capabilities is offered to MCP unless an administrator opens it.
+
+### Brand (U4)
+
+- The brand is configuration and nothing else: ten settings `workspace.brand.*` declared in `platform/server-core/src/config/brand.ts`, each validated when it is saved, whichever capability saves it. `server/brand.ts` adds no store.
+- `admin.brand.get` answers the brand in effect to everyone in the organization, with the primary ramp worked out, so that a page applies it without any arithmetic of its own. `admin.brand.settings.get`, `.update` and `.image.set` are administration. `.update` changes several parts in one transaction from the versions they were read at; one part read at an old version, or one value refused, keeps all of them from being saved.
+- **A color is refused, not adjusted.** One that text cannot be read in, or on, is refused with the contrast measured and the nearest shade of the same hue that passes; `admin.brand.color.check` measures one without keeping anything, which is what the page shows while a color is typed.
+- **An image is a PNG, JPEG, GIF or WebP picture, told by its bytes.** Its width and height are read from its header and held to the organization's limits, as its size is. **SVG is refused** rather than served under a policy that would keep it from running: an SVG is a document that can carry scripts and fetch from elsewhere, a header's logo needs nothing a raster picture cannot give, and a file that cannot run needs no policy to hold.
+- An image is served at `/workspace-api/brand/images/<sha-256>.<kind>` to people signed in to its organization, and to nobody else by that address or by its name: with the content type its bytes have, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and cached for good, since a new picture has a new address. A setting never holds an address, so a logo never comes from another origin.
+- A listener on the configuration service (`workspace.brand`) refuses a reference to an image the organization does not have and publishes `admin.brand.changed` in the transaction of the change, so `admin.setting.change` on a brand setting behaves as `admin.brand.update` does.
+- The page (`client/brand.tsx`) wears its draft: the frame's `applyBrand` is given what is typed, so the preview is the interface itself, and the brand the organization has is put back when the page is left. Admin's manifest is where the frame reads the brand from (`AppManifest.brand`).
+- **The company home** (S4) keeps a name, logo, colors and navigation of its own in `modules/sites`, for one page. The organization's brand is for every page: the company home's bar shows the organization's logo where the home has none of its own (`ProductBar`), and its header colors stay the home's where it set them.
 
 ## Interface
 
@@ -40,4 +52,8 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Which roles see which pages, once organizations have administrators of their own (W4, W5)
+- Whether a deployment may give its organizations a logo. A reference is to an image kept for one organization, so `WORKSPACE_BRAND_LOGO` names nothing; a deployment sets the name, color, font, shape and links for all of its organizations, and each uploads its own marks
+- The limits of a brand image take the published numbers there are: 320 by 132 pixels, the size Google Workspace shows a custom logo at, and 10 KB, what Microsoft 365 takes for an organization's logo, since Google publishes no size. A deployment raises them (`WORKSPACE_BRAND_IMAGE_KILOBYTES`, `_WIDTH`, `_HEIGHT`); whether the defaults should be larger for screens of high density is the owner's to say
+- `pnpm storage:move` copies the areas `blobs` and `files` (`connectors/storage/move.ts`); the brand's images in the area `brand` are not moved with them yet, and are sent again after a move
+- The brand on the sign-in page: nobody's organization is known before they sign in
 - Pages and actions a module contributes beyond its settings, such as "test this connection" (ADM-02); the contribution point is made with the first module that needs one

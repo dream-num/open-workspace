@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
 import { useLocale, useT } from "../i18n";
 import { CalendarDays, Copy } from "../ui/icons";
 import { personActions } from "./actions";
 import { readCard } from "./directory";
+import { GroupCard } from "./GroupCard";
 import { Avatar } from "./PeoplePicker";
 import "./people.css";
 
@@ -47,7 +48,7 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
     {card.kind === "person" && <ul className="pc-facts">
       {time && <li>{t("workspace.people.localTime", { time })}</li>}
       <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>
-      {card.groups && card.groups.length > 0 && <li>{t("workspace.people.inGroups", { groups: card.groups.map((group) => group.name).join(", ") })}</li>}
+      {card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
     </ul>}
     {(offered.length > 0 || card.email) && <div className="pc-actions">
       {offered.map((action) => {
@@ -60,7 +61,42 @@ export function PersonCard({ card }: { card: DirectoryCard }) {
   </div>;
 }
 
+/** "In Sales, Support", each group's name showing the group's card (PEO-009), placed where the language puts the list. */
+function InGroups({ groups }: { groups: { id: string; name: string }[] }) {
+  const t = useT();
+  const [before, after = ""] = t("workspace.people.inGroups", { groups: "\u0000" }).split("\u0000");
+  return <>{before}{groups.map((group, index) => <span key={group.id}>{index > 0 && ", "}<PersonName id={group.id} entry={group}/></span>)}{after}</>;
+}
+
+/** A card read for a name: the group card for a group, the person card for everyone else; names in it show their own. */
+function CardOf({ card }: { card: DirectoryCard }) {
+  return card.kind === "group" ? <GroupCard card={card} name={(member) => <PersonName id={member.id} entry={member}/>}/> : <PersonCard card={card}/>;
+}
+
 const OPEN_AFTER = 400;
+const CARD_WIDTH = 320;
+
+/**
+ * Where a card goes: under its name, inside the window. It is placed as `position: fixed`, so that a list that scrolls
+ * or a cell that clips its text (a share dialog's people, a table) does not cut it off. An ancestor with a transform,
+ * as a dialog centred with `translate` has, holds fixed descendants itself: the card is then placed within that one.
+ */
+function placeUnder(trigger: HTMLElement): CSSProperties {
+  const name = trigger.getBoundingClientRect();
+  const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
+  let left = Math.min(Math.max(8, name.left), window.innerWidth - width - 8);
+  let top = name.bottom + 4;
+  for (let node = trigger.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.transform !== "none" || (style.translate && style.translate !== "none") || style.filter !== "none" || style.perspective !== "none") {
+      const box = node.getBoundingClientRect();
+      left -= box.left + node.clientLeft - node.scrollLeft;
+      top -= box.top + node.clientTop - node.scrollTop;
+      break;
+    }
+  }
+  return { top, left, width };
+}
 const CLOSE_AFTER = 200;
 
 /**
@@ -73,22 +109,41 @@ export function PersonName({ id, entry, className = "", children }: { id: string
   const [card, setCard] = useState<DirectoryCard | null | undefined>();
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const trigger = useRef<HTMLSpanElement>(null);
+  const [place, setPlace] = useState<CSSProperties>();
+  const shown = open && Boolean(card);
+  useLayoutEffect(() => {
+    if (!shown || !trigger.current) return;
+    const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current)); };
+    measure();
+    // The name moves when what holds it scrolls or the window changes size; the card follows it.
+    window.addEventListener("scroll", measure, true);
+    window.addEventListener("resize", measure);
+    return () => { window.removeEventListener("scroll", measure, true); window.removeEventListener("resize", measure); };
+  }, [shown]);
   useEffect(() => {
     let live = true;
     void readCard(id).then((found) => { if (live) setCard(found ?? null); });
     return () => { live = false; clearTimeout(timer.current); };
   }, [id]);
   const later = (next: boolean, wait: number) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(next), wait); };
+  // A card opened from a name inside another card closes alone: Escape stops at the innermost open one.
+  const close = (event: { key: string; stopPropagation(): void }) => {
+    if (event.key !== "Escape" || !open) return;
+    event.stopPropagation();
+    clearTimeout(timer.current);
+    setOpen(false);
+  };
   const name = card?.name ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
   return <span className={`pc-holder ${className}`} onMouseEnter={() => later(true, OPEN_AFTER)} onMouseLeave={() => later(false, CLOSE_AFTER)}>
-    <span className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
-      onFocus={() => later(true, 0)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
+    <span ref={trigger} className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
+      onFocus={() => later(true, 0)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => close(event)}>
       {children ?? name}
     </span>
     {/* Tabbing from the name into the card's actions keeps it open; leaving both closes it. */}
-    {open && card && <span id={popup} role="dialog" aria-label={card.name} className="pc-popup" onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => later(false, CLOSE_AFTER)}
-      onFocus={() => clearTimeout(timer.current)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      <PersonCard card={card}/>
+    {open && card && <span id={popup} role="dialog" aria-label={card.name} className={`pc-popup${place ? " placed" : ""}`} style={place} onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => later(false, CLOSE_AFTER)}
+      onFocus={() => clearTimeout(timer.current)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => close(event)}>
+      <CardOf card={card}/>
     </span>}
   </span>;
 }

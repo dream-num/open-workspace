@@ -81,8 +81,8 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   return <main className="dv">
     <header className="dv-bar">
       {/* Opened from a Chat thread, the arrow leads back there (CHAT-043). */}
-      {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={22}/></a>
-        : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22}/></a>}
+      {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={22} className="ow-mirror"/></a>
+        : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22} className="ow-mirror"/></a>}
       <Icon size={22} className="dv-kind" aria-hidden/>
       <h1 title={file.name}><UserText>{file.name}</UserText></h1>
       {editors.length > 0 && <div className="dv-open">

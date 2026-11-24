@@ -663,7 +663,7 @@ export function Drive({ route, files }: AppPageProps) {
               <div className="dr-nav-item">
                 {/* The expander sits over the left edge of the link, as the tree arrows of the reference product do. */}
                 {tree && <button type="button" className="dr-expander" aria-label={t(collapsed ? "drive.expand" : "drive.collapse")}
-                  aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14}/></button>}
+                  aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14} className="ow-mirror"/></button>}
                 <a href={`#/${target}`} aria-current={current ? "page" : undefined}
                   {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
                   <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
@@ -729,9 +729,9 @@ export function Drive({ route, files }: AppPageProps) {
         </> : here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
           <a href={project ? "#/projects" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
             data-drop={dropOn === "crumb:root" || undefined}>{t(project ? "drive.projects" : "drive.myFiles")}</a>
-          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24}/>
+          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24} className="ow-mirror"/>
             <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}><UserText>{parent.name}</UserText></a></Fragment>)}
-          <ChevronRight size={24}/><h1><UserText>{here.name}</UserText></h1>
+          <ChevronRight size={24} className="ow-mirror"/><h1><UserText>{here.name}</UserText></h1>
         </nav> : <h1><UserText>{title}</UserText></h1>}
         {!home && !missing && page !== "storage" && viewToggle}
       </div>

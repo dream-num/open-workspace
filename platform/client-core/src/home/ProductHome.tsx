@@ -18,6 +18,8 @@ import { byName, nameFilter } from "../names";
 import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
+import { homeFrame } from "../frames/HomeFrame";
+import { shellBarFrame } from "../frames/ShellBarFrame";
 
 const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
 const sorts = {
@@ -174,34 +176,30 @@ export default function ProductHome({ app, files }: AppPageProps) {
     </nav>;
 
   // The frame of the kind's pictures sets the proportions of the template strip and the file cards.
-  return <div className={`ph ph-file-home ph-frame-${made.frame ?? "page"} ${made.margins ? "ph-margins" : ""}`} style={{ "--product": app.color } as CSSProperties}>
-    <header className="ph-bar">
-      <div className="ph-bar-start">
-        <button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
-          aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>
-        <a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>
-      </div>
-      <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
+  const Home = homeFrame();
+  const Bar = shellBarFrame();
+  return <Home variants={[`ph-frame-${made.frame ?? "page"}`, ...(made.margins ? ["ph-margins"] : [])]} style={{ "--product": app.color } as CSSProperties}
+    bar={<Bar
+      drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
+        aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
+      mark={<a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
+      search={<form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
         <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
         <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
           onChange={(event) => setQuery(event.target.value)}/>
         {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
           onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
-      </form>
-      <div className="ph-bar-end">
-        {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
-          onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
-        <AppPanels current={app.id}/>
-        <AppsLauncher current={app.id}/>
-        <AccountMenu/>
-      </div>
-    </header>
-
-    {!phone && drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
-    {phone ? <PhoneDrawer open={drawer} onClose={closeDrawer}>{navigation}</PhoneDrawer> : navigation}
-
-    <main>
-      {!templatesHidden && (!phone || gallery) && !searching && <section className="ph-templates" aria-labelledby="ph-templates-title">
+      </form>}
+      language={other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+        onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+      panels={<AppPanels current={app.id}/>}
+      launcher={<AppsLauncher current={app.id}/>}
+      account={<AccountMenu/>}/>}
+    navigation={<>
+      {!phone && drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
+      {phone ? <PhoneDrawer open={drawer} onClose={closeDrawer}>{navigation}</PhoneDrawer> : navigation}
+    </>}
+    templates={!templatesHidden && (!phone || gallery) && !searching && <section className="ph-templates" aria-labelledby="ph-templates-title">
         <div className="ph-templates-inner">
           <div className="ph-templates-head">
             <h2 id="ph-templates-title">{t("workspace.startANewKind", nounParams(label))}</h2>
@@ -224,8 +222,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
           </div>
         </div>
       </section>}
-
-      <section className="ph-recent" aria-labelledby="ph-recent-title">
+    recent={<section className="ph-recent" aria-labelledby="ph-recent-title">
         <div className={`ph-recent-head ${view}`}><div className="ph-width">
           <h2 id="ph-recent-title">{searching ? t("workspace.searchResults") : t("workspace.recentKinds", nounParams(plural))}</h2>
           <div className="ph-owner">
@@ -278,16 +275,15 @@ export default function ProductHome({ app, files }: AppPageProps) {
             </div>)}
           </Fragment>)}
         </div>}
-      </section>
-    </main>
-
-    {(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
+      </section>}
+    create={(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
       title={t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
-    {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
+    overlays={<>
+      {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}
       onSubmit={async (value) => { await updateFile(renaming.id, { name: value }); setNotice("workspace.nameSaved"); }}/>}
     {dialog === "picker" && <FilePicker kind={kind} files={files} onClose={() => setDialog(undefined)}/>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
-  </div>;
+    </>}/>;
 }

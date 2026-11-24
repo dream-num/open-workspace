@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { taskStates, type TaskState } from "@open-workspace/core/task";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { taskSchema } from "@open-workspace/server-core/tasks/capabilities";
@@ -58,6 +58,39 @@ const eventSchema: JsonSchema = {
   properties: { id: { type: "string" }, type: { type: "string" }, subject: { type: "string" }, time: { type: "string" }, actorid: { type: "string" }, correlationid: { type: "string" }, data: {} },
 };
 
+/** What picks records of the audit, for the page and for an export (ENT-015). */
+type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number };
+const auditQuery = {
+  actor: { type: "string", description: "The id of the person, app or service that acted." },
+  capability: { type: "string", description: "One capability, by its whole id." },
+  outcome: { type: "string", description: "done, or the code a call was refused with." },
+  kind: { type: "string", description: "A kind of action, as the start of capabilities' ids: drive. for everything about files, drive.file.download for downloads, drive.admin. for what administrators did to files." },
+  resource: { type: "string", description: "The id of the file or other resource the records are about." },
+  from: { type: "number", description: "The start of the period, in milliseconds since 1970, included." },
+  to: { type: "number", description: "The end of the period, in milliseconds since 1970, not included." },
+} as const;
+/** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
+const EXPORT_MOST = 10_000;
+
+const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id"];
+/**
+ * A field as CSV writes it (RFC 4180): quoted when it holds a comma, a quote or a line break. A field a spreadsheet
+ * would take for a formula is written as text, with a leading apostrophe, as OWASP's CSV injection advice has it:
+ * a name in the audit is whatever someone typed.
+ */
+function csvField(value: string | number | undefined) {
+  let text = value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+export function auditCsv(records: AuditRecord[]) {
+  const rows = records.map((record) => [
+    new Date(record.at).toISOString(), record.actor.id, record.actor.name, record.actor.kind, record.delegation?.name, record.channel, record.capability, record.outcome,
+    record.operation?.resource?.type, record.operation?.resource?.id, record.requestId, record.correlationId, record.taskId,
+  ].map(csvField).join(","));
+  return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
+}
+
 export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events }): Capability[] {
   const { tasks, audit, events } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -68,14 +101,50 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     return task;
   };
   const found: Capability[] = [];
-  if (audit) found.push(capability<{ actor?: string; capability?: string; outcome?: string; before?: string; limit?: number }>({
+  if (audit) found.push(capability<AuditQuery & { before?: string; limit?: number }>({
     ...query, id: "admin.audit.list",
-    description: "The organization's audit log, newest first: every command run and every call refused, with who, through what, as part of which request and chain, and how it ended. Filter by actor, capability or outcome; `before` is the last record of the page before.",
-    input: { type: "object", additionalProperties: false, properties: { actor: { type: "string" }, capability: { type: "string" }, outcome: { type: "string" }, before: { type: "string" }, limit } },
+    description: "The organization's audit log, newest first: every command run and every call refused, with who, through what, as part of which request and chain, and how it ended. Filter by a period, a person, a file, a kind of action, a capability or an outcome; `before` is the last record of the page before.",
+    input: { type: "object", additionalProperties: false, properties: { ...auditQuery, before: { type: "string" }, limit } },
     output: { type: "array", items: auditSchema },
   }, async (input, context) => {
     administering(context);
     return audit.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100 });
+  }), capability<AuditQuery & { format: "csv" | "json"; limit?: number }>({
+    ...query, id: "admin.audit.export", audited: true,
+    description: "The organization's audit log as a file to keep: the records a period, a person, a file and a kind of action pick, newest first, as CSV or JSON, with the file's name and media type. At most `limit` records (10,000 unless fewer are asked for); `truncated` says when there were more. For the organization's administrators (ENT-015).",
+    input: {
+      type: "object", required: ["format"], additionalProperties: false,
+      properties: { ...auditQuery, format: { enum: ["csv", "json"], description: "csv for a spreadsheet, json for a program." }, limit: { type: "integer", minimum: 1, maximum: EXPORT_MOST } },
+      examples: [{ format: "csv", from: 1767225600000, to: 1769904000000, kind: "drive." }],
+    },
+    output: {
+      type: "object", required: ["name", "mediaType", "content", "count", "truncated"],
+      properties: {
+        name: { type: "string", description: "A file name for the export, with the organization's records' period." },
+        mediaType: { type: "string", description: "text/csv or application/json." },
+        content: { type: "string", description: "The export itself: CSV with a header row, or a JSON array of audit records." },
+        count: { type: "integer", description: "How many records it holds." },
+        truncated: { type: "boolean", description: "Whether more records matched than it holds." },
+      },
+    },
+  }, async ({ format, limit: most = EXPORT_MOST, ...filter }, context) => {
+    administering(context);
+    const records: AuditRecord[] = [];
+    let before: string | undefined;
+    let truncated = false;
+    // Page by page, so that a large export never asks the database for everything at once.
+    while (records.length <= most) {
+      const page = await audit.list({ workspace: context.workspace, ...filter, ...(before ? { before } : {}), limit: 500 });
+      records.push(...page);
+      if (page.length < 500) break;
+      before = page[page.length - 1].id;
+    }
+    if (records.length > most) { records.length = most; truncated = true; }
+    const day = (time: number) => new Date(time).toISOString().slice(0, 10);
+    const span = records.length ? `${day(records[records.length - 1].at)}-${day(records[0].at)}` : "empty";
+    return format === "json"
+      ? { name: `audit-${span}.json`, mediaType: "application/json", content: JSON.stringify(records), count: records.length, truncated }
+      : { name: `audit-${span}.csv`, mediaType: "text/csv", content: auditCsv(records), count: records.length, truncated };
   }));
   if (events) found.push(capability<{ type?: string; before?: string; limit?: number }>({
     ...query, id: "admin.event.list",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -14,6 +14,8 @@ interface AuditRecord {
   id: string; at: number; actor: { id: string; name: string; kind: string }; channel: string; capability: string; outcome: string; requestId: string; correlationId?: string; taskId?: string;
   /** The app the person acted through. */
   delegation?: { client: string; name: string };
+  /** The file or other resource the record is about. */
+  operation?: { resource?: { type: string; id: string } };
 }
 interface QueueStats { queue: { name: string; concurrency: number; maxWaiting: number; organizationShare: number }; counts: Record<string, number>; runningHere: number; restingUntil?: number }
 
@@ -22,7 +24,37 @@ function useWhen() {
   return (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(time);
 }
 
-/** Reporting › Audit and investigation: who did what, through what, and how it ended. */
+/**
+ * The kinds of action the audit is filtered by: the start of the capabilities' ids each covers (ENT-015). They are
+ * written from the module's name because they are capability ids, which the page's check of messages would otherwise
+ * take for message ids, as it does not for a capability named to `capability(...)`.
+ */
+const drive = (rest: string) => `drive.${rest}`;
+const KINDS = [
+  [drive(""), "admin.audit.kind.files"],
+  [drive("file.download"), "admin.audit.kind.downloads"],
+  [drive("access."), "admin.audit.kind.sharing"],
+  [drive("admin."), "admin.audit.kind.administration"],
+  ["identity.", "admin.audit.kind.signIn"],
+] as const;
+
+/** A day of the date field as the start of that day where the administrator is, in milliseconds. */
+const dayStart = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
+
+/** Offers a text as a file to keep, as a download from the page. */
+function keep(name: string, mediaType: string, content: string) {
+  const address = URL.createObjectURL(new Blob([content], { type: mediaType }));
+  const link = Object.assign(document.createElement("a"), { href: address, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(address), 1000);
+}
+
+/**
+ * Reporting › Audit and investigation: who did what, through what, and how it ended. It answers for a period and a
+ * person or a file, by a kind of action, and exports what it shows as CSV or JSON (ENT-015).
+ */
 export function Audit() {
   const t = useT();
   const when = useWhen();
@@ -31,31 +63,68 @@ export function Audit() {
   const [failure, setFailure] = useState("");
   const [outcome, setOutcome] = useState("");
   const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("");
+  const [person, setPerson] = useState("");
+  const [file, setFile] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [exporting, setExporting] = useState(false);
   const page = 100;
+  const filter = useMemo(() => {
+    const start = dayStart(from);
+    // The last day chosen is included: the period ends where the next day starts.
+    const end = dayStart(to);
+    return {
+      ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}), ...(kind ? { kind } : {}),
+      ...(person.trim() ? { actor: person.trim() } : {}), ...(file.trim() ? { resource: file.trim() } : {}),
+      ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end + 24 * 60 * 60 * 1000 } : {}),
+    };
+  }, [outcome, search, kind, person, file, from, to]);
   const load = useCallback((before?: string) => {
-    capability<AuditRecord[]>("admin.audit.list", { ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}), ...(before ? { before } : {}), limit: page })
+    capability<AuditRecord[]>("admin.audit.list", { ...filter, ...(before ? { before } : {}), limit: page })
       .then((found) => { setRecords((shown) => before ? [...(shown ?? []), ...found] : found); setMore(found.length === page); setFailure(""); })
       .catch((error: unknown) => setFailure(errorText(error)));
-  }, [outcome, search]);
+  }, [filter]);
   useEffect(() => load(), [load]);
+  const download = (format: "csv" | "json") => {
+    setExporting(true);
+    capability<{ name: string; mediaType: string; content: string }>("admin.audit.export", { ...filter, format })
+      .then((made) => keep(made.name, made.mediaType, made.content))
+      .catch((error: unknown) => setFailure(errorText(error)))
+      .finally(() => setExporting(false));
+  };
   return <>
     <h1>{t("admin.audit.title")}</h1>
     <p className="ad-lead">{t("admin.audit.lead")}</p>
-    <form className="ad-filters" onSubmit={(event) => { event.preventDefault(); load(); }}>
-      <input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/>
-      <select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+    <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); load(); }}>
+      <label className="ad-field">{t("admin.audit.from")}<input className="ad-input" aria-label={t("admin.audit.from")} type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.to")}<input className="ad-input" aria-label={t("admin.audit.to")} type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.kind")}<select className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+        <option value="">{t("admin.audit.anyKind")}</option>
+        {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
+      </select></label>
+      <label className="ad-field">{t("admin.audit.capability")}<input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.outcome")}<select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
         <option value="">{t("admin.audit.anyOutcome")}</option>
         {["done", "forbidden", "invalid_input", "not_found", "conflict", "unavailable", "internal"].map((code) => <option key={code} value={code}>{t(`admin.outcome.${code}`)}</option>)}
-      </select>
+      </select></label>
+      <div className="ad-audit-export">
+        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("csv")}>{t("admin.audit.exportCsv")}</button>
+        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("json")}>{t("admin.audit.exportJson")}</button>
+      </div>
     </form>
+    <p className="ad-hint">{t("admin.audit.copiesLeft")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <table className="ad-table" aria-label={t("admin.audit.title")}>
-      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
+      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
       <tbody>{records.map((record) => <tr key={record.id}>
         <td>{when(record.at)}</td>
         <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name }) : record.actor.name}</td>
         <td><code className="ad-code" title={record.correlationId ? t("admin.audit.chain", { id: record.correlationId }) : undefined}>{record.capability}</code></td>
+        <td>{record.operation?.resource ? <button type="button" className="ad-link" onClick={() => setFile(record.operation!.resource!.id)}><code className="ad-code">{record.operation.resource.id}</code></button> : null}</td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
       </tr>)}</tbody>

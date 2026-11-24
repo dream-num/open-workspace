@@ -28,6 +28,8 @@ import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/ou
 import { agentAccounts } from "./agents.ts";
 import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { checkLogoutToken, LogoutTokenError, seenTokens } from "./back-channel.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -41,11 +43,28 @@ import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
  * taken from the provider at every sign-in, so a change there shows here.
  */
 
+/** The longest a session lives, whatever an organization sets: the most `identity.sessionMaxHours` allows. */
 const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+/** What a session that ended for its organization's maximum, or by the provider's word, is recorded as (ENT-011, ENT-015). */
+export const SESSION_ENDED_AUDIT = "identity.session.end";
+
+/**
+ * How long a session may last in an organization (ENT-011). 14 days by default, the default length of a Google
+ * Workspace web session; an administrator sets it between an hour and 30 days. A session counts from when its person
+ * signed in, and is held to the maximum of the organization it works in.
+ */
+export const sessionSettings: ConfigDefinition[] = [{
+  key: "identity.sessionMaxHours", version: 1, type: "integer", label: "Longest a session lasts",
+  description: "Hours after signing in that a person must sign in again, in this organization. Google Workspace's default is 14 days (336 hours).",
+  default: 336, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
+}];
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
 const planned = ["password", "oauth2", "saml"];
+/** Where a provider posts its logout tokens: beside the address it sends people back to. */
+export const backChannelLogout = (method: string) => `${routes.signIn(method)}/back-channel-logout`;
 /** The ways to run with accounts: a company's provider alone, or accounts of the workspace's own with or without one. */
 const WITH_ACCOUNTS = ["oidc", "accounts"];
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -70,7 +89,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
-      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings],
+      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings],
       events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents)],
     },
     start(context, services) {
@@ -186,11 +205,28 @@ export function accounts(config: Config, repository: AccountsRepository, members
     });
   }
 
+  /**
+   * Whether a session has outlived the maximum of the organization it works in (ENT-011). No organization allows less
+   * than an hour, so a session younger than that is not asked about.
+   */
+  async function outlived(holder: SessionHolder, now: number) {
+    if (installation || holder.signedInAt === undefined || now - holder.signedInAt <= HOUR) return false;
+    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace);
+    const hours = await extra.configuration?.value<number>("identity.sessionMaxHours", workspace ? { organization: workspace.id } : undefined).catch(() => undefined) ?? 336;
+    return now - holder.signedInAt > hours * HOUR;
+  }
+
   /** The person a request's session is, with the organization it works in. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
-    const holder = token ? await repository.session(sessionId(token), Date.now()) : undefined;
+    const now = Date.now();
+    let holder = token ? await repository.session(sessionId(token), now) : undefined;
+    if (holder && token && await outlived(holder, now)) {
+      // Signing in again is asked for: the session ends, and the page finds nobody signed in.
+      await repository.removeSession(sessionId(token));
+      holder = undefined;
+    }
     if (installation && holder && !(await memberships.of(holder.user.id)).length) {
       await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
     }
@@ -218,6 +254,22 @@ export function accounts(config: Config, repository: AccountsRepository, members
       return cookie(sessionCookie, "", { seconds: 0, secure });
     },
   });
+  /**
+   * Ends every session of a person and every token their apps hold, as the provider's back-channel logout asks, and
+   * records it in each of their organizations' audit logs. Their grants stand: once they may sign in again, an app
+   * asks for a token again without asking them to allow it again.
+   */
+  async function endEverything(user: User, requestId: string, now: number) {
+    await repository.removeSessionsOf(user.id);
+    for (const { grant } of await extra.apps?.grantsOf(user.id) ?? []) await extra.apps!.revokeTokensOf(grant.id, now);
+    for (const workspace of await memberships.of(user.id).catch(() => [])) {
+      await extra.audit?.add({
+        id: randomUUID(), workspace: workspace.id, at: now, actor: { id: user.id, name: user.name, kind: "person" }, channel: "http",
+        capability: SESSION_ENDED_AUDIT, outcome: "done", requestId, operation: { service: "identity", onBehalfOf: user.id },
+      }).catch(() => undefined);
+    }
+  }
+
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
   async function startSession(userId: string, now: number) {
     const token = randomBytes(32).toString("base64url");
@@ -354,6 +406,45 @@ export function accounts(config: Config, repository: AccountsRepository, members
         return reply.header("Set-Cookie", cookie(sessionCookie, "", { seconds: 0, secure })).code(204).send();
       });
 
+      // OpenID Connect Back-Channel Logout 1.0 (ENT-011, EAT-10): the company's provider signs a person out of the
+      // workspace, server to server, when they sign out there or are disabled. Every session of theirs ends, and every
+      // token their apps hold, so that someone the company let go reaches nothing within the minute.
+      const seen = seenTokens();
+      for (const way of providers) {
+        const logout = way.logout;
+        if (!logout) continue;
+        void app.register(async (scope) => {
+          scope.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, body, done) => {
+            done(null, Object.fromEntries(new URLSearchParams(body as string)));
+          });
+          scope.post<{ Body: { logout_token?: string } }>(backChannelLogout(way.id), {
+            schema: {
+              summary: "Back-channel logout", tags: ["identity"],
+              description: "Where the company's OpenID Connect provider posts a logout token (OpenID Connect Back-Channel Logout 1.0). The person it names is signed out of every session, and their apps' tokens end. Answers 200 when the token was taken, 400 when it was not.",
+            },
+          }, async (request, reply) => {
+            reply.header("Cache-Control", "no-store");
+            const now = Date.now();
+            const token = typeof request.body?.logout_token === "string" ? request.body.logout_token : "";
+            try {
+              const claims = await checkLogoutToken(token, { issuer: await logout.issuer(), audience: logout.audience, now, keys: logout.keys, seen });
+              // Sessions are kept by account and not by the provider's session id: a person the provider signs out is
+              // signed out here everywhere, as section 2.7 asks when the token names a subject.
+              if (!claims.subject) throw new LogoutTokenError("This workspace signs people out by subject; the logout token names none.");
+              const user = await repository.userOf(claims.issuer, claims.subject);
+              if (user) await endEverything(user, request.id, now);
+              return reply.code(200).send();
+            } catch (error) {
+              if (!(error instanceof LogoutTokenError)) {
+                console.warn(`A back-channel logout could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+                return reply.code(400).send({ error: "invalid_request", error_description: "The logout token could not be checked now." });
+              }
+              return reply.code(400).send({ error: "invalid_request", error_description: error.message });
+            }
+          });
+        });
+      }
+
       apps?.serve(app);
       selfKept?.serve(app);
       return {
@@ -361,6 +452,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
         notes: () => installation ? [] : [
           ...(own ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),
+          ...(providers.some((entry) => entry.logout) ? [`To sign people out when they are disabled at the provider, give it the back-channel logout address ${page.origin}${backChannelLogout(providers[0].id)}`] : []),
         ],
       };
     },

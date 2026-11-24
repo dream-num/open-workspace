@@ -99,6 +99,8 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
+- A handover (EN1, ENT-014) hands Drive's files and shared drives only. A leaver's flows and sites belong to `modules/automation` and `modules/sites`, which EN1 could not change; the clean place is a port in server-core that each module answers for its own things, called by `drive.admin.owner.transfer` or by an `organization.member.handover` above them. The handover runs in the call, not as a task: an organization with tens of thousands of files would need it as a task with progress
+- The page moving a browser's files (`platform/client-core/src/storage/remote.ts`) does not ask `drive.move.verify` after it finishes; the report is there for programs and administrators. Showing it to the person is the next step
 - An organization's storage quota does not exist yet (below): a resumable upload asks the largest upload at its start and before it commits, and will ask a quota at the same two places once there is one (K4)
 - A session's lifetime is a constant with its source, Google Drive's week, not yet a setting: a setting's label and description are translated in Admin's catalog, which is another part's, and the store's own sweep of pending objects uses the same week. Tus's own creation (`POST` with `Upload-Length` and `Upload-Metadata`) and its checksum extension per part are not offered; a tus client library needs the start done by `drive.upload.start` (K4)
 

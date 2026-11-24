@@ -42,6 +42,8 @@ export interface AuditRecord {
     ending?: string;
     /** For a residency check that refused: what was about to be done with the data, and where (region.ts). */
     residency?: { action: "store" | "process" | "send"; organizationRegion: string; region?: string; destination?: string };
+    /** For something handed from one owner to another (ENT-014): whose it was and whose it became, by their ids. */
+    handover?: { from: string; to: string };
     /** For a call a person's agent was refused or asked about: the rule of the agent's that decided, and who set it (decision 0042). */
     rule?: { key: string; level: string; decision: "forbidden" | "ask" };
   };
@@ -52,6 +54,14 @@ export interface AuditFilter {
   actor?: string;
   capability?: string;
   outcome?: string;
+  /** Records whose capability starts with this, such as `drive.` or `drive.admin.`: a kind of action (ENT-015). */
+  kind?: string;
+  /** Records about this resource, by its id: `operation.resource.id` (ENT-015). */
+  resource?: string;
+  /** Records at or after this time, in milliseconds since 1970 (ENT-015). */
+  from?: number;
+  /** Records before this time, in milliseconds since 1970 (ENT-015). */
+  to?: number;
   /** Only records before this one, for the next page. */
   before?: string;
   limit: number;
@@ -72,9 +82,11 @@ export function memoryAudit(): AuditRepository {
     async add(record, options) {
       if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
     },
-    async list({ workspace, actor, capability, outcome, before, limit }) {
+    async list({ workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) {
       const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
-        && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome));
+        && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome)
+        && (!kind || record.capability.startsWith(kind)) && (!resource || record.operation?.resource?.id === resource)
+        && (from === undefined || record.at >= from) && (to === undefined || record.at < to));
       const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((record) => structuredClone(record));
     },

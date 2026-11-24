@@ -108,17 +108,22 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
 }
 
 export function sqliteAudit(database: SqliteDatabase): AuditRepository {
-  const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   const add = database.prepare(insert);
   const addOnce = database.prepare(`${insert} ON CONFLICT(id) DO NOTHING`);
   return repositoryOf<AuditRepository>(database, {
     add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
-    list: ({ workspace, actor, capability, outcome, before, limit }) => {
+    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (actor) { where.push("actor_id = ?"); values.push(actor); }
       if (capability) { where.push("capability = ?"); values.push(capability); }
       if (outcome) { where.push("outcome = ?"); values.push(outcome); }
+      // A prefix compared as text, so that `%` and `_` in it are themselves and not patterns.
+      if (kind) { where.push("substr(capability, 1, length(?)) = ?"); values.push(kind, kind); }
+      if (resource) { where.push("resource_id = ?"); values.push(resource); }
+      if (from !== undefined) { where.push("at >= ?"); values.push(from); }
+      if (to !== undefined) { where.push("at < ?"); values.push(to); }
       if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM audit_log WHERE id = ?), 0)"); values.push(before); }
       return (database.prepare(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as AuditRow[]).map(auditRow);
     },

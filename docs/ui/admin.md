@@ -254,6 +254,20 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 
 What differs here is in "What differs" above and in each table's last column. The console's own conventions that this application does not follow on purpose: organizational units, and a settings page per service reached from a list of services rather than one page per module.
 
+## Handing over (EN1)
+
+Directory › Users removes a member with the "Transfer data" step of Google's Delete user dialog (ENT-014): under the dialog's lead, a section "Transfer data" with "Drive and Docs" on by default and "Transfer to", a select of the organization's active members, required while the transfer is on; the destructive action stays disabled until a successor is chosen. The handing over runs first (`drive.admin.owner.transfer`), then the removal. The section is a `fieldset` with a 1px `#c4c7c5` line above it and 16px of space, its legend 500 14px/20px `#1f1f1f`, the note 12px/16px `#444746`, the fields as the organization's other dialogs draw them (`og-field`, `og-check`).
+
+Not measured: Google's Delete user dialog with "Transfer data" was not captured for this package (the agent that built it had no access to the console). What differs, from Google's published help rather than a measure: Google lists Drive and Docs, Calendar, Looker Studio and others with a checkbox each and transfers in the background with a status in the user's page; here Drive and Docs is the only kind, since flows and sites are not handed over yet, and the transfer finishes before the dialog closes. The next person with access measures the dialog at 1440x900 and 390x844 and records it here.
+
+## Audit (EN1)
+
+Reporting › Audit and investigation answers for a period, a person, a file and a kind of action, and exports what it shows (ENT-015). Above the table, labelled fields that wrap: From and To (dates; To is included), Person (an id), File (an id), Kind (Everything about files, Downloads, Sharing, Administration of files, Signing in and accounts), Action and Outcome as before, and at the end Export CSV and Export JSON as the console's outlined buttons. A column "About" names the file a record is about; choosing it filters the log to that file. A note under the filters says a downloaded or printed copy cannot be taken back and that every download is recorded (ENT-013). On a phone each field takes the whole width.
+
+Fields are 40px high, radius 4px, 1px `#747775`, 14px/20px, their labels 500 12px/16px `#444746` with 4px between; 12px between rows of fields and 8px between fields. These are the console's own measures already recorded above for this application's inputs, not new ones.
+
+Not measured: Google's Drive log events with its filters and export were not captured for this package. What differs from the search card measured on 2026-11-23 (above): Google adds filters one by one as chips from "+ Add a filter" and searches with SEARCH; here the common filters are always shown and the log follows them as they change. Google's "Export all" goes to Sheets or CSV in the background; here it is a file the page downloads, at most 10,000 records, with `truncated` saying when there were more.
+
 ## Group administrators
 
 W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.

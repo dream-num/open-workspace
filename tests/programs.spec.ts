@@ -96,8 +96,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_todo_create", "flowsfixture_todo_list",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
-    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1).
-    "mail_status_get", "mail_mailbox_list",
+    // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
+    // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
+    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
+    "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",

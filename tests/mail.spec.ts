@@ -1,11 +1,16 @@
-import { expect, test } from "@playwright/test";
-import { api, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
  * Apps, not configured, with the three ways on and its settings under them; a member of the organization reaches none
  * of it, in the page or through its capabilities. The local test with Alice and Bob runs against the JMAP stand-in in
  * apps/api/src/mail.test.ts and apps/server/mail.test.ts, since the servers here have no mail server.
+ *
+ * Web Mail (E2; MAT-02, MAT-04's switching, MAT-15's search) runs against the JMAP stand-in of tests/support, started
+ * here as a process of its own and connected as the local test by the organization's settings, then set off again.
  */
 
 test("MAT-01: an administrator sees Mail not configured in Admin, and a member cannot reach it", async ({ browser }) => {
@@ -47,6 +52,182 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
     expect(status2.ok()).toBe(true);
     expect(await status2.json()).toMatchObject({ mode: "off", configured: false });
   } finally {
+    await closeAccounts(accounts);
+  }
+});
+
+const SECRET = "mail-spec-secret";
+const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPORT = "support@openworkspace.test";
+let standIn: { address: string; child: ChildProcess } | undefined;
+test.afterAll(() => { standIn?.child.kill(); });
+
+async function startStandIn() {
+  if (standIn) return standIn.address;
+  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
+  standIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
+  return standIn.address;
+}
+/** Sets one of the organization's settings against the version it has now. */
+async function setting(page: Page, key: string, value: unknown) {
+  const settings = await call<{ key: string; own?: { version: number } }[]>(page, "admin.setting.list", { scope: "organization" });
+  await call(page, "admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 });
+}
+/** Opens the menu of mailboxes from the current mailbox's address at the top right, and chooses one. */
+async function switchTo(page: Page, from: string, to: string) {
+  await page.getByRole("button", { name: `Mailbox: ${from}` }).click();
+  const menu = page.getByRole("menu", { name: "Mailboxes" });
+  await expect(menu.getByRole("menuitemradio", { name: new RegExp(from.replace(/[.@]/g, "\\$&")) })).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: new RegExp(to.replace(/[.@]/g, "\\$&")) }).click();
+  await expect(page.getByRole("button", { name: `Mailbox: ${to}` })).toBeVisible();
+}
+
+test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, replied to as it, searched, and taken away", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  try {
+    // The organization's mail server is the local test on this machine: the stand-in, with Alice and Bob.
+    const address = await startStandIn();
+    await setting(hedy, "mail.stalwart.mode", "test");
+    await setting(hedy, "mail.stalwart.url", address);
+    await setting(hedy, "mail.stalwart.secret", SECRET);
+    // What an earlier run left behind is cleared: the workspace keeps shared mailboxes, the stand-in starts afresh.
+    for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list")).shared) await call(hedy, "mail.shared.remove", { mailbox: shared.address });
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
+    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+
+    // The administrator makes support@ in Admin › Apps › Mail, lets Ada read and send, and Grace only read.
+    await visit(hedy, "#/admin/p/mail.settings");
+    await expect(hedy.getByRole("region", { name: "Status" })).toContainText("Local test running");
+    const people = hedy.getByRole("table", { name: "People's mailboxes" });
+    await expect(people.getByRole("row", { name: /Ada Lovelace/ })).toContainText(ALICE);
+    const sharedRegion = hedy.getByRole("region", { name: "Shared mailboxes" });
+    await sharedRegion.getByLabel("Address", { exact: true }).fill(SUPPORT);
+    await sharedRegion.getByLabel("Name", { exact: true }).fill("Support");
+    await sharedRegion.getByRole("button", { name: "Create shared mailbox" }).click();
+    const support = sharedRegion.getByRole("region", { name: SUPPORT });
+    await expect(support).toContainText("No members yet.");
+    for (const name of ["Ada Lovelace", "Grace Hopper"]) {
+      await support.getByLabel("Add a member, who may read").selectOption({ label: name });
+      await support.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(support.getByRole("checkbox", { name: `${name} may read its mail` })).toBeChecked();
+    }
+    await support.getByRole("checkbox", { name: "Ada Lovelace may send as its address" }).click();
+    await expect(support.getByRole("checkbox", { name: "Ada Lovelace may send as its address" })).toBeChecked();
+    await expect(support.getByRole("checkbox", { name: "Grace Hopper may send as its address" })).not.toBeChecked();
+
+    // A customer, here Grace from bob@, writes to support@ with a file.
+    await call(grace, "mail.message.send", { mailbox: BOB, to: [SUPPORT], subject: "Help please", text: "My sheet will not open.", attachments: [{ name: "screen.txt", type: "text/plain", content: Buffer.from("screenshot").toString("base64") }] });
+
+    // Ada's Web Mail opens her own inbox; support@ is one step away in the menu of mailboxes.
+    await visit(ada, "#/mail");
+    await expect(ada.getByRole("button", { name: `Mailbox: ${ALICE}` })).toBeVisible();
+    await expect(ada.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
+    await switchTo(ada, ALICE, SUPPORT);
+    await expect(ada).toHaveURL(/#\/mail\/support%40openworkspace\.test\/inbox$/);
+    const adaList = ada.getByRole("list", { name: "Messages" });
+    await adaList.getByRole("link", { name: /Help please/ }).click();
+    await expect(ada.getByRole("heading", { name: "Help please", level: 2 })).toBeVisible();
+    await expect(ada.getByText("My sheet will not open.")).toBeVisible();
+    await expect(ada.getByRole("list", { name: "Attachments" })).toContainText("screen.txt");
+
+    // Ada replies: the composer says it goes from support@, and it does.
+    await ada.getByRole("button", { name: "Reply", exact: true }).click();
+    const composer = ada.getByRole("dialog", { name: "Re: Help please" });
+    await expect(composer.locator("output")).toHaveText(`Support <${SUPPORT}>`);
+    await composer.getByRole("textbox", { name: "Message" }).fill("Try reloading it.");
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+    await expect(ada.getByRole("region", { name: `Message from ${SUPPORT}` })).toContainText("Try reloading it.");
+
+    // Grace opens support@ from her menu and finds Ada's reply in its sent mail; she may not reply as it.
+    await visit(grace, "#/mail");
+    await switchTo(grace, BOB, SUPPORT);
+    await grace.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent" }).click();
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Re: Help please/ }).click();
+    await expect(grace.getByText("Try reloading it.")).toBeVisible();
+    await expect(grace.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
+    await expect(grace.getByText("You may read this mailbox, not send as it.").first()).toBeVisible();
+    // The server refuses her send as support@ all the same.
+    const refused = await grace.request.post(api("capabilities/mail.message.send"), { data: { mailbox: SUPPORT, to: [ALICE], subject: "From Grace", text: "?" } });
+    expect(refused.status()).toBe(403);
+    // The audit names Ada as who sent as support@.
+    const audit = await call<{ actor: { id: string }; capability: string }[]>(hedy, "admin.audit.list", { resource: SUPPORT });
+    expect(audit.length).toBeGreaterThan(0);
+    expect(audit.map((record) => [record.actor.id, record.capability])).toContainEqual([idOf("Ada Lovelace"), "mail.message.reply"]);
+    expect(audit.every((record) => record.actor.id === idOf("Ada Lovelace"))).toBe(true);
+
+    // MAT-15's search, in the mailbox in use: by sender, dates and files together in support@, and nothing of it in alice@.
+    await visit(ada, `#/mail/${encodeURIComponent(SUPPORT)}/inbox`);
+    const today = new Date();
+    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+    const day = (date: Date) => `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getDate()).padStart(2, "0")}`;
+    const search = ada.getByRole("searchbox", { name: "Search mail" });
+    await search.fill(`from:bob has:attachment after:${day(yesterday)}`);
+    await search.press("Enter");
+    await expect(ada.getByText(/^Results for /)).toBeVisible();
+    await expect(ada.getByRole("list", { name: "Messages" }).getByRole("link")).toHaveCount(1);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Help please");
+    await search.fill(`from:bob has:attachment before:${day(yesterday)}`);
+    await search.press("Enter");
+    await expect(ada.getByText("No messages matched your search.")).toBeVisible();
+    // The options say the same, each condition offered.
+    await ada.getByRole("button", { name: "Show search options" }).click();
+    const options = ada.getByRole("dialog", { name: "Show search options" });
+    await expect(options.getByLabel("From")).toHaveValue("bob");
+    await expect(options.getByLabel("Has attachment")).toBeChecked();
+    await options.getByRole("button", { name: "Cancel" }).click();
+    await switchTo(ada, SUPPORT, ALICE);
+    await expect(ada).toHaveURL(/#\/mail\/alice%40openworkspace\.test\/inbox$/);
+    await expect(ada.getByText("Help please")).toHaveCount(0);
+
+    // MAT-04's switching: a draft keeps the mailbox it was started in, and each mailbox shows only its own.
+    await switchTo(ada, ALICE, SUPPORT);
+    await ada.getByRole("button", { name: "Compose" }).click();
+    const fresh = ada.getByRole("dialog", { name: "New Message" });
+    await expect(fresh.locator("output")).toHaveText(`Support <${SUPPORT}>`);
+    await fresh.getByPlaceholder("Subject").fill("Draft for support");
+    await switchTo(ada, SUPPORT, ALICE);
+    await expect(ada.getByRole("dialog")).toHaveCount(0);
+    await ada.getByRole("button", { name: "Compose" }).click();
+    await expect(ada.getByRole("dialog", { name: "New Message" }).locator("output")).toHaveText(`Ada Lovelace <${ALICE}>`);
+    await ada.getByRole("button", { name: "Discard draft" }).click();
+    await switchTo(ada, ALICE, SUPPORT);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Help please");
+    await ada.getByRole("button", { name: "Compose" }).click();
+    await expect(ada.getByRole("dialog", { name: "Draft for support" }).locator("output")).toHaveText(`Support <${SUPPORT}>`);
+    await ada.getByRole("button", { name: "Discard draft" }).click();
+
+    // On a phone's width Web Mail stays inside it, and the menu of mailboxes still opens.
+    await ada.setViewportSize({ width: 390, height: 844 });
+    expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await ada.getByRole("button", { name: `Mailbox: ${SUPPORT}` }).click();
+    await expect(ada.getByRole("menu", { name: "Mailboxes" })).toBeInViewport();
+    await ada.keyboard.press("Escape");
+    await ada.setViewportSize({ width: 1440, height: 900 });
+
+    // Grace's access is taken away: after a refresh the menu no longer lists support@, and opening it is refused.
+    await visit(hedy, "#/admin/p/mail.settings");
+    await hedy.getByRole("region", { name: SUPPORT }).getByRole("button", { name: "Remove Grace Hopper" }).click();
+    await expect(hedy.getByRole("region", { name: SUPPORT }).getByRole("checkbox", { name: "Grace Hopper may read its mail" })).toHaveCount(0);
+    await visit(grace, "#/mail");
+    await grace.getByRole("button", { name: `Mailbox: ${BOB}` }).click();
+    await expect(grace.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitemradio")).toHaveCount(1);
+    await grace.keyboard.press("Escape");
+    await visit(grace, `#/mail/${encodeURIComponent(SUPPORT)}/inbox`);
+    await expect(grace.getByRole("alert")).toContainText(`You may not use the mailbox ${SUPPORT}`);
+  } finally {
+    // The organization's mail is left as other tests expect it: no shared mailbox, nobody's mailbox, no mail server.
+    for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list").catch(() => ({ shared: [] }))).shared) await call(hedy, "mail.shared.remove", { mailbox: shared.address }).catch(() => undefined);
+    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
+    }
+    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });

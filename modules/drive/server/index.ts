@@ -427,11 +427,12 @@ export const files: ServerModule = {
           return reply.send(Readable.from(opened.bytes));
         }
         const stored = await repository.content(caller.workspace, file.id);
+        // A protected file's content reaches only a browser approved for it, with a fresh proof (EN2), and so does the
+        // answer that it has none yet.
+        await access.guard(caller, file.id, !stored || stored.kind === "snapshot" ? "open" : "download");
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         if (!stored) return reply.code(204).send();
         if (file.driveId) await access.check(caller, file.id, "download");
-        // A protected file's content reaches only a browser approved for it, with a fresh proof (EN2).
-        await access.guard(caller, file.id, stored.kind === "snapshot" ? "open" : "download");
         reply.header(CONTENT_KIND, stored.kind);
         if (stored.kind === "snapshot") return reply.type("application/json").send(stored.body);
         // Bytes are read from the store of bytes, whole or in the one range asked for, as a player seeking in a video asks.

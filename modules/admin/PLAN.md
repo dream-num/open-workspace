@@ -32,6 +32,15 @@ Proves: A scenario of its own.
 
 Directory › Groups uses `organization.group.admin.groups` to limit delegated administrators to their own groups. Select a group to read its rules, preview a change or save against its current version. The same operations run over HTTP and, where the organization has opened administration to apps, MCP. The group change, version history and event commit together.
 
+## U4: Brand
+
+Needs: U1, W6. With `interfaces` and `platform/server-core`.
+
+1. The capabilities over the brand's settings: the brand as everyone's page reads it, its parts with their versions, a change of several together, a color measured, an image checked, kept and served. Done: `server/brand.ts`
+2. Account › Brand, with the page wearing the draft as its preview and a color that cannot be read kept from being saved. Done: `client/brand.tsx`, registered by `client/brand-page.ts`
+
+Proves: the brand example of EXT-10, in `apps/api/src/brand.test.ts` (HTTP and MCP, SQLite and PostgreSQL), `modules/admin/server/brand.test.ts` and `tests/brand.spec.ts`.
+
 ## X5 developer tools
 
 Security › Developer tools uses the installed capability and event definitions. On deployments with accounts, administrators select an app to see its active grants in their organization, including the person, scopes, grant date and last use. Revoking a selected grant uses K1’s token revocation and publishes an event in the same transaction. X1 supplies subscription controls and delivery history.

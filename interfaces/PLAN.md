@@ -44,6 +44,8 @@ Needs: U1, W6.
 
 Proves: The "change brand and navigation" example of EXT-10, as an acceptance test.
 
+Done. Step 1: the settings `workspace.brand.*` with their limits and defaults (`platform/server-core/src/config/brand.ts`), the pack's `shape` and `font` contexts and what follows a brand's color (`tools/tokens.mjs`, `google/tokens/`). Step 2: Admin › Account › Brand (`modules/admin/client/brand.tsx`), which wears the draft as its preview and cannot save a color the server measures as unreadable. The example runs as `apps/api/src/brand.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/brand.spec.ts` (the page).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../AGENTS.md#several-agents-at-once) asks for.

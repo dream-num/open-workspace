@@ -3,6 +3,7 @@ import { formatSize, typeLabel } from "./FileDetails";
 import { useLocale, useT } from "./i18n";
 import { ancestry, displayDate, type WorkspaceFile } from "./model";
 import { Modal } from "./shell";
+import { UserText } from "./text";
 
 export interface DetailsDialogProps { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }
 
@@ -21,7 +22,7 @@ export default function FileDetailsDialog({ file, files, onClose }: DetailsDialo
     ["workspace.details.modified", when(file.modifiedAt)], ["workspace.details.opened", when(file.openedAt)], ["workspace.details.created", when(file.createdAt)],
   ];
   return <Modal className="dr-details" labelledBy="dr-details-title" onClose={onClose}>
-    <h2 id="dr-details-title">{file.name}</h2>
+    <h2 id="dr-details-title"><UserText>{file.name}</UserText></h2>
     <dl>{rows.map(([label, value]) => <Fragment key={label}><dt>{t(label)}</dt><dd>{value}</dd></Fragment>)}</dl>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button></div>
   </Modal>;

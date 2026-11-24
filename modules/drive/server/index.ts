@@ -30,6 +30,7 @@ import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
+import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 
 /*
@@ -85,6 +86,10 @@ export const files: ServerModule = {
   manifest: {
     id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
     configuration: settings, events: fileEvents,
+    // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
+    // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
+    knowledge: { facts: [{ event: "files.file.created", source: { resource: "drive.file", id: "id" }, when: { field: "kind", notIn: ["folder", "project"] },
+      relations: [{ type: "authorOf", from: { actor: true }, to: { type: "Document", resource: "drive.file", id: "id" } }] }] },
   },
   async start({ app, config, allow }, services) {
     const blobs = services.get(BLOB_STORAGE).area("blobs");
@@ -521,6 +526,11 @@ export const files: ServerModule = {
         const { views } = await access.visible(callerOf(context));
         return views.filter((file) => !isTrashed(views, file))
           .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role }));
+      }),
+      capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
+        // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).
+        const { views } = await access.visible(callerOf(context));
+        return searchFiles(views, input, { locale: context.localization?.uiLocale });
       }),
       capability<{ id: string }>({
         ...query, id: "drive.file.read",

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatPerson, ConversationView, MeetingCard } from "@open-workspace/chat-contracts";
+import { CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -8,12 +8,13 @@ import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { createFile } from "@open-workspace/client-core/storage";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { chatApi, type Draft } from "./api";
+import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
+import { lazy, Suspense, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
-import type { ChatStorage } from "./local";
-import { createInputHistory, editMessage, readDraft, replaceText, type ComposerDraft, type TextSelection } from "./mentions";
+import type { ChatStorage, MicrophoneSends } from "./local";
+import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
 
 /*
@@ -21,13 +22,22 @@ import { Avatar, External } from "./Message";
  * mentions picked from the conversation's people (CHAT-010, CHAT-011). Enter sends and Shift+Enter starts a new line.
  * What is being written is kept on this device until it is sent, so that coming back from a file finds it (CAT-12).
  * Files go into the sender's Drive first, and before a card is sent the sender is told who cannot open it (CHAT-041).
+ *
+ * The microphone is the workspace's shared voice input with Chat's use (V3; docs/design/voice-input.md, section 8):
+ * what is said comes back as the composer's whole text and is sent through the composer's own path, so a spoken
+ * message is a typed one in every respect (VOI-030). On a phone it stands where Send is while the composer is empty
+ * (VOI-031). Its menu holds Chat's own choice: the microphone sends text, or records a voice message (VOI-034).
  */
+
+/** The shared voice input and Chat's recorder, each a chunk of its own, fetched when a composer shows it (VOI-053). */
+const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
+const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
 
-export function Composer({ drafts, conversation, thread, me, people, catalog, editing, onSend, onEdit, onCancelEdit, label, placeholder }: {
-  drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
-  editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
+export function Composer({ drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+  drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+  editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
   const t = useT();
@@ -159,7 +169,8 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
     void uploadFiles(images);
   }
 
-  function draftOf(): Draft {
+  function draftOf(from: ComposerDraft = writing): Draft {
+    const { text, picked } = from;
     const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.user === undefined);
     const mentions = picked.flatMap(({ user, start, length }) => user === undefined ? [] : [{ user, start, length }]).sort((a, b) => a.start - b.start);
     return {
@@ -170,8 +181,27 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
   }
   const empty = !text.trim() && !attached.length && !meeting;
 
-  async function submit(draft = draftOf(), checked = false, sentText = writing) {
-    if (busy || empty || attached.some((entry) => entry.uploading)) return;
+  // What the microphone sends, by the person's choice on this device; a voice message only where one may be sent.
+  const [sends, setSends] = useState<MicrophoneSends>(microphone.get);
+  // How often the composer itself sent what was said and kept to review: the voice input is made anew then, so that
+  // its last word, "ready to review", does not outlive the text it was about.
+  const [typedSends, setTypedSends] = useState(0);
+  const reviewing = useRef(false);
+  const voiceMessages = conversation.encrypted ? t("chat.voice.encrypted")
+    : conversation.may.voiceMessage && !conversation.may.voiceMessage.allowed ? t(`chat.why.${conversation.may.voiceMessage.why}`) : undefined;
+  const records = sends === "message" && !voiceMessages;
+  // Names likely to be said, for engines that take hints: the conversation's people (VOI-009).
+  const hints = people.map((person) => person.name.slice(0, VOICE_LIMITS.hintLength)).filter(Boolean).slice(0, VOICE_LIMITS.hints);
+  /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
+  function heard(next: string, ending: VoiceEnding) {
+    const said = spokenInto(writing, next.slice(0, MESSAGE_LIMIT));
+    if (ending === "send") { void submit(draftOf(said), false, said, true); return; }
+    reviewing.current = true;
+    write(said);
+  }
+
+  async function submit(draft = draftOf(), checked = false, sentText = writing, spoken = false) {
+    if (busy || (!draft.text && !draft.files?.length && !draft.meeting) || attached.some((entry) => entry.uploading)) return;
     setError("");
     if (editing) {
       setBusy(true);
@@ -197,6 +227,7 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
       }
     }
     setComposing({ text: "", picked: [] });
+    if (!spoken && reviewing.current) { reviewing.current = false; setTypedSends((count) => count + 1); }
     setMention(undefined);
     setAttached([]);
     setMeeting(undefined);
@@ -217,7 +248,8 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing) return;
+    // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
+    if (event.nativeEvent.isComposing || event.defaultPrevented) return;
     if (mention && (candidates.length || allowsAll)) {
       const count = candidates.length + (allowsAll ? 1 : 0);
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -238,6 +270,14 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
       void submit();
     }
   }
+
+  const choice = <label className="ch-mic-choice">{t("chat.voice.sends")}
+    <select value={records ? "message" : "text"} onChange={(event) => { const next = event.target.value as MicrophoneSends; microphone.set(next); setSends(next); }}>
+      <option value="text">{t("chat.voice.sendsText")}</option>
+      <option value="message" disabled={Boolean(voiceMessages)}>{t("chat.voice.sendsMessage")}</option>
+    </select>
+    {voiceMessages && <small>{voiceMessages}</small>}
+  </label>;
 
   return <div className={`ch-composer ${editing ? "editing" : ""}`}>
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
@@ -269,7 +309,7 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
           suggest(value, selectionStart);
         }} onKeyDown={keyDown} onPaste={pasted}
         onSelect={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}/>
-      <div className="ch-tools">
+      <div className="ch-tools" data-empty={empty}>
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
           <button type="button" onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
@@ -283,6 +323,11 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
         </span>
         <button type="button" aria-label={t("chat.uploadFromDevice")} title={t("chat.uploadFromDevice")} onClick={() => upload.current?.click()}><Upload size={20}/></button>
         <button type="button" aria-label={t("chat.addFromDrive")} title={t("chat.addFromDrive")} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
+        {!editing && <Suspense fallback={null}>
+          {records
+            ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={onVoice}>{choice}</VoiceRecorder>
+            : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}
+        </Suspense>}
         <span className="ch-grow"/>
         <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={editing ? t("chat.saveEdit") : t("chat.send")}
           disabled={empty || busy || attached.some((entry) => entry.uploading)} onClick={() => void submit()}><Send size={20}/></button>

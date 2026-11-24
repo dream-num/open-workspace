@@ -5,6 +5,7 @@ import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
+import type { KnowledgeDeclaration } from "@open-workspace/core/ontology";
 import type { Config } from "./config.ts";
 import type { ServerConfigDefinition } from "./config/values.ts";
 import type { Identity } from "./identity.ts";
@@ -142,6 +143,12 @@ export interface ModuleManifest {
    * module's calls by them (models.ts).
    */
   models?: ModelUseDeclaration[];
+  /**
+   * What it adds to the organization's knowledge (KNO-011): types and relations of its own, each under a name that
+   * starts with its id, and the facts its events state, each taken from a resource. Checked when the server starts;
+   * the knowledge module reads them from the manifests, lists the types and builds the graph from the events.
+   */
+  knowledge?: KnowledgeDeclaration;
   /**
    * `planned`: the module's place is made and its plan written (its README), and it does nothing yet. The server
    * lists it and never starts it, and a deployment cannot load it.

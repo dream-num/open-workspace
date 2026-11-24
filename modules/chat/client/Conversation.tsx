@@ -10,7 +10,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { chatApi, type Draft } from "./api";
+import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
@@ -342,7 +342,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
           if (data.thread === openThread) threadArrivals.current?.changed();
         }
         break;
-      case "message.edited": case "message.removed": case "reaction.changed": case "call.changed":
+      case "message.edited": case "message.transcribed": case "message.removed": case "reaction.changed": case "call.changed":
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
         if (data.thread) updateSummary(data.thread);
         break;
@@ -410,6 +410,15 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
       main.refresh();
       threadPending.refresh();
     }
+  }
+  /**
+   * Sends a recording as a voice message (VOI-033). It is not kept for later as a typed message is: megabytes do not
+   * fit the device's storage for unsent messages, so a failure leaves it in the recorder, to be sent again.
+   */
+  async function sendVoice(clip: VoiceDraft, which?: string) {
+    const sent = await chatApi.sendVoice(id, { ...clip, id: messageId(), ...(which ? { thread: which } : {}) });
+    applyMessage(sent, true);
+    if (!which) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
   }
   // What waited while offline goes once the connection is back.
   useEffect(() => {
@@ -495,8 +504,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
-        <Composer drafts={storage.drafts} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
-          onSend={(draft) => send(draft)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
+        <Composer drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
+          onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
           label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
       </div>
       {openThread && <aside className="ch-thread" data-kind={view.kind} aria-label={t("chat.thread")}>
@@ -518,8 +527,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
               <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
           </article>)}
         </div>
-        <Composer drafts={storage.drafts} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
-          onSend={(draft) => send(draft, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
+        <Composer drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
+          onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}
       {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}

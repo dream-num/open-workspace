@@ -14,6 +14,8 @@ import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesPlace, updateFile } from "../storage";
+import { byName, nameFilter } from "../names";
+import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 
@@ -46,18 +48,18 @@ function FilePicker({ kind, files, onClose }: { kind: Kind; files: WorkspaceFile
   const folder = live.find((file) => file.id === folderId && isContainer(file.kind));
   const path = folder ? [...ancestry(live, folder), folder] : [];
   const entries = live.filter((file) => file.parentId === (folder?.id ?? null) && (isContainer(file.kind) || file.kind === kind))
-    .sort((left, right) => Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || left.name.localeCompare(right.name));
+    .sort((left, right) => Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || byName(locale)(left, right));
   return <Dialog title={t("workspace.openAFile")} className="ph-picker" onClose={onClose}>
     <nav className="ph-picker-path" aria-label={t("workspace.folder")}>
       <button type="button" onClick={() => setFolderId(null)}>{t("workspace.myFiles")}</button>
-      {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16}/>
-        <button type="button" onClick={() => setFolderId(parent.id)}>{parent.name}</button></Fragment>)}
+      {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16} className="ow-mirror"/>
+        <button type="button" onClick={() => setFolderId(parent.id)}><UserText>{parent.name}</UserText></button></Fragment>)}
     </nav>
     <div className="ph-picker-list">
       {entries.length === 0 && <p>{t("workspace.noKindInFolder", nounParams(describe(kind, locale).plural))}</p>}
       {entries.map((entry) => isContainer(entry.kind)
-        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span>{entry.name}</span><ChevronRight size={18}/></button>
-        : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span>{entry.name}</span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
+        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span><UserText>{entry.name}</UserText></span><ChevronRight size={18} className="ow-mirror"/></button>
+        : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span><UserText>{entry.name}</UserText></span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
     </div>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button></div>
   </Dialog>;
@@ -93,6 +95,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
 
   useEffect(() => {
     function keys(event: KeyboardEvent) {
+      if (composing(event)) return;
       const typing = (event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
       if ((event.key === "/" && !typing) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
         event.preventDefault();
@@ -125,9 +128,11 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const byOpening = sort === "opened" || sort === "title";
   const activity = (file: WorkspaceFile) => byOpening ? file.openedAt : file.modifiedAt;
   // Every file of a local workspace belongs to the person using it; other owners arrive with the server.
-  const shown = owner === "others" ? [] : files.filter((file) => file.kind === kind && !isTrashed(files, file)
-    && (!searching || file.name.toLowerCase().includes(query.trim().toLowerCase())))
-    .sort((left, right) => sort === "title" ? left.name.localeCompare(right.name)
+  // Names are found by the rules of their own language and ordered by the interface language's collation (GLB-047, GLB-048).
+  const matches = nameFilter(query, locale);
+  const inOrder = byName(locale);
+  const shown = owner === "others" ? [] : files.filter((file) => file.kind === kind && !isTrashed(files, file) && matches(file.name))
+    .sort((left, right) => sort === "title" ? inOrder(left, right)
       : (activity(right) ?? 0) - (activity(left) ?? 0) || right.modifiedAt - left.modifiedAt);
   const activityText = (file: WorkspaceFile) => {
     const time = activity(file);
@@ -255,7 +260,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
             <a className="ph-card-thumb" href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}>
               <Cover file={file}><Miniature kind={kind} templateId={file.templateId} preview={file.preview}/></Cover></a>
             <div className="ph-card-meta">
-              <a className="ph-card-title" href={filePath(file)} title={file.name} tabIndex={-1}>{file.name}</a>
+              <a className="ph-card-title" href={filePath(file)} title={file.name} tabIndex={-1}><UserText>{file.name}</UserText></a>
               <div className="ph-card-row"><ProductIcon kind={kind} size={20}/>
                 <span>{t(byOpening ? "workspace.opened" : "workspace.modified")} <time>{activityText(file)}</time></span></div>
               {fileMenu(file)}
@@ -266,7 +271,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
           {(sort === "title" ? [{ label: "", files: shown }] : groupByDay(shown, activity)).map((section) => <Fragment key={section.label}>
             {section.label && <h3>{t(section.label)}</h3>}
             {section.files.map((file) => <div className="ph-list-row" key={file.id}>
-              <a href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}><ProductIcon kind={kind} size={20}/><span>{file.name}</span></a>
+              <a href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}><ProductIcon kind={kind} size={20}/><span><UserText>{file.name}</UserText></span></a>
               <span className="ph-list-owner">{t("workspace.me")}</span>
               <time>{activityText(file)}</time>
               <span className="ph-list-more">{fileMenu(file)}</span>

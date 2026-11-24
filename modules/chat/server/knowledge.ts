@@ -30,7 +30,8 @@ export function chatPassages(chat: Pick<Chat, "within">, repository: ChatReposit
       const conversation = await repository.conversation(place.workspace, place.id);
       return conversation && !conversation.deletedAt ? [] : undefined;
     } },
-    events: ["chat.message.created", "chat.message.edited", "chat.message.removed", "chat.conversation.deleted"],
+    // A voice message's passage is its transcript, which arrives after the message (VOI-033).
+    events: ["chat.message.created", "chat.message.edited", "chat.message.transcribed", "chat.message.removed", "chat.conversation.deleted"],
     async existing(workspace, after, limit) {
       // Notices and removed messages are listed too: the cursor is the organization's order, and `read` leaves them out.
       const found = await repository.messagesAfter(workspace, after ? Number(after) : 0, limit + 1);
@@ -58,7 +59,7 @@ export function chatPassages(chat: Pick<Chat, "within">, repository: ChatReposit
       const event = message.editEvent ?? message.eventId;
       const content = (await provider.read(resource.workspace, conversation.room, [event])).get(event);
       // The provider leaves out what it cannot give at the moment. Failing keeps what is indexed and lets the task try again.
-      if (!content || (content.type !== "message" && content.type !== "edit")) throw new Error("The message server did not give this message's text.");
+      if (!content || (content.type !== "message" && content.type !== "edit" && content.type !== "transcript")) throw new Error("The message server did not give this message's text.");
       const text = content.message.text.trim();
       return {
         resource, places: [ref(resource.workspace, CONVERSATION, conversation.id)], revision: revisionOf(message), updatedAt: message.editedAt ?? message.sentAt,

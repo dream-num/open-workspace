@@ -56,6 +56,6 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async removeProtection(on, workspace, type, resource) {
       return ((await on.query("DELETE FROM protected_places WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3", [workspace, type, resource])).rowCount ?? 0) > 0;
     },
-  }, { readJoins: ["grants", "settings", "protections"] });
+  }, { lock: "access", readJoins: ["grants", "settings", "protections"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

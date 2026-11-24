@@ -160,7 +160,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   // The workspace's data. A module that stores something is handed the database's answer to its repository
   // interface, so the module itself holds no SQL and another database is another set of answers.
-  const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl })
+  const database = await openWorkspaceDatabase(config.database as DatabaseKind, {
+    directory: config.data, url: config.databaseUrl, replicaUrl: config.databaseReplicaUrl, pool: config.databasePool,
+    failoverWait: config.databaseFailoverWait, ...(config.node ? { self: config.node.node } : {}),
+  })
     .catch(async (error: unknown) => {
       await storage.stores.close();
       // The address may hold a password, so the reason is the driver's and the address is not repeated.

@@ -41,6 +41,8 @@ Needs: E2.
 
 Proves: MAT-06, MAT-07, MAT-08.
 
+As built: steps 1 to 3. Gmail's delegated mailboxes are not offered: Gmail's API opens only the signed-in person's own mailbox (DESIGN.md, "Open"). OAuth for IMAP servers is not built: a server by IMAP takes a password for applications. Step 4 is partly done: the same service tests run against the JMAP stand-in and the IMAP and SMTP stand-in, each in its own file (webmail.test.ts, providers.test.ts); one contract suite run against both, and runs against a real Stalwart and a real IMAP server, are left to E5.
+
 ## E4: Delivery, original messages, sheet cards, privacy
 
 Needs: E2.

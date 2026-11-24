@@ -62,7 +62,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:15
@@ -84,6 +84,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: .github/scripts/start-seaweedfs.sh
+      - name: The optional media service runs on its own dependencies
+        run: |
+          cd services/media
+          pnpm install --ignore-workspace --frozen-lockfile
+          # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
+          test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
       - run: pnpm test:unit
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres

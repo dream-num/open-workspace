@@ -9,19 +9,44 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { rtcCapabilities } from "./capabilities.ts";
 import { createCallService } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
+import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
 import { RTC_REPOSITORY } from "./repository.ts";
 import { rtcSettings } from "./settings.ts";
+import { serveSignaling } from "./signaling.ts";
+
+/** How often the calls that have media are reconciled with their rows, in milliseconds: the lease of section 9.1. */
+const MEDIA_SWEEP_MS = 5000;
 
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
       requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION], provides: [RTC_PERMISSIONS, CALLS] },
-    start({ app }, services) {
+    start(server, services) {
+      const { app } = server;
       const directory = services.find(MEMBERSHIPS) ?? { async of() { return []; }, async people() { return []; } };
-      const calls = createCallService(services.get(RTC_REPOSITORY), directory, services.get(EVENTS));
-      const permissions = createRtcPermissions(services.get(CONFIGURATION), services.get(JOIN_GRANT_USES));
-      permissions.register(authority ?? calls.authority);
+      const repository = services.get(RTC_REPOSITORY), bus = services.get(EVENTS), configuration = services.get(CONFIGURATION);
+      // The media needs the calls and the permissions, and a join needs the media: it is bound once all three exist.
+      let media: CallMedia | undefined;
+      const calls = createCallService(repository, directory, bus, Date.now, (ctx, answer) => media ? media.prepare(ctx, answer) : Promise.resolve(answer));
+      const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
+      media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
+        log: (error, message) => app.log.error(error, message) });
+      const running = media;
+      // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
+      permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
+      const signaling = serveSignaling(server, { media: running, permissions, configuration });
+      // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
+      const unlisten = bus.listen((event) => {
+        if (!event.type.startsWith("rtc.") || event.type === "rtc.call.media" || typeof event.subject !== "string") return;
+        void running.reconcile(event.workspace, event.subject).catch(err => app.log.error(err, "Reconciling a call's media failed"));
+      });
+      running.start();
+      let mediaSweep: Promise<void> | undefined;
+      const mediaTimer = setInterval(() => {
+        mediaSweep ??= running.sweep().catch(err => app.log.error(err, "Reconciling calls' media failed")).finally(() => { mediaSweep = undefined; });
+      }, MEDIA_SWEEP_MS);
+      mediaTimer.unref();
       services.provide(RTC_PERMISSIONS, permissions);
       services.provide(CALLS, calls);
       const authorization = services.find(AUTHORIZATION);
@@ -46,7 +71,16 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         sweep ??= calls.sweep().catch(err => app.log.error(err, "Expiring call invitations and empty rooms failed")).finally(() => { sweep = undefined; });
       }, 1000);
       timer.unref();
-      return { capabilities: rtcCapabilities(calls), async close() { clearInterval(timer); await sweep; } };
+      return {
+        capabilities: rtcCapabilities(calls),
+        async close() {
+          clearInterval(timer); clearInterval(mediaTimer);
+          unlisten();
+          await signaling.close();
+          await running.close();
+          await Promise.all([sweep, mediaSweep]);
+        },
+      };
     },
   };
 }

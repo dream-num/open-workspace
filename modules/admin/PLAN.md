@@ -47,6 +47,15 @@ Security › Developer tools uses the installed capability and event definitions
 
 The SQLite and PostgreSQL checks cover the public event catalog, organization-specific availability, paged grant discovery, delegated administration and a token refusing calls after revocation. The browser scenario signs in two people and follows the grant from consent to revocation.
 
+## G9: Data regions and operations
+
+Needs: G9 of `modules/region`.
+
+1. Account › Data regions, on the region module's capabilities: the organization's region and policy, the regions, a move. Done: `client/regions.tsx`. The policy's three lines are the region module's settings, drawn by the console under the page like any module's
+2. Reporting › Operations for the deployment's administrators: the checks, the runtime, the languages with what the page's catalogs lack, the providers. Done: `client/operations.tsx`
+
+Proves: GAT-31 and GAT-32 as a person sees them, in `tests/regions.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

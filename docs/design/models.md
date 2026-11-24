@@ -45,7 +45,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 | `minutes` | `minutes.summary` (structured output) |
 | `office` | `office.writing` (Docs and Slides), `office.formula` (explaining and writing formulas), `office.data` (analysis in Sheets and smart tables) |
 | `knowledge` | `knowledge.embedding`, `knowledge.rerank`, `knowledge.extract` (structured output), `knowledge.answer` ([decision 0031](../decisions/0031-knowledge.md)) |
-| `automation` | `automation.step` (AI steps in flows) |
+| `automation` | `automation.step` (AI steps in flows, structured output), `automation.document` (documents a flow has written), `automation.research` (research in flows), `automation.draft` (a flow drafted from words, structured output) |
 | `sites` | `sites.generate` |
 | `models` | `models.voiceTidy` (tidying a spoken text, later) |
 

@@ -1,0 +1,37 @@
+/*
+ * Account › Data regions and Reporting › Operations (G9), on the console's own tables, cards and buttons
+ * (admin.css): only what those do not give is here. The caution box is the one of Google's Data regions page as it
+ * was measured on 2026-11-23 (docs/ui/admin.md, "Regions (G9)"); nothing else was measured for these pages.
+ */
+.rg-caution { max-width: 676px; margin: 12px 0 0; padding: 12px 16px; background: #fef7e0; border: 1px solid #fcc934; border-radius: 4px; color: #424242; font-size: 14px; line-height: 20px; }
+.ph .rg-note a { color: #0b57d0; }
+.rg-facts th { width: 200px; border-bottom: 1px solid #f1f3f4; vertical-align: top; }
+.rg-facts tr:last-child th { border-bottom: 0; }
+.ad-table td strong { font-weight: 500; }
+.ad-table td .ad-code + .ad-status, .ad-table td strong + .ad-code { margin-left: 8px; }
+.rg-note { margin-top: 12px; max-width: 720px; }
+.rg-form { display: flex; flex-direction: column; gap: 8px; max-width: 1040px; margin-top: 16px; padding: 20px 24px; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+.rg-form h3, .rg-move h3 { margin: 0; font: 500 14px/20px var(--ph-heading); }
+.rg-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
+.rg-fields label { display: flex; flex-direction: column; gap: 4px; color: #444746; font-size: 12px; line-height: 16px; }
+.rg-fields .ad-input { max-width: none; }
+.rg-move { display: flex; flex-direction: column; gap: 8px; max-width: 1040px; margin-top: 16px; }
+.rg-move h3 .ad-status { margin-left: 8px; }
+.rg-move .ad-table { margin-top: 4px; }
+.rg-trail { margin: 4px 0 0; padding: 0 0 0 20px; color: #444746; font-size: 12px; line-height: 20px; }
+.rg-trail span { color: #5f6368; }
+.rg-policy { margin: 0 0 8px; font: 400 18px/24px var(--ph-heading); }
+/* A state of a move or of a check, on the console's chips. */
+.ad-status.rg-planned, .ad-status.rg-queued, .ad-status.rg-warning, .ad-status.rg-degraded { background: #fef7e0; color: #b06000; }
+.ad-status.rg-checking, .ad-status.rg-copying, .ad-status.rg-cutover, .ad-status.rg-verifying { background: #e8f0fe; color: #0b57d0; }
+.ad-status.rg-failed, .ad-status.rg-blocked { background: #fce8e6; color: #b3261e; }
+.ad-status.rg-cancelled { background: #f1f3f4; color: #444746; }
+.rg-missing { margin: 4px 0 0; color: #5f6368; font-size: 12px; }
+.rg-missing code { display: block; }
+
+@media (max-width: 600px) {
+  .rg-facts th { width: 120px; }
+  .rg-form { padding: 16px; }
+  .rg-fields { grid-template-columns: minmax(0, 1fr); }
+  .ad-section .ad-table { display: block; overflow-x: auto; }
+}

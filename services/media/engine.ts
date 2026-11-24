@@ -1,0 +1,54 @@
+import type { MediaDtlsParameters, MediaIceCandidate, MediaIceParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+
+/*
+ * What the service needs of a media engine (RTC-005): rooms that forward media between transports. mediasoup.ts
+ * answers it with mediasoup's Workers, Routers, Transports, Producers and Consumers; the tests answer it with one
+ * that forwards nothing. Everything the workspace is promised, who owns an object, which epoch may act, what an
+ * operation became, is the registry's (registry.ts) and holds whatever engine is behind it.
+ */
+
+export interface EngineProducer {
+  readonly id: string;
+  readonly kind: "audio" | "video";
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  close(): void;
+}
+export interface EngineConsumer {
+  readonly id: string;
+  readonly kind: "audio" | "video";
+  readonly rtpParameters: MediaRtpParameters;
+  resume(): Promise<void>;
+  close(): void;
+}
+export interface EngineTransport {
+  readonly id: string;
+  readonly iceParameters: MediaIceParameters;
+  readonly iceCandidates: MediaIceCandidate[];
+  readonly dtlsParameters: MediaDtlsParameters;
+  connect(dtlsParameters: MediaDtlsParameters): Promise<void>;
+  restartIce(): Promise<MediaIceParameters>;
+  produce(options: { kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: boolean }): Promise<EngineProducer>;
+  /** Always paused: the receiver resumes it once it can receive (RTC-030). */
+  consume(options: { producer: EngineProducer; rtpCapabilities: MediaRtpCapabilities }): Promise<EngineConsumer>;
+  close(): void;
+}
+export interface EngineRoom {
+  readonly rtpCapabilities: MediaRtpCapabilities;
+  /** `closed` is called when the transport ends without the service asking: the peer's DTLS closed. */
+  createTransport(closed: (reason: string) => void): Promise<EngineTransport>;
+  /** Whether a receiver with these capabilities can use what the producer sends. Nothing transcodes (RTC-031). */
+  canConsume(producer: EngineProducer, rtpCapabilities: MediaRtpCapabilities): boolean;
+  close(): void;
+}
+export interface MediaEngine {
+  readonly name: string;
+  readonly version: string;
+  readonly workers: number;
+  /** Makes a room on the worker of that index. `lost` is called when it ends without the service asking: its worker died. */
+  createRoom(worker: number, lost: (reason: string) => void): Promise<EngineRoom>;
+  close(): Promise<void>;
+}
+
+/** An engine's refusal that the caller caused: bad RTP or DTLS parameters. Anything else it throws is the service's failure. */
+export class EngineRefusal extends Error {}

@@ -1,10 +1,11 @@
 import type {
-  AdmissionState, CallMode, CallPolicy, CallState, ClientKind, EndpointMode, EndpointState, InvitationState, ParticipantRole,
+  AdmissionState, CallMode, CallPolicy, CallState, ClientKind, EndpointMode, EndpointState, InvitationState, ParticipantRole, TrackSource,
 } from "@open-workspace/core/call";
+import type { MediaRtpCapabilities } from "@open-workspace/core/media-service";
 import { token } from "@open-workspace/server-core/module";
 
 /*
- * What the RTC module keeps (RTC-015 to RTC-020; requirements, section 4.1): calls, invitations, participants and device sessions, every row with its organization. The SQL that answers it is in
+ * What the RTC module keeps (RTC-015 to RTC-020; requirements, section 4.1): calls, invitations, participants, device sessions, where a call's media is and the media objects of its endpoints, every row with its organization. The SQL that answers it is in
  * platform/database; the memory store is for tests. A call's state is the database's alone: nothing of it lives in a
  * bus or only in a process (section 2).
  */
@@ -30,8 +31,74 @@ export interface CallRecord {
   operationId?: string;
   /** Since when nobody is connected, while it is active: the grace before it ends (section 9.1). */
   emptySince?: number;
-  /** Reserved generation for R1 permissions. R3 attaches the media provider. */
+  /** The generation of the call's media: raised each time its room is placed, and named by every grant and request (RTC-019). */
   mediaEpoch: number;
+}
+
+/**
+ * Where a call's media is, and under which epoch (RTC-015, RTC-019, RTC-020). The row is the intent: `placing` is
+ * written before the media service is asked, with the operation that asks, and `ready` once it answered, so that a
+ * request whose answer was lost is looked up by that operation and never assumed to have failed. `closing` is
+ * written when the call is over, and `closed` once the service said the room is gone.
+ */
+export interface RoomBindingRecord {
+  workspace: string;
+  call: string;
+  /** The registered provider: `mediasoup` is the project's own service. */
+  provider: string;
+  mediaEpoch: number;
+  state: "placing" | "ready" | "closing" | "closed";
+  /** The operation that places the room at this epoch, or closes it: the key its result is looked up by. */
+  operationId: string;
+  node?: string;
+  /** The start of the node the room was made under: a room of another start is gone. */
+  boot?: string;
+  roomHandle?: string;
+  /** What the room's router speaks, as the service answered it. */
+  capabilities?: MediaRtpCapabilities;
+  /** The call's media version: raised by every change to its media objects that others see (RTC-029). */
+  version: number;
+  leaseExpiresAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A transport, a producer or a consumer of an endpoint, under the epoch it was made for (RTC-015, RTC-024). `id` is
+ * the workspace's own and is what clients name; `handle` is the media service's and never leaves the server. A row is
+ * `pending` from before the service is asked until it answered; `closing` from the moment it must end until the
+ * service confirmed, and nobody is shown it or may use it meanwhile.
+ */
+export interface MediaObjectRecord {
+  workspace: string;
+  id: string;
+  call: string;
+  endpoint: string;
+  participant: string;
+  mediaEpoch: number;
+  /** The endpoint's connection that made it: a page loaded again has none of the earlier ones left (RTC-034). */
+  connectionEpoch: number;
+  kind: "transport" | "producer" | "consumer";
+  /** A transport's. */
+  direction?: "send" | "recv";
+  /** A producer's. */
+  source?: TrackSource;
+  /** A producer's and a consumer's transport, by its id here. */
+  transport?: string;
+  /** A consumer's producer, by its id here. */
+  producer?: string;
+  handle?: string;
+  state: "pending" | "active" | "paused" | "closing" | "closed";
+  /** A transport's: its DTLS parameters were exchanged. */
+  connected: boolean;
+  /** The key of the act that made it, unique in its endpoint: the same act again answers this object (RTC-018). */
+  operationId: string;
+  /** A receiving transport's: what its device can receive. */
+  capabilities?: MediaRtpCapabilities;
+  closeReason?: string;
+  /** The call's media version at its last change. */
+  version: number;
+  createdAt: number;
+  closedAt?: number;
 }
 
 export interface InvitationRecord {
@@ -113,9 +180,24 @@ export interface RtcRepository {
   endpoint(workspace: string, id: string): Promise<EndpointRecord | undefined>;
   putEndpoint(endpoint: EndpointRecord): Promise<void>;
 
+  binding(workspace: string, call: string): Promise<RoomBindingRecord | undefined>;
+  putBinding(binding: RoomBindingRecord): Promise<void>;
+  /** Bindings in these states, the longest untouched first, of every organization: what the sweep reconciles. */
+  bindings(states: RoomBindingRecord["state"][], limit: number): Promise<RoomBindingRecord[]>;
+  mediaObject(workspace: string, id: string): Promise<MediaObjectRecord | undefined>;
+  /** A call's media objects that are not closed, oldest first. */
+  openMediaObjects(workspace: string, call: string): Promise<MediaObjectRecord[]>;
+  /** A call's media objects changed after a media version, in the order they changed, closed ones too. */
+  mediaObjectsSince(workspace: string, call: string, version: number): Promise<MediaObjectRecord[]>;
+  /** The object an endpoint's operation made, for answering the same operation again. */
+  mediaObjectByOperation(workspace: string, call: string, endpoint: string, operationId: string): Promise<MediaObjectRecord | undefined>;
+  /** The object the media service knows by this handle, for what the service reports on its own. */
+  mediaObjectByHandle(workspace: string, call: string, handle: string): Promise<MediaObjectRecord | undefined>;
+  putMediaObject(object: MediaObjectRecord): Promise<void>;
+
   /** Current admission rules and membership reads share the write transaction. */
   readRules<T>(read: () => Promise<T>): Promise<T>;
   atomically<T>(change: (store: RtcRepository) => Promise<T>): Promise<T>;
 }
 
-export const RTC_REPOSITORY = token<RtcRepository>("rtc.repository", "where calls, invitations, participants and device endpoints are kept");
+export const RTC_REPOSITORY = token<RtcRepository>("rtc.repository", "where calls, invitations, participants, device endpoints and their media are kept");

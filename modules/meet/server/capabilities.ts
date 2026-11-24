@@ -102,7 +102,8 @@ export function meetCapabilities(service: MeetService): Capability[] {
   };
   const join: Capability<JoinCall & { meeting?: string; code?: string }> = {
     definition: {
-      ...device, id: "meet.session.join", version: 1, module: "meet", effect: "write", idempotent: false,
+      // The answer carries a join grant, which is used once: it is never kept to answer the same request again.
+      ...device, id: "meet.session.join", version: 1, module: "meet", effect: "write", idempotent: false, oneTimeResult: true,
       description: "Asks to join a meeting by its code or id, starting its call when nobody is in it yet. The meeting's rules decide: you come in, wait for a host, or are refused. Once in, the answer has the join grant and the signaling address for the device's media, as rtc.call.join gives them.",
       input: { type: "object", additionalProperties: false, properties: { ...which, ...joinFields } },
       output: { type: "object", required: ["meeting", "join"], properties: { meeting: meetingSchema, join: joinAnswerSchema } },

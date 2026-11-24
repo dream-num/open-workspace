@@ -136,3 +136,18 @@ Google Docs opened by its address with an embedding mode, read on 2026-11-24 in 
 | Menus and toolbar | The editor's own, as the SDK draws them in the frame | The same as `rm=embedded` |
 | Reading | A session issued to read opens the same editor, marked read-only in the head | Google has an address of its own for it, `/preview`. A session's access decides here, not the address |
 | Title bar, sharing, account | Absent | The same: the host's page carries them |
+
+## Scripts
+
+What the page does with Chinese, Japanese, Korean and Arabic text, as built with G5 (2026-11-24). **Nothing in this section was measured on a Google product**: the step ran without a browser and without access to a Google account, so Google Docs' font menu, its line heights per script and its right-to-left paragraphs are still to be captured as [references.md](references.md) says, at 1440 and 390 wide, and the two columns of a table like those above are missing their first.
+
+| Part | This application |
+| --- | --- |
+| Fonts of the interface | The interface pack's three stacks, unchanged for a page in English that shows Latin text |
+| Fonts of another script | Put into those stacks before their generic families, for the scripts of the reader's languages and of the names on screen: the deployment's own sets first, then the system's usual ones (`PingFang SC`, `Microsoft YaHei`, `Noto Sans CJK SC` for Simplified Chinese; `Hiragino Sans`, `Yu Gothic UI`, `Meiryo` for Japanese; `Apple SD Gothic Neo`, `Malgun Gothic` for Korean; `Geeza Pro`, `Segoe UI`, `Tahoma` for Arabic; the full lists are `systemFonts` in [fonts.ts](../../platform/intl/src/fonts.ts)) |
+| Han characters | Drawn in the shapes of the reader's own language first: Japanese sets before Chinese ones for a Japanese reader, and the other way round |
+| Shipped fonts | None yet for these scripts. The page takes a deployment's sets from a manifest ([the client core's design](../../platform/client-core/DESIGN.md#open)) |
+| Line heights | The interface pack's, the same for every script. Whether taller lines are needed for Arabic or for Chinese is one of the missing measures |
+| A name in another direction | Isolated in a `<bdi>`: it reads in its own direction inside its own box, and the columns beside it stay |
+| A right-to-left interface | Sides are named logically in the stylesheets of the shell, the editor shell and Drive, so the layout turns; the arrows for back, into a folder and into a submenu are mirrored and no other icon. Not offered to anyone yet, and not looked at on a screen |
+| The editors' content | Univer's. Its rendering does not follow a right-to-left direction in the release in use ([decision 0009](../decisions/0009-globalization-baseline.md)); that and the editors' font menu come with G6 |

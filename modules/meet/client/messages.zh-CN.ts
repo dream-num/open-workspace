@@ -30,6 +30,7 @@ export default {
   "meet.home.anytime": "随时",
   "meet.home.untitled": "会议",
   "meet.home.inProgress": "正在进行",
+  "meet.home.ownZone": "会议自身时区 {zone} 的时间",
   "meet.calls.search": "搜索联系人",
   "meet.calls.call": "呼叫",
   "meet.calls.callGroup": "呼叫 {count} 人",

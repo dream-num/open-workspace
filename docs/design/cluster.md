@@ -17,7 +17,7 @@ SQLite and the data directory serve one machine only. A cluster needs PostgreSQL
 
 ## 2. One machine, one command
 
-Today a machine runs the workspace from a copy of the repository: `pnpm install`, `pnpm build`, then `pnpm serve` with `WORKSPACE_WEB_ROOT`, or the container image built from the repository ([installation](../guides/installation.md)). Package N0 makes it one command, with Node 22 as the only thing to have installed:
+Today a machine runs the workspace from a copy of the repository: `pnpm install`, `pnpm build`, then `pnpm serve` with `WORKSPACE_WEB_ROOT`, or the container image built from the repository ([installation](../guides/installation.md)). Package N0 makes it one command, with Node 24 as the only thing to have installed:
 
 ```text
 npx @open-workspace/server
@@ -218,7 +218,7 @@ The packages are N1 to N9 in the [roadmap](../roadmap.md#several-machines). A pa
 | CL-08 | A machine of another version, or with other features, tries to join | Refused with the reason | N2 |
 | CL-09 | `api` machines go from two to four under load | Throughput rises; signed-in people stay signed in | N5, N7 |
 | CL-10 | A worker is killed while it runs a conversion and a transcription | Both are done once by another worker | N5, W14 |
-| CL-11 | On a machine with only Node 22, `npx @open-workspace/server`, then the printed link | The workspace opens in the browser; the link makes the first administrator once; `service install` brings it back after a restart | N0 |
+| CL-11 | On a machine with only Node 24, `npx @open-workspace/server`, then the printed link | The workspace opens in the browser; the link makes the first administrator once; `service install` brings it back after a restart | N0 |
 | CL-12 | An `api` machine joins while people work, then another is removed | The gateway sends to the new one within ten seconds and stops sending to the removed one, with no configuration and no failed request a retry does not fix | N2, N5 |
 | CL-13 | One machine with SQLite becomes a cluster's first with `cluster enable`, and a second joins | Every file, setting and account is there; editing works across both | N0, N1, N2 |
 

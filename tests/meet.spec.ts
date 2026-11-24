@@ -46,7 +46,7 @@ test("the phone lobby shows when an active camera or microphone stops", async ({
   } finally { await closeAccounts(pages); }
 });
 
-test("a call without a media service says so and keeps the microphone and camera off with the reason", async ({ browser }) => {
+test("a call without a media service says so and keeps the microphone, the camera and the screen off with the reason", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const host = pages[0];
   try {
@@ -57,7 +57,7 @@ test("a call without a media service says so and keeps the microphone and camera
     // This server has no media service (rtc.mediaUrl): the person is in the call, and is told what it cannot carry.
     const reason = "Audio, video and screen sharing are unavailable for this call.";
     await expect(host.locator(".mc-media-notice")).toHaveText(reason);
-    for (const name of ["Turn on microphone", "Turn on camera"]) {
+    for (const name of ["Turn on microphone", "Turn on camera", "Present"]) {
       const control = host.locator(".mc-controls").getByRole("button", { name, exact: true });
       await expect(control).toBeDisabled();
       await expect(control).toHaveAttribute("title", reason);

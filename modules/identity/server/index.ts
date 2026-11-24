@@ -28,6 +28,7 @@ import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/ou
 import { agentAccounts } from "./agents.ts";
 import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -41,7 +42,20 @@ import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
  * taken from the provider at every sign-in, so a change there shows here.
  */
 
+/** The longest a session lives, whatever an organization sets: the most `identity.sessionMaxHours` allows. */
 const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+
+/**
+ * How long a session may last in an organization (ENT-011). 14 days by default, the default length of a Google
+ * Workspace web session; an administrator sets it between an hour and 30 days. A session counts from when its person
+ * signed in, and is held to the maximum of the organization it works in.
+ */
+export const sessionSettings: ConfigDefinition[] = [{
+  key: "identity.sessionMaxHours", version: 1, type: "integer", label: "Longest a session lasts",
+  description: "Hours after signing in that a person must sign in again, in this organization. Google Workspace's default is 14 days (336 hours).",
+  default: 336, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
+}];
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
@@ -70,7 +84,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
-      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings],
+      configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings],
       events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents)],
     },
     start(context, services) {
@@ -186,11 +200,28 @@ export function accounts(config: Config, repository: AccountsRepository, members
     });
   }
 
+  /**
+   * Whether a session has outlived the maximum of the organization it works in (ENT-011). No organization allows less
+   * than an hour, so a session younger than that is not asked about.
+   */
+  async function outlived(holder: SessionHolder, now: number) {
+    if (installation || holder.signedInAt === undefined || now - holder.signedInAt <= HOUR) return false;
+    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace);
+    const hours = await extra.configuration?.value<number>("identity.sessionMaxHours", workspace ? { organization: workspace.id } : undefined).catch(() => undefined) ?? 336;
+    return now - holder.signedInAt > hours * HOUR;
+  }
+
   /** The person a request's session is, with the organization it works in. */
   async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
-    const holder = token ? await repository.session(sessionId(token), Date.now()) : undefined;
+    const now = Date.now();
+    let holder = token ? await repository.session(sessionId(token), now) : undefined;
+    if (holder && token && await outlived(holder, now)) {
+      // Signing in again is asked for: the session ends, and the page finds nobody signed in.
+      await repository.removeSession(sessionId(token));
+      holder = undefined;
+    }
     if (installation && holder && !(await memberships.of(holder.user.id)).length) {
       await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
     }

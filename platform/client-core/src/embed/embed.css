@@ -2,19 +2,23 @@
   box-sizing: border-box; height: 100dvh; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: 14px/1.4 var(--ow-font-family-body);
 }
-.emb-picker { display: flex; flex-direction: column; padding: 24px; gap: 16px; }
+/*
+ * The picker by Google Picker's measures (docs/ui/drive.md, Embedded picker): the tonal surface, a title in 22px/28px,
+ * a search pill 48px high, tabs 48px high with a 3px indicator, and rows 48px high in 500 14px/20px on a white panel.
+ */
+.emb-picker { display: flex; flex-direction: column; padding: 24px; gap: 16px; background: var(--ow-color-surface-container); }
 .emb-picker h1, .emb-editor h1 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); }
 .emb-picker button, .emb-editor button { font: inherit; cursor: pointer; }
 .emb-picker button:disabled { cursor: default; color: var(--ow-color-on-surface-disabled); }
-.emb-search { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 44px; border-radius: 24px; background: var(--ow-color-page); }
+.emb-search { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 48px; border-radius: var(--ow-radius-pill); background: color-mix(in srgb, var(--ow-color-on-surface) 6%, var(--ow-color-surface-container)); }
 .emb-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; }
-.emb-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--ow-color-divider-soft); color: var(--ow-color-primary); }
-.emb-tabs strong, .emb-tabs button { padding: 8px 4px; }
-.emb-tabs strong { border-bottom: 2px solid currentColor; }
+.emb-tabs { display: flex; gap: 24px; height: 48px; margin-bottom: -16px; color: var(--ow-color-primary); }
+.emb-tabs strong, .emb-tabs button { position: relative; display: inline-grid; place-items: center; padding: 0 16px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.emb-tabs strong::after { content: ""; position: absolute; inset: auto 16px 0; height: 3px; border-radius: 3px 3px 0 0; background: currentColor; }
 .emb-tabs button, .emb-file { border: 0; background: transparent; color: inherit; }
-.emb-files { flex: 1; min-height: 0; overflow: auto; }
+.emb-files { flex: 1; min-height: 0; overflow: auto; border-radius: 0 0 var(--ow-radius-24) var(--ow-radius-24); background: var(--ow-color-surface); }
 .emb-files p { color: var(--ow-color-on-surface-variant); text-align: center; margin: 32px 0; }
-.emb-file { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: 48px; width: 100%; text-align: start; overflow-wrap: anywhere; }
+.emb-picker .emb-file { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: 48px; width: 100%; text-align: start; overflow-wrap: anywhere; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .emb-file:hover { background: var(--ow-color-page); }
 .emb-file[aria-pressed="true"] { background: var(--ow-color-primary-container); }
 .emb-picker footer { display: flex; justify-content: flex-end; gap: 8px; }

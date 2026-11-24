@@ -126,7 +126,8 @@
 
 /* A phone: the navigation over the list when opened, the search narrower, the composer the screen's width. */
 @media (max-width: 720px) {
-  .ph-bar.ml-bar { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; }
+  /* Above the navigation laid over the list, so that the mailboxes' menu opened from the bar is not under it. */
+  .ph-bar.ml-bar { z-index: 30; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; }
   .ml-bar .ph-logo span { display: none; }
   .ml-bar .ph-bar-end > :not(.ml-mailboxes):not(.account):not(.popover) { display: none; }
   .ml-mailbox-address { display: none; }

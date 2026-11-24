@@ -188,8 +188,10 @@ export const bridgeScript = String.raw`(() => {
     allow(view.access);
     watch(name, allow);
     let submission = newSubmission();
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
+    let busy = false;
+    const submit = () => {
+      if (busy || !form.reportValidity()) return;
+      busy = true;
       const values = {};
       writable.forEach((field) => {
         const control = form.elements.namedItem(field.header);
@@ -205,14 +207,34 @@ export const bridgeScript = String.raw`(() => {
         submission = newSubmission();
         form.reset();
         sending.forEach((control) => { control.disabled = false; });
+        busy = false;
         say(texts.submitted, "saved");
         form.dispatchEvent(new CustomEvent("workspace:submitted", { bubbles: true, detail: saved }));
         document.querySelectorAll("[data-workspace-list]").forEach((list) => list.dispatchEvent(new CustomEvent("workspace:refresh")));
       }, (error) => {
         sending.forEach((control) => { control.disabled = false; });
+        busy = false;
         say(error.code === "forbidden" && !/field|server/.test(error.message) ? texts.cannotSubmit : error.message, "failed");
       });
+    };
+    // A Site's page is sandboxed without forms, so the browser submits none and never tells of one. What a person
+    // does to send a form is listened for instead: pressing a button that submits, or Enter in a field of one line.
+    form.addEventListener("click", (event) => {
+      const control = event.target instanceof Element ? event.target.closest("button, input[type=submit]") : null;
+      if (!control || !form.contains(control) || control.disabled) return;
+      if (control.tagName === "BUTTON" && (control.getAttribute("type") || "submit").toLowerCase() !== "submit") return;
+      event.preventDefault();
+      submit();
     });
+    form.addEventListener("keydown", (event) => {
+      const field = event.target;
+      if (event.key !== "Enter" || event.isComposing || !(field instanceof HTMLInputElement)) return;
+      if (["checkbox", "radio", "button", "submit", "reset", "file"].indexOf(field.type) >= 0) return;
+      event.preventDefault();
+      submit();
+    });
+    // Where a page is shown without that sandbox the form is submitted as any form is.
+    form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
   }
 
   function drawDownload(button, view, texts) {

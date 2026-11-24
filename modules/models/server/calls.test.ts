@@ -290,8 +290,11 @@ test("translation validates its use and languages, runs the organization's langu
   await assert.rejects(service.translate(input, context), { code: "not_enabled" });
 });
 
+/** Long enough for a turn on the queue when the machine runs many tests at once: these two are not about waiting. */
+const patient = { interactive: 20_000, batch: 20_000 };
+
 test("a text is read aloud through a use of the kind speech: what a voice reads at once goes to the model with the organization's voice, and usage keeps the attempt and no word (V5-06)", async () => {
-  const { service, repository } = await setUp(undefined, undefined, { reading: async () => ({ voice: "verse", maxCharacters: 60 }) });
+  const { service, repository } = await setUp(patient, undefined, { reading: async () => ({ voice: "verse", maxCharacters: 60 }) });
   // No speech model yet: the use says so, and nothing is called.
   assert.equal((await service.available("copilot.speech", context)).state, "not_configured");
   await assert.rejects(service.speak({ use: "copilot.speech", text: "Hello." }, context), (error: WorkspaceError) => error.code === "not_configured");
@@ -325,12 +328,14 @@ test("a text is read aloud through a use of the kind speech: what a voice reads 
 
 test("a speech model that fails is not answered for: the next model of the use reads, and a provider that answers without audio has failed (V5-06)", async () => {
   let asked = 0;
-  const { service, repository } = await setUp(undefined, undefined, {
+  const { service, repository } = await setUp(patient, undefined, {
     synthesisFor: () => ({ speak: async ({ model }) => { asked += 1; return { bytes: model === "tts-1" ? new Uint8Array() : new Uint8Array([1, 2, 3]), mediaType: "audio/mpeg" }; } }),
   });
   for (const model of ["tts-1", "tts-1-hd"]) await repository.putModel({ connection: "c1", model, name: model, capabilities: ["speech"], corrected: false, enabled: true });
   await repository.putUse({ workspace: "default", use: "copilot.speech", enabled: true, model: { connection: "c1", model: "tts-1" }, fallbacks: [{ connection: "c1", model: "tts-1-hd" }], version: 1, changedAt: 1, changedBy: "ada" });
   const spoken = await service.speak({ use: "copilot.speech", text: "Hello there." }, context);
   assert.deepEqual([[...spoken.bytes], spoken.mediaType, spoken.characters, spoken.complete, asked], [[1, 2, 3], "audio/mpeg", 12, true, 2]);
-  assert.deepEqual((await repository.usage("default", { limit: 10 })).map((record) => [record.model, record.outcome]).reverse(), [["tts-1", "failed"], ["tts-1-hd", "done"]]);
+  // By which of the use's models each attempt was, since two attempts may be recorded within one millisecond.
+  assert.deepEqual((await repository.usage("default", { limit: 10 })).sort((left, right) => left.attempt - right.attempt).map((record) => [record.attempt, record.model, record.outcome]),
+    [[0, "tts-1", "failed"], [1, "tts-1-hd", "done"]]);
 });

@@ -1,0 +1,39 @@
+/*
+ * Admin › Account › Brand (brand.tsx). The rows are the console's own (admin.css). The preview is drawn with the
+ * interface pack's tokens alone, so that it shows what a brand changes: the primary color and its container, the
+ * fonts and the corners, as the page wears them while the brand is edited.
+ */
+.ad-brand-preview { display: flex; flex-direction: column; gap: 16px; max-width: 1040px; margin-bottom: 24px; padding: 0 0 16px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-page); }
+.ad-brand-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding-block: 0; padding-inline: 24px 16px; background: var(--ow-color-surface); border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ad-brand-preview-product { font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.ad-brand-preview-mark { display: inline-flex; align-items: center; gap: 12px; min-width: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.ad-brand-preview-mark img { display: block; max-width: 160px; max-height: var(--ow-control-height-40); object-fit: contain; }
+.ad-brand-preview-mark bdi { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-brand-preview-account { flex: none; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); background: var(--ow-color-primary); }
+.ad-brand-preview-body { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 0 24px; }
+.ad-brand-preview > .ad-hint { padding: 0 24px; }
+.ad-brand-sample { display: inline-flex; align-items: center; min-height: var(--ow-control-height-40); padding: 0 24px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ad-brand-sample.filled { border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ad-brand-sample.tonal { border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-brand-sample.outlined { border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-body); font-weight: var(--ow-font-weight-regular); }
+.ad-brand-sample.link { padding: 0; color: var(--ow-color-primary); text-decoration: underline; font-family: var(--ow-font-family-body); }
+/* The rows of the form. */
+.ad-brand-color { display: flex; align-items: center; gap: 12px; }
+.ad-brand-color input[type="color"] { flex: none; width: 40px; height: var(--ow-control-height-40); padding: 2px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); cursor: pointer; }
+.ad-brand-color .ad-input { width: 128px; }
+.ad-brand-measure { min-height: 20px; flex-wrap: wrap; }
+.ad-brand-picture { display: block; align-self: flex-start; max-width: 320px; max-height: 132px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); object-fit: contain; }
+.ad-brand-picture.mark { max-width: 64px; max-height: 64px; }
+/* The button is the label of the file field behind it, which keeps the keyboard and the name. */
+.ad-brand-file { position: relative; display: inline-flex; align-items: center; }
+.ad-brand-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.ad-brand-file:focus-within { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ad-brand-link { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; }
+.ad-brand-link .ad-input { max-width: none; min-width: 0; }
+.ad-brand-result { max-width: 1040px; margin-top: 16px; }
+.ad-brand-save { max-width: 1040px; margin-top: 16px; justify-content: flex-end; }
+@media (max-width: 600px) {
+  .ad-brand .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .ad-brand-link { grid-template-columns: minmax(0, 1fr); }
+  .ad-brand-preview-product { display: none; }
+}

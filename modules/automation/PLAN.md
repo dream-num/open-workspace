@@ -31,6 +31,17 @@ Needs: F1.
 
 1. Step state kept; waiting for approval or time; resume with a new permission check; organization flows
 
+## G4: Schedules in a named time zone
+
+Needs: F1, G1, G2.
+
+1. The settings of a schedule and its plan in `contracts/`; the checks of a cron starter in the verifier. Done
+2. Turning on fixes the schedule; one waiting task per flow starts one run per planned occurrence; missed occurrences by policy; new time zone rules worked out again at start. Done in `server/schedule.ts`, on both databases (migration 166)
+3. `automation.schedule.preview` and the schedule in a flow's view, over HTTP, MCP and the command line. Done
+4. The page shows a schedule as the starter. Done; the form that edits it is open in the design
+
+Proves: GAT-15 and GAT-16 for automation, GAT-17 for a schedule's calendar version, GAT-18 for schedules.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

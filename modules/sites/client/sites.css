@@ -1,8 +1,7 @@
 /*
- * The Sites app (class prefix `ss-`): the editor, the preview and the published site, after Google Sites. Google Sites'
- * editor was not measured (docs/ui/sites.md, "Not measured"); its sizes here follow the editors' measured bar (64px,
- * 40px mark, 24px icons in 40px buttons, home.md) and Google Sites' known layout: the page on the left and a 300px
- * panel on the right with Insert, Pages and Themes.
+ * The Sites app (class prefix `ss-`): the editor, the preview and the published site, after Google Sites. Its sizes
+ * are Google Sites' as measured on 2026-11-23 and 2026-11-24 (docs/ui/sites.md): the 64px bar, the page on the left and
+ * a 256px panel on the right with Insert, Pages and Themes. Colors and shapes come from the workspace's tokens.
  */
 .ss-editor { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ss-editor *, .ss-editor *::before, .ss-editor *::after, .ss-preview *, .ss-published * { box-sizing: border-box; }
@@ -36,29 +35,33 @@
 .ss-frame-message { display: grid; place-items: center; color: var(--ow-color-on-surface-muted); padding: 24px; text-align: center; }
 .ss-source { display: flex; flex-direction: column; padding: 12px; }
 .ss-source textarea { flex: 1; width: 100%; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); font: 13px/20px "Roboto Mono", monospace; resize: none; }
-.ss-panel { display: flex; flex-direction: column; width: 300px; flex: 0 0 300px; background: var(--ow-color-surface); border-left: 1px solid var(--ow-color-outline-variant); overflow: auto; }
+.ss-panel { display: flex; flex-direction: column; width: 256px; flex: 0 0 256px; background: var(--ow-color-surface); border-left: 1px solid var(--ow-color-outline-variant); overflow: auto; }
 .ss-tabs { display: flex; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ss-tabs button { flex: 1; height: 48px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/20px var(--ow-font-family-display); cursor: pointer; }
 .ss-tabs button[aria-selected="true"] { color: var(--ow-color-primary); border-bottom-color: var(--ow-color-primary); }
 .ss-tabs.small { margin-bottom: 16px; }
-.ss-insert { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 16px; }
-.ss-insert button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 88px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8);
+.ss-insert { display: grid; grid-template-columns: repeat(2, 88px); justify-content: center; gap: 8px; padding: 16px; }
+.ss-insert button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 66px; padding: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4);
   background: var(--ow-color-surface); color: var(--ow-color-on-surface); cursor: pointer; }
 .ss-insert button:hover:not(:disabled) { background: var(--ow-color-state-hover); }
 .ss-insert button:disabled { opacity: .45; cursor: default; }
 .ss-pages ul, .ss-people, .ss-versions, .ss-navigation { list-style: none; margin: 0; padding: 0; }
-.ss-pages { padding: 8px 0; }
+.ss-pages { display: flex; flex-direction: column; flex: 1; padding: 8px 0; }
 .ss-pages li { display: flex; align-items: center; padding-right: 8px; }
-.ss-pages li.current { background: var(--ow-color-secondary-container); }
-.ss-page-open { display: flex; align-items: center; gap: 12px; flex: 1; height: 44px; padding: 0 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.ss-pages li.current { color: var(--ow-color-primary); }
+.ss-page-open { display: flex; align-items: center; gap: 12px; flex: 1; height: 45px; padding: 0 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .ss-page-open small { margin-left: auto; color: var(--ow-color-on-surface-muted); }
 .ss-add { display: inline-flex; align-items: center; gap: 8px; margin: 12px 16px; height: 36px; padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; color: var(--ow-color-primary); cursor: pointer; }
+/* New page, as Google Sites has it: a round button at the foot of the list. Its name stays for assistive technology. */
+.ss-pages > .ss-add { align-self: center; justify-content: center; gap: 0; width: 56px; height: 56px; margin: auto 0 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
+  background: var(--ow-color-surface); box-shadow: var(--ow-elevation-popup); font-size: 0; }
 .ss-themes { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-.ss-themes > button { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.ss-themes > button { position: relative; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.ss-themes > button > svg { position: absolute; top: 8px; right: 16px; padding: 2px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface); color: var(--ow-color-primary); }
 .ss-themes > button[aria-pressed="true"] .ss-swatch { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
-.ss-swatch { display: flex; flex-direction: column; width: 220px; height: 88px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); overflow: hidden; }
-.ss-swatch > span { height: 40px; }
+.ss-swatch { display: flex; flex-direction: column; width: 215px; height: 122px; border: 1px solid var(--ow-color-outline-variant); border-radius: 10px; overflow: hidden; }
+.ss-swatch > span { height: 60px; }
 .ss-swatch em { padding: 10px 12px; font-style: normal; font-size: 16px; }
 .ss-color { display: flex; align-items: center; justify-content: space-between; color: var(--ow-color-on-surface-variant); }
 .ss-frame-shell { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -83,7 +86,10 @@
 /* Dialogs */
 .ss-dialog-head { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
 .ss-dialog-head h2 { flex: 1; margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/32px var(--ow-font-family-display); }
-.ss-share, .ss-publish-dialog, .ss-history, .ss-settings { width: min(560px, calc(100vw - 32px)); }
+.ss-share, .ss-history { width: min(560px, calc(100vw - 32px)); }
+/* Google Sites' publish dialog is 500px wide and its settings 707px, with a 256px list of sections in rows of 48px. */
+.ss-publish-dialog { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); }
+.ss-settings { box-sizing: border-box; width: min(707px, calc(100vw - 32px)); }
 .ss-embed, .ss-small-dialog { width: min(480px, calc(100vw - 32px)); }
 .ss-share h3, .ss-publish-dialog h3, .ss-history h3 { margin: 20px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/24px var(--ow-font-family-display); }
 .ss-error { margin: 8px 0; color: var(--ow-color-error); }
@@ -126,8 +132,14 @@
 .ss-navigation input { flex: 1; height: 36px; padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }
 .ss-navigation select { width: 160px; }
 
+@media (min-width: 761px) {
+  .ss-settings-body nav { flex-basis: 256px; }
+  .ss-settings-body nav button { height: 48px; padding: 0 24px; border-radius: 0 24px 24px 0; }
+}
+
 @media (max-width: 760px) {
   .ss-body { flex-direction: column; }
+  .ss-pages > .ss-add { margin: 12px 0; }
   .ss-panel { width: 100%; flex: 0 0 auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--ow-color-outline-variant); }
   .ss-status, .ss-bar .ss-icon:nth-of-type(1), .ss-bar .ss-icon:nth-of-type(2) { display: none; }
   .ss-canvas { padding: 8px; }

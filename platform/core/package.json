@@ -33,6 +33,7 @@
     "./localization-settings": "./src/localization-settings.ts",
     "./navigation": "./src/navigation.ts",
     "./notification": "./src/notification.ts",
+    "./operations": "./src/operations.ts",
     "./organization": "./src/organization.ts",
     "./people": "./src/people.ts",
     "./resource": "./src/resource.ts",

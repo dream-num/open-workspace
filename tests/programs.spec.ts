@@ -60,6 +60,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
+    // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
+    "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",

@@ -8,6 +8,8 @@
     "./collaboration": "./collaboration.ts",
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
+    "./repository": "./locale/repository.ts",
+    "./testing": "./locale/testing.ts",
     "./storage": "./storage.ts",
     "./tools": "./tools/index.ts",
     "./worktree": "./worktree.ts"

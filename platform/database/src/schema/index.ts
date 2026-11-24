@@ -14,6 +14,7 @@ import { glossaryMigration } from "./glossaries.ts";
 import { filesMigrations } from "./files.ts";
 import { modelsMigrations } from "./models.ts";
 import { notificationsMigrations } from "./notifications.ts";
+import { officeMigration, officeTables } from "./office.ts";
 import { organizationMigrations } from "./organization.ts";
 import { regionMigration, regionTables } from "./region.ts";
 import { rtcMigrations, rtcTables } from "./rtc.ts";
@@ -22,7 +23,7 @@ import { subscriptionsMigrations } from "./subscriptions.ts";
 import { workMigrations } from "./work.ts";
 
 /** Every module's steps, in one list: the ids are unique across modules, and each database runs them in order. */
-export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, eventsMigration];
+export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, officeMigration, eventsMigration];
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
   "account_logins", "account_passwords", "account_passkeys", "account_second_steps", "account_recovery_codes", "account_links",
@@ -30,5 +31,5 @@ export const workspaceTables = ["workspaces", "files", "file_contents", "users",
   "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens", "service_accounts", "service_account_credentials",
   "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members",
   "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "retained_file_blobs", "file_uploads", "embed_sessions", "copilot_sessions", "copilot_runs", "notifications", "notification_preferences", "notification_devices", "notification_deliveries", "organization_glossaries",
-  "knowledge_epochs", "knowledge_scopes", "knowledge_resources", "knowledge_places", "knowledge_passages", ...knowledgeGraphTables, ...rtcTables, ...meetTables, ...chatTables, ...calendarTables, ...regionTables] as const;
+  "knowledge_epochs", "knowledge_scopes", "knowledge_resources", "knowledge_places", "knowledge_passages", ...knowledgeGraphTables, ...rtcTables, ...meetTables, ...chatTables, ...calendarTables, ...regionTables, ...officeTables] as const;
 export type { Migration } from "./migration.ts";

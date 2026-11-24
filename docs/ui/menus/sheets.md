@@ -22,7 +22,7 @@ Compared with Google Sheets, whose menu structure was read from the live product
 | Move | Available | Opens the move dialog, which browses My files and the folders of projects level by level. The move icon in the title bar is the same entry | After a move to Operations the message reads "File moved", and the way back leads to that folder |
 | Make available offline | Disabled, checked | The hover text says where the files are kept: by the workspace server, or on this device where no server is used | |
 | Details | Available | A dialog with type, location, owner, and the times of the last change, the last visit and creation | Matches the file's record |
-| Settings | Adapted | Becomes a "Language" submenu | |
+| Settings | Available (needs the workspace server) | The spreadsheet's own locale: content language and locale; time zone, date system and right-to-left content shown with why they cannot be changed ([editor.md](../editor.md#document-settings)). File › Language beside it is the interface language | `tests/office-locale.spec.ts` |
 | Print | Available | `sheet.operation.print-open` | The print preview shows 2 pages, with paper, margins, orientation, header and footer |
 | Add shortcut to Drive, Security limitations | Absent | Google's own | |
 

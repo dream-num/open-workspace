@@ -100,6 +100,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       { id: "file.offline", label: "Make available offline", checked: () => true, reason: "local" },
       "separator",
       { id: "file.details", label: "Details", run: ({ app }) => app.details() },
+      // The document's own locale (G6), after Google Sheets' File › Settings; Language above stays the interface's.
+      { id: "file.settings", label: "Settings", blocked: ({ server }) => server ? false : "offline",
+        run: async ({ app }) => app.openDialog((await import("./DocumentSettingsDialog")).DocumentSettingsDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),

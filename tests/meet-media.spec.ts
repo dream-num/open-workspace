@@ -1,0 +1,414 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * Calls with real media (R3): two browser contexts, Chrome's stand-in camera and microphone, and the media service
+ * (services/media, on mediasoup) running beside the workspace, so that a real DTLS handshake happens and real packets
+ * are forwarded. RAT-07 (the forged unmute), RAT-33 (the running call) and RAT-34 (the page on a phone), as far as a
+ * browser shows them.
+ *
+ * They need what the default test servers do not have, and skip without it:
+ * - the media service: `node --experimental-strip-types services/media/main.ts`, with WORKSPACE_RTC_MEDIA_SECRET and
+ *   an address this machine's browsers reach (WORKSPACE_RTC_LISTEN_IP=127.0.0.1);
+ * - the workspace servers started with WORKSPACE_RTC_MEDIA_URL, the same WORKSPACE_RTC_MEDIA_SECRET and a
+ *   WORKSPACE_RTC_GRANT_KEY (playwright.config.ts hands the environment on to them);
+ * - the page's server forwarding the signaling WebSocket (`/workspace-api/rtc/signaling`, in vite.config.ts);
+ * - WORKSPACE_TEST_EXPECT_MEDIA=ready, which says all of that is there, as WORKSPACE_TEST_EXPECT_COVERS does for covers.
+ */
+test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready",
+  "Needs the media service beside the workspace: start services/media, give the workspace WORKSPACE_RTC_MEDIA_URL, and set WORKSPACE_TEST_EXPECT_MEDIA=ready.");
+// Chrome's own stand-ins for a camera and a microphone, the prompt answered, and sound a test may listen to.
+test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
+// A call with media takes its time: two sign-ins, two joins, ICE and DTLS, and Chrome's microphone beeps once a second.
+test.setTimeout(180_000);
+
+interface Capture { kind: string; facing?: string; state: string }
+type Recorded = { constraints: MediaStreamConstraints; tracks: MediaStreamTrack[] }[];
+
+type Signaled = { sent?: { requestId: string; method: string; payload: { source?: string; producer?: string } }; got?: { requestId?: string; result?: { producer?: string } } }[];
+
+/**
+ * Lets the page use the stand-in devices, and records two things a test cannot see otherwise: what the page asks the
+ * browser for, with the tracks it was given, and what its own client says on the call's signaling connection. The
+ * list of a call's tracks exists only there: no capability answers it.
+ */
+async function watchCapture(page: Page) {
+  await page.context().grantPermissions(["microphone", "camera"], { origin: PAGE });
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    // A blank page between two visits has no devices.
+    if (!devices) return;
+    const original = devices.getUserMedia.bind(devices);
+    const recorded: { constraints: MediaStreamConstraints; tracks: MediaStreamTrack[] }[] = [];
+    (window as unknown as { recorded: typeof recorded }).recorded = recorded;
+    devices.getUserMedia = async (constraints?: MediaStreamConstraints) => {
+      const stream = await original(constraints);
+      recorded.push({ constraints: constraints ?? {}, tracks: stream.getTracks() });
+      return stream;
+    };
+    const signaled: { sent?: unknown; got?: unknown }[] = [];
+    (window as unknown as { signaled: typeof signaled }).signaled = signaled;
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        if (!String(url).includes("/rtc/signaling")) return;
+        this.addEventListener("message", (event) => { try { signaled.push({ got: JSON.parse(String(event.data)) }); } catch { /* Not a message of the protocol. */ } });
+        const send = this.send.bind(this);
+        this.send = (data) => { try { signaled.push({ sent: JSON.parse(String(data)) }); } catch { /* Not a message of the protocol. */ } send(data); };
+      }
+    };
+  });
+}
+/** The producers this page's own client was answered, in order: the handles a client holds. */
+const made = (page: Page): Promise<{ source: string; id: string }[]> => page.evaluate(() => {
+  const signaled = (window as unknown as { signaled: Signaled }).signaled;
+  return signaled.flatMap((entry) => {
+    if (entry.sent?.method !== "producer.create") return [];
+    const answer = signaled.find((other) => other.got?.requestId === entry.sent!.requestId)?.got?.result?.producer;
+    return answer ? [{ source: entry.sent.payload.source ?? "", id: answer }] : [];
+  });
+});
+/** What this page's client asked about its producers, in order: `producer.pause <id>`. */
+const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { signaled: Signaled }).signaled
+  .flatMap((entry) => entry.sent?.method.startsWith("producer.") && entry.sent.payload.producer ? [`${entry.sent.method} ${entry.sent.payload.producer}`] : []));
+/** Every capture the page asked for since it loaded: what it was, which way a camera faced, and whether it is still open. */
+const captures = (page: Page): Promise<Capture[]> => page.evaluate(() => (window as unknown as { recorded: Recorded }).recorded.map((entry) => {
+  const video = entry.constraints.video;
+  return { kind: entry.tracks[0]?.kind ?? "", state: entry.tracks[0]?.readyState ?? "", ...(video && typeof video === "object" && video.facingMode ? { facing: String(video.facingMode) } : {}) };
+}));
+/** The browser's own word on a captured track, as when a phone suspends capture in the background. */
+const browserSays = (page: Page, index: number, type: "mute" | "unmute") => page.evaluate(([at, event]) => {
+  (window as unknown as { recorded: Recorded }).recorded[at as number].tracks[0].dispatchEvent(new Event(event as string));
+}, [index, type] as const);
+
+const tile = (page: Page, name: string) => page.locator(`[data-testid="tile"][data-participant="${name}"]`);
+const control = (page: Page, name: string) => page.locator(".mc-controls").getByRole("button", { name, exact: true });
+/** The call's media is set up: the line that says what it is doing is gone. With no media service it never goes. */
+const live = (page: Page) => expect(page.locator(".mc-media-notice")).toHaveCount(0, { timeout: 45_000 });
+
+/** A video that is arriving: it has a size, and its frames go on. */
+async function plays(video: Locator) {
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 45_000 }).toBeGreaterThan(0);
+  const frames = () => video.evaluate((element: HTMLVideoElement) => element.getVideoPlaybackQuality().totalVideoFrames);
+  const before = await frames();
+  await expect.poll(frames, { timeout: 20_000 }).toBeGreaterThan(before);
+}
+/** The loudest moment of what the page plays of the others, listened to for a while. Nothing played is 0. */
+const loudest = (page: Page, milliseconds = 2500): Promise<number> => page.evaluate(async (listenFor) => {
+  const streams = [...document.querySelectorAll("audio")].map((element) => element.srcObject).filter((stream): stream is MediaStream => stream instanceof MediaStream);
+  if (!streams.length) return 0;
+  const context = new AudioContext();
+  await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  const analyser = context.createAnalyser();
+  for (const stream of streams) context.createMediaStreamSource(stream).connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  let peak = 0;
+  for (const until = performance.now() + listenFor; performance.now() < until;) {
+    analyser.getFloatTimeDomainData(samples);
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  await context.close();
+  return peak;
+}, milliseconds);
+/** Chrome's stand-in microphone beeps about once a second: it is heard when a beep got through. */
+const hears = (page: Page) => expect.poll(() => loudest(page), { timeout: 45_000, intervals: [500] }).toBeGreaterThan(0.01);
+
+interface Snapshot { participants: { id: string; user: { name: string }; endpoints: { id: string }[] }[] }
+/** What is open of what the page captured, in an order that does not depend on which device answered first. */
+const open = (page: Page) => captures(page).then((list) => list.map((entry) => `${entry.kind} ${entry.state}`).sort());
+const endpointOf = (page: Page) => page.evaluate(() => {
+  const entry = Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint."));
+  if (!entry) throw new Error("Missing meeting endpoint");
+  return JSON.parse(entry[1]) as { call: string; endpoint: string };
+});
+
+test("two people see and hear each other, share a screen, and devices open only by their own act (RAT-33)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, member] = pages;
+  try {
+    for (const page of pages) await watchCapture(page);
+    // A stand-in for the browser's picker of what to share: a drawing that changes, as a shared tab does.
+    await host.addInitScript(() => {
+      if (!navigator.mediaDevices) return;
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 640; canvas.height = 360;
+        const pen = canvas.getContext("2d")!;
+        let frame = 0;
+        const draw = () => { pen.fillStyle = `hsl(${frame++ % 360} 80% 50%)`; pen.fillRect(0, 0, 640, 360); };
+        draw();
+        const timer = setInterval(draw, 100);
+        const stream = canvas.captureStream(10);
+        const [shared] = stream.getVideoTracks();
+        const stop = shared.stop.bind(shared);
+        shared.stop = () => { clearInterval(timer); stop(); document.documentElement.dataset.shared = "stopped"; };
+        document.documentElement.dataset.shared = "live";
+        return stream;
+      };
+    });
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+
+    // The host turns both on before joining, which is the act that opens them in the call (RTC-010).
+    await visit(host, `#/meet/${meeting.code}`);
+    await expect(host.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+    expect(await captures(host), "loading the page opens no device").toEqual([]);
+    // What the lobby does not build yet says so (RTC-057).
+    const present = host.getByRole("button", { name: "Present", exact: true });
+    await expect(present).toBeDisabled();
+    await expect(present).toHaveAttribute("title", "Join first: a screen is shared from the call's controls.");
+    await host.getByRole("button", { name: "Turn on microphone" }).click();
+    await host.getByRole("button", { name: "Turn on camera" }).click();
+    await expect(host.locator("video.mg-self")).toBeVisible();
+    await expect.poll(() => captures(host).then((list) => list.length)).toBe(2);
+    await host.getByRole("button", { name: "Join now" }).click();
+    await expect(tile(host, "Hedy Lamarr")).toBeVisible();
+    await live(host);
+    await expect(control(host, "Turn off microphone")).toBeEnabled();
+    await expect(control(host, "Turn off camera")).toBeEnabled();
+    await plays(tile(host, "Hedy Lamarr").locator("video.mirror"));
+    // The lobby's preview was closed when it left; the call opened its own.
+    await expect.poll(() => open(host)).toEqual(["audio ended", "audio live", "video ended", "video live"]);
+
+    // The member joins with everything off: nothing is asked of the browser, and the call is seen and heard.
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    await live(member);
+    expect(await captures(member)).toEqual([]);
+    await plays(tile(member, "Hedy Lamarr").locator("video"));
+    await expect(tile(member, "Hedy Lamarr").locator("video")).not.toHaveClass(/mirror/);
+    await hears(member);
+    await expect(tile(member, "Hedy Lamarr").getByRole("img", { name: "Microphone off" })).toHaveCount(0);
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
+    await expect(tile(host, "Ada Lovelace").locator("video")).toHaveCount(0);
+
+    // The stage and the bar, by the values measured from Google Meet (docs/ui/meet.md).
+    const box = async (button: Locator) => { const size = (await button.boundingBox())!; return [Math.round(size.width), Math.round(size.height)]; };
+    const style = (target: Locator, property: string) => target.evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property);
+    expect(await box(control(member, "Turn on microphone"))).toEqual([56, 48]);
+    expect(await box(control(member, "Present"))).toEqual([56, 48]);
+    expect(await box(control(member, "Leave call"))).toEqual([72, 48]);
+    expect(await style(control(member, "Leave call"), "background-color")).toBe("rgb(219, 55, 45)");
+    expect(await style(control(member, "Raise hand"), "background-color")).toBe("rgb(51, 53, 55)");
+    expect(await style(member.locator(".mc"), "background-color")).toBe("rgb(19, 19, 20)");
+    expect(await style(tile(member, "Hedy Lamarr"), "border-radius")).toBe("24px");
+
+    // Pressing a control is the other act that opens a device.
+    await control(member, "Turn on microphone").click();
+    await expect(control(member, "Turn off microphone")).toBeEnabled();
+    await control(member, "Turn on camera").click();
+    await expect(control(member, "Turn off camera")).toBeEnabled();
+    await hears(host);
+    await plays(tile(host, "Ada Lovelace").locator("video"));
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toHaveCount(0);
+    expect(await open(member)).toEqual(["audio live", "video live"]);
+
+    // Muting pauses the microphone and keeps it open; unmuting asks the browser for nothing.
+    await control(member, "Turn off microphone").click();
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
+    await expect(tile(member, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
+    await control(member, "Turn on microphone").click();
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toHaveCount(0);
+    expect(await open(member)).toEqual(["audio live", "video live"]);
+    // Turning the camera off closes it: its light goes out, and the others see the person's picture again.
+    await control(member, "Turn off camera").click();
+    await expect(tile(host, "Ada Lovelace").locator("video")).toHaveCount(0);
+    await expect(tile(member, "Ada Lovelace").locator("video")).toHaveCount(0);
+    await expect.poll(() => open(member)).toEqual(["audio live", "video ended"]);
+
+    // The host presents: the screen takes the stage on both sides, and the people stand beside it.
+    await control(host, "Present").click();
+    await expect(host.locator(".mc-sharing")).toContainText("You are presenting");
+    const screen = member.getByTestId("screen");
+    await expect(screen).toContainText("Hedy Lamarr (presentation)");
+    await plays(screen.locator("video"));
+    await expect(member.locator(".mc-strip").getByTestId("tile")).toHaveCount(2);
+    expect(await style(screen, "border-radius")).toBe("8px");
+    await expect(control(host, "Stop presenting")).toHaveAttribute("aria-pressed", "true");
+    expect(await style(control(host, "Stop presenting"), "background-color")).toBe("rgb(168, 199, 250)");
+    await host.locator(".mc-sharing").getByRole("button", { name: "Stop presenting" }).click();
+    await expect(member.getByTestId("screen")).toHaveCount(0);
+    await expect(host.getByTestId("screen")).toHaveCount(0);
+    await expect(host.locator("html")).toHaveAttribute("data-shared", "stopped");
+
+    // Leaving closes everything this device had open.
+    await control(member, "Leave call").click();
+    await expect(member.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+    await expect.poll(() => open(member)).toEqual(["audio ended", "video ended"]);
+    await expect(host.getByTestId("tile")).toHaveCount(1);
+    await expect(host.locator("audio")).toHaveCount(0);
+    await control(host, "Leave call").click();
+    await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+    await expect.poll(() => open(host)).toEqual(["audio ended", "audio ended", "video ended", "video ended"]);
+  } finally { await closeAccounts(pages); }
+});
+
+test("what a host stopped is silent for everyone, comes back only by the person's own act, and a forged unmute is refused (RAT-07)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, member] = pages;
+  try {
+    for (const page of pages) await watchCapture(page);
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    await visit(host, `#/meet/${meeting.code}`);
+    await host.getByRole("button", { name: "Join now" }).click();
+    await live(host);
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    await live(member);
+    await control(member, "Turn on microphone").click();
+    await hears(host);
+    const [first] = await made(member);
+    expect(first.source).toBe("microphone");
+
+    // The host stops it: the track is gone at the media service, the page stops capturing, and both sides say so.
+    const stoppedLine = member.getByText("A host turned off your microphone or camera. You can turn it on again where the call's rules allow.");
+    await host.getByRole("button", { name: "People", exact: true }).click();
+    await host.getByRole("button", { name: "Turn off Ada Lovelace's microphone" }).click();
+    await expect(host.locator("audio")).toHaveCount(0);
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
+    await expect(stoppedLine).toBeVisible();
+    await expect(control(member, "Turn on microphone")).toBeEnabled();
+    await expect.poll(() => open(member)).toEqual(["audio ended"]);
+    expect(await loudest(host)).toBe(0);
+    // Nothing opens the microphone again by itself, and the host has no control that would.
+    await expect(host.getByRole("button", { name: /Turn on Ada Lovelace/ })).toHaveCount(0);
+    expect((await captures(member)).length).toBe(1);
+
+    // The rules allow it, so the person's own press turns it on again: a new capture and a new track.
+    await control(member, "Turn on microphone").click();
+    await expect(control(member, "Turn off microphone")).toBeEnabled();
+    await hears(host);
+    await expect(stoppedLine).toHaveCount(0);
+    const second = (await made(member))[1];
+    expect(second.id).not.toBe(first.id);
+    expect(await open(member)).toEqual(["audio ended", "audio live"]);
+
+    // The host lets only hosts turn their microphone on: the member's is closed, and its control says why it is disabled.
+    await host.getByRole("button", { name: "Host controls", exact: true }).click();
+    await host.getByRole("switch", { name: "Turn on their microphone" }).click();
+    await expect(host.locator("audio")).toHaveCount(0);
+    const disabled = control(member, "Turn on microphone");
+    await expect(disabled).toBeDisabled();
+    await expect(disabled).toHaveAttribute("title", "The call's rules do not let you turn this on.");
+    await expect.poll(() => open(member)).toEqual(["audio ended", "audio ended"]);
+
+    // A forged client: the member's own session, their cached producer, and their sending transport, which is still
+    // connected to the media service. Resuming the stopped track and publishing a new one are both refused.
+    const { endpoint } = await endpointOf(member);
+    const forged = await member.evaluate(async ({ code, device, cached }) => {
+      const answer = await fetch(`/workspace-api/capabilities/meet.session.join`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, endpoint: device }) });
+      const { join } = await answer.json() as { join: { grant: string; signaling: string; call: { id: string; mediaEpoch: number } } };
+      const socket = new WebSocket(`ws://${location.host}${join.signaling}`, ["open-workspace.rtc.v1"]);
+      await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+      let sent = 0;
+      type Tracks = { own: { transports: { id: string; direction: string }[] }; producers: unknown[] };
+      type Answer = { requestId?: string; result?: Tracks & { snapshot?: Tracks }; error?: { code: string; reason?: string } };
+      const ask = (method: string, payload: object) => new Promise<Answer>((resolve) => {
+        const requestId = `forged-${++sent}`;
+        const listen = (event: MessageEvent) => {
+          const message = JSON.parse(String(event.data)) as Answer;
+          if (message.requestId !== requestId) return;
+          socket.removeEventListener("message", listen);
+          resolve(message);
+        };
+        socket.addEventListener("message", listen);
+        socket.send(JSON.stringify({ version: 1, requestId, operationId: requestId, callId: join.call.id, endpointId: device, mediaEpoch: join.call.mediaEpoch, method, payload }));
+      });
+      const opened = await ask("session.open", { grant: join.grant, resume: true });
+      const transport = opened.result?.own.transports.find((entry) => entry.direction === "send");
+      const resumed = await ask("producer.resume", { producer: cached });
+      const created = await ask("producer.create", { transport: transport?.id ?? "none", source: "microphone", rtpParameters: { codecs: [], encodings: [] } });
+      // What the call's media is after that, as the server lists it.
+      const after = await ask("session.sync", {});
+      socket.close();
+      return { opened: !!opened.result, transport: !!transport, resumed: resumed.error?.code, created: created.error?.code, tracks: after.result?.snapshot?.producers.length };
+    }, { code: meeting.code, device: endpoint, cached: second.id });
+    // Nothing came of it: both are refused, the server lists no track, and the host hears nothing.
+    expect(forged).toEqual({ opened: true, transport: true, resumed: "not_found", created: "forbidden", tracks: 0 });
+    await expect(host.locator("audio")).toHaveCount(0);
+    expect(await loudest(host)).toBe(0);
+    await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
+    // The forged session took the device's place, so the page's own session is over, and says so.
+    await expect(member.locator(".mc-media-notice")).toHaveText("Audio and video ended for this device. Leave and join again to continue.");
+
+    // Leaving and ending for everyone stay two acts.
+    await control(member, "Leave call").click();
+    await expect(member.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+    await expect(host.getByTestId("tile")).toHaveCount(1);
+    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await expect(host.getByRole("heading", { name: "The call has ended" })).toBeVisible();
+  } finally { await closeAccounts(pages); }
+});
+
+test("a phone joins with its camera, turns to the other one, is turned, and comes back from the background as the same participant (RAT-34)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [phone, other] = pages;
+  try {
+    const device = await phone.context().newCDPSession(phone);
+    await device.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await phone.setViewportSize({ width: 390, height: 844 });
+    for (const page of pages) await watchCapture(page);
+    const { meeting } = await call<{ meeting: { code: string } }>(phone, "meet.meeting.create", {});
+    await visit(phone, `#/meet/${meeting.code}`);
+    await expect(phone.locator(".meet-phone")).toBeVisible();
+    await phone.getByRole("button", { name: "Turn on camera" }).click();
+    await expect(phone.locator("video.mg-self")).toBeVisible();
+    await phone.getByRole("button", { name: "Join now" }).click();
+    await live(phone);
+    // The front camera, as chosen before joining, shown as in a mirror.
+    await plays(tile(phone, "Hedy Lamarr").locator("video.mirror"));
+    await expect.poll(() => captures(phone).then((list) => list.map((entry) => [entry.facing, entry.state]))).toEqual([["user", "ended"], ["user", "live"]]);
+
+    await visit(other, `#/meet/${meeting.code}`);
+    await other.getByRole("button", { name: "Join now" }).click();
+    await expect(other.getByTestId("tile")).toHaveCount(2);
+    await live(other);
+    const seen = tile(other, "Hedy Lamarr").locator("video");
+    await plays(seen);
+    const [camera] = await made(phone);
+    expect(camera.source).toBe("camera");
+
+    // The other camera: the first is closed before the second is opened, and it goes out through the same producer.
+    await control(phone, "Switch camera").click();
+    await expect.poll(() => captures(phone).then((list) => list.map((entry) => [entry.facing, entry.state]))).toEqual([["user", "ended"], ["user", "ended"], ["environment", "live"]]);
+    await expect(tile(phone, "Hedy Lamarr").locator("video")).not.toHaveClass(/mirror/);
+    await plays(seen);
+    expect(await made(phone)).toEqual([camera]);
+
+    // The phone is turned: the phone's part stays, and the picture goes on.
+    await phone.setViewportSize({ width: 844, height: 390 });
+    await expect(phone.locator(".meet-phone")).toBeVisible();
+    await plays(seen);
+    await phone.setViewportSize({ width: 390, height: 844 });
+
+    // The browser stops delivering the camera, as in the background: it is said, and the others see no frozen picture.
+    await browserSays(phone, 2, "mute");
+    await expect(phone.getByText("The camera is paused.")).toBeVisible();
+    await expect(tile(phone, "Hedy Lamarr").locator("video")).toHaveCount(0);
+    await expect(seen).toHaveCount(0);
+    expect(await asked(phone)).toEqual([`producer.pause ${camera.id}`]);
+    await browserSays(phone, 2, "unmute");
+    await expect(phone.getByText("The camera is paused.")).toHaveCount(0);
+    await plays(tile(other, "Hedy Lamarr").locator("video"));
+    expect(await asked(phone)).toEqual([`producer.pause ${camera.id}`, `producer.resume ${camera.id}`]);
+
+    // The page is frozen and comes back: the same endpoint, one participant each, and the picture goes on.
+    const before = await endpointOf(phone);
+    await device.send("Page.setWebLifecycleState", { state: "frozen" });
+    await device.send("Page.setWebLifecycleState", { state: "active" });
+    await live(phone);
+    await plays(tile(other, "Hedy Lamarr").locator("video"));
+    expect(await endpointOf(phone)).toEqual(before);
+    const snapshot = await call<Snapshot>(phone, "rtc.call.get", { call: before.call });
+    expect(snapshot.participants.map((person) => [person.user.name, person.endpoints.length]).sort()).toEqual([["Ada Lovelace", 1], ["Hedy Lamarr", 1]]);
+    expect(snapshot.participants.find((person) => person.user.name === "Hedy Lamarr")!.endpoints[0].id).toBe(before.endpoint);
+
+    await control(phone, "Leave call").click();
+    await expect(phone.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+    await expect.poll(() => captures(phone).then((list) => list.map((entry) => entry.state))).toEqual(["ended", "ended", "ended"]);
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally { await closeAccounts(pages); }
+});

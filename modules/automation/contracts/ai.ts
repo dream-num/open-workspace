@@ -1,5 +1,6 @@
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { flowDocumentSchema, type FlowDocument, type FlowFinding } from "./index.ts";
+import { AGENT_STEP } from "./judgment.ts";
 
 /*
  * Flows from words, and AI steps (F2; FLW-010, FLW-013, FLW-016; decisions 0002 and 0034). What the page, programs
@@ -196,6 +197,10 @@ export function declaredOutput(id: string, input: Record<string, unknown>, outpu
     const items = input.answer === "records" ? { type: "array", items: aiRecordSchema(declaredFields(input.fields)) }
       : input.answer === "list" ? { type: "array", items: { type: "string" } } : { type: "array", maxItems: 0 };
     return { ...output, properties: { ...properties, items } };
+  }
+  // The agent step (WA4) answers in the shape the step itself declares, which later steps read as `answer`.
+  if (id === AGENT_STEP && input.output && typeof input.output === "object" && !Array.isArray(input.output)) {
+    return { ...output, properties: { ...properties, answer: input.output } };
   }
   return output;
 }

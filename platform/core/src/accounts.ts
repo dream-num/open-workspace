@@ -40,14 +40,18 @@ export const accountRoutes = {
   join: `${ACCOUNT}/join`,
   /** POST `{ name, credential }`: adds a passkey to the account signed in. */
   passkeys: `${ACCOUNT}/passkeys`,
-  /** PUT `{ password, current? }`: chooses or changes the account's password; `current` when it has one. */
+  /** PUT `{ password, current?, reset? }`: chooses or changes the account's password; `current` when it has one, or the `reset` ticket a recovery link gave. */
   setPassword: `${ACCOUNT}/password`,
   /** POST `{}`: starts the second step, answering its key once as `SecondStepSetup`; PUT `{ code }` confirms it and answers `{ recoveryCodes }` once. */
   secondStep: `${ACCOUNT}/second-step`,
 } as const;
 
-/** The answer of a step of signing in. `done`: a session was started. `code`: the second step is asked, with its ticket. */
-export type AccountStep = { step: "done" } | { step: "code"; ticket: string };
+/**
+ * The answer of a step of signing in. `done`: a session was started; after a recovery link it carries `reset`, a
+ * ticket that lets the person choose a new password once without the old one. `code`: the second step is asked, with
+ * its ticket.
+ */
+export type AccountStep = { step: "done"; reset?: string } | { step: "code"; ticket: string };
 
 /** Why signing in with the account's own ways is refused, beside a wrong password, which says nothing more. */
 export type AccountRefusal =

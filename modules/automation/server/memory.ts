@@ -1,4 +1,4 @@
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -7,8 +7,11 @@ export function memoryAutomation(): AutomationRepository {
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
     connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
     watches: new Map<string, TableWatch>(), agentWatches: new Map<string, AgentWatch>(),
+    connectors: new Map<string, Connector>(), links: new Map<string, ConnectorLink>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
+  /** By code point, as both databases order these rows. */
+  const binary = (left: string, right: string) => left < right ? -1 : left > right ? 1 : 0;
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
   const store: AutomationRepository = {
     async trashFlowFile() {},
@@ -93,7 +96,7 @@ export function memoryAutomation(): AutomationRepository {
     async steps(run) { return state.steps.filter((entry) => entry.run === run).sort((left, right) => left.position - right.position).map(copy); },
 
     async connections(workspace) {
-      return [...state.connections.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)).map(copy);
+      return [...state.connections.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => binary(left.name, right.name) || binary(left.id, right.id)).map(copy);
     },
     async connection(workspace, id) { const found = state.connections.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
     async putConnection(connection) { state.connections.set(connection.id, copy(connection)); },
@@ -168,6 +171,38 @@ export function memoryAutomation(): AutomationRepository {
       return true;
     },
     async removeAgentWatch(workspace, flow) { state.agentWatches.delete(`${workspace}:${flow}`); },
+    async connectors(workspace) {
+      return [...state.connectors.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => binary(left.name, right.name) || binary(left.id, right.id)).map(copy);
+    },
+    async connector(workspace, id) { const found = state.connectors.get(`${workspace}:${id}`); return found && copy(found); },
+    async putConnector(connector, expectedVersion) {
+      const key = `${connector.workspace}:${connector.id}`;
+      const current = state.connectors.get(key);
+      if (expectedVersion === undefined ? current !== undefined : current?.version !== expectedVersion) return false;
+      state.connectors.set(key, copy(connector));
+      return true;
+    },
+    async removeConnector(workspace, id) {
+      state.connectors.delete(`${workspace}:${id}`);
+      for (const [key, link] of state.links) if (link.workspace === workspace && link.connector === id) state.links.delete(key);
+    },
+    async connectorLinks(workspace, filter = {}) {
+      return [...state.links.values()].filter((link) => link.workspace === workspace && (!filter.connector || link.connector === filter.connector) && (!filter.person || link.person?.id === filter.person))
+        .sort((left, right) => left.changedAt - right.changedAt || binary(left.id, right.id)).map(copy);
+    },
+    async connectorLink(workspace, id) { const found = state.links.get(`${workspace}:${id}`); return found && copy(found); },
+    async connectorLinkBySignIn(stateHash) { const found = [...state.links.values()].find((link) => link.pending?.stateHash === stateHash); return found && copy(found); },
+    async putConnectorLink(link, expectedVersion) {
+      const key = `${link.workspace}:${link.id}`;
+      const current = state.links.get(key);
+      if (expectedVersion === undefined) {
+        if (current) return false;
+        if (link.person && [...state.links.values()].some((other) => other.workspace === link.workspace && other.connector === link.connector && other.person?.id === link.person!.id)) return false;
+      } else if (current?.version !== expectedVersion) return false;
+      state.links.set(key, copy(link));
+      return true;
+    },
+    async removeConnectorLink(workspace, id) { state.links.delete(`${workspace}:${id}`); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

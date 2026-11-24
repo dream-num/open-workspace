@@ -13,5 +13,10 @@ export const reportPages: AdminPage[] = [
   { id: "region.settings", section: "account", name: "Data regions", messages: "admin", order: 40, Page: lazy(() => import("./regions")) },
   // The RTC module's page (R8), which has no client side either: how calls are set up, above its settings.
   { id: "rtc.settings", section: "apps", name: "Calls", messages: "admin", order: 34, Page: lazy(() => import("./calls")) },
+  // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
+  { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },
+  // Operations the customer's IT runs alone (EN3): the last restore with its release, and the journal; why someone can or cannot.
+  { id: "console.restore", section: "reporting", name: "Backup and restore", messages: "admin", order: 35, deployment: true, Page: lazy(() => import("./restore")) },
+  { id: "console.access", section: "security", name: "Why can or cannot", messages: "admin", order: 45, Page: lazy(() => import("./access")) },
   { id: "region.operations", section: "reporting", name: "Operations", messages: "admin", order: 30, deployment: true, Page: lazy(() => import("./operations")) },
 ];

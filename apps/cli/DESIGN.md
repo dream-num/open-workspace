@@ -28,6 +28,7 @@ pnpm cli events tail [--type <type>] [--interval <seconds>] [--once]
 - **Files.** `files upload` adds an upload entry and sends its bytes, as the page does (`POST /workspace-api/files`, then `PUT …/bytes`); `files download` reads the content route and writes the bytes, or an editor's snapshot as JSON.
 - **Events.** `events tail` reads `admin.event.list` every few seconds and prints what is new, oldest first, one JSON line each; it needs an administrator until outside subscriptions (X1) give everyone a cursor of their own.
 - **A workspace of one's own.** Without a sign-in the commands call the server with no token, which a workspace of one's own answers as its local person; a server with accounts answers 401, which is "not signed in".
+- **Backing up and restoring** (EN3, `src/operations.ts`, [decision 0045](../../docs/decisions/0045-restore-keeps-revocations.md)). `backup`, `backup verify` and `restore` do not call the server: they read the deployment's settings from the environment, as the server does, and reach its database, data directory, object store and journal directly, the backup while the server runs and the restore into an empty place before it starts. `main` imports them only for those commands, so the others start without the databases' drivers. A key the customer holds is read from a file (`--key-file`), never from an argument.
 - **Logging out** revokes the refresh token (RFC 7009), which ends the grant, and removes the file.
 
 ## Open

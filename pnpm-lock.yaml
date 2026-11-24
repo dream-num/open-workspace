@@ -732,9 +732,18 @@ importers:
 
   apps/cli:
     dependencies:
+      '@open-workspace/connector-storage':
+        specifier: workspace:*
+        version: link:../../connectors/storage
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../platform/core
+      '@open-workspace/database':
+        specifier: workspace:*
+        version: link:../../platform/database
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   apps/sdk: {}
 
@@ -1013,6 +1022,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1325,6 +1337,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1413,6 +1428,9 @@ importers:
       '@open-workspace/knowledge-server':
         specifier: workspace:*
         version: link:../../modules/knowledge/server
+      '@open-workspace/mail-server':
+        specifier: workspace:*
+        version: link:../../modules/mail/server
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server

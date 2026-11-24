@@ -1,0 +1,7 @@
+/* Account › Cluster (N2): the console's tables and fields, as docs/ui/admin.md records them; only what they lack here. */
+.cl-scroll { overflow-x: auto; }
+.cl-roles { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 16px; padding: 0; border: 0; }
+.cl-roles legend { margin-bottom: 8px; padding: 0; color: #444746; font: 500 12px/16px var(--ph-heading); }
+.cl-roles .ad-hint { margin-left: 4px; }
+.cl-command { height: auto; max-width: none; padding: 8px 12px; font: 400 12px/16px "Roboto Mono", ui-monospace, monospace; resize: none; }
+.cl-field { margin-top: 12px; max-width: none; }

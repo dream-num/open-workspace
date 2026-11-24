@@ -40,7 +40,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
-  const joined = together && await together.collaborationPlugins(kind, container, true);
+  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected);
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
@@ -56,7 +56,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   });
 
   try {
-    if (together) await together.prepare(univer, kind, options);
+    if (together) await together.prepare(univer, kind, options, file);
     const loaded = together && await together.loadUnit(univer, kind, file.id) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");
     const document = loaded || univerAPI.createDocument({

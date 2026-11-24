@@ -126,6 +126,8 @@ export const exchange: ServerModule = {
       }
       context.userID = principal.user.id;
       context.customData.context = contextFor(principal, "page");
+      // Snapshots, changesets, history and tickets are kept by no cache, the browser's included (ENT-025).
+      context.response.setHeader("Cache-Control", "private, no-store");
       await next();
     });
     transport.useUpgrade(async (context, next) => {
@@ -201,10 +203,12 @@ export const exchange: ServerModule = {
     }, async (request, reply) => {
       const principal = request.principal!;
       const context = asked(request);
+      // What a document holds is kept by no cache, the browser's included (ENT-025).
+      reply.header("Cache-Control", "private, no-store");
       try {
         return await collaborating.collaboration.open({ workspace: principal.workspace!.id, user: principal.user.id, context }, request.params.id, request.body?.initial);
       } catch (error) {
-        if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : 409).send({ code: error.code, message: error.message });
+        if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : 409).send(error.toBody());
         if (error instanceof Error && error.name === "CatalogError") return reply.code(409).send({ message: error.message });
         throw error;
       }

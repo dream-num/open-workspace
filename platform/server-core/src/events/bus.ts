@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Ajv, type ValidateFunction } from "ajv";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
+import { busChannels, type Bus } from "../bus/bus.ts";
 import { token } from "../module.ts";
 import type { Tasks } from "../tasks/queue.ts";
 import type { OutboxRepository } from "./repository.ts";
@@ -14,8 +15,11 @@ import type { OutboxRepository } from "./repository.ts";
  * failed in the open when it keeps failing, and tried again from Admin (AT-21). Delivery is at least once, and a
  * subscriber deduplicates by the event's id.
  *
- * Listeners are the other way out (K2): told of each event as soon as its change has committed, in this process,
- * with no task and no retry. The live channel is one; what one misses, it reads from the outbox.
+ * Listeners are the other way out (K2): told of each event as soon as its change has committed, with no task and no
+ * retry. The live channel is one; what one misses, it reads from the outbox. On a shared bus (N3) every committed event
+ * is relayed to the other machines, whose listeners hear it too: a change a worker makes reaches the connections an
+ * `api` machine holds. When the bus comes back after being down, listeners that asked (`missed`) are told since when,
+ * and read what they missed from the outbox.
  */
 
 export interface Subscriber {
@@ -45,6 +49,11 @@ export interface Events {
    * tried again, and a listener that needs what it missed reads `list`. Answers the function that stops it.
    */
   listen(listener: (event: EventEnvelope) => void): () => void;
+  /**
+   * Calls `listener` when events committed on other machines may not have been heard: the bus was down since the
+   * time it is given. Never on one machine. Answers the function that stops it.
+   */
+  missed?(listener: (since: number) => void): () => void;
   /** Hands what was published to its subscribers, as tasks. Answers how many events it handed on. */
   dispatch(): Promise<number>;
   get(id: string): Promise<EventEnvelope | undefined>;
@@ -56,6 +65,9 @@ export const EVENTS = token<Events>("workspace.events", "events and their delive
 /** The kind of task that hands one event to one subscriber. */
 export const DELIVERY = "workspace.event.deliver";
 
+/** An event relayed between machines, with the machine that committed it. */
+interface Relayed { from: string; event: EventEnvelope }
+
 const wants = (subscriber: Subscriber, type: string) => subscriber.types.some((pattern) =>
   pattern === "*" || pattern === type || (pattern.endsWith(".*") && type.startsWith(pattern.slice(0, -1))));
 
@@ -63,15 +75,32 @@ export function createEvents(options: {
   outbox: OutboxRepository; tasks: Tasks; now?: () => number;
   /** The modules an organization turned off: their subscribers are not handed its events (EXT-11). */
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+  /** The bus between machines, and this machine's id on it: committed events are relayed on a shared one (N3). */
+  bus?: { bus: Bus; node: string; log?(error: unknown): void };
 }): Events {
   const { outbox, tasks } = options;
+  const relay = options.bus?.bus.shared ? options.bus : undefined;
   const now = options.now ?? Date.now;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
   const declared = new Map<string, { module: string; definition: EventDefinition; valid: ValidateFunction }>();
   const subscribers = new Map<string, Subscriber>();
   const listeners = new Set<(event: EventEnvelope) => void>();
 
-  // Events published while someone listens, waiting to be confirmed as committed.
+  const tell = (event: EventEnvelope) => {
+    for (const listener of listeners) {
+      try { listener(event); } catch { /* A listener's trouble is its own. */ }
+    }
+  };
+  // What other machines committed: their own listeners heard it already, and this one's hear it now.
+  relay?.bus.subscribe(busChannels.events, (text) => {
+    if (!listeners.size) return;
+    let relayed: Relayed;
+    try { relayed = JSON.parse(text) as Relayed; } catch { return; }
+    if (relayed.from === relay.node || !relayed.event?.id) return;
+    tell(relayed.event);
+  });
+
+  // Events published while someone listens, here or on another machine, waiting to be confirmed as committed.
   let unconfirmed: EventEnvelope[] = [];
   let confirming = false;
   /**
@@ -94,8 +123,10 @@ export function createEvents(options: {
             return found;
           });
           for (const event of committed) {
-            for (const listener of listeners) {
-              try { listener(event); } catch { /* A listener's trouble is its own. */ }
+            tell(event);
+            if (relay) {
+              void relay.bus.publish(busChannels.events, JSON.stringify({ from: relay.node, event } satisfies Relayed))
+                .catch((error: unknown) => relay.log?.(error));
             }
           }
         }
@@ -159,7 +190,7 @@ export function createEvents(options: {
       } else {
         await outbox.add(event, at);
       }
-      if (listeners.size) {
+      if (listeners.size || relay) {
         unconfirmed.push(event);
         confirmLater();
       }
@@ -172,6 +203,9 @@ export function createEvents(options: {
     listen(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    missed(listener) {
+      return relay ? relay.bus.onResume(listener) : () => {};
     },
     async dispatch() {
       // Who wants what is asked first, outside the transaction, since a subscriber may look in its own store. Two

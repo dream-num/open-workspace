@@ -100,3 +100,6 @@
   .ad-group-console .ad-audit-export { margin-left: 0; }
   .ad-group-console .ad-table th, .ad-group-console .ad-table td { padding-inline: 12px; }
 }
+/* Why can or cannot (EN3): each reason on a line of its own, its kind as a chip as in the reports' tables. */
+.ad-reasons { margin: 0; padding: 0; list-style: none; }
+.ad-reasons li { margin: 0 0 4px; line-height: 20px; }

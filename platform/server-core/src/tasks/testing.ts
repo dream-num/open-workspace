@@ -37,6 +37,23 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.equal(await store.get("t2"), undefined);
   });
 
+  test(`${name}: the tasks a removed machine held go back at once, and it can neither renew nor finish them (N2)`, async () => {
+    const store = await make();
+    await store.add(base("held", { createdAt: 100 }));
+    await store.add(base("other", { createdAt: 200 }));
+    await store.add(base("waits", { createdAt: 300 }));
+    await store.take("held", "node-a/host:1:x:1", 1000, 10_000);
+    await store.take("other", "node-b/host:2:y:1", 1000, 10_000);
+    assert.deepEqual((await store.due("test", 1500, 10)).map((task) => task.id), ["waits"]);
+    assert.equal(await store.releaseHeld("node-a/", 1500), 1);
+    assert.deepEqual((await store.due("test", 1500, 10)).map((task) => task.id), ["held", "waits"], "given back as if its lease ran out");
+    assert.deepEqual(await store.renew("held", "node-a/host:1:x:1", 20_000), { held: false, cancelRequested: false });
+    assert.equal(await store.finish("held", "node-a/host:1:x:1", { state: "done", at: 1600 }), false);
+    await store.take("held", "node-b/host:2:y:2", 1600, 10_000);
+    assert.equal(await store.finish("held", "node-b/host:2:y:2", { state: "done", at: 1700 }), true, "and another machine does it");
+    assert.equal(await store.releaseHeld("node-a/", 1800), 0);
+  });
+
   test(`${name}: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost`, async () => {
     const store = await make();
     await store.add(base("old", { createdAt: 100 }));

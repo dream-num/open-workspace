@@ -3,10 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail on the server: the contract's service, its capabilities and settings, and the Stalwart provider over JMAP",
+  "description": "Mail on the server: the contract's service, its capabilities and settings, Web Mail's people's and shared mailboxes and sends, the Stalwart provider over JMAP, and the Gmail, Microsoft 365 and IMAP with SMTP providers of the mailboxes people connect",
   "exports": {
     ".": "./index.ts",
-    "./stalwart": "./providers/stalwart.ts"
+    "./fixture": "./fixture.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./stalwart": "./providers/stalwart.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -18,6 +22,19 @@
       {
         "export": "mail",
         "order": 125
+      },
+      {
+        "export": "mailFixture",
+        "from": "./fixture",
+        "order": 126,
+        "display": {
+          "name": "Mail test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "邮件测试夹具"
+            }
+          }
+        }
       }
     ]
   }

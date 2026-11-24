@@ -16,17 +16,23 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
-import { openBlobStores } from "@open-workspace/connector-storage";
+import { openBlobStores, s3BlobStores, s3Client } from "@open-workspace/connector-storage";
+import { operationsEvents } from "@open-workspace/core/operations";
+import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
+import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { TODO_REPOSITORY } from "@open-workspace/todos-server/repository";
+import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
 import { REGION_REPOSITORY } from "@open-workspace/region-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
+import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
@@ -45,9 +51,15 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
+import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
+import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
+import { createClusterService } from "@open-workspace/server-core/cluster";
+import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabilities";
+import { clusterEvents } from "@open-workspace/core/cluster";
+import { handOver, joinRoster, serveJoin } from "./cluster.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
@@ -105,7 +117,11 @@ export interface WorkspaceServer {
   close(): Promise<void>;
 }
 
-export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean }): Promise<WorkspaceServer> {
+export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean },
+  /** The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share. */
+  machine: { bus?: Bus } = {}): Promise<WorkspaceServer> {
+  // The cluster's features are the modules this copy has, whatever extensions a data directory adds (N2).
+  const features = available.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
   const installations = await extensionInstallations(config.data);
   const extensions = installations.filter(entry => entry.state === "enabled").map(entry => entry.manifest);
   for (const extension of extensions) checkExtensionId(extension.id, available);
@@ -129,6 +145,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const buildable = available.filter((module) => module.manifest.state !== "planned");
   const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
+  // A machine that joined for a role without the stores runs that service's own package, not this server (N2).
+  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker"].includes(role))) {
+    throw new SettingError(`This machine joined its cluster as ${config.node.roles.join(", ")}, which the workspace server does not run: start that service with the node file in ${config.data}.`);
+  }
   const storage = openBlobStores(config.storage, config.data);
   try {
     await storage.stores.ping();
@@ -167,10 +187,33 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // models, and the secrets of outside subscriptions alike.
   const keys = sealer(() => secretKey(config.secretKey, join(config.data, "secret.key")));
   const secrets = sealedSecrets(database.config, keys);
+  // A server started on restored data is held until one of the deployment's administrators releases it, and one
+  // restored apart, for a drill, never writes the production journal (EN3, decision 0045).
+  let startWork = () => {};
+  // The release is told as an event of the workspace's, once the bus exists.
+  let bus: Events | undefined;
+  const hold = createHold({ repository: database.operations.restores, events: () => bus, onRelease: () => startWork() });
+  await hold.load();
+  let journal: Journal | undefined;
+  if (config.journal && !hold.apart()) {
+    try {
+      const target = journalTarget(config.journal, config.data, config.storage.kind === "s3"
+        ? (bucket, prefix) => s3BlobStores({ client: s3Client((config.storage as { s3: Parameters<typeof s3Client>[0] }).s3), bucket, ...(prefix ? { prefix } : {}), owned: true }).area("journal") : undefined);
+      journal = createJournal({ target, key: journalKey(secretKey(config.secretKey, join(config.data, "secret.key"))), onError: (error) => console.error(`The journal could not be written: ${error instanceof Error ? error.message : String(error)}`) });
+    } catch (error) {
+      await closeData();
+      throw new SettingError(error instanceof Error ? error.message : String(error));
+    }
+  }
+  // The bus between machines (N3): this machine's id on it is its id in the cluster. A machine of one keeps it in the
+  // process; the bus on the Redis protocol comes with its client.
+  const node = config.node?.node ?? randomUUID();
+  const machines = machine.bus ?? createMemoryBus();
+  const notices = createNotices(machines, { node, log: (error) => app.log.error(error) });
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
+      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets, notices,
       groupsOf(workspace, user, transactional) {
         const lookup = () => database.organization.groupsOf(workspace, user);
         return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
@@ -183,8 +226,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Which services each organization has (EXT-11): what the deployment loaded, less what the organization turned off.
   // The modules everything stands on cannot be turned off, whatever the setting holds.
   const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
-  const modulesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
-    new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id)));
+  // Asked for every call, task and event, so kept for a few seconds, and dropped on every machine when it changes (N3).
+  const servicesOff = createCache({
+    notices, topic: noticeTopics.settings, ttlMs: 5_000,
+    load: async (workspace): Promise<ReadonlySet<string>> =>
+      new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id))),
+    keysOf(key) {
+      const changed = readSettingNotice(key);
+      return changed.key !== "workspace.servicesOff" ? [] : changed.organization ? [changed.organization] : "all";
+    },
+  });
+  const modulesOff = (workspace: string) => servicesOff.get(workspace);
   const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
@@ -192,7 +244,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, localize, ending: (task) => announce?.(task) ?? Promise.resolve(),
+    repository: database.work.tasks, modulesOff, localize,
+    // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
+    ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
@@ -209,10 +263,19 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return there && { ...context, role: there.role };
     },
   });
-  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
+  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => app.log.error(error) } });
+  bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
-  events.declare("workspace", taskEvents);
+  events.declare("workspace", [...taskEvents, ...Object.values(operationsEvents), ...clusterEvents]);
+  if (journal) events.listen((event) => journal!.observe(event));
+  // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
+  const cluster = createClusterService({
+    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version, features,
+    stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node,
+    handOver: handOver(config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
+    release: async (node, at) => await database.work.tasks.releaseHeld(`${node}/`, at),
+  });
   announce = announceEndings(events, { capabilityOf: (task) => task.kind === CAPABILITY_RUN ? (task.input as { capability?: string }).capability : undefined });
   // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
   const subscriptions = createSubscriptions({
@@ -229,7 +292,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
-    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency, modulesOff, localize,
+    checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
+    // Each audit record also goes to the journal, which keeps those of calls that took access away.
+    audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
+    gate: (id, definition) => holdGate(hold, id, definition.kind),
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
@@ -271,6 +337,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
+    .bind(BUS, machines)
     .bind(AUDIT_LOG, database.work.audit)
     .bind(JOIN_GRANT_USES, database.work.idempotency)
     .bind(RTC_REPOSITORY, database.rtc)
@@ -282,9 +349,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(TODO_REPOSITORY, database.todos)
+    .bind(MAIL_REPOSITORY, database.mail)
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
+    .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(CHAT_REPOSITORY, database.chat)
     .bind(KNOWLEDGE_REPOSITORY, database.knowledge)
@@ -297,7 +366,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
-    .bind(CONFIGURATION, configuration);
+    .bind(CONFIGURATION, configuration)
+    .bind(ACCESS_REASONS, accessReasons());
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration(storage.objects).catch(async (error: unknown) => {
@@ -371,7 +441,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await closeData();
     throw error;
   });
-  identity = host.find(IDENTITY)!;
+  identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
 
   async function status() {
@@ -479,7 +549,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -502,6 +572,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
     const bytesReachable = await storage.stores.ping().then(() => true, () => false);
     return bytesReachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
+  });
+
+  // Machines join the cluster here, with a token (N2); this machine keeps its row in the roster when it is a member.
+  serveJoin(app, cluster);
+  let removedFromCluster = false;
+  app.addHook("onRequest", async (_request, reply) => {
+    if (removedFromCluster) return reply.code(503).header("Cache-Control", "no-store").send({ code: "unavailable", message: "This machine was removed from the cluster and serves nothing more." });
   });
 
   // The page asks this before it offers what needs the server.
@@ -554,8 +631,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
-  const worker: Worker | undefined = config.worker === "off" ? undefined
-    : startWorker({
+  // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
+  let worker: Worker | undefined;
+  const runWorker = () => startWorker({
       tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => app.log.error(error),
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
@@ -563,19 +641,47 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.subscriptions.purge(now - 30 * DAY);
       },
     });
+  startWork = () => { if (!worker && config.worker !== "off") worker = runWorker(); };
+  if (!hold.held()) startWork();
+  // Another machine may release the hold: each looks again now and then, and starts its work once it is released.
+  const holding = hold.held() ? setInterval(() => void hold.load().then(() => { if (!hold.held()) { clearInterval(holding); startWork(); } }).catch(() => undefined), 15_000) : undefined;
+  holding?.unref();
+
+  // A machine removed while it runs stops serving and taking tasks; the others refuse it already (CL-04).
+  const member = await joinRoster(config, cluster, () => {
+    removedFromCluster = true;
+    closing = true;
+    void worker?.stop();
+    app.log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
+  }, (error) => app.log.error(error)).catch(async (error: unknown) => {
+    await live.close();
+    await worker?.stop();
+    await host.close();
+    await closeData();
+    throw new SettingError(`This machine's control listener could not start at ${config.node?.address}: ${error instanceof Error ? error.message : String(error)}`);
+  });
 
   return {
     app,
-    notes: async () => [...setup?.note ? [setup.note] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
+    notes: async () => [...setup?.note ? [setup.note] : [],
+      ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `open-workspace workspace restore release`."] : [],
+      ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
+      await member?.close();
       // Live connections end first: the server does not close while they are open.
       await live.close();
       await app.close();
       // What the worker started ends before the modules it runs for close.
+      clearInterval(holding);
       await worker?.stop();
+      await journal?.flush();
       await host.close();
+      servicesOff.close();
+      notices.close();
+      // A bus the tests gave is theirs to close.
+      if (!machine.bus) await machines.close();
       await closeData();
     },
   };

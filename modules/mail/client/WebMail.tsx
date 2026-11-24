@@ -1,0 +1,420 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { useSession } from "@open-workspace/client-core/account";
+import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { AppPanels } from "@open-workspace/client-core/panels";
+import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import {
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Mail, Menu, Paperclip, Pencil, Reply, RotateCw, Search, Send, SlidersHorizontal, X,
+} from "@open-workspace/client-core/ui/icons";
+import type { Mailbox, MailFolder, MailMessage, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
+import { AddMailbox } from "./AddMailbox";
+import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
+import { Composer } from "./Composer";
+import { addressList, draftsOf, type Draft } from "./drafts";
+import { mailboxAnswers } from "./scope";
+import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
+import "@open-workspace/client-core/home/home.css";
+import "./mail.css";
+
+/*
+ * Web Mail (E2; MAIL-020 to MAIL-023, MAIL-027), after Gmail as measured on 2026-11-20 and 2026-11-23
+ * (docs/ui/mail.md): the bar with the search field and, at its end, the menu of mailboxes beside the account; the
+ * navigation with Compose; the list on a white panel; a conversation in its place; the composer at the bottom right.
+ * Addresses: #/mail/<mailbox>/<inbox|sent|drafts|all>[/<message>] and #/mail/<mailbox>/search/<query>[/<message>].
+ * Each mailbox is apart: an answer that comes for another mailbox than the one in use is dropped (scope.ts).
+ */
+
+type View = MailFolder | "search";
+interface Place { mailbox?: string; view: View; query: string; message?: string }
+const views: View[] = ["inbox", "sent", "drafts", "all", "search"];
+const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all"];
+const LAST_MAILBOX = "ow-mail.lastMailbox";
+
+export function placeOf(route: string): Place {
+  const [, , mailbox, view, ...rest] = route.split("?")[0].split("/");
+  const known = views.includes(view as View) ? view as View : "inbox";
+  if (known === "search") return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) };
+  return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: "", ...(rest[0] ? { message: decodeURIComponent(rest[0]) } : {}) };
+}
+export function routeOf(place: Place): string {
+  const base = `#/mail/${encodeURIComponent(place.mailbox ?? "")}/${place.view}`;
+  const withQuery = place.view === "search" ? `${base}/${encodeURIComponent(place.query)}` : base;
+  return place.message ? `${withQuery}/${encodeURIComponent(place.message)}` : withQuery;
+}
+const go = (place: Place) => { location.hash = routeOf(place); };
+
+const initial = (text: string) => (text.trim()[0] ?? "?").toUpperCase();
+const newSend = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+/** When a message came, as Gmail's list says it: the time today, the day this year, the date before. */
+function whenText(time: number, locale: string) {
+  const date = new Date(time), now = new Date();
+  if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
+  if (date.getFullYear() === now.getFullYear()) return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "numeric", day: "numeric" }).format(date);
+}
+const fullTime = (time: number, locale: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+const sizeText = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
+  ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
+
+/** The menu of mailboxes (MAIL-022): the current one's picture and address at the top right, and the others a click away. */
+function MailboxMenu({ mailboxes, current, onChoose, onAdd }: { mailboxes: Mailbox[]; current?: Mailbox; onChoose: (mailbox: Mailbox) => void; onAdd?: () => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: MouseEvent) => { if (!holder.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  if (!current) return null;
+  return <div className="ml-mailboxes" ref={holder}>
+    <button type="button" className="ml-mailbox-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
+      aria-label={t("mail.web.mailboxMenu", { address: current.address })} title={t("mail.web.mailboxMenu", { address: current.address })}>
+      <span className={`ml-avatar ${current.kind}`} aria-hidden="true">{initial(current.name || current.address)}</span>
+      <span className="ml-mailbox-address">{current.address}</span>
+      <ChevronDown size={18} aria-hidden="true"/>
+    </button>
+    {open && <div className="ml-mailbox-menu" role="menu" aria-label={t("mail.web.mailboxes")}>
+      {mailboxes.map((mailbox) => <button key={mailbox.address} type="button" role="menuitemradio" aria-checked={mailbox.address === current.address}
+        onClick={() => { setOpen(false); onChoose(mailbox); }}>
+        <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>
+        <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
+          {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
+            : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
+              : mailbox.provider !== "stalwart" ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
+        {mailbox.address === current.address && <Check size={18} aria-hidden="true"/>}
+      </button>)}
+      {onAdd && <button type="button" role="menuitem" className="ml-menu-add" onClick={() => { setOpen(false); onAdd(); }}>
+        <span className="ml-avatar add" aria-hidden="true">+</span><span className="ml-mailbox-names"><strong>{t("mail.web.addMailbox")}</strong></span>
+      </button>}
+    </div>}
+  </div>;
+}
+
+/** Gmail's search options under the field: each condition, disabled with why where the mailbox's provider cannot answer it. */
+function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox; query: SearchQuery; onSearch: (query: SearchQuery) => void; onClose: () => void }) {
+  const t = useT();
+  const day = (time?: number) => time === undefined ? "" : new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  const [form, setForm] = useState({
+    from: query.from ?? "", to: query.to ?? "", subject: query.subject ?? "", text: query.text ?? "", after: day(query.after), before: day(query.before),
+    hasAttachment: query.hasAttachment === true, folder: query.folder ?? "all",
+  });
+  const unavailable = (condition: string) => mailbox.conditions?.find((state) => state.condition === condition && !state.available)?.reason;
+  const field = (name: "from" | "to" | "subject" | "text", label: string) => {
+    const why = unavailable(name);
+    return <label className="ml-option"><span>{label}</span>
+      <input value={form[name]} disabled={Boolean(why)} title={why} onChange={(event) => setForm({ ...form, [name]: event.target.value })}/></label>;
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const at = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
+    const next: SearchQuery = { folder: form.folder as MailFolder };
+    for (const key of ["from", "to", "subject", "text"] as const) if (form[key].trim()) next[key] = form[key].trim();
+    if (at(form.after) !== undefined) next.after = at(form.after);
+    // Gmail's "before" leaves the day out; the date chosen here is the last day included.
+    if (at(form.before) !== undefined) next.before = at(form.before)! + 24 * 60 * 60 * 1000;
+    if (form.hasAttachment) next.hasAttachment = true;
+    onSearch(next);
+  };
+  const attachmentWhy = unavailable("hasAttachment");
+  return <form className="ml-options" role="dialog" aria-label={t("mail.web.searchOptions")} onSubmit={submit}>
+    {field("from", t("mail.web.from"))}
+    {field("to", t("mail.web.to"))}
+    {field("subject", t("mail.web.subject"))}
+    {field("text", t("mail.web.hasWords"))}
+    <div className="ml-option-dates">
+      <label className="ml-option"><span>{t("mail.web.after")}</span><input type="date" value={form.after} disabled={Boolean(unavailable("after"))} onChange={(event) => setForm({ ...form, after: event.target.value })}/></label>
+      <label className="ml-option"><span>{t("mail.web.before")}</span><input type="date" value={form.before} disabled={Boolean(unavailable("before"))} onChange={(event) => setForm({ ...form, before: event.target.value })}/></label>
+    </div>
+    <label className="ml-option"><span>{t("mail.web.searchIn")}</span>
+      <select value={form.folder} onChange={(event) => setForm({ ...form, folder: event.target.value as MailFolder })}>
+        {(["all", "inbox", "sent", "drafts"] as const).map((folder) => <option key={folder} value={folder}>{t(`mail.folder.${folder}`)}</option>)}
+      </select></label>
+    <label className="ml-check"><input type="checkbox" checked={form.hasAttachment} disabled={Boolean(attachmentWhy)} onChange={(event) => setForm({ ...form, hasAttachment: event.target.checked })}/>
+      {t("mail.web.hasAttachment")}</label>
+    {attachmentWhy && <p className="ml-why">{attachmentWhy}</p>}
+    <div className="ml-option-actions">
+      <button type="button" className="ml-text-button" onClick={onClose}>{t("mail.web.cancel")}</button>
+      <button type="submit" className="ml-filled">{t("mail.web.search")}</button>
+    </div>
+  </form>;
+}
+
+function Row({ message, href, view, locale }: { message: MailSummary; href: string; view: View; locale: string }) {
+  const t = useT();
+  const who = view === "sent" || view === "drafts" ? t("mail.web.toWhom", { to: message.to.join(", ") || t("mail.web.noRecipients") }) : message.from;
+  return <li className={`ml-row ${message.unread ? "unread" : ""}`}>
+    <a href={href}>
+      <span className="ml-row-who">{who}</span>
+      <span className="ml-row-what"><span className="ml-row-subject">{message.subject || t("mail.web.noSubject")}</span>
+        {message.preview && <span className="ml-row-preview"> – {message.preview}</span>}</span>
+      {message.hasAttachment && <Paperclip size={16} aria-label={t("mail.web.withAttachment")}/>}
+      {message.unread && <span className="ml-visually-hidden">{t("mail.web.unread")}</span>}
+      <time className="ml-row-when" dateTime={new Date(message.receivedAt).toISOString()}>{whenText(message.receivedAt, locale)}</time>
+    </a>
+  </li>;
+}
+
+function Conversation({ thread, mailbox, locale, onReply, onForward, onDownload, onUnread, back }: {
+  thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string;
+  onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void;
+  onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onUnread: () => void;
+}) {
+  const t = useT();
+  const last = thread.messages[thread.messages.length - 1];
+  const canSend = mailbox.rights.sendAs;
+  // MAIL-030's "Delivery information unavailable" where the provider does not say what became of a message (E3).
+  const delivery = mailbox.abilities?.find((entry) => entry.ability === "deliveryStatus" && !entry.available)?.reason;
+  return <article className="ml-thread" aria-label={thread.subject || t("mail.web.noSubject")}>
+    <div className="ml-toolbar">
+      <a className="ml-round" href={back} aria-label={t("mail.web.back")} title={t("mail.web.back")}><ArrowLeft size={20}/></a>
+      <span className="ml-toolbar-gap"/>
+      <button type="button" className="ml-round" onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t("mail.web.markUnread")}><Mail size={20}/></button>
+    </div>
+    <h2 className="ml-subject">{thread.subject || t("mail.web.noSubject")}</h2>
+    {thread.messages.map((message) => <section key={message.id} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
+      <header>
+        <span className="ml-avatar large" aria-hidden="true">{initial(message.from)}</span>
+        <div className="ml-message-who">
+          <strong>{message.from}</strong>
+          <span className="ml-muted">{t("mail.web.toWhom", { to: [...message.to, ...message.cc].join(", ") || t("mail.web.noRecipients") })}</span>
+        </div>
+        <time className="ml-muted" dateTime={new Date(message.receivedAt).toISOString()}>{fullTime(message.receivedAt, locale)}</time>
+      </header>
+      <div className="ml-body-text">{message.text}</div>
+      {message.folders.includes("sent") && delivery && <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {delivery}</span></p>}
+      {message.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
+        {message.attachments.map((file) => <li key={file.blobId}>
+          <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span><span className="ml-muted">{sizeText(file.size, locale)}</span>
+          <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
+        </li>)}
+      </ul>}
+    </section>)}
+    <div className="ml-answers">
+      <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, false)}><Reply size={20}/>{t("mail.web.reply")}</button>
+      <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, true)}><Reply size={20}/>{t("mail.web.replyAll")}</button>
+      <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onForward(last)}><ArrowRight size={20}/>{t("mail.web.forward")}</button>
+    </div>
+    {!canSend && <p className="ml-why">{t("mail.web.readOnly")}</p>}
+  </article>;
+}
+
+export default function WebMail({ app, route }: AppPageProps) {
+  const t = useT();
+  const locale = useLocale();
+  const who = useSession();
+  const me = who?.principal?.user.id ?? "local-user";
+  const place = useMemo(() => placeOf(route), [route]);
+  const [status, setStatus] = useState<MailStatus>();
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>();
+  const [problem, setProblem] = useState("");
+  const [list, setList] = useState<MailPageAnswer>();
+  const [listProblem, setListProblem] = useState("");
+  const [position, setPosition] = useState(0);
+  const [thread, setThread] = useState<ThreadAnswer>();
+  const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
+  const [options, setOptions] = useState(false);
+  // On a phone the navigation opens over the list, so it starts closed there.
+  const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
+  const [draft, setDraft] = useState<Draft>();
+  const [notice, setNotice] = useState("");
+  const [threadVersion, setThreadVersion] = useState(0);
+  // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
+  const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
+  const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
+  const answers = useRef(mailboxAnswers()).current;
+  const drafts = useMemo(() => draftsOf(sessionStorage, me), [me]);
+
+  const loadMailboxes = useCallback(() => {
+    setProblem("");
+    void Promise.all([mailApi.status(), mailApi.mailboxes()]).then(([state, found]) => { setStatus(state); setMailboxes(found); }, (failure) => setProblem(errorText(failure)));
+  }, []);
+  useEffect(loadMailboxes, [loadMailboxes]);
+
+  // The mailbox in use: the one the address names, else the last one used, else the first. One the person may not
+  // use is still asked for, so that the server's refusal is what they see (MAT-02).
+  const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
+  const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
+  const current = mailboxes?.find((mailbox) => mailbox.address === address);
+  const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : { folder: place.view as MailFolder }, [place.view, place.query]);
+
+  useEffect(() => {
+    if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
+  }, [place.mailbox, address, mailboxes]);
+  useEffect(() => {
+    if (!address) return;
+    answers.switchTo(address);
+    if (current) localStorage.setItem(`${LAST_MAILBOX}.${me}`, address);
+    setList(undefined);
+    setThread(undefined);
+    setPosition(0);
+    setTyped(place.view === "search" ? place.query : "");
+  }, [address]);
+  useEffect(() => { setPosition(0); }, [place.view, place.query]);
+
+  const loadList = useCallback(() => {
+    if (!address || !mailboxes) return;
+    setListProblem("");
+    // A mailbox waiting to be reconnected says so once, above the list, rather than failing each call.
+    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
+    void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
+  }, [address, mailboxes, query, position]);
+  useEffect(loadList, [loadList]);
+
+  useEffect(() => {
+    if (!address || !place.message || !mailboxes) { setThread(undefined); return; }
+    void answers.ask("thread", address, () => mailApi.thread(address, place.message!)).then((answer) => {
+      if (!answer) return;
+      setThread(answer.value);
+      const unread = answer.value.messages.filter((message) => message.unread).map((message) => message.id);
+      if (unread.length) void mailApi.mark(address, unread, true).then(() => setList((shown) => shown && { ...shown, messages: shown.messages.map((message) => unread.includes(message.id) ? { ...message, unread: false } : message) }), () => undefined);
+    }, (failure) => setListProblem(errorText(failure)));
+  }, [address, place.message, mailboxes, threadVersion]);
+
+  /** Switching mailboxes keeps what was being written as that mailbox's draft, and opens the other's inbox. */
+  const added = (address: string) => { setAdding(undefined); loadMailboxes(); go({ mailbox: address, view: "inbox", query: "" }); };
+  const removeCurrent = () => {
+    if (!current || !window.confirm(t("mail.web.removeConfirm", { address: current.address }))) return;
+    void mailApi.removeAccount(current.address).then(() => { loadMailboxes(); location.hash = "#/mail"; }, (failure) => setNotice(errorText(failure)));
+  };
+  const canAdd = Boolean(status?.connect?.some((option) => option.available));
+  const choose = (mailbox: Mailbox) => {
+    if (draft) { drafts.put(draft); setDraft(undefined); }
+    setOptions(false);
+    go({ mailbox: mailbox.address, view: "inbox", query: "" });
+  };
+  const compose = (next?: Partial<Draft>) => {
+    if (!current) return;
+    const kept = next ? undefined : drafts.get(current.address);
+    setDraft(kept ?? { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next });
+  };
+  const reply = (message: MailMessage, all: boolean) => {
+    if (!current) return;
+    const self = current.address;
+    const mine = message.from === self;
+    const to = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
+    const cc = all ? [...(mine ? [] : message.to), ...message.cc].filter((entry) => entry !== self && !to.includes(entry)) : [];
+    compose({ mode: all ? "replyAll" : "reply", message: message.id, to: to.join(", "), cc: cc.join(", "), subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}` });
+  };
+  const forward = (message: MailMessage) => compose({ mode: "forward", message: message.id, subject: /^fwd:/i.test(message.subject) ? message.subject : `Fwd: ${message.subject}` });
+  const search = (next: SearchQuery) => {
+    setOptions(false);
+    if (!address) return;
+    const text = searchText(next);
+    setTyped(text);
+    go(asksSomething(next) ? { mailbox: address, view: "search", query: text } : { mailbox: address, view: next.folder ?? "inbox", query: "" });
+  };
+  const downloadFile = (message: MailMessage, file: MailMessage["attachments"][number]) => {
+    if (!address) return;
+    void mailApi.attachment(address, message.id, file).then((answer) => download(blobOf(answer.content, answer.type), answer.name), (failure) => setNotice(errorText(failure)));
+  };
+  const markUnread = () => {
+    if (!address || !thread) return;
+    void mailApi.mark(address, [thread.messages[thread.messages.length - 1].id], false).then(() => go({ ...place, mailbox: address, message: undefined }), (failure) => setNotice(errorText(failure)));
+  };
+
+  const bar = <header className="ph-bar ml-bar">
+    <div className="ph-bar-start">
+      <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
+      <a className="ph-logo" href="#/mail"><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
+    </div>
+    <div className="ml-search-place">
+      <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed)); }}>
+        <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={22}/></button>
+        <input type="search" value={typed} disabled={!current} placeholder={t("mail.web.searchMail")} aria-label={t("mail.web.searchMail")} onChange={(event) => setTyped(event.target.value)}/>
+        {typed && <button type="button" className="ml-round" aria-label={t("mail.web.clearSearch")} title={t("mail.web.clearSearch")} onClick={() => { setTyped(""); if (address) go({ mailbox: address, view: "inbox", query: "" }); }}><X size={22}/></button>}
+        <button type="button" className="ml-round" aria-label={t("mail.web.searchOptions")} title={t("mail.web.searchOptions")} aria-expanded={options} disabled={!current} onClick={() => setOptions(!options)}><SlidersHorizontal size={22}/></button>
+      </form>
+      {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
+    </div>
+    <div className="ph-bar-end">
+      <AppPanels current={app.id}/>
+      <AppsLauncher current={app.id}/>
+      {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} onChoose={choose} onAdd={canAdd ? () => setAdding({}) : undefined}/>}
+      <AccountMenu organization={false}/>
+    </div>
+  </header>;
+
+  if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
+  if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
+  const dialog = adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
+  const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
+  if (!mailboxes.length && !place.mailbox) {
+    const off = status.mode === "off" && !canAdd;
+    return <div className="ml-page">{bar}{said}<section className="ml-empty" aria-label={t("mail.web.notReady")}>
+      <h1>{t(off ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
+      <p>{off ? status.reason : t(canAdd ? "mail.web.noMailboxConnect" : "mail.web.noMailboxHint")}</p>
+      {canAdd && <button type="button" className="ml-filled" onClick={() => setAdding({})}>{t("mail.web.addMailbox")}</button>}
+    </section>{dialog}</div>;
+  }
+
+  const listed = list?.messages ?? [];
+  const total = list?.total ?? 0;
+  const back = routeOf({ ...place, mailbox: address, message: undefined });
+  const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
+  return <div className={`ml-page ${drawer ? "" : "folded"}`}>
+    {bar}
+    <div className="ml-main-row">
+      <nav className="ml-nav" aria-label={t("mail.web.folders")}>
+        <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
+        {NAVIGATION.map((folder) => {
+          const chosen = place.view === folder;
+          const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : Mail;
+          return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={chosen ? "chosen" : ""} aria-current={chosen ? "page" : undefined}>
+            <Icon size={20} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
+          </a>;
+        })}
+        {current?.kind === "shared" && current.provider === "stalwart" && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
+        {current && current.provider !== "stalwart" && <div className="ml-nav-note">
+          <p>{t("mail.web.connectedAt", { provider: t(`mail.provider.${current.provider}`) })}</p>
+          <button type="button" className="ml-text-button" onClick={removeCurrent}>{t("mail.web.removeMailbox")}</button>
+        </div>}
+      </nav>
+      <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
+        {said}
+        {current?.state === "reconnect" && <div className="ml-reconnect" role="alert">
+          <p>{t("mail.web.reconnectSays", { address: current.address })}</p>
+          <button type="button" className="ml-filled" onClick={() => setAdding({ reconnect: current })}>{t("mail.web.reconnect")}</button>
+        </div>}
+        {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
+        {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
+        {!listProblem && place.message && !thread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onDownload={downloadFile} onUnread={markUnread}/>}
+        {!listProblem && !place.message && <>
+          <div className="ml-toolbar">
+            <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RotateCw size={20}/></button>
+            {place.view === "search" && <span className="ml-search-says">{t("mail.web.results", { query: place.query })}</span>}
+            <span className="ml-toolbar-gap"/>
+            {range && <span className="ml-range">{range}</span>}
+            <button type="button" className="ml-round" aria-label={t("mail.web.newer")} title={t("mail.web.newer")} disabled={position === 0} onClick={() => setPosition(Math.max(0, position - PAGE_SIZE))}><ChevronLeft size={20}/></button>
+            <button type="button" className="ml-round" aria-label={t("mail.web.older")} title={t("mail.web.older")} disabled={position + PAGE_SIZE >= total} onClick={() => setPosition(position + PAGE_SIZE)}><ChevronRight size={20}/></button>
+          </div>
+          {!list && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+          {list && !listed.length && <p className="ml-empty">{t(place.view === "search" ? "mail.web.nothingFound" : `mail.web.empty.${place.view}`)}</p>}
+          {listed.length > 0 && <ul className="ml-list" aria-label={t("mail.web.messages")}>
+            {listed.map((message) => <Row key={message.id} message={message} view={place.view} locale={locale} href={routeOf({ ...place, mailbox: address, message: message.id })}/>)}
+          </ul>}
+        </>}
+      </main>
+    </div>
+    {draft && current && draft.from === current.address && <Composer draft={draft} mailbox={current}
+      onChange={setDraft}
+      onClose={(keep) => { if (keep) drafts.put(draft); else drafts.remove(draft.from); setDraft(undefined); }}
+      onSent={(outcome) => {
+        drafts.remove(draft.from);
+        setDraft(undefined);
+        const refused = outcome.recipients.filter((recipient) => recipient.state === "refused").map((recipient) => recipient.address);
+        setNotice(refused.length ? t("mail.web.sentExcept", { addresses: refused.join(", ") }) : t("mail.web.sent"));
+        if (place.message) setThreadVersion((version) => version + 1);
+        else loadList();
+      }}
+      recipients={addressList}/>}
+    {dialog}
+  </div>;
+}

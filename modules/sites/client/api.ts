@@ -29,7 +29,7 @@ async function readFrame<T>(path: string, input: object): Promise<T> {
   return body as T;
 }
 
-export const openFrame = (input: { site: string; version?: number; page?: string }) => readFrame<Frame>("frame", input);
+export const openFrame = (input: { site: string; version?: number; page?: string; language?: string }) => readFrame<Frame>("frame", input);
 export const frameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("frame-info", { site, ticket });
 
 /* Bound to sheets (S2): the draft's bindings as its editors see them, and what a spreadsheet offers to bind to. */

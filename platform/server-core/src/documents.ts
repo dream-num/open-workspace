@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { ContentUse } from "@open-workspace/core/protection";
 import { token } from "./module.ts";
 
 /*
@@ -55,6 +56,13 @@ export interface Documents {
    * confirmed; it is not a way to change a document (DOC-02). `by` made the change, in the file's organization.
    */
   mirror(by: Caller, id: string, content: SavedContent): Promise<void>;
+  /**
+   * Refuses the content of a protected file (EN2, decision 0044) unless the caller's request comes from a browser
+   * approved for it with a fresh proof, saying why: what reads content for someone asks it first, so that a program, an
+   * agent or the index is told "protected: open it in an approved browser". `read`, `bytes`, `allowed` and
+   * `capabilities` hold protected content back by themselves. Optional, for implementations made before it.
+   */
+  protect?(caller: Caller, id: string, use: ContentUse): Promise<void>;
 }
 
 /** An editor's snapshot, and the few lines of text a file list shows of it. */

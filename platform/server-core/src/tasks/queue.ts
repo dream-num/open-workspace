@@ -143,6 +143,11 @@ export interface TaskOptions {
   now?(): number;
   /** How long a lease lasts; it is renewed at a third of that while the task runs. */
   leaseMs?: number;
+  /**
+   * What the leases this process takes start with: a machine of a cluster gives its node id and a slash, so that the
+   * tasks it holds are given back when it is removed (TaskRepository.releaseHeld, N2).
+   */
+  leasePrefix?: string;
   /** Told when a task ends, for logs and tests. */
   onEnded?(task: TaskView): void;
   /**
@@ -173,7 +178,7 @@ export function createTasks(options: TaskOptions): Tasks {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const leaseMs = options.leaseMs ?? 30_000;
-  const worker = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const worker = `${options.leasePrefix ?? ""}${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const queues = new Map<string, QueueDefinition>();
   const kinds = new Map<string, TaskKind>();
   const runningHere = new Map<string, number>();

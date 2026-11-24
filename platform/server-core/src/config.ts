@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { readDeploymentFile } from "./config/loader.ts";
+import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
 import { platformSettings, s3PathStyle } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
@@ -86,6 +87,39 @@ export interface Config {
   worker: "embedded" | "off" | "only";
   /** How often the worker looks for work when nothing told it of any, in milliseconds. */
   workerInterval: number;
+  /**
+   * Who this machine is in its cluster, when `open-workspace init` or `join` made it a member (N2): its node file in
+   * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
+   */
+  node?: NodeFile;
+  /**
+   * Where the journal of revocations is written, outside the machine (ENT-042, decision 0045): a directory on another
+   * volume, `syslog://host:514` or `syslog+tcp://host:601`, or `s3://bucket/prefix` in the object store the S3 settings
+   * reach. None writes no journal: a restore then cannot apply again what was taken away after its backup.
+   */
+  journal?: JournalSettings;
+}
+
+export type JournalSettings = { kind: "directory"; path: string } | { kind: "syslog"; address: string } | { kind: "s3"; bucket: string; prefix: string | undefined };
+
+/** WORKSPACE_JOURNAL, read: a directory, a syslog address or a bucket. */
+export function journalOf(value: string | undefined): JournalSettings | undefined {
+  const given = value?.trim();
+  if (!given) return undefined;
+  if (/^syslog(\+tcp)?:\/\//.test(given)) {
+    const url = URL.parse(given);
+    if (!url?.hostname || url.username || url.password || (url.pathname && url.pathname !== "/") || url.search) {
+      throw new Error("WORKSPACE_JOURNAL=syslog://host:port takes a host and a port, and nothing else.");
+    }
+    return { kind: "syslog", address: given };
+  }
+  if (given.startsWith("s3://")) {
+    const [bucket, ...rest] = given.slice("s3://".length).split("/");
+    if (!bucket) throw new Error("WORKSPACE_JOURNAL=s3://bucket/prefix names the bucket the journal goes in.");
+    return { kind: "s3", bucket, prefix: rest.join("/").replace(/^\/+|\/+$/g, "") || undefined };
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(given) && !given.startsWith("file://")) throw new Error(`WORKSPACE_JOURNAL=${given} is not a directory, a syslog address or an s3:// bucket.`);
+  return { kind: "directory", path: resolve(given.startsWith("file://") ? new URL(given).pathname : given) };
 }
 
 /** An S3-compatible object store. The secret key is never printed. */
@@ -161,7 +195,10 @@ function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
   return { license, licenseKey, development: false };
 }
 
-export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
+  // A machine that joined a cluster was given its settings then; what the environment sets still wins.
+  const node = readNodeFile(resolve(given.WORKSPACE_DATA ?? ".data"));
+  const env = withNodeEnvironment(node, given);
   const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
   const deploymentFile = readDeploymentFile(configFile);
   return {
@@ -191,6 +228,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     testing: env.WORKSPACE_TESTING === "1",
     worker: workerOf(env.WORKSPACE_WORKER),
     workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
+    journal: journalOf(env.WORKSPACE_JOURNAL),
     serverLicense: serverLicense(env),
+    ...(node ? { node } : {}),
   };
 }

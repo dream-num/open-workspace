@@ -47,9 +47,37 @@ const tables = (big: string) => `
 
 // Administrators' values and locks on a resource's settings (W13). The lock is kept as JSON: its reason, who and when.
 const administered = "ALTER TABLE resource_settings ADD COLUMN by_administrator INTEGER; ALTER TABLE resource_settings ADD COLUMN lock_json TEXT;";
+/*
+ * Protected places (EN2, decision 0044): a Team Drive, a folder or a file whose content opens only in approved
+ * browsers, with its setting. One row per place; taking protection off removes it.
+ */
+const protectedPlaces = (big: string) => `
+  CREATE TABLE protected_places (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    approvers TEXT NOT NULL,
+    reverify_hours INTEGER NOT NULL,
+    export_verify INTEGER NOT NULL,
+    approval_days INTEGER NOT NULL,
+    protected_by TEXT NOT NULL,
+    protected_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, resource_type, resource_id)
+  );
+`;
+export interface ProtectedPlaceDbRow {
+  resource_type: string; resource_id: string; approvers: string; reverify_hours: number; export_verify: number | boolean; approval_days: number;
+  protected_by: string; protected_at: number | string;
+}
+export const protectedPlaceRow = (row: ProtectedPlaceDbRow) => ({
+  type: row.resource_type, id: row.resource_id, approvers: row.approvers as "administrators" | "managers", reverifyHours: Number(row.reverify_hours),
+  exportVerify: Boolean(Number(row.export_verify)), approvalDays: Number(row.approval_days), by: row.protected_by, at: Number(row.protected_at),
+});
+
 export const accessMigrations: Migration[] = [
   { id: 10, name: "grants, settings and each person's marks", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 13, name: "settings administrators set and lock", sqlite: administered, postgres: administered },
+  { id: 197, name: "protected places", sqlite: protectedPlaces("INTEGER"), postgres: protectedPlaces("BIGINT") },
 ];
 
 // "members" names no one in particular; its id is empty, so that the key stays one row.

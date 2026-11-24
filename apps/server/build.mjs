@@ -63,7 +63,7 @@ async function compile(path) {
 }
 
 try {
-  for (const entry of ["apps/api/src/main.ts", "apps/cli/src/main.ts"]) await compile(join(root, entry));
+  for (const entry of ["apps/api/src/main.ts", "apps/api/src/cluster-cli.ts", "apps/cli/src/main.ts"]) await compile(join(root, entry));
   // Exchange loads its native PDF binding at runtime when the PDF adapter is registered.
   if (dependencies["@univerjs-pro/exchange-node"]) {
     dependencies["@univerjs-pro/exchange-pdf-node-binding"] = versions.get("@univerjs-pro/exchange-pdf-node-binding");

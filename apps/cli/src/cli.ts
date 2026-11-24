@@ -134,6 +134,13 @@ export const usage = `Open Workspace from a terminal.
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
   logout                          Take this terminal's access back.
+  backup [--to <directory>] [--key-file <file>]
+                                  On the server's machine, with its settings: one consistent backup set while it runs.
+  backup verify <directory> [--key-file <file>]
+                                  Check a set's parts against their hashes, and with the key that each opens.
+  restore <directory> [--key-file <file>] [--journal <file>] [--secret-key-file <file>] [--apart [--address <url>]]
+                                  Into an empty data directory or database: held, with every session ended and the
+                                  journal's later revocations applied again, until an administrator releases it.
 
 A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
 The server is WORKSPACE_SERVER, or http://127.0.0.1:3010 when it is not set.
@@ -745,6 +752,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
   try {
     // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
     if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args);
+    // Backing up and restoring, on the server's machine and over its data rather than its API (EN3, operations.ts).
+    if (command === "backup" || command === "restore") return await (await import("./operations.ts")).operations(command, args, terminal, env);
     switch (command) {
       case "login":
         return await login(terminal, args, server);

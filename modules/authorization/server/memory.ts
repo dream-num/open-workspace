@@ -1,9 +1,9 @@
-import type { AccessRepository, GrantRow, SettingRow } from "./repository.ts";
+import type { AccessRepository, GrantRow, ProtectionRow, SettingRow } from "./repository.ts";
 import { sameSubject, subjectKey } from "./repository.ts";
 
 /* Grants and settings in memory: the repository's second implementation, for tests. */
 export function memoryAccess(): AccessRepository {
-  let state = { grants: [] as (GrantRow & { workspace: string })[], settings: [] as (SettingRow & { workspace: string })[] };
+  let state = { grants: [] as (GrantRow & { workspace: string })[], settings: [] as (SettingRow & { workspace: string })[], protections: [] as (ProtectionRow & { workspace: string })[] };
   const copy = <T>(value: T): T => structuredClone(value);
   const strip = <T extends { workspace: string }>({ workspace: _workspace, ...rest }: T) => rest;
   const store: AccessRepository = {
@@ -44,6 +44,18 @@ export function memoryAccess(): AccessRepository {
       const gone = (entry: { workspace: string; type: string; resource: string }) => entry.workspace === workspace && entry.type === type && resources.includes(entry.resource);
       state.grants = state.grants.filter((entry) => !gone(entry));
       state.settings = state.settings.filter((entry) => !gone(entry));
+    },
+    async protections(workspace, type, resources) {
+      return state.protections.filter((entry) => entry.workspace === workspace && (!type || entry.type === type) && (!resources || resources.includes(entry.id)))
+        .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).map((entry) => copy(strip(entry)));
+    },
+    async putProtection(workspace, place) {
+      state.protections = [...state.protections.filter((entry) => !(entry.workspace === workspace && entry.type === place.type && entry.id === place.id)), { ...copy(place), workspace }];
+    },
+    async removeProtection(workspace, type, resource) {
+      const before = state.protections.length;
+      state.protections = state.protections.filter((entry) => !(entry.workspace === workspace && entry.type === type && entry.id === resource));
+      return state.protections.length < before;
     },
     async atomically(change) {
       const before = structuredClone(state);

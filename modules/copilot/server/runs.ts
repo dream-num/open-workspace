@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { toolName, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
+import { CALLS, OPERATIONS, outsideTools, type OutsideTool } from "./connections.ts";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  AUTONOMOUS_USE, endedStates, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  AUTONOMOUS_USE, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -21,6 +22,9 @@ import { instructions, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import type { Skills } from "./skills.ts";
 import type { Work } from "./work.ts";
+import { carriesTime, clarify, frameOf, readTimes, waitingFor } from "./time.ts";
+import type { BusinessCalendarRules } from "@open-workspace/intl/business";
+import type { ITimeService } from "@open-workspace/intl/time";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
@@ -99,6 +103,8 @@ interface Live {
   background?: { source: WorkSource };
   /** The answer a run asked for one gave (WA4). */
   answer?: { given: boolean; value?: unknown };
+  /** The business calendar its frame names, for reading what the person says while it works (G8). */
+  calendar?: BusinessCalendarRules;
 }
 
 export interface RunsOptions {
@@ -122,6 +128,12 @@ export interface RunsOptions {
   backgroundProvider?: AgentProvider;
   /** The person's skills, chosen for each run of a conversation (WA6). */
   skills?: Pick<Skills, "forRun">;
+  /** The clock and the time zones a run reads its prompt's times by (G8). */
+  time?: ITimeService;
+  /** A business calendar the task names, as the caller may read it (G8): the calendar module's, through the catalog. */
+  calendar?(id: string, version: number | undefined, context: ExecutionContext): Promise<{ id: string; version: number; name?: string; rules: BusinessCalendarRules } | undefined>;
+  /** The target document's own settings, as the caller may read them (G8): the office module's, through the catalog. */
+  documentSettings?(id: string, context: ExecutionContext): Promise<TimeFrame["document"] | undefined>;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
   now?: () => number;
@@ -152,6 +164,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   lapse(workspace: string, person: string): number;
   /** Runs the agent on its own, as its person, and answers once the run has ended (WA2). */
   background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string; answer?: unknown; answered?: boolean; called: string[] }>;
+  /** What a text says of time under the caller's frame and what they name (G8). */
+  readTime(text: string, ask: Pick<StartRun, "timeZone" | "firstDayOfWeek" | "businessCalendar" | "language"> & { minimalDaysInFirstWeek?: number }, context: ExecutionContext): Promise<RunTime>;
   /** Stops every run of a person's agent at once (WSA-032). */
   halt(workspace: string, person: string, reason: string): number;
   /** What the agent is doing on its own now. */
@@ -214,7 +228,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
   async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
     const catalog = await registry.catalog({ ...acting(live) });
-    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && keep(entry));
+    // The calls through connections are offered one operation at a time, below, never as the bare capability (X8).
+    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
     // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
@@ -222,9 +237,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const asked = stems(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     const first = (entry: CatalogEntry) => entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
-    return [...offered].sort((left, right) => first(left) - first(right)).slice(0, MAX_TOOLS).map((entry): AgentTool => ({
-      name: toolName(entry.id), capability: entry.id, description: entry.description, input: entry.input, effect: entry.effect,
-      async execute(_call, input) {
+    const outside = await outsideTools(registry, catalog, acting(live), keep);
+    const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
+      name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
+      ...(as ? { request: as.request, title: as.title } : {}),
+      async execute(_call, given) {
+        const input = as ? as.request(given) : given;
         try {
           const context = acting(live);
           // What the agent may do during this call is read before it, outside any module's transaction (WA1).
@@ -245,7 +263,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return { text, isError: true };
         }
       },
-    }));
+    });
+    const own = [...offered].sort((left, right) => first(left) - first(right)).slice(0, Math.max(0, MAX_TOOLS - outside.length)).map((entry) => tool(entry));
+    return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }
 
   /** The tool a run gives its answer with: its input is the shape asked for, checked by the provider before it is taken. */
@@ -264,7 +284,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const why = because ?? (tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace.");
     const question: RunAsk = {
       id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
-      question: `May ${live.self?.name ?? "Copilot"} call ${tool.capability}? ${why} ${firstSentence(tool.description)}`,
+      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${why} ${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
@@ -361,6 +381,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (tool.capability === ANSWER_TOOL && live.answer) return decide(id, { allow: true });
         const refusal = await checkAction(live, tool, input);
         if (refusal) return decide(id, refusal);
+        // A time the person has not settled is never settled by a call: nothing that changes anything with a day or a
+        // time in it runs first (GLB-051).
+        const unsettled = tool.effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
+        if (unsettled) return decide(id, { allow: false, outcome: "refused", reason: unsettled });
         const forbidden = async (ruled: Ruling) => {
           await refused(live, tool, ruled);
           if (live.background) {
@@ -373,8 +397,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).
           const proposal = await options.work.propose(live.base, {
-            capability: tool.capability, input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
-            source: live.background.source, run: live.record.id,
+            capability: tool.capability, input: tool.request ? tool.request(input) : input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
+            source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
           });
           return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as proposal ${proposal.id}. Go on with what you may do, and do not try it again.` });
         }
@@ -463,8 +487,35 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     await repository.purge(workspace, now() - retentionDays * DAY).catch(() => undefined);
   }
 
+  /**
+   * The frame a run reads time in, and the expressions of its prompt worked out under it (G8). A business calendar the
+   * task names is read as the caller, so one they may not read is refused as if it did not exist.
+   */
+  async function timeOf(input: StartRun, prompt: string, context: ExecutionContext, target: RunTarget | undefined): Promise<{ time?: RunTime; calendar?: BusinessCalendarRules }> {
+    if (!options.time) return {};
+    const named = input.businessCalendar;
+    const calendar = named ? await options.calendar?.(named.id, named.version, context) : undefined;
+    if (named && !calendar) throw new WorkspaceError("not_found", `There is no business calendar ${named.id} that you may read.`);
+    const document = target?.resource.type === FILE_RESOURCE ? await options.documentSettings?.(target.resource.id, context).catch(() => undefined) : undefined;
+    const frame: TimeFrame = {
+      ...frameOf({ context, time: options.time, ask: { timeZone: input.timeZone, firstDayOfWeek: input.firstDayOfWeek, language: input.language }, ...(calendar ? { calendar } : {}) }),
+      ...(document ? { document } : {}),
+    };
+    return { time: { frame, mentions: readTimes(prompt, frame, options.time, calendar?.rules) }, ...(calendar ? { calendar: calendar.rules } : {}) };
+  }
+
   const runs = {
     supports: () => provider.supports,
+
+    /** What a text says of time, under the frame the caller's settings and what they name make (copilot.time.resolve). */
+    async readTime(text: string, ask: Pick<StartRun, "timeZone" | "firstDayOfWeek" | "businessCalendar" | "language"> & { minimalDaysInFirstWeek?: number }, context: ExecutionContext): Promise<RunTime> {
+      if (!options.time) throw new WorkspaceError("unavailable", "Time cannot be read on this server.");
+      const named = ask.businessCalendar;
+      const calendar = named ? await options.calendar?.(named.id, named.version, context) : undefined;
+      if (named && !calendar) throw new WorkspaceError("not_found", `There is no business calendar ${named.id} that you may read.`);
+      const frame = frameOf({ context, time: options.time, ask: { timeZone: ask.timeZone, firstDayOfWeek: ask.firstDayOfWeek, minimalDaysInFirstWeek: ask.minimalDaysInFirstWeek, language: ask.language }, ...(calendar ? { calendar } : {}) });
+      return { frame, mentions: readTimes(text, frame, options.time, calendar?.rules) };
+    },
 
     async start(input: StartRun, context: ExecutionContext): Promise<RunView> {
       await requireEnabled(context.workspace);
@@ -479,12 +530,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
+      // The time the prompt is read in, fixed now and kept with the run (G8).
+      const timing = await timeOf(input, prompt, context, target);
       // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
       const chosen = await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
       const record: StoredRun = {
         id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
-        ...(target ? { target } : {}), ...used,
+        ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
@@ -505,6 +558,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       });
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
+        ...(timing.calendar ? { calendar: timing.calendar } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
       const self = await options.agents?.acting(context).catch(() => undefined);
@@ -516,8 +570,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const tools = await toolsFor(live, resolved?.moduleId);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: await options.agents.remembered(context) } : undefined;
         const system = [
-          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }),
-          situation(resolved, target, new Date(at), context.localization?.timeZone),
+          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined),
+          situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           skillsBlock(chosen?.applied ?? [], context.actor.name),
         ].filter(Boolean).join("\n\n");
         if (live.stopping || !(await repository.run(record.workspace, record.id))) {
@@ -579,6 +633,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!live || live.ended || !live.agent) throw new WorkspaceError("conflict", "This run has ended: write in the conversation to start another.");
       if (!text.trim()) throw new WorkspaceError("invalid_input", "Say what Copilot should take into account.");
       const said = spoken(input);
+      // What the person says may settle a question of time the run waits on, under the frame it started with (G8).
+      if (live.record.time && options.time) {
+        const settled = clarify(live.record.time.mentions, readTimes(text, live.record.time.frame, options.time, live.calendar));
+        if (settled.settled) {
+          live.record.time = { ...live.record.time, mentions: settled.mentions };
+          void save(live);
+        }
+      }
       // Said or typed, it reaches the run the same way (VOI-021): only the event tells them apart.
       live.agent.steer(text.trim());
       emit(live, { type: "steered", text: text.trim(), ...said });

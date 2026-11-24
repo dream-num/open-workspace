@@ -65,7 +65,7 @@ type Entry = [PluginCtor<Plugin>, object | undefined];
  * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
  * not have it yet. Answers them and the command that opens the version history.
  */
-export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean) {
+export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false) {
   // The history viewer mounts inside the editor's container, which it finds by id.
   container.id ||= `univer-${crypto.randomUUID()}`;
   const history = await historyOf(kind)?.();
@@ -74,7 +74,9 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
       socketService: BrowserCollaborationSocketService,
-      enableOfflineEditing: true,
+      // A protected file keeps nothing in the browser (EN2, ENT-025): no offline editing, and its own Univer, so that
+      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK.
+      enableOfflineEditing: !protectedFile,
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
@@ -102,9 +104,15 @@ export function register(univer: Univer, plugins: Entry[]) {
 }
 
 /** The person the client works as, and its texts in the editor's language. */
-export async function prepare(univer: Univer, kind: OfficeKind, options: MountOptions) {
+export async function prepare(univer: Univer, kind: OfficeKind, options: MountOptions, file?: { id: string; protected?: boolean }) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
+  // A protected file: the local cache is off before anything loads, and whatever an earlier session left is cleared.
+  if (file?.protected) {
+    const cache = injector.get(ILocalCacheService);
+    cache.disableLocalCache();
+    await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+  }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
 }

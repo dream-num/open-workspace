@@ -1,13 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  isTestAddress, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities,
-  type MailAbilityState, type MailCheck, type MailConnectionTest, type Mailbox, type MailOverview, type MailStatus,
+  isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
+  type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
+import { reconnectError, type MailAccounts } from "./accounts.ts";
+import { gmailReasons } from "./providers/gmail.ts";
+import { imapReasons } from "./providers/imap.ts";
+import { microsoftReasons } from "./providers/microsoft.ts";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
+import type { MailRepository, MailSendRecord } from "./repository.ts";
 import type { MailSettings } from "./settings.ts";
 
 /*
@@ -21,15 +28,59 @@ import type { MailSettings } from "./settings.ts";
 export const OUTSIDE_ADDRESS = "check@outside.invalid";
 /** How long a message from Alice may take to reach Bob: MAIL-091's five seconds. */
 const ARRIVAL_MS = 5_000;
+/** An address as Web Mail takes it: one @, something on both sides, no spaces or angle brackets. */
+const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+/** The resource type mailboxes have in the audit log and in events. */
+export const MAILBOX_RESOURCE = "mail.mailbox";
+
+/** What a person gives to send: the message without the workspace's ids, and new files as base64. */
+export interface SendInput {
+  mailbox: string;
+  send?: string;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  text?: string;
+  attachments?: { name: string; type?: string; content: string }[];
+}
+export interface ReplyInput extends SendInput { message: string; all?: boolean }
+export interface ForwardInput extends SendInput { message: string }
+
+const normalized = (list: string[] | undefined) => [...new Set((list ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean))];
+const prefixed = (prefix: string, subject: string) => new RegExp(`^${prefix}:`, "i").test(subject.trim()) ? subject.trim() : `${prefix}: ${subject.trim()}`;
+const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
 
 export function createMail(deps: {
   settings: MailSettings;
   provider: ReturnType<typeof stalwartProvider>;
+  /** E3: the providers of the mailboxes people connect themselves, and those connections. */
+  providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
+  accounts?: MailAccounts;
+  repository: MailRepository;
   events?: Events;
+  audit?: AuditRepository;
+  /** Who people of the organization are, by id; someone not a member is left out. */
+  people?: (workspace: string, ids: string[]) => Promise<{ id: string; name: string }[]>;
   wait?: (ms: number) => Promise<void>;
+  now?: () => number;
 }) {
-  const { settings, provider } = deps;
+  const { settings, provider, repository } = deps;
+  const now = deps.now ?? Date.now;
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  /** Why a provider cannot do something, as each declares it (COM-08). */
+  const REASONS: Partial<Record<MailProviderKind, Partial<Record<string, string>>>> = { gmail: gmailReasons, microsoft: microsoftReasons, imap: imapReasons };
+  function providerFor(kind: MailProviderKind): MailProvider {
+    if (kind === "stalwart") return provider;
+    const found = deps.providers?.[kind];
+    if (!found) throw new WorkspaceError("not_configured", `This server does not reach ${kind} mailboxes.`);
+    return found;
+  }
+  const abilitiesOf = (kind: MailProviderKind): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
+    const found = deps.providers?.[kind];
+    return found?.abilities[ability] ? { ability, available: true } : { ability, available: false, reason: REASONS[kind]?.[ability] ?? "This provider does not offer it." };
+  });
 
   function abilities(on: boolean): MailAbilityState[] {
     return mailAbilities.map((ability) => on && provider.abilities[ability]
@@ -40,14 +91,15 @@ export function createMail(deps: {
   async function status(context: ExecutionContext): Promise<MailStatus> {
     const selfHosted = await settings.selfHosted(context.workspace);
     const mode = await settings.mode(context.workspace);
+    const connect = deps.accounts ? { connect: await deps.accounts.options(context.workspace) } : {};
     if (mode === "off") {
       return {
-        selfHosted, mode, configured: false, ready: false, abilities: abilities(false),
+        selfHosted, mode, configured: false, ready: false, abilities: abilities(false), ...connect,
         reason: selfHosted ? "The organization has no mail server. An administrator sets one in Admin › Apps › Mail." : "This deployment does not offer self-hosted mail.",
       };
     }
     const state = await provider.state(context.workspace);
-    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: "stalwart", abilities: abilities(state.ready) };
+    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: "stalwart", abilities: abilities(state.ready), ...connect };
   }
 
   /** The demonstration mailboxes, Alice first, as the instance holds them. */
@@ -59,6 +111,205 @@ export function createMail(deps: {
       .map((account) => ({ address: account.address, name: MAIL_TEST_PEOPLE.find((person) => `${person.local}@${MAIL_TEST_DOMAIN}` === account.address)?.name ?? account.name }));
   }
 
+  const isAdministrator = (context: ExecutionContext) => administers(context.role) || context.scopes.includes("admin");
+  async function namesOf(workspace: string, ids: string[]) {
+    const unique = [...new Set(ids)];
+    const found = unique.length && deps.people ? await deps.people(workspace, unique) : [];
+    return new Map(found.map((person) => [person.id, person.name]));
+  }
+  async function configured(context: ExecutionContext) {
+    if (await settings.mode(context.workspace) === "off") throw new WorkspaceError("not_configured", "The organization has no mail server. An administrator sets one in Admin › Apps › Mail.");
+  }
+  const conditions = (kind: MailProviderKind = "stalwart") => mailConditions.map((condition) => {
+    const reason = (kind === "stalwart" ? provider : deps.providers?.[kind])?.unsupportedConditions?.[condition];
+    return reason ? { condition, available: false, reason } : { condition, available: true };
+  });
+
+  /**
+   * A person's own mailboxes, in the order the menu shows them: in test mode the administrators have Alice and Bob,
+   * Alice first (MAIL-011); then those an administrator bound to them, oldest first.
+   */
+  async function personal(context: ExecutionContext): Promise<Mailbox[]> {
+    const mode = await settings.mode(context.workspace);
+    const found: Mailbox[] = [];
+    const add = (address: string, name: string) => {
+      if (!found.some((mailbox) => mailbox.address === address)) {
+        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart") });
+      }
+    };
+    if (mode === "test" && isAdministrator(context)) {
+      for (const { address, name } of await testMailboxes(await provider.client(context.workspace))) add(address, name);
+    }
+    const bindings = await repository.bindings(context.workspace, context.actor.id);
+    if (mode !== "off") for (const binding of bindings) if (binding.provider === "stalwart" && binding.state === "active") add(binding.address, context.actor.name || binding.address);
+    // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
+    // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
+    for (const binding of bindings) {
+      if (binding.provider === "stalwart" || found.some((mailbox) => mailbox.address === binding.address)) continue;
+      const kind = binding.kind ?? "personal";
+      found.push({
+        address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
+        // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call (MAIL-025).
+        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider),
+        state: binding.state,
+      });
+    }
+    return found;
+  }
+
+  /** The mailboxes the caller may use (MAIL-022): their own first, then the shared ones they may read. */
+  async function mailboxes(context: ExecutionContext): Promise<Mailbox[]> {
+    const own = await personal(context);
+    const shared: Mailbox[] = [];
+    for (const member of await repository.memberships(context.workspace, context.actor.id)) {
+      if (!member.read || own.some((mailbox) => mailbox.address === member.address)) continue;
+      const record = await repository.sharedMailbox(context.workspace, member.address);
+      if (!record) continue;
+      if (await settings.mode(context.workspace) === "off") continue;
+      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart") });
+    }
+    return [...own, ...shared];
+  }
+
+  /** The stored mailbox through which a person reaches shared ones at the provider: their first own one there. */
+  async function viaOf(workspace: string, user: string) {
+    return (await repository.bindings(workspace, user)).find((binding) => binding.provider === "stalwart" && binding.state === "active")?.address;
+  }
+
+  /**
+   * Whether the caller may use a mailbox for what they ask, checked on the server for each call (MAIL-004), and how
+   * the provider reaches it. A mailbox they may not use is refused the same way whether it exists or not.
+   */
+  async function use(context: ExecutionContext, address: string, need: "read" | "sendAs" = "read"): Promise<{ mailbox: Mailbox; access: MailboxAccess }> {
+    const wanted = address.trim().toLowerCase();
+    const own = await personal(context);
+    const mine = own.find((mailbox) => mailbox.address === wanted);
+    if (mine?.state === "reconnect") {
+      const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
+      throw reconnectError(wanted, binding?.reason);
+    }
+    if (mine && mine.provider !== "stalwart") {
+      const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
+      return { mailbox: mine, access: { address: wanted, owner: context.actor.id, ...(binding?.via ? { via: binding.via } : {}) } };
+    }
+    if (mine) return { mailbox: mine, access: { address: wanted } };
+    // Not one the person connected: it is the organization's mail server's, which may not be set up.
+    await configured(context);
+    const member = (await repository.memberships(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
+    const record = member && await repository.sharedMailbox(context.workspace, wanted);
+    if (!member || !record || !(member.read || member.sendAs)) {
+      throw new WorkspaceError("forbidden", `You may not use the mailbox ${wanted}. mail.mailbox.list names the ones you may.`, { hintCapabilities: ["mail.mailbox.list"] });
+    }
+    if (need === "read" && !member.read) throw new WorkspaceError("forbidden", `You may send as ${wanted} but not read its mail.`);
+    if (need === "sendAs" && !member.sendAs) throw new WorkspaceError("forbidden", `You may read ${wanted} but not send as it. Someone who manages it can let you.`);
+    const via = await viaOf(context.workspace, context.actor.id) ?? own[0]?.address;
+    if (!via) throw new WorkspaceError("precondition_failed", `You reach ${wanted} through a mailbox of your own on the organization's mail server, and you have none. An administrator gives you one in Admin › Apps › Mail.`);
+    return {
+      mailbox: { address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart") },
+      access: { address: wanted, via },
+    };
+  }
+
+  function addresses(list: string[] | undefined, field: string) {
+    const found = normalized(list);
+    const wrong = found.filter((entry) => !ADDRESS.test(entry));
+    if (wrong.length) throw new WorkspaceError("invalid_input", `${field} holds ${wrong.join(", ")}, which ${wrong.length === 1 ? "is not an address" : "are not addresses"}.`);
+    return found;
+  }
+  function files(given: SendInput["attachments"]) {
+    const decoded = (given ?? []).map((file) => ({ name: file.name.trim() || "attachment", type: file.type?.trim() || "application/octet-stream", bytes: new Uint8Array(Buffer.from(file.content, "base64")) }));
+    return decoded;
+  }
+  function checkSize(attachments: OutgoingMessage["attachments"]) {
+    const total = (attachments ?? []).reduce((sum, file) => sum + ("bytes" in file ? file.bytes.byteLength : file.size), 0);
+    if (total > MAIL_ATTACHMENTS_LIMIT) throw new WorkspaceError("invalid_input", `The files weigh ${Math.ceil(total / 1024 / 1024)} MB together; a message carries at most ${MAIL_ATTACHMENTS_LIMIT / 1024 / 1024} MB. Share a bigger file from Drive instead.`);
+  }
+
+  /** One message of a mailbox, read with the caller's right to read it. */
+  async function original(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string): Promise<MailMessage> {
+    const thread = await providerFor(mailbox.provider).thread(context.workspace, access, id);
+    const found = thread?.messages.find((message) => message.id === id);
+    if (!found) throw new WorkspaceError("not_found", `The mailbox ${access.address} has no message ${id}.`);
+    return found;
+  }
+
+  /**
+   * Sends once (MAIL-021). The send is kept with its id and the Message-ID the workspace made before it is
+   * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
+   * its Message-ID before anything is submitted again. The same id for another message is refused.
+   */
+  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: { mailbox: Mailbox; access: MailboxAccess }, input: SendInput, message: Omit<OutgoingMessage, "send" | "messageId" | "from">) {
+    const id = input.send?.trim() || randomUUID();
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
+    if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");
+    checkSize(message.attachments);
+    const from = target.mailbox.address;
+    const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
+      (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
+    const at = now();
+    const fresh: MailSendRecord = {
+      workspace: context.workspace, id, user: context.actor.id, mailbox: from, from, messageId: `${randomUUID()}@${from.slice(from.lastIndexOf("@") + 1)}`,
+      kind, fingerprint, state: "pending", createdAt: at, updatedAt: at,
+    };
+    const kept = await repository.addSend(fresh) ? undefined : await repository.send(context.workspace, id);
+    if (kept && (kept.user !== context.actor.id || kept.fingerprint !== fingerprint)) {
+      throw new WorkspaceError("conflict", `The send id ${id} names another message. Give each message its own id, and the same id only to try the same message again.`);
+    }
+    if (kept?.outcome) return kept.outcome;
+    const record = kept ?? fresh;
+    let outcome: SendOutcome;
+    try {
+      outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...message, send: id, messageId: record.messageId, from }, { retry: Boolean(kept) });
+    } catch (error) {
+      // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.
+      if (error instanceof WorkspaceError && error.code === "unavailable") {
+        throw new WorkspaceError("unavailable", `${error.message} The message may have been sent. Try again with the same send id (${id}): it is looked for first and never sent twice.`, { retryable: true, detail: { send: id } });
+      }
+      if (!kept) await repository.removeSend(context.workspace, id);
+      throw error;
+    }
+    await repository.updateSend({ ...record, state: outcome.state, outcome, updatedAt: now() });
+    await deps.events?.publish(context, "mail.message.sent", {
+      mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind === "shared",
+    }, { subject: from });
+    if (target.mailbox.kind === "shared") {
+      // MAIL-024, MAIL-062: who really sent as the shared address, and which one, without the message's content.
+      await deps.audit?.add({
+        id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
+        ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
+        operation: { service: "mail", onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from } },
+      }).catch(() => undefined);
+    }
+    return outcome;
+  }
+
+  /** What the caller may manage of a shared mailbox: administrators all of them, members with the right theirs. */
+  async function managed(context: ExecutionContext, address: string) {
+    const wanted = address.trim().toLowerCase();
+    const record = await repository.sharedMailbox(context.workspace, wanted);
+    const member = (await repository.memberships(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
+    // Who manages none of it is told so, whether it exists or not.
+    if (!isAdministrator(context) && !member?.manage) throw new WorkspaceError("forbidden", `You do not manage ${wanted}.`);
+    if (!record) throw new WorkspaceError("not_found", `There is no shared mailbox ${wanted}. mail.shared.list names them.`, { hintCapabilities: ["mail.shared.list"] });
+    return record;
+  }
+  async function shown(context: ExecutionContext, address: string): Promise<SharedMailbox> {
+    const record = await repository.sharedMailbox(context.workspace, address);
+    if (!record) throw new WorkspaceError("not_found", `There is no shared mailbox ${address}.`);
+    const members = await repository.members(context.workspace, address);
+    const names = await namesOf(context.workspace, members.map((member) => member.user));
+    return {
+      address: record.address, name: record.name, provider: record.provider, createdAt: record.createdAt,
+      members: members.map((member) => ({ user: member.user, name: names.get(member.user) ?? member.user, read: member.read, sendAs: member.sendAs, manage: member.manage })),
+    };
+  }
+  async function isMember(workspace: string, user: string) {
+    return !deps.people || (await deps.people(workspace, [user])).some((person) => person.id === user);
+  }
+  function administrator(context: ExecutionContext, what: string) {
+    if (!isAdministrator(context)) throw new WorkspaceError("forbidden", `Only the organization's administrators ${what}.`);
+  }
+
   return {
     status,
 
@@ -66,25 +317,189 @@ export function createMail(deps: {
       const current = await status(context);
       const address = current.mode === "off" ? undefined : await settings.address(context.workspace);
       const overview: MailOverview = { ...current, ...(address ? { address } : {}), domains: [], accounts: 0, testMailboxes: [], testCommand: MAIL_TEST_COMMAND };
+      if (deps.accounts) {
+        // E3: what people connect themselves, and what the organization set for it; never a credential.
+        const connected = await deps.accounts.everyone(context.workspace);
+        const named = await namesOf(context.workspace, connected.map((binding) => binding.user));
+        overview.connected = {
+          redirectUri: deps.accounts.redirectUri(),
+          providers: await Promise.all((current.connect ?? []).map(async (option) => ({
+            ...option, ...(option.provider === "imap" ? {} : { application: Boolean(await settings.application(context.workspace, option.provider)) }),
+          }))),
+          imapServers: await settings.imapServers(context.workspace),
+          accounts: connected.map((binding) => ({ user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address, provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state })),
+        };
+      }
       if (!current.ready) return overview;
       const client = await provider.client(context.workspace);
       const [domains, accounts] = await Promise.all([client.domains(), client.accounts()]);
       overview.domains = domains.map((domain) => domain.name).sort();
       overview.accounts = accounts.length;
       if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
+      const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.provider === "stalwart");
+      const names = await namesOf(context.workspace, bindings.map((binding) => binding.user));
+      overview.bindings = bindings.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address }));
       return overview;
     },
 
+    mailboxes,
+    use,
+
+    /** Finds mail in a folder or the whole mailbox, by any conditions together, on the provider's server (MAIL-027). */
+    async search(context: ExecutionContext, input: Omit<MailSearch, "limit"> & { mailbox: string; limit?: number }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const unavailable = (mailbox.conditions ?? []).filter((state) => !state.available && input[state.condition] !== undefined && input[state.condition] !== "");
+      if (unavailable.length) throw new WorkspaceError("unsupported", unavailable.map((state) => `${state.condition}: ${state.reason}`).join(" "));
+      if (input.after !== undefined && input.before !== undefined && input.after >= input.before) throw new WorkspaceError("invalid_input", "after comes before before.");
+      const { mailbox: _mailbox, ...query } = input;
+      // The inbox unless another folder is named, for every provider alike.
+      return { mailbox: mailbox.address, ...await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: query.folder ?? "inbox", limit: Math.min(Math.max(input.limit ?? 50, 1), 100) }) };
+    },
+
+    /** A conversation of a mailbox, oldest first. */
+    async thread(context: ExecutionContext, input: { mailbox: string; message: string }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const thread = await providerFor(mailbox.provider).thread(context.workspace, access, input.message);
+      if (!thread) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${input.message}.`);
+      return { mailbox: mailbox.address, ...thread };
+    },
+
+    async mark(context: ExecutionContext, input: { mailbox: string; messages: string[]; seen: boolean }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const messages = [...new Set(input.messages)];
+      await providerFor(mailbox.provider).mark(context.workspace, access, messages, input.seen);
+      await deps.events?.publish(context, "mail.message.marked", { mailbox: mailbox.address, messages, seen: input.seen }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, messages, seen: input.seen };
+    },
+
+    /** A file of a message, checked against the message each time it is read (MAIL-061). */
+    async attachment(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const found = (await original(context, mailbox, access, input.message)).attachments.find((file) => file.blobId === input.attachment);
+      if (!found) throw new WorkspaceError("not_found", `The message has no file ${input.attachment}.`);
+      const bytes = await providerFor(mailbox.provider).download(context.workspace, access, found);
+      return { ...found, size: bytes.byteLength, content: Buffer.from(bytes).toString("base64") };
+    },
+
+    async send(context: ExecutionContext, input: SendInput): Promise<SendOutcome> {
+      const target = await use(context, input.mailbox, "sendAs");
+      return deliver(context, "mail.message.send", "new", target, input, {
+        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "", attachments: files(input.attachments),
+      });
+    },
+
+    /** Answers a message: its sender, or with `all` everyone on it but the mailbox itself, quoting it. */
+    async reply(context: ExecutionContext, input: ReplyInput): Promise<SendOutcome> {
+      const target = await use(context, input.mailbox, "sendAs");
+      const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
+      const message = await original(context, target.mailbox, reading, input.message);
+      const self = target.mailbox.address;
+      const mine = message.from === self;
+      const back = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
+      const to = input.to ? addresses(input.to, "to") : normalized(back).filter((entry) => entry !== self || mine);
+      const cc = input.cc ? addresses(input.cc, "cc") : input.all ? normalized([...(mine ? [] : message.to), ...message.cc]).filter((entry) => entry !== self && !to.includes(entry)) : [];
+      const written = input.text ?? "";
+      return deliver(context, "mail.message.reply", "reply", target, input, {
+        to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
+        text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
+        ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
+        attachments: files(input.attachments),
+      });
+    },
+
+    /** Forwards a message with its files to others, under what the caller writes. */
+    async forward(context: ExecutionContext, input: ForwardInput): Promise<SendOutcome> {
+      const target = await use(context, input.mailbox, "sendAs");
+      const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
+      const message = await original(context, target.mailbox, reading, input.message);
+      const header = ["---------- Forwarded message ---------", `From: ${message.from}`, `Date: ${new Date(message.receivedAt).toUTCString()}`, `Subject: ${message.subject}`, `To: ${message.to.join(", ")}`, ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : [])];
+      return deliver(context, "mail.message.forward", "forward", target, input, {
+        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
+        text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
+        attachments: [...message.attachments as MailAttachment[], ...files(input.attachments)],
+      });
+    },
+
+    /** The shared mailboxes the caller manages: every one for administrators. */
+    async sharedList(context: ExecutionContext): Promise<SharedMailbox[]> {
+      const records = await repository.sharedMailboxes(context.workspace);
+      const mine = new Set((await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.manage).map((member) => member.address));
+      const list: SharedMailbox[] = [];
+      for (const record of records) if (isAdministrator(context) || mine.has(record.address)) list.push(await shown(context, record.address));
+      return list;
+    },
+
+    /** Makes a shared mailbox at the provider and in the workspace (MAIL-024). For administrators. */
+    async sharedCreate(context: ExecutionContext, input: { address: string; name?: string }): Promise<SharedMailbox> {
+      administrator(context, "make shared mailboxes");
+      await configured(context);
+      const address = input.address.trim().toLowerCase();
+      if (!ADDRESS.test(address)) throw new WorkspaceError("invalid_input", `${input.address} is not an address.`);
+      if (await repository.sharedMailbox(context.workspace, address)) throw new WorkspaceError("conflict", `The organization has the shared mailbox ${address} already.`);
+      if ((await repository.bindings(context.workspace)).some((binding) => binding.address === address)) throw new WorkspaceError("conflict", `${address} is a person's mailbox.`);
+      const name = input.name?.trim() || address.slice(0, address.indexOf("@"));
+      await provider.createShared(context.workspace, address, name);
+      if (!await repository.addSharedMailbox({ workspace: context.workspace, address, name, provider: "stalwart", createdBy: context.actor.id, createdAt: now() })) {
+        throw new WorkspaceError("conflict", `The organization has the shared mailbox ${address} already.`);
+      }
+      await deps.events?.publish(context, "mail.shared.created", { address, name }, { subject: address });
+      return shown(context, address);
+    },
+
     /**
-     * The mailboxes the caller may use (MAIL-022). Until E2 keeps bindings, the only ones are the local test's: the
-     * deployment's administrator who set it up on this machine has Alice and Bob bound, Alice first (MAIL-011).
+     * Sets what a member may do in a shared mailbox: read, send as it, manage its members; all three false takes them
+     * away (MAIL-024). The provider is brought in line: a member who may read or send is in its group, through their
+     * own mailbox there.
      */
-    async mailboxes(context: ExecutionContext): Promise<Mailbox[]> {
-      if (await settings.mode(context.workspace) !== "test" || !(administers(context.role) || context.scopes.includes("admin"))) return [];
-      const client = await provider.client(context.workspace);
-      return (await testMailboxes(client)).map(({ address, name }) => ({
-        address, name, provider: "stalwart" as const, kind: "personal" as const, rights: { read: true, sendAs: true, manage: true },
-      }));
+    async sharedMemberSet(context: ExecutionContext, input: { mailbox: string; user: string; read: boolean; sendAs: boolean; manage: boolean }): Promise<SharedMailbox> {
+      const record = await managed(context, input.mailbox);
+      const members = await repository.members(context.workspace, record.address);
+      const before = members.find((member) => member.user === input.user);
+      const gone = !input.read && !input.sendAs && !input.manage;
+      if (!gone && !before && !await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
+      const via = await viaOf(context.workspace, input.user);
+      const reaches = input.read || input.sendAs;
+      if (reaches && !via) throw new WorkspaceError("precondition_failed", `${input.user} has no mailbox of their own on the organization's mail server, through which a shared one is reached. An administrator gives them one first (mail.admin.binding.set).`, { hintCapabilities: ["mail.admin.binding.set"] });
+      if (via) {
+        // Another member reaching it through the same mailbox keeps the provider's membership.
+        const others = await Promise.all(members.filter((member) => member.user !== input.user && (member.read || member.sendAs)).map((member) => viaOf(context.workspace, member.user)));
+        if (reaches || !others.includes(via)) await provider.setSharedMember(context.workspace, record.address, via, reaches);
+      }
+      if (gone) await repository.removeMember(context.workspace, record.address, input.user);
+      else await repository.putMember({ workspace: context.workspace, address: record.address, user: input.user, read: input.read, sendAs: input.sendAs, manage: input.manage, updatedAt: now() });
+      await deps.events?.publish(context, "mail.shared.member.changed", { address: record.address, user: input.user, read: input.read, sendAs: input.sendAs, manage: input.manage }, { subject: record.address });
+      return shown(context, record.address);
+    },
+
+    /** Removes a shared mailbox from the workspace: its members lose it at once; its mail stays on the mail server. */
+    async sharedRemove(context: ExecutionContext, input: { mailbox: string }) {
+      administrator(context, "remove shared mailboxes");
+      const address = input.mailbox.trim().toLowerCase();
+      if (!await repository.sharedMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `There is no shared mailbox ${address}.`);
+      await provider.removeShared(context.workspace, address);
+      await repository.removeSharedMailbox(context.workspace, address);
+      await deps.events?.publish(context, "mail.shared.removed", { address }, { subject: address });
+      return { address, removed: true };
+    },
+
+    /** Gives a person a mailbox the mail server holds, or takes it away (MAIL-010). For administrators. */
+    async bind(context: ExecutionContext, input: { user: string; address: string; bound: boolean }) {
+      administrator(context, "give people mailboxes");
+      await configured(context);
+      const address = input.address.trim().toLowerCase();
+      if (input.bound) {
+        if (!await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
+        if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `The mail server has no mailbox ${address}. Its accounts are counted in Admin › Apps › Mail.`);
+        if ((await repository.bindings(context.workspace, input.user)).some((binding) => binding.address === address && binding.provider !== "stalwart")) {
+          throw new WorkspaceError("conflict", `${input.user} connected ${address} at another provider themselves.`);
+        }
+        await repository.putBinding({ workspace: context.workspace, user: input.user, address, provider: "stalwart", state: "active", createdAt: now() });
+      } else if (!(await repository.bindings(context.workspace, input.user)).some((binding) => binding.address === address && binding.provider === "stalwart")
+        || !await repository.removeBinding(context.workspace, input.user, address)) {
+        throw new WorkspaceError("not_found", `${input.user} does not have ${address}.`);
+      }
+      await deps.events?.publish(context, "mail.binding.changed", { user: input.user, address, bound: input.bound }, { subject: address });
+      return { user: input.user, address, bound: input.bound };
     },
 
     async testConnection(context: ExecutionContext): Promise<MailConnectionTest> {

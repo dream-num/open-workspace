@@ -3,6 +3,9 @@ import type {
   ApprovalState, ConnectionApproval, ConnectionData, ConnectionHealth, ConnectionLimits, ConnectionOperation, ConnectionProof, ConnectionUsers,
 } from "@open-workspace/automation-contracts/connections";
 import type { FlowStepWait } from "@open-workspace/automation-contracts";
+import type {
+  ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
+} from "@open-workspace/automation-contracts/connectors";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
@@ -225,6 +228,73 @@ export interface Connection {
   changedBy: string;
 }
 
+/*
+ * Connectors and their connections (X8; AGF-021 to AGF-029). A connector is an MCP server the organization reaches,
+ * with the tools it read from it as operations; a link is one way through it: a person's own sign-in, or the
+ * organization's integration account. Tokens, keys and client secrets are sealed among the workspace's secrets and
+ * kept here only by their references.
+ */
+
+/** An MCP server the organization's people, flows and agents may reach. */
+export interface Connector {
+  id: string;
+  workspace: string;
+  name: string;
+  description?: string;
+  address: string;
+  signIn: ConnectorSignIn;
+  /** The reference of the OAuth client's secret, sealed. */
+  clientSecretRef?: string;
+  audience: ConnectorAudience;
+  operations: ConnectorOperation[];
+  data: ConnectorData;
+  enabled: boolean;
+  /** A person's own server: it serves that person alone (AGF-025). */
+  addedBy?: { id: string; name: string };
+  health?: ConnectorHealth;
+  version: number;
+  createdAt: number;
+  changedAt: number;
+  changedBy: string;
+}
+
+/** A sign-in started and not yet finished: found by its state's hash, valid until `until`. */
+export interface PendingSignIn {
+  stateHash: string;
+  /** The reference of the PKCE verifier, sealed. */
+  verifierRef: string;
+  redirectUrl: string;
+  until: number;
+  /** Who started it: the person, or the administrator signing in the organization's integration account. */
+  by: string;
+  returnTo?: string;
+}
+
+/** One way through a connector: a person's own, or the organization's. */
+export interface ConnectorLink {
+  id: string;
+  workspace: string;
+  connector: string;
+  kind: "personal" | "organization";
+  /** For a person's own: whose. One per person and connector. */
+  person?: { id: string; name: string };
+  /** For the organization's: its name and who may use it. */
+  name?: string;
+  users?: OrganizationUsers;
+  state: ConnectorConnectionState;
+  reason?: string;
+  serviceApproval?: boolean;
+  account?: string;
+  /** The reference of what signs in, sealed: the tokens as JSON, or the key. */
+  secretRef?: string;
+  pending?: PendingSignIn;
+  connectedAt?: number;
+  usedAt?: number;
+  uses: ConnectionUses;
+  version: number;
+  changedAt: number;
+}
+
 /** A flow's request to use a connection, and what an administrator answered. */
 export interface Approval {
   id: string;
@@ -352,6 +422,24 @@ export interface AutomationRepository {
   putConnection(connection: Connection): Promise<void>;
   /** Removes a connection with the approvals given for it. */
   removeConnection(workspace: string, id: string): Promise<void>;
+  /** An organization's connectors, by name (X8). */
+  connectors(workspace: string): Promise<Connector[]>;
+  connector(workspace: string, id: string): Promise<Connector | undefined>;
+  /** Keeps a connector. With `expectedVersion`, only over the version it was read at, answering whether this call kept it. */
+  putConnector(connector: Connector, expectedVersion?: number): Promise<boolean>;
+  /** Removes a connector with its connections. */
+  removeConnector(workspace: string, id: string): Promise<void>;
+  /** An organization's connections to connectors, of one connector or one person, by when they changed. */
+  connectorLinks(workspace: string, filter?: { connector?: string; person?: string }): Promise<ConnectorLink[]>;
+  connectorLink(workspace: string, id: string): Promise<ConnectorLink | undefined>;
+  /** The connection whose sign-in was started with this state, by the state's hash. */
+  connectorLinkBySignIn(stateHash: string): Promise<ConnectorLink | undefined>;
+  /**
+   * Keeps a connection. With `expectedVersion`, only over the version it was read at; without, only where its
+   * connector has no connection of the same person yet. Answers whether this call kept it.
+   */
+  putConnectorLink(link: ConnectorLink, expectedVersion?: number): Promise<boolean>;
+  removeConnectorLink(workspace: string, id: string): Promise<void>;
   /** An organization's approvals, newest first. */
   approvals(workspace: string, filter?: { state?: ApprovalState; connection?: string; flow?: string }): Promise<Approval[]>;
   approval(workspace: string, id: string): Promise<Approval | undefined>;

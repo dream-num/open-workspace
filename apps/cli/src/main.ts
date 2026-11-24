@@ -19,4 +19,4 @@ process.exitCode = await main(process.argv.slice(2), {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: Date.now,
   cwd: process.cwd(),
-}, { WORKSPACE_SERVER: process.env.WORKSPACE_SERVER });
+}, process.env);

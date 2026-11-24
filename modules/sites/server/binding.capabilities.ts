@@ -170,7 +170,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }, ({ site: id, version: asked }, context) => bindings.views(context, id, asked)),
     capability<{ site: string; binding: string; version?: number; fields?: string[]; page?: number; pageSize?: number; sort?: BoundSort; filters?: BoundFilter[] }>({
       ...query, id: "sites.binding.query",
-      description: "Reads a page of the records a Site's list is bound to, as the caller: it needs to see the Site and to read the spreadsheet itself, whoever made or published the Site. Answers only the binding's visible fields, by header, with the total count. Sorting and filtering are on visible fields. It takes no file, sheet or range: a field outside the binding is refused.",
+      description: "Reads a page of the records a Site's list is bound to, as the caller: it needs to see the Site and to read the spreadsheet itself, whoever made or published the Site. Answers only the binding's visible fields, by header, typed (numbers as numbers, dates as plain dates by the workbook's date system), with the workbook's own format settings and the total count. Sorting and filtering are on visible fields. It takes no file, sheet or range: a field outside the binding is refused.",
       input: {
         type: "object", required: ["site", "binding"], additionalProperties: false,
         properties: {
@@ -186,6 +186,11 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
           binding: { type: "string" }, fields: { type: "array", items: { type: "object", required: ["header", "type"], properties: { header: { type: "string" }, type: { enum: [...bindingFieldTypes] } } } },
           records: { type: "array", items: { type: "object", description: "A record's visible fields by header.", additionalProperties: value } },
           total: { type: "integer", description: "How many records pass the filters, on all pages." }, page: { type: "integer" }, pageSize: { type: "integer" },
+          format: {
+            type: "object", required: ["dateSystem", "contentLanguage", "calculationLocale", "calculationTimeZone"],
+            description: "The workbook's own settings the values were read by: a date is a plain date such as 2026-11-24 worked out from its date system, a number a number. Show them in the reader's own format; never read a value back from what is shown.",
+            properties: { dateSystem: { enum: ["1900", "1904"] }, contentLanguage: { type: "string" }, calculationLocale: { type: "string" }, calculationTimeZone: { type: "string" } },
+          },
         },
       },
     }, ({ site: id, binding, version: asked, ...asking }, context) => bindings.query(context, id, binding, asking, asked)),

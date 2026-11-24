@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AppliedSkill } from "@open-workspace/server-core/skills";
-import { agentPersonas, type AgentPersona, type ProfileInEffect, type ProfileStyle, type ResolvedContext, type RunTarget } from "@open-workspace/copilot-contracts";
+import { agentPersonas, type AgentPersona, type ProfileInEffect, type ProfileStyle, type ResolvedContext, type RunTarget, type RunTime } from "@open-workspace/copilot-contracts";
+import { timeBlock } from "./time.ts";
 
 /*
  * The instructions a run starts from. The organization's policy comes first and the rules after it, then the person's
@@ -21,12 +22,16 @@ const styles: Record<ProfileStyle, string> = {
 export interface AgentSelf { name: string; persona: AgentPersona; notes: string[] }
 
 /** The part that does not change between runs of the same person, so that it can be cached. */
-export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf): string {
+export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string): string {
   // A name the person wrote in their own agent.md stands, as C1 has it; otherwise the agent's own name, which its person
   // gives it (WSA-001), comes before a name the organization gave every assistant. Two places name it: DESIGN.md, Open.
   const name = (profile.items.name.source === "person" ? profile.items.name.value : undefined) ?? agent?.name ?? profile.items.name.value ?? "Copilot";
   const style = styles[(profile.items.style.value as ProfileStyle | undefined) ?? "balanced"] ?? styles.balanced;
-  const language = profile.items.language.value ? `Answer in the language ${profile.items.language.value}.` : "Answer in the language of the person's message.";
+  // The language of a reply follows the task's own request first, then the profile in effect, then the person's
+  // message, and then their interface language (GLB-051); the organization's policy above still holds.
+  const language = asked ? `Answer in the language ${asked}: this task asked for it.`
+    : profile.items.language.value ? `Answer in the language ${profile.items.language.value}.`
+      : `Answer in the language of the person's message${context.localization ? `; where it shows none, in ${context.localization.uiLocale}` : ""}.`;
   const parts = [
     agent
       ? `You are ${name}, ${context.actor.name}'s Workspace Agent in Open Workspace: you work for ${context.actor.name} and for nobody else, and you call yourself ${name}. Wherever you write for them, say that you are ${name}, ${context.actor.name}'s agent.`
@@ -56,8 +61,12 @@ export function instructions(profile: ProfileInEffect, context: ExecutionContext
 }
 
 /** What is open and what the task works on, as data. */
-export function situation(resolved: ResolvedContext | undefined, target: RunTarget | undefined, now: Date, timeZone?: string): string {
-  const lines = [`Now: ${now.toISOString()}${timeZone ? ` (the person's time zone is ${timeZone})` : ""}.`];
+export function situation(resolved: ResolvedContext | undefined, target: RunTarget | undefined, now: Date, timeZone?: string, time?: RunTime): string {
+  const lines = [time ? timeBlock(time) : `Now: ${now.toISOString()}${timeZone ? ` (the person's time zone is ${timeZone})` : ""}.`];
+  const document = time?.frame.document;
+  if (document) {
+    lines.push(`The task's document keeps its own settings, whoever reads it: its formulas and dates follow the calculation locale ${document.calculationLocale} and the time zone ${document.calculationTimeZone}${document.dateSystem ? `, with the ${document.dateSystem} date system` : ""}. Write dates into it as typed values, never as text in the person's format.`);
+  }
   if (!resolved) {
     lines.push("The person asked without saying what they have open: you see none of their screen.");
     return lines.join("\n");

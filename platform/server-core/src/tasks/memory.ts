@@ -48,6 +48,15 @@ export function memoryTasks(): TaskRepository {
       if (!task) return;
       Object.assign(task, { state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil, startedAt: task.startedAt ?? now, waitingFor: undefined });
     },
+    async releaseHeld(owner, at) {
+      let released = 0;
+      for (const task of tasks.values()) {
+        if (task.state !== "running" || !task.leaseOwner?.startsWith(owner)) continue;
+        Object.assign(task, { leaseOwner: `released:${task.leaseOwner}`, leaseUntil: at - 1 });
+        released += 1;
+      }
+      return released;
+    },
     async renew(id, owner, leaseUntil) {
       const task = tasks.get(id);
       if (!task || task.state !== "running" || task.leaseOwner !== owner) return { held: false, cancelRequested: Boolean(task?.cancelRequested) };

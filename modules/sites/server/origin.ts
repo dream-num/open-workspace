@@ -3,7 +3,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { defaultTheme, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo } from "@open-workspace/sites-contracts";
+import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo, type SiteLanguages } from "@open-workspace/sites-contracts";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
@@ -13,6 +13,7 @@ import type { Bindings } from "./bindings.ts";
 import { bridgeScript } from "./bridge.ts";
 import type { Drafts } from "./drafts.ts";
 import { homeInfo } from "./home.ts";
+import { visitorLanguage, withLanguage } from "./languages.ts";
 import type { SitesRepository, StoredProject } from "./repository.ts";
 import type { Ticket, Tickets } from "./tickets.ts";
 
@@ -66,6 +67,18 @@ export function fileAt(files: SiteFile[], path: string): SiteFile | undefined {
     if (found) return found;
   }
   return undefined;
+}
+
+/**
+ * The file a path asks for in a language: with `prefix` routing, the language's own page under its folder first, then
+ * the default's. A path that names a language's folder itself is served as it is, under the same checks as every file.
+ */
+export function fileIn(files: SiteFile[], path: string, languages: SiteLanguages | undefined, language: string | undefined): SiteFile | undefined {
+  if (languages?.routing === "prefix" && language && language !== languages.default) {
+    const own = fileAt(files, `${language}/${path.replace(/^\/+/, "")}`);
+    if (own) return own;
+  }
+  return fileAt(files, path);
 }
 
 const page = (title: string, text: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${escaped(title)}</title>
@@ -150,7 +163,8 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       return refuse(error.code === "not_found" ? 404 : 403, "You need access", "You no longer have access to this Site. Ask its owner to share it with you.");
     }
     const version = await drafts.version(ticket.w, ticket.s, ticket.v);
-    const file = version && fileAt(version.files, path);
+    // A page in the visitor's language where the Site has one, else the default's: under the same checks as every file.
+    const file = version && fileIn(version.files, path, version.settings.languages, ticket.l);
     if (file?.driveFile) {
       const release = ticket.r ? await repository.release(ticket.w, ticket.r) : undefined;
       if (ticket.r && (!release || release.site !== ticket.s || release.version !== ticket.v)) return refuse(404, "Release unavailable", "This release is unavailable.");
@@ -161,7 +175,10 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     const found = file && await drafts.read(ticket.w, version.files, file.path);
     if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
     reply.type(found.file.type);
-    if (isPage(found.file.path)) return reply.send(withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a));
+    if (isPage(found.file.path)) {
+      const html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
+      return reply.send(ticket.l ? withLanguage(html, ticket.l, directionOfTag(ticket.l)) : html);
+    }
     return reply.send(found.bytes);
   }
   app.get<{ Params: { "*": string } }>("/t/*", { schema: { hide: true } }, serve);
@@ -180,7 +197,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     return await repository.project(workspace, given) ?? await repository.projectAt(workspace, given);
   }
 
-  app.post<{ Body: { site: string; version?: number; page?: string } }>(`${API}/sites/frame`, {
+  app.post<{ Body: { site: string; version?: number; page?: string; language?: string } }>(`${API}/sites/frame`, {
     preHandler: allow("read"),
     schema: {
       summary: "An address on the Site's origin that shows a Site to the caller", tags: ["sites"],
@@ -191,6 +208,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
           site: { type: "string", minLength: 1, maxLength: 80, description: "The Site's id, or the name of its published address." },
           version: { type: "integer", minimum: 1, description: "A version of the draft to preview. Left out, the published site." },
           page: { type: "string", maxLength: 200, description: "The page to open, such as about.html. Left out, the home page." },
+          language: { type: "string", minLength: 2, maxLength: 64, description: "The language the visitor chose among the Site's. Left out, or one the Site does not have: their settings' language, else their browser's, else the Site's default." },
         },
       },
     },
@@ -218,11 +236,18 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       if (!host || new URL(host).hostname === new URL(at).hostname) {
         return reply.code(503).send({ code: "not_configured", message: "Sites and the workspace require different hostnames." });
       }
-      const { ticket, expiresAt } = (await tickets()).issue({ w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host });
+      // The visitor's language, within the Site's: theirs, never the author's (GLB-053).
+      const language = visitorLanguage(version.settings.languages, {
+        ...(request.body.language ? { chosen: request.body.language } : {}), ...(who.localization ? { settings: who.localization.uiLocale } : {}),
+        ...(typeof request.headers["accept-language"] === "string" ? { accept: request.headers["accept-language"] } : {}),
+      });
+      const { ticket, expiresAt } = (await tickets()).issue({
+        w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host, ...(language ? { l: language.tag, ls: language.source } : {}),
+      });
       const info: SiteInfo = {
         site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
         navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
-        ...await homeInfo(repository, who.workspace, id),
+        ...await homeInfo(repository, who.workspace, id), ...(language ? { language } : {}),
       };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
@@ -258,7 +283,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       const info: SiteInfo = {
         site: ticket.s, name: entry.name, version: ticket.v, release: release ? release.number : null,
         theme: version.settings.theme ?? defaultTheme, navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
-        ...await homeInfo(repository, who.workspace, ticket.s),
+        ...await homeInfo(repository, who.workspace, ticket.s), ...languageOf(version.settings.languages, ticket),
       };
       return reply.header("Cache-Control", "no-store").send(info);
     } catch (error) {
@@ -332,4 +357,10 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   });
 
   return { onSiteOrigin, visitor };
+}
+
+/** The language a frame was opened in, as its ticket keeps it, for a Site that still declares languages. */
+function languageOf(languages: SiteLanguages | undefined, ticket: Ticket): Pick<SiteInfo, "language"> {
+  if (!languages || !ticket.l) return {};
+  return { language: { tag: ticket.l, direction: directionOfTag(ticket.l), source: ticket.ls ?? "default", supported: languages.supported.map((tag) => ({ tag, direction: directionOfTag(tag) })) } };
 }

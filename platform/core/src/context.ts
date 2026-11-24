@@ -2,6 +2,7 @@ import type { Delegation, Scope } from "./api.ts";
 import type { Channel } from "./capability.ts";
 import type { LocalizationContext } from "./localization.ts";
 import type { WorkspaceRole } from "./organization.ts";
+import type { BrowserProof } from "./protection.ts";
 
 /*
  * Who a piece of work is done for, and through what. It is built from a verified session or token for every
@@ -77,4 +78,9 @@ export interface ExecutionContext {
    * the caller's settings before a call runs. A task retains the snapshot it was queued with.
    */
   localization?: LocalizationContext;
+  /**
+   * The browser's key the request proved it holds, with a proof the identity module verified (EN2, decision 0044):
+   * absent for every other way in. Protected content reaches only a request whose key is approved for its place.
+   */
+  browser?: BrowserProof;
 }

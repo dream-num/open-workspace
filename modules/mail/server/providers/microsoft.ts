@@ -1,0 +1,247 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type {
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingMessage, SendOutcome,
+} from "@open-workspace/mail-contracts";
+import type { MailCredentials } from "../accounts.ts";
+import { previewOf } from "../mime.ts";
+import { textOfHtml } from "../text.ts";
+
+/*
+ * Microsoft 365 through Microsoft Graph v1.0 (E3; MAIL-007, MAIL-025, MAT-07), as the person who signed in through
+ * the organization's app registration. A mailbox Microsoft 365 shares with them is reached at /users/<address> with
+ * their own token: Microsoft decides at each call whether they may read it or send as it, and a refusal is said as
+ * theirs. A send is a draft marked with the send's id in an extended property, then sent, so that a send tried again
+ * finds the first (MAIL-021). Written against Graph's reference and checked against the stand-in in
+ * tests/support/mail-providers.mjs only, not against Microsoft.
+ */
+
+export const microsoftAbilities: MailAbilities = {
+  sharedMailboxes: true, sendAs: true, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
+};
+export const microsoftReasons: Partial<Record<keyof MailAbilities, string>> = {
+  deliveryStatus: "Microsoft Graph does not say what became of a message after it took it.",
+  push: "New mail is seen when the list is read again.",
+  manageAccounts: "Microsoft 365's mailboxes and their sharing are managed at Microsoft.",
+};
+
+/** The extended property a draft carries the send's id in: a named property of PS_PUBLIC_STRINGS. */
+export const SEND_PROPERTY = "String {00020329-0000-0000-C000-000000000046} Name OpenWorkspaceSend";
+/** Graph takes a file of at most 3 MB in one request; a larger one needs an upload session (learn.microsoft.com, "attach large files"). */
+const ATTACHMENT_LIMIT = 3 * 1024 * 1024;
+const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts" };
+const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,bodyPreview,isRead,hasAttachments";
+
+type Fetch = typeof fetch;
+interface Recipient { emailAddress?: { address?: string; name?: string } }
+interface GraphMessage {
+  id: string; conversationId?: string; internetMessageId?: string; from?: Recipient; toRecipients?: Recipient[]; ccRecipients?: Recipient[]; bccRecipients?: Recipient[];
+  replyTo?: Recipient[]; subject?: string; receivedDateTime?: string; bodyPreview?: string; isRead?: boolean; hasAttachments?: boolean; isDraft?: boolean;
+  parentFolderId?: string; body?: { contentType?: string; content?: string }; internetMessageHeaders?: { name: string; value: string }[];
+}
+const addressOf = (entry: Recipient | undefined) => entry?.emailAddress?.address?.toLowerCase() ?? "";
+const addressesOf = (list: Recipient[] | undefined) => (list ?? []).map(addressOf).filter(Boolean);
+const recipients = (list: string[] | undefined) => (list ?? []).map((address) => ({ emailAddress: { address } }));
+const bare = (id: string | undefined) => id?.trim().replace(/^<|>$/g, "");
+
+/** A value for KQL inside $search: a phrase in escaped quotes when it holds a space. */
+const kql = (value: string) => { const clean = value.replace(/["\\]/g, " ").trim(); return /\s/.test(clean) ? `\\"${clean}\\"` : clean; };
+const day = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/** The KQL Graph's $search takes for the conditions given, or nothing when there are none. */
+export function graphSearch(search: MailSearch): string | undefined {
+  const parts: string[] = [];
+  if (search.from) parts.push(`from:${kql(search.from)}`);
+  if (search.to) parts.push(`to:${kql(search.to)}`);
+  if (search.subject) parts.push(`subject:${kql(search.subject)}`);
+  if (search.body) parts.push(`body:${kql(search.body)}`);
+  if (search.text) parts.push(kql(search.text));
+  if (search.after !== undefined) parts.push(`received>=${day(search.after)}`);
+  if (search.before !== undefined) parts.push(`received<=${day(search.before)}`);
+  if (search.hasAttachment !== undefined) parts.push(`hasattachments:${search.hasAttachment}`);
+  return parts.length ? parts.join(" AND ") : undefined;
+}
+
+export function microsoftProvider(credentials: MailCredentials, options: { fetch?: Fetch } = {}) {
+  const fetcher = options.fetch ?? fetch;
+  /** One's own mailbox is /me; one Microsoft 365 shares with them is /users/<address>, with their token. */
+  const root = (access: MailboxAccess) => access.via ? `/users/${encodeURIComponent(access.address)}` : "/me";
+
+  async function graph(workspace: string, access: MailboxAccess, path: string, init: RequestInit & { raw?: boolean } = {}): Promise<Response> {
+    const base = `${(await credentials.endpoints(workspace)).graph}/v1.0`;
+    const credential = await credentials.oauth(workspace, access);
+    const ask = async (token: string) => {
+      try {
+        return await fetcher(path.startsWith("http") ? path : `${base}${path}`, {
+          ...init, headers: { accept: "application/json", ...init.headers as Record<string, string>, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000),
+        });
+      } catch (error) {
+        throw new WorkspaceError("unavailable", `Microsoft 365 does not answer: ${(error as Error).message}`, { retryable: true });
+      }
+    };
+    let response = await ask(credential.token);
+    if (response.status === 401) response = await ask(await credential.renew());
+    if (response.status === 401) throw await credentials.lapse(workspace, await credentials.binding(workspace, access), "Microsoft no longer accepts the sign-in.");
+    return response;
+  }
+  async function json<T>(workspace: string, access: MailboxAccess, path: string, init: RequestInit = {}, what = "the request"): Promise<T> {
+    const response = await graph(workspace, access, path, init);
+    if (response.ok) return (response.status === 202 || response.status === 204 ? {} : await response.json()) as T;
+    const said = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } };
+    const message = said.error?.message ?? String(response.status);
+    if (response.status === 403 || said.error?.code === "ErrorSendAsDenied" || said.error?.code === "ErrorAccessDenied") {
+      throw new WorkspaceError("forbidden", `Microsoft 365 does not let you ${what} ${access.address}: ${message}`);
+    }
+    if (response.status === 404) throw new WorkspaceError("not_found", `Microsoft 365 has no such message in ${access.address}.`);
+    throw new WorkspaceError("unavailable", `Microsoft 365 answered ${response.status} to ${what}: ${message}`, { retryable: response.status >= 500 || response.status === 429 });
+  }
+
+  const summaryOf = (message: GraphMessage): MailSummary => ({
+    id: message.id, ...(message.conversationId ? { threadId: message.conversationId } : {}), ...(bare(message.internetMessageId) ? { messageId: bare(message.internetMessageId)! } : {}),
+    from: addressOf(message.from), to: addressesOf(message.toRecipients), subject: message.subject ?? "", receivedAt: Date.parse(message.receivedDateTime ?? "") || 0,
+    preview: previewOf(message.bodyPreview ?? ""), unread: message.isRead === false, hasAttachment: Boolean(message.hasAttachments),
+  });
+
+  async function folderIds(workspace: string, access: MailboxAccess) {
+    const ids = new Map<string, MailFolder>();
+    for (const folder of ["inbox", "sent", "drafts"] as const) {
+      const found = await json<{ id?: string }>(workspace, access, `${root(access)}/mailFolders/${FOLDER[folder]}?$select=id`, {}, "read").catch(() => ({ id: undefined }));
+      if (found.id) ids.set(found.id, folder);
+    }
+    return ids;
+  }
+  async function marked(workspace: string, access: MailboxAccess, folder: "sentitems" | "drafts", send: string) {
+    const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${SEND_PROPERTY}' and ep/value eq '${send.replace(/'/g, "''")}')`;
+    return (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/mailFolders/${folder}/messages?$filter=${encodeURIComponent(filter)}&$select=id`, {}, "read")).value ?? [];
+  }
+
+  const provider: MailProvider & { probe(workspace: string, access: MailboxAccess): Promise<{ name?: string }> } = {
+    kind: "microsoft",
+    abilities: microsoftAbilities,
+    async state() { return { configured: true, ready: true, server: "Microsoft 365" }; },
+    async list(workspace, mailbox, query) {
+      return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
+    },
+    async search(workspace, access, query): Promise<MailPage> {
+      const position = query.position ?? 0;
+      const where = !query.folder || query.folder === "all" ? `${root(access)}/messages` : `${root(access)}/mailFolders/${FOLDER[query.folder]}/messages`;
+      const kqlQuery = graphSearch(query);
+      if (!kqlQuery) {
+        const answer = await json<{ value?: GraphMessage[]; "@odata.count"?: number; "@odata.nextLink"?: string }>(workspace, access,
+          `${where}?$select=${SELECT}&$orderby=receivedDateTime desc&$top=${query.limit}&$skip=${position}&$count=true`, {}, "read");
+        const messages = (answer.value ?? []).map(summaryOf);
+        return { messages, total: answer["@odata.count"] ?? position + messages.length + (answer["@odata.nextLink"] ? 1 : 0), position };
+      }
+      // $search answers newest first and has no $skip: its pages are followed (learn.microsoft.com, "search query parameter").
+      const found: GraphMessage[] = [];
+      let next: string | undefined = `${where}?$search=${encodeURIComponent(`"${kqlQuery}"`)}&$select=${SELECT}&$top=${Math.min(100, position + query.limit)}`;
+      while (next && found.length < position + query.limit) {
+        const answer: { value?: GraphMessage[]; "@odata.nextLink"?: string } = await json(workspace, access, next, {}, "search");
+        // KQL's dates are days; the times asked are kept exactly here.
+        found.push(...(answer.value ?? []).filter((message) => {
+          const at = Date.parse(message.receivedDateTime ?? "");
+          return (query.after === undefined || at >= query.after) && (query.before === undefined || at < query.before);
+        }));
+        next = answer["@odata.nextLink"];
+      }
+      return { messages: found.slice(position, position + query.limit).map(summaryOf), total: found.length + (next ? 1 : 0), position };
+    },
+    async thread(workspace, access, id): Promise<MailThread | undefined> {
+      let first: GraphMessage;
+      try { first = await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}?$select=id,conversationId`, {}, "read"); } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return undefined;
+        throw error;
+      }
+      const select = `${SELECT},ccRecipients,bccRecipients,replyTo,isDraft,parentFolderId,body,internetMessageHeaders`;
+      const filter = first.conversationId ? `$filter=${encodeURIComponent(`conversationId eq '${first.conversationId.replace(/'/g, "''")}'`)}&` : "";
+      const listed = first.conversationId
+        ? (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?${filter}$select=${select}&$top=100`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read")).value ?? []
+        : [await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}?$select=${select}`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read")];
+      const folders = await folderIds(workspace, access);
+      const messages: MailMessage[] = await Promise.all(listed.map(async (message) => {
+        const files = message.hasAttachments
+          ? (await json<{ value?: { id: string; name?: string; contentType?: string; size?: number }[] }>(workspace, access, `${root(access)}/messages/${encodeURIComponent(message.id)}/attachments?$select=id,name,contentType,size`, {}, "read")).value ?? []
+          : [];
+        const header = (name: string) => message.internetMessageHeaders?.find((entry) => entry.name.toLowerCase() === name)?.value;
+        const text = message.body?.contentType?.toLowerCase() === "html" ? textOfHtml(message.body.content ?? "") : (message.body?.content ?? "").replace(/\r\n/g, "\n").trim();
+        const folder = message.parentFolderId ? folders.get(message.parentFolderId) : undefined;
+        return {
+          ...summaryOf(message), threadId: message.conversationId ?? message.id, cc: addressesOf(message.ccRecipients), bcc: addressesOf(message.bccRecipients), replyTo: addressesOf(message.replyTo),
+          text, preview: previewOf(text), attachments: files.map((file) => ({ blobId: `${message.id}|${file.id}`, name: file.name ?? "attachment", type: file.contentType ?? "application/octet-stream", size: file.size ?? 0 })),
+          inReplyTo: [bare(header("in-reply-to"))].filter((entry): entry is string => Boolean(entry)), references: [...(header("references") ?? "").matchAll(/<([^<>]+)>/g)].map((match) => match[1]),
+          draft: Boolean(message.isDraft), folders: [...folder ? [folder] : [], "all"],
+        };
+      }));
+      messages.sort((left, right) => left.receivedAt - right.receivedAt);
+      return { id: first.conversationId ?? id, subject: messages[0]?.subject ?? "", messages };
+    },
+    async mark(workspace, access, messages, seen) {
+      for (const id of messages) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ isRead: seen }) }, "change mail in");
+    },
+    async download(workspace, access, attachment: MailAttachment) {
+      // Graph's ids are base64, which may hold a slash but never a bar.
+      const at = attachment.blobId.indexOf("|");
+      const [message, file] = [attachment.blobId.slice(0, at), attachment.blobId.slice(at + 1)];
+      const found = await json<{ contentBytes?: string }>(workspace, access, `${root(access)}/messages/${encodeURIComponent(message)}/attachments/${encodeURIComponent(file ?? "")}`, {}, "read");
+      if (found.contentBytes === undefined) throw new WorkspaceError("unsupported", "This attachment is an item or a link, not a file Microsoft 365 gives the bytes of.");
+      return new Uint8Array(Buffer.from(found.contentBytes, "base64"));
+    },
+    /**
+     * Sends as the mailbox: one's own, or one Microsoft 365 shares with them, where Microsoft decides whether they may
+     * send as it and its refusal is answered as `forbidden` (MAT-07).
+     */
+    async send(workspace, mailbox, message: OutgoingMessage, sendOptions): Promise<SendOutcome> {
+      const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
+      const everyone = [...message.to, ...message.cc ?? [], ...message.bcc ?? []];
+      const accepted = { send: message.send, messageId: message.messageId, state: "submitted" as const, recipients: everyone.map((address) => ({ address, state: "accepted" as const })) };
+      if (sendOptions?.retry) {
+        const sent = await marked(workspace, access, "sentitems", message.send);
+        if (sent.length) return { ...accepted, submission: sent[0].id, found: true };
+        for (const draft of await marked(workspace, access, "drafts", message.send)) {
+          await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "DELETE" }, "change mail in").catch(() => undefined);
+        }
+      }
+      const files = await Promise.all((message.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
+      const large = files.find((file) => file.bytes.byteLength > ATTACHMENT_LIMIT);
+      if (large) throw new WorkspaceError("unsupported", `${large.name} is larger than the 3 MB Microsoft Graph takes in one request; larger files need its upload sessions, which Mail does not use yet. Share it from Drive instead.`);
+      const fields = {
+        subject: message.subject, body: { contentType: "Text", content: message.text }, toRecipients: recipients(message.to), ccRecipients: recipients(message.cc), bccRecipients: recipients(message.bcc),
+        ...(access.via ? { from: { emailAddress: { address: access.address } } } : {}),
+        singleValueExtendedProperties: [{ id: SEND_PROPERTY, value: message.send }],
+      };
+      // A reply is made from the message it answers, so that Microsoft 365 keeps the conversation and its headers.
+      let original: string | undefined;
+      if (message.inReplyTo) {
+        const filter = encodeURIComponent(`internetMessageId eq '<${bare(message.inReplyTo)!.replace(/'/g, "''")}>'`);
+        original = (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?$filter=${filter}&$select=id`, {}, "read").catch(() => ({ value: [] }))).value?.[0]?.id;
+      }
+      const draft = original
+        ? await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(original)}/createReply`, { method: "POST" }, "write in")
+        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+      try {
+        if (original) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+        for (const file of files) {
+          await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}/attachments`, {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ "@odata.type": "#microsoft.graph.fileAttachment", name: file.name, contentType: file.type, contentBytes: Buffer.from(file.bytes).toString("base64") }),
+          }, "write in");
+        }
+        await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}/send`, { method: "POST" }, "send as");
+      } catch (error) {
+        // A send refused leaves no draft behind in the mailbox.
+        await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "DELETE" }, "change mail in").catch(() => undefined);
+        throw error;
+      }
+      return { ...accepted, submission: draft.id };
+    },
+    async createShared() { throw new WorkspaceError("unsupported", microsoftReasons.manageAccounts!); },
+    async setSharedMember() { throw new WorkspaceError("unsupported", microsoftReasons.manageAccounts!); },
+    async removeShared() { throw new WorkspaceError("unsupported", microsoftReasons.manageAccounts!); },
+    async hasMailbox() { return false; },
+    /** Whether Microsoft 365 lets the person read a mailbox it shares with them: its inbox is asked for with their token. */
+    async probe(workspace, access) {
+      await json(workspace, access, `${root(access)}/mailFolders/inbox?$select=id`, {}, "open");
+      return {};
+    },
+  };
+  return provider;
+}

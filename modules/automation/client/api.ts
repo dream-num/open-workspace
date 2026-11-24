@@ -13,6 +13,12 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
  */
 
 export type RunHandle = { run: string; task: string; state: string };
+/** What a spreadsheet keeps in its place, as office.range.list answers it. */
+export interface SheetRanges {
+  sheets: { id: string; name: string }[];
+  names: { id: string; name: string; sheet: string | null; range: string | null }[];
+  tables: { id: string; name: string; sheet: string; range: string }[];
+}
 export interface EventPage { events: { id: string; time: string; subject?: string; data: Record<string, unknown> }[]; more: boolean; cursor?: string }
 
 export const api = {
@@ -37,6 +43,8 @@ export const api = {
   draft: (description: string) => callCapability<FlowDraft>("automation.flow.draft", { description }),
   functions: () => callCapability<FlowFunction[]>("automation.function.list", {}),
   starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),
+  // A spreadsheet's tables and named ranges, through the office module's capability, as the person choosing one (F4).
+  tables: (file: string) => callCapability<SheetRanges>("office.range.list", { id: file }),
   events: (type: string) => callCapability<EventPage>("workspace.event.list", { types: [type], limit: 100 }),
   adminFlows: () => callCapability<AdminFlow[]>("automation.admin.flow.list", {}),
   pause: (id: string, reason?: string) => callCapability<AdminFlow>("automation.admin.flow.pause", { id, ...(reason ? { reason } : {}) }),

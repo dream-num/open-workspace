@@ -337,7 +337,8 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     await share.getByRole("button", { name: "Open", exact: true }).click();
     await expect(ada).toHaveURL(/#\/mail\/board%40contoso\.test\/inbox$/);
     await ada.getByRole("button", { name: "Compose" }).click();
-    const fresh = ada.getByRole("dialog", { name: "New Message" });
+    // The window takes its subject's name once one is typed, as Gmail's does.
+    const fresh = ada.getByRole("dialog", { name: /^(New Message|Minutes)$/ });
     await expect(fresh.locator("output")).toContainText("board@contoso.test");
     await fresh.getByLabel("To").fill("someone@contoso.test");
     await fresh.getByPlaceholder("Subject").fill("Minutes");

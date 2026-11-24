@@ -28,7 +28,7 @@ async function clearPacks({ request }: { request: APIRequestContext }) {
 
 async function addText(page: Page, id: string, text: string) {
   await page.getByLabel("Message ID", { exact: true }).fill(id);
-  await page.getByLabel("Text", { exact: true }).fill(text);
+  await page.getByRole("textbox", { name: "Text", exact: true }).fill(text);
   await page.getByRole("button", { name: "Add text", exact: true }).click();
 }
 
@@ -90,19 +90,19 @@ test("publishes an organization's text, refuses a stale version and publishes an
 test("keeps a draft being typed when the language changes right after the page loads (GAT-11, GLB-026)", async ({ page, request }) => {
   await page.goto("/#/admin/p/localization.packs/en-US");
   await expect(page.getByRole("heading", { name: /English/ })).toBeVisible();
-  const text = page.getByLabel("Text", { exact: true });
+  const text = page.getByRole("textbox", { name: "Text", exact: true });
   await text.fill("A draft nobody saved");
   // The person chooses Chinese elsewhere; this page learns of it when it is focused again.
   await setLanguage(request, "zh-CN");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await expect(page.getByRole("heading", { name: "覆盖情况" })).toBeVisible();
-  await expect(page.getByLabel("文本", { exact: true })).toHaveValue("A draft nobody saved");
+  await expect(page.getByRole("textbox", { name: "文本", exact: true })).toHaveValue("A draft nobody saved");
 
   // Two reads in a row, the later one in English: the earlier answer never wins over it.
   await setLanguage(request, "en-US");
   await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
   await expect(page.getByRole("heading", { name: "Coverage", exact: true })).toBeVisible();
-  await expect(page.getByLabel("Text", { exact: true })).toHaveValue("A draft nobody saved");
+  await expect(page.getByRole("textbox", { name: "Text", exact: true })).toHaveValue("A draft nobody saved");
 });

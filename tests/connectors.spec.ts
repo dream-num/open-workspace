@@ -75,7 +75,7 @@ test.describe("Connections for people and agents", () => {
       await page.getByRole("button", { name: "Read the tools of Sales Cloud again" }).click();
       const waiting = page.getByRole("table", { name: "Tools waiting to be allowed" });
       await expect(waiting.getByRole("row").filter({ hasText: "delete_opportunity" })).toContainText("Added by the server");
-      await expect(page.getByRole("row").filter({ hasText: "Sales Cloud" }).first()).toContainText("1 waiting");
+      await expect(page.getByRole("table", { name: "Connectors" }).getByRole("row").filter({ hasText: "Sales Cloud" })).toContainText("1 waiting");
       await page.getByRole("button", { name: "Allow delete_opportunity of Sales Cloud" }).click();
       await expect(page.getByText("Nothing waits: no server added or changed a tool since it was allowed.")).toBeVisible();
 

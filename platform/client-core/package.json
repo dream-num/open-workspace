@@ -16,6 +16,7 @@
     "./covers": "./src/covers.tsx",
     "./embed": "./src/embed/Frame.tsx",
     "./editor/session": "./src/editor/session.ts",
+    "./fonts": "./src/fonts.ts",
     "./form-factor": "./src/formFactor.ts",
     "./home": "./src/home/index.ts",
     "./home/bar": "./src/home/ProductBar.tsx",

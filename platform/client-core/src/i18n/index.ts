@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { FALLBACK_LANGUAGE, interfaceLanguages, type LocaleTag } from "@open-workspace/core/localization";
 import { formatMessage, loadMessageRuntime, nounParams, type MessageParams } from "@open-workspace/intl/messages";
 import { fallbackChain, negotiate } from "@open-workspace/intl/negotiate";
+import { showFonts } from "../fonts";
 
 /*
  * The page's texts (docs/design/globalization.md, section 5). Every text is a message: an id in its module's
@@ -52,6 +53,8 @@ let current = initialLocale();
 const show = (locale: Locale) => {
   document.documentElement.lang = locale;
   document.documentElement.dir = interfaceLanguages.find(({ tag }) => tag === locale)?.direction ?? "ltr";
+  // The language's script is drawn with the deployment's fonts for it, and the system's behind them (GLB-043).
+  void showFonts(locale);
 };
 show(current);
 

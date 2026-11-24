@@ -1,5 +1,5 @@
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
-import type { MailMode } from "@open-workspace/mail-contracts";
+import { mailConnectKinds, type MailConnectKind, type MailMode } from "@open-workspace/mail-contracts";
 import type { StalwartConnection } from "./providers/stalwart.ts";
 
 /*
@@ -24,7 +24,40 @@ export const mailSettings: ConfigDefinition[] = [
     description: "The Stalwart administrator the workspace signs in as. It manages the organization's accounts and domains, and acts for each person in their own mailbox with Stalwart's master login; people never sign in to Stalwart through the workspace." }),
   setting({ key: "mail.stalwart.secret", type: "secret", label: "Mail server administrator's secret",
     description: "The administrator's password. Kept sealed on the server; it never reaches the page or a log." }),
+
+  // E3: the mailboxes people already have, connected by themselves (MAIL-007, MAIL-010).
+  setting({ key: "mail.connect.providers", type: "list", default: [...mailConnectKinds], narrows: true, label: "Mailboxes people may connect",
+    description: "Where people may connect a mailbox of their own: gmail, microsoft (Microsoft 365) and imap (any server by IMAP and SMTP). Gmail and Microsoft 365 also need the organization's application, set below." }),
+  setting({ key: "mail.imap.servers", type: "list", default: [], label: "IMAP and SMTP servers allowed",
+    description: "The servers people may connect a mailbox on by IMAP and SMTP, by host name, such as imap.example.com, or *.example.com for every host of a domain. None by default: a server not listed is refused." }),
+  setting({ key: "mail.google.clientId", type: "string", label: "Google application's client id",
+    description: "The OAuth client id of the organization's own application at Google (an internal one, so that Gmail's restricted scope needs no review), of the type web application, with the address Admin › Apps › Mail shows as its redirect URI." }),
+  setting({ key: "mail.google.clientSecret", type: "secret", label: "Google application's client secret",
+    description: "The client secret of that application. Kept sealed on the server; it never reaches the page or a log." }),
+  setting({ key: "mail.microsoft.clientId", type: "string", label: "Microsoft application's client id",
+    description: "The application (client) id of the organization's own app registration at Microsoft Entra, with the redirect URI Admin › Apps › Mail shows and the delegated permissions Mail.ReadWrite, Mail.Send, Mail.ReadWrite.Shared, Mail.Send.Shared and User.Read, consented by an administrator." }),
+  setting({ key: "mail.microsoft.tenant", type: "string", default: "organizations", label: "Microsoft tenant",
+    description: "The Microsoft Entra tenant people sign in from: its id or domain, or organizations for any work account." }),
+  setting({ key: "mail.microsoft.clientSecret", type: "secret", label: "Microsoft application's client secret",
+    description: "A client secret of that app registration. Kept sealed on the server; it never reaches the page or a log." }),
+  // Where Google's and Microsoft's services are reached: the deployment's alone, so that nobody below it can point the
+  // server elsewhere. Microsoft's national clouds are other addresses.
+  endpoint("mail.google.authorizeEndpoint", "Google sign-in address", "https://accounts.google.com/o/oauth2/v2/auth", "Google's OAuth authorization endpoint"),
+  endpoint("mail.google.tokenEndpoint", "Google token address", "https://oauth2.googleapis.com/token", "Google's OAuth token endpoint"),
+  endpoint("mail.google.apiEndpoint", "Gmail API address", "https://gmail.googleapis.com", "the Gmail API"),
+  endpoint("mail.microsoft.loginEndpoint", "Microsoft sign-in address", "https://login.microsoftonline.com", "Microsoft Entra's sign-in, before the tenant"),
+  endpoint("mail.microsoft.graphEndpoint", "Microsoft Graph address", "https://graph.microsoft.com", "Microsoft Graph"),
 ];
+
+function endpoint(key: string, label: string, value: string, of: string): ConfigDefinition {
+  return { key, version: 1, scopes: [], effect: "live", type: "url", default: value, label, description: `The address of ${of}. Change it only for a national cloud or a relay of the deployment's own.` };
+}
+
+/**
+ * Addresses that replace the deployment's for the end-to-end tests, set by the tests' fixture (fixture.ts) in a server
+ * that runs for them; empty everywhere else.
+ */
+export const testEndpoints: Record<string, string> = {};
 
 /** How a module reads a setting for an organization. */
 export interface SettingsReader {
@@ -46,6 +79,21 @@ export function addressProblem(mode: MailMode, url: string): string | undefined 
   return undefined;
 }
 
+/** Whether a host is one of the servers an organization allows, by its name or a `*.domain` pattern (MAIL-007). */
+export function hostAllowed(host: string, allowed: string[]): boolean {
+  const wanted = host.trim().toLowerCase().replace(/\.$/, "");
+  return allowed.some((entry) => {
+    const pattern = entry.trim().toLowerCase().replace(/\.$/, "");
+    if (!pattern) return false;
+    if (pattern.startsWith("*.")) return wanted.endsWith(pattern.slice(1)) && wanted.length > pattern.length - 1;
+    return wanted === pattern;
+  });
+}
+export const isLoopback = (host: string) => LOOPBACK.has(host.trim().toLowerCase());
+
+/** An organization's application at Google or Microsoft (E3), with its secret: only the server reads it. */
+export interface MailApplication { provider: "gmail" | "microsoft"; clientId: string; clientSecret: string; tenant?: string }
+
 export function mailSettingsOf(reader: SettingsReader) {
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
@@ -54,8 +102,27 @@ export function mailSettingsOf(reader: SettingsReader) {
     if (!await selfHosted(workspace)) return "off";
     return value<MailMode>(workspace, "mail.stalwart.mode");
   }
+  const endpointOf = async (workspace: string, key: string) => testEndpoints[key] ?? (await value<string>(workspace, key));
   return {
     selfHosted, mode,
+    /** Where people may connect a mailbox of their own (E3). */
+    providers: async (workspace: string): Promise<MailConnectKind[]> =>
+      ((await value<string[]>(workspace, "mail.connect.providers")) ?? []).filter((entry): entry is MailConnectKind => (mailConnectKinds as readonly string[]).includes(entry)),
+    imapServers: async (workspace: string): Promise<string[]> => (await value<string[]>(workspace, "mail.imap.servers")) ?? [],
+    /** The organization's application at a provider, or nothing until both its id and its secret are set. */
+    async application(workspace: string, provider: "gmail" | "microsoft"): Promise<MailApplication | undefined> {
+      const prefix = provider === "gmail" ? "mail.google" : "mail.microsoft";
+      const clientId = (await value<string>(workspace, `${prefix}.clientId`))?.trim();
+      const clientSecret = await reader.secret(`${prefix}.clientSecret`, { organization: workspace });
+      if (!clientId || !clientSecret) return undefined;
+      return { provider, clientId, clientSecret, ...(provider === "microsoft" ? { tenant: (await value<string>(workspace, "mail.microsoft.tenant"))?.trim() || "organizations" } : {}) };
+    },
+    /** Where Google's and Microsoft's services are reached. */
+    endpoints: async (workspace: string) => ({
+      googleAuthorize: await endpointOf(workspace, "mail.google.authorizeEndpoint"), googleToken: await endpointOf(workspace, "mail.google.tokenEndpoint"),
+      gmail: (await endpointOf(workspace, "mail.google.apiEndpoint")).replace(/\/+$/, ""),
+      microsoftLogin: (await endpointOf(workspace, "mail.microsoft.loginEndpoint")).replace(/\/+$/, ""), graph: (await endpointOf(workspace, "mail.microsoft.graphEndpoint")).replace(/\/+$/, ""),
+    }),
     /** The address the instance is reached at, which an administrator may see. */
     address: (workspace: string): Promise<string | undefined> => value<string>(workspace, "mail.stalwart.url"),
     /** The organization's instance, or why it cannot be reached, or nothing when mail is off. */

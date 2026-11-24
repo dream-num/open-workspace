@@ -3,9 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail on the server: the contract's service, its capabilities and settings, Web Mail's people's and shared mailboxes and sends, and the Stalwart provider over JMAP",
+  "description": "Mail on the server: the contract's service, its capabilities and settings, Web Mail's people's and shared mailboxes and sends, the Stalwart provider over JMAP, and the Gmail, Microsoft 365 and IMAP with SMTP providers of the mailboxes people connect",
   "exports": {
     ".": "./index.ts",
+    "./fixture": "./fixture.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./stalwart": "./providers/stalwart.ts",
@@ -21,6 +22,11 @@
       {
         "export": "mail",
         "order": 125
+      },
+      {
+        "export": "mailFixture",
+        "from": "./fixture",
+        "order": 126
       }
     ]
   }

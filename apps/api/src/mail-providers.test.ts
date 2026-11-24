@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * The mailboxes people connect (E3; MAIL-007, MAIL-025; MAT-06 to MAT-08) through the server's ways in, on both
+ * databases: a mailbox by IMAP and SMTP added over HTTP and MCP with a password for applications, which no answer, audit
+ * record or row holds, a wrong password and a server not allowed refused; Gmail bound through the organization's
+ * application by the workspace's own callback address, revoked at Google and reconnected; a Microsoft 365 shared mailbox
+ * sent as where Microsoft allows and refused where it does not; an administrator ending a person's connections. The
+ * providers are the stand-in of tests/support/mail-providers.mjs, not Google, Microsoft or a mail server of the market.
+ */
+
+const standIn = fileURLToPath(new URL("../../../tests/support/mail-providers.mjs", import.meta.url));
+const PASSWORD = "imap-app-password";
+const APP_SECRET = "org-app-secret";
+
+async function launch(context: TestContext) {
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", CLIENT_ID: "org-app", CLIENT_SECRET: APP_SECRET }, stdio: ["ignore", "pipe", "inherit"] });
+  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  return JSON.parse(line.slice(line.indexOf("{"))) as { http: string; imap: number; smtp: number };
+}
+const control = (stand: { http: string }, path: string, body: object) => fetch(`${stand.http}/control/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+interface ToolAnswer { isError?: boolean; content: { text: string }[] }
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: people connect Gmail, Microsoft 365 and IMAP mailboxes over HTTP and MCP, with their credentials sealed (MAT-06 to MAT-08)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const stand = await launch(t);
+    const { capability, mcp, person, call, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`,
+      WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http, WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: `${stand.http}/microsoft`, WORKSPACE_MAIL_MICROSOFT_GRAPH_ENDPOINT: stand.http,
+      ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const hedy = await person("hedy", "owner");
+    const grace = await person("grace", "member");
+    const ada = await person("ada", "member");
+    const ok = async <T = Record<string, unknown>>(id: string, input: object, actor: Headers) => {
+      const answer = await capability(id, input, actor);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const tool = async (name: string, input: object, actor: Headers) => (await mcp("tools/call", { name, arguments: input }, actor)).body.result as ToolAnswer;
+    const setting = async (key: string, value: unknown) => {
+      const settings = await ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, hedy) as unknown as { key: string; own?: { version: number } }[];
+      await ok("admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 }, hedy);
+    };
+    const servers = { imap: { host: "127.0.0.1", port: stand.imap, security: "none" }, smtp: { host: "127.0.0.1", port: stand.smtp, security: "none" } };
+
+    // Nothing is offered until the organization allows servers and sets its applications, and the page is told why.
+    const before = await ok<{ connect: { provider: string; available: boolean; reason?: string }[] }>("mail.status.get", {}, grace);
+    assert.deepEqual(before.connect.map((option) => [option.provider, option.available]), [["gmail", false], ["microsoft", false], ["imap", false]]);
+    await setting("mail.imap.servers", ["127.0.0.1"]);
+    await setting("mail.google.clientId", "org-app");
+    await setting("mail.google.clientSecret", APP_SECRET);
+    await setting("mail.microsoft.clientId", "org-app");
+    await setting("mail.microsoft.clientSecret", APP_SECRET);
+    await setting("mail.microsoft.tenant", "contoso.test");
+    assert.ok((await ok<{ connect: { available: boolean }[] }>("mail.status.get", {}, grace)).connect.every((option) => option.available));
+
+    // MAT-08: a server not allowed, then a wrong password, refused; neither answer holds what was given.
+    const elsewhere = await capability("mail.account.imap.add", { address: "grace@imap.test", password: PASSWORD, ...servers, imap: { host: "imap.elsewhere.test", port: 993, security: "tls" } }, grace);
+    assert.equal(elsewhere.status, 403);
+    const wrong = await capability("mail.account.imap.add", { address: "grace@imap.test", password: "not-the-password", ...servers }, grace);
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.body.message, /refused the user name or the password/);
+    assert.ok(!JSON.stringify(wrong.body).includes("not-the-password"));
+    // Added over MCP with the password for applications.
+    const added = await tool("mail_account_imap_add", { address: "grace@imap.test", password: PASSWORD, ...servers }, grace);
+    assert.ok(!added.isError, added.content[0]?.text);
+    assert.ok(!added.content[0].text.includes(PASSWORD));
+    await control(stand, "deliver", { provider: "imap", to: "grace@imap.test", from: "carol@example.com", subject: "Hello Grace", text: "By IMAP." });
+    const found = JSON.parse((await tool("mail_message_search", { mailbox: "grace@imap.test", from: "carol" }, grace)).content[0].text) as { messages: { subject: string }[] };
+    assert.deepEqual(found.messages.map((message) => message.subject), ["Hello Grace"]);
+    const sent = await ok<{ state: string }>("mail.message.send", { mailbox: "grace@imap.test", to: ["carol@example.com"], subject: "From Grace", text: "Sent by SMTP." }, grace);
+    assert.equal(sent.state, "submitted");
+    // Another person reaches none of it: to them it is no mailbox of theirs, and the organization has no mail server.
+    const other = await capability("mail.message.search", { mailbox: "grace@imap.test" }, ada);
+    assert.notEqual(other.status, 200);
+    assert.equal(other.body.code, "not_configured");
+    // No answer, audit record or row holds the password.
+    const audit = await ok("admin.audit.list", {}, hedy);
+    const rows = await database.mail.bindings("default");
+    for (const kept of [JSON.stringify(audit), JSON.stringify(rows), JSON.stringify(await ok("mail.account.list", {}, grace)), JSON.stringify(await ok("mail.admin.overview.get", {}, hedy))]) {
+      assert.ok(!kept.includes(PASSWORD));
+    }
+    assert.match(rows.find((row) => row.address === "grace@imap.test")?.secret ?? "", /^secret:/);
+
+    // MAT-06: Gmail through the organization's application, by the workspace's own callback address.
+    await control(stand, "next", { provider: "gmail", address: "grace@gmail.test" });
+    const started = await ok<{ authorizationUrl: string }>("mail.account.connect", { provider: "gmail" }, grace);
+    const signedIn = await fetch(started.authorizationUrl, { redirect: "manual" });
+    const back = new URL(signedIn.headers.get("location")!);
+    assert.equal(back.pathname, "/workspace-api/mail/oauth/callback");
+    // Someone else who reaches the address with their own session binds nothing.
+    const stolen = await call("GET", `${back.pathname}${back.search}`, undefined, { cookie: ada.cookie });
+    assert.equal(stolen.status, 303);
+    assert.equal(stolen.headers.location, "/#/mail?connect=unknown");
+    const again = new URL((await fetch((await ok<{ authorizationUrl: string }>("mail.account.connect", { provider: "gmail" }, grace)).authorizationUrl, { redirect: "manual" })).headers.get("location")!);
+    const finished = await call("GET", `${again.pathname}${again.search}`, undefined, { cookie: grace.cookie });
+    assert.equal(finished.status, 303);
+    assert.equal(finished.headers.location, "/#/mail/grace%40gmail.test/inbox");
+    // Finishing is the callback's alone: no tool for it.
+    const names = ((await mcp("tools/list", {}, grace)).body.result as { tools: { name: string }[] }).tools.map((entry) => entry.name);
+    assert.ok(names.includes("mail_account_connect") && !names.includes("mail_account_finish"));
+    const listed = await ok<{ mailboxes: { address: string; provider: string; state?: string; abilities: { ability: string; available: boolean }[] }[] }>("mail.mailbox.list", {}, grace);
+    assert.deepEqual(listed.mailboxes.map((mailbox) => [mailbox.address, mailbox.provider]), [["grace@imap.test", "imap"], ["grace@gmail.test", "gmail"]]);
+    assert.equal(listed.mailboxes[1].abilities.find((entry) => entry.ability === "deliveryStatus")?.available, false);
+    await control(stand, "deliver", { provider: "gmail", to: "grace@gmail.test", from: "dave@example.com", subject: "In Gmail", text: "Hello" });
+    assert.equal((await ok<{ messages: unknown[] }>("mail.message.search", { mailbox: "grace@gmail.test" }, grace)).messages.length, 1);
+    // Revoked at Google: the call says reconnect, and so does the menu.
+    await control(stand, "revoke", { provider: "gmail", address: "grace@gmail.test" });
+    const revoked = await capability("mail.message.search", { mailbox: "grace@gmail.test" }, grace);
+    assert.equal(revoked.status, 412);
+    assert.match(revoked.body.message, /Reconnect grace@gmail\.test/);
+    assert.equal((await ok<{ mailboxes: { address: string; state?: string }[] }>("mail.mailbox.list", {}, grace)).mailboxes[1].state, "reconnect");
+
+    // MAT-07: Ada's Microsoft 365 mailbox, the shared one it gives her, sending as it where allowed and refused where not.
+    const microsoft = new URL((await fetch((await ok<{ authorizationUrl: string }>("mail.account.connect", { provider: "microsoft" }, ada)).authorizationUrl, { redirect: "manual" })).headers.get("location")!);
+    assert.equal((await call("GET", `${microsoft.pathname}${microsoft.search}`, undefined, { cookie: ada.cookie })).headers.location, "/#/mail/ada%40contoso.test/inbox");
+    await ok("mail.account.shared.add", { mailbox: "ada@contoso.test", address: "team@contoso.test" }, ada);
+    const board = await tool("mail_account_shared_add", { mailbox: "ada@contoso.test", address: "board@contoso.test" }, ada);
+    assert.ok(!board.isError, board.content[0]?.text);
+    assert.equal((await capability("mail.account.shared.add", { mailbox: "ada@contoso.test", address: "payroll@contoso.test" }, ada)).status, 403);
+    assert.equal((await ok<{ state: string }>("mail.message.send", { mailbox: "team@contoso.test", to: ["customer@contoso.test"], subject: "Hello from the team", text: "Hi" }, ada)).state, "submitted");
+    const refused = await capability("mail.message.send", { mailbox: "board@contoso.test", to: ["customer@contoso.test"], subject: "Minutes", text: "Hi" }, ada);
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.message, /does not let you send as board@contoso\.test/);
+
+    // An administrator ends every connection of a person; a member may not.
+    assert.equal((await capability("mail.admin.account.end", { user: "grace" }, ada)).status, 403);
+    const ended = await ok<{ ended: string[] }>("mail.admin.account.end", { user: "grace" }, hedy);
+    assert.deepEqual(ended.ended.sort(), ["grace@gmail.test", "grace@imap.test"]);
+    assert.deepEqual((await ok<{ mailboxes: unknown[] }>("mail.mailbox.list", {}, grace)).mailboxes, []);
+    assert.deepEqual((await database.mail.bindings("default", "grace")), []);
+  });
+}

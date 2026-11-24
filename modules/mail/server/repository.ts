@@ -1,4 +1,4 @@
-import type { MailProviderKind, SendOutcome } from "@open-workspace/mail-contracts";
+import type { MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -15,6 +15,33 @@ export interface MailBindingRecord {
   provider: MailProviderKind;
   state: "active" | "reconnect";
   createdAt: number;
+  /**
+   * E3: what a mailbox a person connected themselves holds besides. `secret` is the reference of its sealed credential
+   * (an OAuth grant or a password for applications), never the credential; `kind` says whether it is their own or one
+   * the provider shares with them, reached through `via`; `server` the IMAP and SMTP servers; `reason` why it waits to
+   * be reconnected.
+   */
+  secret?: string;
+  kind?: "personal" | "shared" | "delegated";
+  via?: string;
+  name?: string;
+  server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string };
+  reason?: string;
+}
+
+/**
+ * A sign-in at Google or Microsoft a person started and has not finished (E3): found by the hash of the state the
+ * provider sends back, valid until `expiresAt`, once. `verifier` is the reference of the sealed PKCE verifier.
+ */
+export interface MailSignInRecord {
+  workspace: string;
+  id: string;
+  user: string;
+  provider: "gmail" | "microsoft";
+  verifier: string;
+  redirectUri: string;
+  createdAt: number;
+  expiresAt: number;
 }
 
 /** A shared mailbox such as support@ (MAIL-024). */
@@ -60,7 +87,7 @@ export interface MailSendRecord {
 export interface MailRepository {
   /** People's mailboxes: one person's, oldest first, or the organization's. */
   bindings(workspace: string, user?: string): Promise<MailBindingRecord[]>;
-  /** Adds a binding or changes its state; one there already keeps when it was made. */
+  /** Adds a binding or replaces what it holds; one there already keeps when it was made. */
   putBinding(binding: MailBindingRecord): Promise<void>;
   /** Answers whether there was one to remove. */
   removeBinding(workspace: string, user: string, address: string): Promise<boolean>;
@@ -83,6 +110,12 @@ export interface MailRepository {
   /** Changes a send's state and outcome. */
   updateSend(send: MailSendRecord): Promise<void>;
   removeSend(workspace: string, id: string): Promise<void>;
+  /** Keeps a sign-in a person started at Google or Microsoft (E3). */
+  addSignIn(signIn: MailSignInRecord): Promise<void>;
+  /** Takes a sign-in by its state's hash: answers it and removes it, so that it is finished once. */
+  takeSignIn(id: string): Promise<MailSignInRecord | undefined>;
+  /** Removes the sign-ins that expired before a time, and answers them, so that their sealed verifiers are forgotten. */
+  expiredSignIns(before: number): Promise<MailSignInRecord[]>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

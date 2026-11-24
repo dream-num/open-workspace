@@ -140,3 +140,23 @@
   .ml-option { grid-template-columns: 96px 1fr; }
   .ml-option-dates { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* E3: adding a mailbox one already has, reconnecting one, and what a provider does not say. */
+.ml-avatar.add { background: transparent; color: #444746; border: 1px dashed #747775; font-size: 18px; }
+.ml-attention { color: #b3261e !important; }
+.ml-delivery { margin: 8px 0 0 56px; color: #444746; font-size: 12px; }
+.ml-reconnect { display: flex; align-items: center; gap: 16px; margin: 8px 16px; padding: 12px 16px; border-radius: 8px; background: #fce8e6; color: #410e0b; }
+.ml-reconnect p { flex: 1; margin: 0; }
+.ml-nav-note p { margin: 0 0 4px; }
+.ml-nav-note .ml-text-button { padding: 0; height: 28px; }
+.ml-dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .32); }
+.ml-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: 28px; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 8px 3px rgba(0, 0, 0, .15); }
+.ml-dialog header { display: flex; align-items: center; justify-content: space-between; }
+.ml-dialog h2 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); color: #1f1f1f; }
+.ml-providers { display: grid; gap: 12px; }
+.ml-providers .ml-outlined { width: 100%; justify-content: center; }
+.ml-add-form { display: grid; gap: 4px; }
+.ml-servers { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid #e3e3e3; }
+.ml-servers legend { padding: 0; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); }
+@media (max-width: 600px) { .ml-option { grid-template-columns: 1fr; } .ml-reconnect { flex-direction: column; align-items: stretch; } }

@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues,
-  type MailBindingRow, type MailSendRow, type SharedMailboxRow, type SharedMemberRow,
+  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailBindingRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -9,8 +9,10 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const sql = (text: string) => database.prepare(text);
   const bindingsOf = sql("SELECT * FROM mail_bindings WHERE workspace_id = ? AND user_id = ? ORDER BY created_at, address");
   const allBindings = sql("SELECT * FROM mail_bindings WHERE workspace_id = ? ORDER BY created_at, address");
-  const putBinding = sql(`INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, state = excluded.state`);
+  const putBinding = sql(`INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at, secret_ref, kind, via, name, server, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, state = excluded.state, secret_ref = excluded.secret_ref, kind = excluded.kind,
+      via = excluded.via, name = excluded.name, server = excluded.server, reason = excluded.reason`);
   const removeBinding = sql("DELETE FROM mail_bindings WHERE workspace_id = ? AND user_id = ? AND address = ?");
   const shared = sql("SELECT * FROM mail_shared WHERE workspace_id = ? ORDER BY address");
   const oneShared = sql("SELECT * FROM mail_shared WHERE workspace_id = ? AND address = ?");
@@ -27,6 +29,9 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   const updateSend = sql("UPDATE mail_sends SET state = ?, outcome = ?, updated_at = ? WHERE workspace_id = ? AND id = ?");
   const removeSend = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND id = ?");
+  const addSignIn = sql("INSERT INTO mail_sign_ins (id, workspace_id, user_id, provider, verifier, redirect_uri, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const takeSignIn = sql("DELETE FROM mail_sign_ins WHERE id = ? RETURNING *");
+  const expiredSignIns = sql("DELETE FROM mail_sign_ins WHERE expires_at < ? RETURNING *");
   return repositoryOf<MailRepository>(database, {
     bindings: (workspace, user) => ((user === undefined ? allBindings.all(workspace) : bindingsOf.all(workspace, user)) as MailBindingRow[]).map(bindingRow),
     putBinding: (binding) => void putBinding.run(...bindingValues(binding)),
@@ -43,5 +48,8 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     addSend: (entry) => addSend.run(...sendValues(entry)).changes > 0,
     updateSend: (entry) => void updateSend.run(entry.state, entry.outcome ? JSON.stringify(entry.outcome) : null, entry.updatedAt, entry.workspace, entry.id),
     removeSend: (workspace, id) => void removeSend.run(workspace, id),
+    addSignIn: (signIn) => void addSignIn.run(...signInValues(signIn)),
+    takeSignIn: (id) => { const row = takeSignIn.get(id) as MailSignInRow | undefined; return row && signInRow(row); },
+    expiredSignIns: (before) => (expiredSignIns.all(before) as MailSignInRow[]).map(signInRow),
   });
 }

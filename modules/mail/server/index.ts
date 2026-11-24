@@ -1,10 +1,17 @@
 import { mailEvents } from "@open-workspace/mail-contracts";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
+import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
 import { mailCapabilities } from "./capabilities.ts";
+import { gmailProvider } from "./providers/gmail.ts";
+import { imapProvider } from "./providers/imap.ts";
+import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
 import { createMail } from "./service.ts";
@@ -15,22 +22,64 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * per organization (decision 0027). The instance is run apart and reached by URL (decision 0016): the local test by
  * `open-workspace add mail --test` (apps/server/bin/mail.mjs), a company's own by the address its administrators
  * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
- * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY).
+ * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
+ * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
+ * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK).
  */
 export const mail: ServerModule = {
   manifest: {
-    id: "mail", version: "0.2.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS],
+    id: "mail", version: "0.3.0", platform: PLATFORM_API,
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES],
     configuration: mailSettings, events: mailEvents,
   },
-  start(_context, services) {
+  async start(context, services) {
     const settings = mailSettingsOf(services.get(CONFIGURATION));
     const provider = stalwartProvider((workspace) => settings.connection(workspace));
     const memberships = services.find(MEMBERSHIPS);
+    const repository = services.get(MAIL_REPOSITORY);
+    const events = services.find(EVENTS);
+    const audit = services.find(AUDIT_LOG);
+    // The providers reach a person's mailbox only with that person's sealed credential, which accounts opens.
+    let imap: ReturnType<typeof imapProvider> | undefined;
+    let microsoft: ReturnType<typeof microsoftProvider> | undefined;
+    const accounts = createAccounts({
+      settings, repository, secrets: services.find(SECRETS), events, audit,
+      origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
+      checkImap: (server, password) => imap!.check(server, password),
+      probeShared: (workspace, access) => microsoft!.probe(workspace, access),
+    });
+    imap = imapProvider(accounts.credentials);
+    microsoft = microsoftProvider(accounts.credentials);
     const service = createMail({
-      settings, provider, repository: services.get(MAIL_REPOSITORY), events: services.find(EVENTS), audit: services.find(AUDIT_LOG),
+      settings, provider, repository, events, audit, accounts,
+      providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
-    return { capabilities: mailCapabilities(service), status: () => ({ ready: true }) };
+    const capabilities = mailCapabilities(service, accounts);
+    const registry = services.find(CAPABILITIES);
+
+    // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the
+    // connection through mail.account.finish, and Web Mail opens the mailbox or says why it was not connected.
+    context.app.get<{ Querystring: { state?: string; code?: string; error?: string } }>(OAUTH_CALLBACK, {
+      preHandler: context.allow("write"),
+      schema: {
+        summary: "Come back from signing in at Google or Microsoft", tags: ["mail"],
+        description: "Where the organization's application at Google or Microsoft sends its person back with a code, or an error, and the state mail.account.connect gave. Finishes the connection as mail.account.finish does and goes on to Web Mail.",
+        querystring: { type: "object", properties: { state: { type: "string", maxLength: 200 }, code: { type: "string", maxLength: 4000 }, error: { type: "string", maxLength: 200 } } },
+      },
+    }, async (request, reply) => {
+      const { state, code, error } = request.query;
+      const asked = contextFor(request.principal!, "http", request.id);
+      const input = { state: state ?? "", ...(code ? { code } : {}), ...(error ? { error: error.slice(0, 200) } : {}) };
+      try {
+        const finished = (registry ? await registry.execute("mail.account.finish", input, asked) : await accounts.finish(asked, input)) as { account: { address: string } };
+        return reply.redirect(`/#/mail/${encodeURIComponent(finished.account.address)}/inbox`, 303);
+      } catch (failure) {
+        // The page says why in the person's language; nothing the provider said is passed on.
+        const why = error ? "denied" : failure instanceof WorkspaceError && failure.code === "not_found" ? "unknown" : failure instanceof WorkspaceError && /too long/.test(failure.message) ? "expired" : "failed";
+        return reply.redirect(`/#/mail?connect=${why}`, 303);
+      }
+    });
+    return { capabilities, status: () => ({ ready: true }) };
   },
 };

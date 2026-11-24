@@ -1,4 +1,4 @@
-import type { MailBindingRecord, MailSendRecord, SharedMailboxRecord, SharedMemberRecord } from "@open-workspace/mail-server/repository";
+import type { MailBindingRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "@open-workspace/mail-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -58,13 +58,58 @@ const tables = (big: string) => `
 /** E2's one step: people's mailboxes, shared mailboxes with their members, and sends. */
 export const mailMigration: Migration = { id: 200, name: "people's mailboxes, shared mailboxes with their members, and sends kept until their outcome is known", sqlite: tables("INTEGER"), postgres: tables("BIGINT") };
 
-export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends"] as const;
+/*
+ * E3: a mailbox a person connects at Gmail, Microsoft 365 or by IMAP keeps the reference of its sealed credential
+ * (never the credential), whether it is theirs or shared with them and through which, its servers as JSON, its name
+ * and why it waits to be reconnected. A sign-in started at Google or Microsoft is kept by the hash of its state until
+ * it comes back or expires, with the reference of its sealed PKCE verifier.
+ */
+const connected = (big: string) => `
+  ALTER TABLE mail_bindings ADD COLUMN secret_ref TEXT;
+  ALTER TABLE mail_bindings ADD COLUMN kind TEXT;
+  ALTER TABLE mail_bindings ADD COLUMN via TEXT;
+  ALTER TABLE mail_bindings ADD COLUMN name TEXT;
+  ALTER TABLE mail_bindings ADD COLUMN server TEXT;
+  ALTER TABLE mail_bindings ADD COLUMN reason TEXT;
+  CREATE TABLE mail_sign_ins (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    expires_at ${big} NOT NULL
+  );
+  CREATE INDEX mail_sign_ins_expiry ON mail_sign_ins (expires_at);
+`;
+
+/** E3's step: mailboxes people connect themselves, and the sign-ins they start at Google and Microsoft. */
+export const mailConnectedMigration: Migration = { id: 205, name: "mailboxes people connect at Gmail, Microsoft 365 or by IMAP, and their sign-ins", sqlite: connected("INTEGER"), postgres: connected("BIGINT") };
+
+export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins"] as const;
 
 type Big = number | string;
-export interface MailBindingRow { workspace_id: string; user_id: string; address: string; provider: string; state: string; created_at: Big }
-export const bindingValues = (binding: MailBindingRecord) => [binding.workspace, binding.user, binding.address, binding.provider, binding.state, binding.createdAt];
+export interface MailBindingRow {
+  workspace_id: string; user_id: string; address: string; provider: string; state: string; created_at: Big;
+  secret_ref: string | null; kind: string | null; via: string | null; name: string | null; server: string | null; reason: string | null;
+}
+export const bindingValues = (binding: MailBindingRecord) => [
+  binding.workspace, binding.user, binding.address, binding.provider, binding.state, binding.createdAt,
+  binding.secret ?? null, binding.kind ?? null, binding.via ?? null, binding.name ?? null, binding.server ? JSON.stringify(binding.server) : null, binding.reason ?? null,
+];
 export const bindingRow = (row: MailBindingRow): MailBindingRecord => ({
   workspace: row.workspace_id, user: row.user_id, address: row.address, provider: row.provider as MailBindingRecord["provider"], state: row.state as MailBindingRecord["state"], createdAt: Number(row.created_at),
+  ...(row.secret_ref !== null ? { secret: row.secret_ref } : {}), ...(row.kind !== null ? { kind: row.kind as NonNullable<MailBindingRecord["kind"]> } : {}),
+  ...(row.via !== null ? { via: row.via } : {}), ...(row.name !== null ? { name: row.name } : {}),
+  ...(row.server !== null ? { server: JSON.parse(row.server) } : {}), ...(row.reason !== null ? { reason: row.reason } : {}),
+});
+
+export interface MailSignInRow { id: string; workspace_id: string; user_id: string; provider: string; verifier: string; redirect_uri: string; created_at: Big; expires_at: Big }
+export const signInValues = (signIn: MailSignInRecord) => [signIn.id, signIn.workspace, signIn.user, signIn.provider, signIn.verifier, signIn.redirectUri, signIn.createdAt, signIn.expiresAt];
+export const signInRow = (row: MailSignInRow): MailSignInRecord => ({
+  workspace: row.workspace_id, id: row.id, user: row.user_id, provider: row.provider as MailSignInRecord["provider"], verifier: row.verifier, redirectUri: row.redirect_uri,
+  createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
 });
 
 export interface SharedMailboxRow { workspace_id: string; address: string; name: string; provider: string; created_by: string; created_at: Big }

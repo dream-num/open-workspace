@@ -1,9 +1,10 @@
-import { mailAbilities, mailConditions, mailFolders, mailModes, mailProviderKinds } from "@open-workspace/mail-contracts";
+import { mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { MailAccounts } from "./accounts.ts";
 import type { Mail } from "./service.ts";
 
 /*
@@ -27,6 +28,10 @@ const statusProperties: Record<string, JsonSchema> = {
   configured: { type: "boolean" }, ready: { type: "boolean", description: "Whether the instance answers now." },
   reason: { type: "string", description: "What is missing and who can put it right, when it is not ready." },
   provider: { type: "string", enum: [...mailProviderKinds] }, abilities,
+  connect: {
+    type: "array", description: "Where the caller may connect a mailbox of their own (Gmail, Microsoft 365, IMAP with SMTP), each with why not where they cannot.",
+    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" } } },
+  },
 };
 const mailbox: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "rights"],
@@ -38,8 +43,33 @@ const mailbox: JsonSchema = {
       type: "array", description: "What mail is found by here, each with why not where the provider cannot answer it on its server (MAIL-027).",
       items: { type: "object", required: ["condition", "available"], properties: { condition: { type: "string", enum: [...mailConditions] }, available: { type: "boolean" }, reason: { type: "string" } } },
     },
+    state: { type: "string", enum: ["active", "reconnect"], description: "For a mailbox the person connected: reconnect when its provider stopped taking the sign-in or the password." },
+    abilities,
   },
 };
+
+const serverSchema = (what: string): JsonSchema => ({
+  type: "object", additionalProperties: false, required: ["host", "port", "security"], description: what,
+  properties: {
+    host: { type: "string", minLength: 1, maxLength: 253, description: "The server's host name, one the organization allows." },
+    port: { type: "integer", minimum: 1, maximum: 65535, description: "Its port: 993 for IMAP over TLS, 465 for SMTP over TLS, 587 for SMTP with STARTTLS." },
+    security: { type: "string", enum: [...mailSecurities], description: "tls, starttls, or none for a server on the workspace's own machine only." },
+  },
+});
+const accountSchema: JsonSchema = {
+  type: "object", required: ["address", "name", "provider", "kind", "state", "createdAt"], description: "A mailbox the person connected. Never its credential.",
+  properties: {
+    address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailConnectKinds] },
+    kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Their own, or one the provider shares with them." },
+    state: { type: "string", enum: ["active", "reconnect"] }, reason: { type: "string", description: "Why it waits to be reconnected." },
+    via: { type: "string", description: "The person's own mailbox through which a shared one is reached." },
+    imap: { type: "object", description: "The IMAP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
+    smtp: { type: "object", description: "The SMTP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
+    createdAt: { type: "integer", description: "When it was first connected, in milliseconds since 1970." },
+  },
+};
+const accountAnswer: JsonSchema = { type: "object", required: ["account"], properties: { account: accountSchema } };
+const browserOnly = "Signing in at Google or Microsoft ends in the person's browser, which the provider sends back to the workspace's own address with a code; nothing else holds that code.";
 
 const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, description: "A mail address." };
 const mailboxField: JsonSchema = { type: "string", minLength: 3, maxLength: 320, description: "The mailbox's address, as mail.mailbox.list names it: one of the caller's own or a shared one they are a member of." };
@@ -99,7 +129,7 @@ const sharedSchema: JsonSchema = {
 };
 
 
-export function mailCapabilities(mail: Mail): Capability[] {
+export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capability[] {
   const administrative = (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
@@ -109,7 +139,88 @@ export function mailCapabilities(mail: Mail): Capability[] {
     },
   });
 
+  const connected: Capability[] = !accounts ? [] : [
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.account.list",
+        description: "Lists the mailboxes the caller connected themselves at Gmail, Microsoft 365 or by IMAP and SMTP, and the ones Microsoft 365 shares with them that they opened: each with its address, provider, whether it works or waits to be reconnected and why, and its servers. Never a password or a token.",
+        input: empty, output: { type: "object", required: ["accounts"], properties: { accounts: { type: "array", items: accountSchema } } },
+      },
+      run: async (_input: Input, context: ExecutionContext) => ({ accounts: await accounts.list(context) }),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.connect",
+        channels: ["http", "mcp", "cli"], leftOut: { automation: "A flow has nobody to sign in at Google or Microsoft: a person connects their mailbox in the browser." },
+        description: "Starts connecting the caller's Gmail or Microsoft 365 mailbox through the organization's own application there (MAIL-007), or reconnecting one that waits to be: answers the address the person opens in their browser, valid for ten minutes. After they sign in, the provider sends them back to the workspace, which keeps the grant sealed and binds the mailbox the provider names; mail.account.list then shows it. Refused where the organization does not allow the provider or has not set its application.",
+        input: { type: "object", additionalProperties: false, required: ["provider"], properties: {
+          provider: { type: "string", enum: ["gmail", "microsoft"], description: "gmail or microsoft." },
+          loginHint: { type: "string", maxLength: 320, description: "The address to sign in as, offered by the provider first." },
+        } },
+        output: { type: "object", required: ["provider", "authorizationUrl", "expiresAt"], properties: {
+          provider: { type: "string" }, authorizationUrl: { type: "string", description: "Where the person signs in, in their browser." }, expiresAt: { type: "integer", description: "Until when the sign-in may be finished." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.connect(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.finish",
+        channels: ["http"], leftOut: { mcp: browserOnly, cli: browserOnly, automation: browserOnly },
+        description: "Finishes connecting a Gmail or Microsoft 365 mailbox when the provider sends its person back with a code and the state mail.account.connect gave: the code is exchanged for a grant, which is sealed, and the mailbox the provider names is bound to the caller, or reconnected. Called by the workspace's own callback address; answers the mailbox, and publishes mail.account.changed.",
+        input: { type: "object", additionalProperties: false, required: ["state"], properties: {
+          state: { type: "string", minLength: 16, maxLength: 200, description: "The state the provider sent back." }, code: { type: "string", minLength: 1, maxLength: 4000, description: "The code it sent back." },
+          error: { type: "string", maxLength: 200, description: "The error it sent back instead of a code." },
+        } },
+        output: accountAnswer,
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.finish(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.imap.add",
+        description: "Connects a mailbox on an IMAP and SMTP server the organization allows, with a password made for applications (MAIL-007, MAT-08), or gives the password again to one that waits to be reconnected. Both servers are signed in to first: a wrong password is refused with invalid_input and nothing is kept, a server the organization does not allow with forbidden. The password is sealed on the server and never answered, logged or audited. Answers the mailbox, and publishes mail.account.changed.",
+        input: { type: "object", additionalProperties: false, required: ["address", "password", "imap", "smtp"], properties: {
+          address: { ...address, description: "The mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+          user: { type: "string", maxLength: 320, description: "The user name both servers take; the address when left out." },
+          password: { type: "string", minLength: 1, maxLength: 1000, description: "The password made for applications. Kept sealed; never answered." },
+          imap: serverSchema("The IMAP server."), smtp: serverSchema("The SMTP server."),
+        } },
+        output: accountAnswer,
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.addImap(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.shared.add",
+        description: "Opens a mailbox Microsoft 365 shares with the caller, through their own connected Microsoft 365 mailbox (MAIL-025): Microsoft is asked with their sign-in whether they may read it, and it is refused with forbidden where they may not. It then appears in the menu of mailboxes; whether they may send as it Microsoft decides at each send. Gmail's delegated mailboxes cannot be opened this way and are refused with unsupported. Answers the mailbox, and publishes mail.account.changed.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "address"], properties: {
+          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 mailbox, through which the shared one is reached." },
+          address: { ...address, description: "The shared mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+        } },
+        output: accountAnswer,
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.addShared(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, id: "mail.account.remove",
+        description: "Removes a mailbox the caller connected, with the shared ones opened through it, and forgets its sealed credential. Its mail stays at its provider. Answers the address, and publishes mail.account.changed.",
+        input: { type: "object", additionalProperties: false, required: ["address"], properties: { address: { ...address, description: "The connected mailbox's address." } } },
+        output: { type: "object", required: ["address", "removed"], properties: { address: { type: "string" }, removed: { type: "boolean" } } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.remove(context, input as never),
+    },
+    administrative({
+      id: "mail.admin.account.end", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+      description: "For the organization's administrators: ends every mailbox a person connected at Gmail, Microsoft 365 or by IMAP (MAIL-007), forgetting their sealed credentials. Their mail stays at its providers; they may connect again where the organization allows. Answers the addresses ended, and publishes mail.account.changed for each.",
+      input: { type: "object", additionalProperties: false, required: ["user"], properties: { user: { type: "string", minLength: 1, maxLength: 128, description: "The person's id in the organization." } } },
+      output: { type: "object", required: ["user", "ended"], properties: { user: { type: "string" }, ended: { type: "array", items: { type: "string" } } } },
+    }, (input, context) => accounts.endAll(context, input as never)),
+  ];
+
   return [
+    ...connected,
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.status.get",
@@ -231,6 +342,11 @@ export function mailCapabilities(mail: Mail): Capability[] {
           domains: { type: "array", items: { type: "string" } }, accounts: { type: "integer", description: "How many people's accounts the instance holds." },
           testMailboxes: { type: "array", items: { type: "object", required: ["address", "name"], properties: { address: { type: "string" }, name: { type: "string" } } } },
           testCommand: { type: "string", description: "The command, run on the workspace's machine, that sets the local test up or repairs it." },
+          connected: { type: "object", description: "The mailboxes people connect themselves: the redirect URI to register with the organization's applications at Google and Microsoft, whether each provider is allowed and its application set, the IMAP servers allowed, and who connected which mailbox and whether it works. Never a credential.", properties: {
+            redirectUri: { type: "string" }, providers: { type: "array", items: { type: "object", properties: { provider: { type: "string" }, available: { type: "boolean" }, reason: { type: "string" }, application: { type: "boolean" } } } },
+            imapServers: { type: "array", items: { type: "string" } },
+            accounts: { type: "array", items: { type: "object", properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, provider: { type: "string" }, state: { type: "string" } } } },
+          } },
           bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" } } } },
         },
       },

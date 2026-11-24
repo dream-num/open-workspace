@@ -1,5 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import type { MailAttachment, Mailbox, MailFolder, MailMessage, MailStatus, MailSummary, SendOutcome, SharedMailbox } from "@open-workspace/mail-contracts";
+import type {
+  MailAccount, MailAttachment, Mailbox, MailFolder, MailMessage, MailServerAddress, MailStatus, MailSummary, SendOutcome, SharedMailbox,
+} from "@open-workspace/mail-contracts";
 import type { SearchQuery } from "./search";
 
 /*
@@ -26,6 +28,14 @@ export const mailApi = {
   reply: (message: Outgoing & { message: string; all?: boolean }) => callCapability<SendOutcome>("mail.message.reply", message),
   forward: (message: Outgoing & { message: string }) => callCapability<SendOutcome>("mail.message.forward", message),
   shared: async () => (await callCapability<{ shared: SharedMailbox[] }>("mail.shared.list")).shared,
+  // E3: the mailboxes a person connects themselves; the page never sees a credential after it is given.
+  accounts: async () => (await callCapability<{ accounts: MailAccount[] }>("mail.account.list")).accounts,
+  connect: (provider: "gmail" | "microsoft", loginHint?: string) =>
+    callCapability<{ authorizationUrl: string }>("mail.account.connect", { provider, ...(loginHint ? { loginHint } : {}) }),
+  addImap: (input: { address: string; name?: string; user?: string; password: string; imap: MailServerAddress; smtp: MailServerAddress }) =>
+    callCapability<{ account: MailAccount }>("mail.account.imap.add", input),
+  addShared: (mailbox: string, address: string) => callCapability<{ account: MailAccount }>("mail.account.shared.add", { mailbox, address }),
+  removeAccount: (address: string) => callCapability("mail.account.remove", { address }),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

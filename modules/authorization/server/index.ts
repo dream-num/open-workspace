@@ -9,6 +9,10 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
+import { protectionEvent } from "@open-workspace/core/protection";
+import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, type AccessPolicy } from "./service.ts";
 
@@ -71,9 +75,9 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG],
     provides: [AUTHORIZATION], configuration: settings,
-    events: [{
+    events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
       data: { type: "object", required: ["type", "resource"], properties: {
         type: { type: "string" }, resource: { type: "string" }, subject: { type: "object" }, role: { type: "string" }, removed: { type: "boolean" }, setting: { type: "string" }, value: { type: "string" },
@@ -94,8 +98,9 @@ export const authorization: ServerModule = {
       for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), placesOf(workspace)) ?? "viewer";
       return { floors, shareWithMembers: await configuration.value<boolean>("authorization.shareWithMembers", placesOf(workspace)) ?? true };
     };
-    const service = createAuthorization({
-      repository: services.get(ACCESS_REPOSITORY),
+    const repository = services.get(ACCESS_REPOSITORY);
+    const base = createAuthorization({
+      repository,
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
@@ -104,11 +109,14 @@ export const authorization: ServerModule = {
       ...(agentAccounts ? { agentAccount: (workspace: string, id: string) => agentAccounts.of(workspace, id) } : {}),
       changed: async (context, resource, change) => { await events?.publish(context, "authorization.access.changed", { type: resource.type, resource: resource.id, ...change }, { subject: resource.id }); },
     });
+    // Protection as a policy extension (EN2, decision 0044): approved browsers, kept by the identity module.
+    const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
+    const service = protection.extend(base);
     services.provide(AUTHORIZATION, service);
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
-    }];
+    }, ...protection.capabilities];
     return { capabilities };
   },
 };

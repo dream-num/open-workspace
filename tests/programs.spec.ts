@@ -48,6 +48,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
+    // Protected places the caller manages (EN2); protecting and approving are people's, not tools.
+    "authorization_protection_list",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",

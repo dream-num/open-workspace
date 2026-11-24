@@ -38,10 +38,12 @@ test("a module's settings and events carry its name, and each event is declared 
 
 test("a module's uses of models carry its name, a known kind and known needs, each declared once (ADM-02)", () => {
   const use = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "chat", label: "Summary", description: "Summarizes a meeting.", ...extra }) as never;
+  const feature = (id: string, uses: string[], extra: Record<string, unknown> = {}) => ({ id, name: "Notes", description: "Writes notes.", uses, sends: ["documents"], runs: "asked", ...extra }) as never;
   assert.deepEqual(manifestProblems([
-    module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch" }), use("minutes.titleLine", { kind: "fast" })] }),
-    module({ id: "knowledge", models: [use("knowledge.embedding", { kind: "embedding" })] }),
-    module({ id: "translation", models: [use("translation.document", { kind: "translation", priority: "batch" })] }),
+    module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch" }), use("minutes.titleLine", { kind: "fast" })],
+      aiFeatures: [feature("minutes.notes", ["minutes.summary", "minutes.titleLine"], { runs: "itself" })] }),
+    module({ id: "knowledge", models: [use("knowledge.embedding", { kind: "embedding" })], aiFeatures: [feature("knowledge.index", ["knowledge.embedding"], { sends: ["index"], runs: "itself" })] }),
+    module({ id: "translation", models: [use("translation.document", { kind: "translation", priority: "batch" })], aiFeatures: [feature("translation.documents", ["translation.document"], { proposed: true })] }),
   ]), []);
   assert.deepEqual(manifestProblems([
     module({
@@ -57,6 +59,34 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
     "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding use.",
+    "minutes: the use minutes.summary belongs to none of its AI features.",
+    "minutes: the use minutes.draw belongs to none of its AI features.",
+    "minutes: the use minutes.read belongs to none of its AI features.",
+    "minutes: the use minutes.blank belongs to none of its AI features.",
+    "minutes: the use minutes.embedding belongs to none of its AI features.",
+  ]);
+});
+
+test("a module groups each of its uses into exactly one AI feature, which says what it sends and when it runs (decision 0054)", () => {
+  const use = (id: string) => ({ id, kind: "chat", label: "Summary", description: "Summarizes a meeting." }) as never;
+  const feature = (id: string, uses: string[], extra: Record<string, unknown> = {}) => ({ id, name: "Notes", description: "Writes notes.", uses, sends: ["documents"], runs: "asked", ...extra }) as never;
+  assert.deepEqual(manifestProblems([module({
+    id: "minutes", models: [use("minutes.summary"), use("minutes.title"), use("minutes.loose")],
+    aiFeatures: [
+      feature("minutes.notes", ["minutes.summary", "minutes.title"]), feature("minutes.notes", ["minutes.title"]), feature("chat.notes", ["minutes.ghost"]),
+      feature("minutes.auto", [], { runs: "sometimes", sends: ["thoughts"], proposed: true, name: " " }), feature("minutes.background", ["minutes.loose"], { runs: "itself", proposed: true, sends: [] }),
+    ],
+  })]), [
+    "minutes declares the AI feature minutes.notes twice.",
+    "minutes: the use minutes.title belongs to both minutes.notes and minutes.notes.",
+    "minutes declares the AI feature chat.notes, which does not start with its id.",
+    "minutes: the AI feature chat.notes names the use minutes.ghost, which the module does not declare.",
+    "minutes: the AI feature minutes.auto says what it does in its name and its description.",
+    "minutes: the AI feature minutes.auto names the uses it is made of.",
+    "minutes: the AI feature minutes.auto sends thoughts, which is not one of messages, documents, recordings, typed, index, answers.",
+    "minutes: the AI feature minutes.auto runs sometimes, which is not one of asked, itself.",
+    "minutes: the AI feature minutes.background says what it sends.",
+    "minutes: the AI feature minutes.background runs by itself, so the quick set-up never proposes it ticked.",
   ]);
 });
 

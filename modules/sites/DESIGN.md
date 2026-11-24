@@ -21,12 +21,13 @@ interface CompanyHome {                                                         
   release: number | null; landing: boolean; url: string;                        // audience and publishers are grants on the site
 }
 
-interface DataBinding {
-  id: string; source: ResourceRef; sheet: { id: string };   // by id: renaming the worksheet changes nothing
+interface DataBinding {                                                         // built (S2): contracts/index.ts
+  id: string; name: string;                                 // the name a page declares it by, unique in the Site
+  source: ResourceRef; sheet: { id: string };               // by id: renaming the worksheet changes nothing
   target: { name: { id: string } } | { table: { id: string } };   // a range picked as A5:C20 is kept as a named range, never as an address
   direction: "read" | "readwrite"; allow: { download: boolean };
   fields: { header: string; type: "text" | "number" | "date" | "boolean" | "choice"; visible: boolean; writable: boolean; required: boolean;
-            filledBy?: "submitter" | "time" }[];
+            choices?: string[]; filledBy?: "submitter" | "time" }[];
   operations: ("list" | "append")[];                                            // the first release
 }
 ```
@@ -37,14 +38,27 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - `site_projects`, `site_files` (project, path, blob, version)
 - `site_releases`
-- `site_bindings`
+- A draft version's bindings are kept in the version's own settings (`site_versions.settings`, as `bindings`), not in a table of their own: a release then fixes them with its pages without anything to copy, and S2 needed no migration. No bound data is kept anywhere in these tables
 - `site_proposals` (project, kind, content, who proposed, through which app, state)
 - `site_home` (organization, site, the shared drive, name, logo, theme, navigation, a version), migration 85. The logo's bytes are in `site_blobs` by their hash. The landing is the setting `sites.home.landing`; the audience and the publishers are grants on `sites.site`
 
 ## How it works
 
 - A page is served from a separate origin without credentials. Its bridge calls `sites.binding.query`, `mutate` and `export`, and each call checks the visitor, the site, the source and the range.
-- First on the server through the office module's `BindingProvider`; later also in the browser, joined to collaboration.
+- First on the server, through the office module's `office.range.*` capabilities; later also in the browser, joined to collaboration.
+
+## Bound to sheets (S2)
+
+- **Reached through the catalog, as the visitor.** The sites module imports neither the office module nor the sheet engine. `server/bindings.ts` runs `office.range.read`, `append` and `name` through the capability registry's pipeline with the context of whoever is asking, as the company home runs Drive's capabilities. The office module's tools open the workbook's newest revision in the headless Univer and write through collaboration as a participant, on the `office-headless` queue. A new port in a core was not needed: the registry is the port, and what the office module added are capabilities any program can use.
+- **Whose permission.** Before every read, write and download the module asks Drive, through the `Documents` port, whether the caller may `read`, `edit` or `export` the workbook; the office tool and the collaboration service ask again. Nothing is asked on behalf of the Site's owner, its publisher or whoever made the binding. Every way in takes a signed-in caller, so someone anonymous reaches no bound data; when anonymous Sites come, such a visitor is a principal whose only access to a workbook is what it is shared for publicly, and this code asks the same question of it.
+- **What a request can name.** `sites.binding.query`, `mutate` and `export` take the Site, a binding and fields of the binding. Their schemas take nothing else, so a file, a worksheet or a range in a request is refused as an unknown field; a field the binding does not show, or does not let a form set, is refused as `forbidden`. The route of the page's bridge, `POST /workspace-api/sites/frame-data`, takes the Site and the release or draft version from the frame's ticket and the person from the session, overwrites whatever the page sent for them, and then calls the same capabilities.
+- **Which bindings.** A visitor is served the bindings of the release the Site's address serves now. A frame opened on an earlier release is told to reload, so a binding taken out of the Site ends with the release that took it out. A draft version's bindings are for the people who may preview it.
+- **What stays.** A binding keeps the workbook's file id, the worksheet's id and a named range's or a table's id, and columns by header. `modules/office/server/tools/ranges.ts` resolves them at each call; `ranges.test.ts` shows that Univer's named ranges and tables follow inserted rows and columns and a renamed worksheet, which was SITE-04's open point. A range picked as `A5:C20` is read first and named last (`office.range.name`), as the binder's own change of the workbook.
+- **One record.** `sites.binding.mutate` checks, in order: the caller sees the Site, the binding adds records, the caller may edit the workbook, every value is for a field a form may set, required fields and types. It adds who submitted, from the organization's directory, and names the columns the office tool stamps with the server's time. The call to `office.range.append` carries the key `sites.binding:<site>:<binding>:<submission>`, so the pipeline's receipts and the queue's task make the same submission one changeset; the permission checks run before the key is looked at, so a retry by someone who lost access is refused. What a form sends is written as text and values, never as a formula.
+- **Downloads.** `sites.binding.export` answers the CSV in the call, after asking for `export` on the workbook, Drive's setting for taking a copy. Nothing is kept to collect later, which is how SAT-11's "an export collected" is answered: there is no address that could outlive the permission. Text a spreadsheet would run as a formula is marked as text. In the page, the workspace's own page saves the file; the frame is told only that it was.
+- **Repair.** `sites.binding.validate` resolves each binding as the caller: `ready`, `repair` with what is gone, `unknown` where the caller cannot read the workbook, `unavailable` without the office module. `sites.preview.create` and `sites.release.publish` carry the ones to repair; publishing asks for `confirmRepair` first.
+- **An open page.** The bridge's script asks `binding.check` every four seconds for each binding it shows and takes the data off the page when the answer changes (SITE-14's five seconds). The check answers and never refuses, so it leaves nothing in the audit log.
+- **The context provider.** The editor provides the surface `sites.editor` (client-core's `provideSurface`): the Site as a resource, the page and the draft version, and `sites.file.read` and `sites.binding.list` as the content a reader may ask for with its own permission.
 
 ## The company home (S4)
 
@@ -64,7 +78,16 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Whether a page's declarations use the same names as the reference's Pages; the domains for previews and releases
+- Whether a page's declarations use the same names as the reference's Pages; the domains for previews and releases. Built with S2 under names of this project's own: `data-workspace-list`, `data-workspace-form`, `data-workspace-download` and `window.workspace.bindings`
+- Bound to sheets (S2), built as said above and not settled by the documents:
+  - Whether agents make bindings themselves. Built: no; `sites.binding.create`, `update` and `remove` are left out of MCP and flows, an agent proposes one and a person accepts it (SITE-13's proposals). A program that uses the command line can make one as its person
+  - How long a submission's id answers with the same record: 24 hours, the platform's time for an idempotency key (`IDEMPOTENCY_TTL`). After that the same id adds a record again
+  - Whether restoring a release is held up by a binding to repair, as publishing is. Built: no; restoring is the way back from a release that went wrong, and its answer names the bindings to repair
+  - How a date and the time of a submission are written into a sheet. Built: as ISO 8601 text; typed values in the document's locale come with G8
+  - A page can add a record for its visitor without a click, since generated code calls the bridge freely; the record then names the visitor. The binder needed edit access to the workbook to make such a binding, and could have written the row, though not under another's name. Whether a submission should need a gesture the workspace's page can see is open
+  - A page's script cannot fetch, post a form or open a connection (the frame's policy, S1). Whether the workspace's own page should also say where a Site's frame may be navigated to, by a `frame-src` for the Sites origin, is the platform's to decide and matters more once pages show bound data
+  - Two changes of the same named range from different processes at the same moment, such as two submissions on two machines, could leave one record under the range and not in it: within one process the work on a workbook runs one at a time. To be looked at with N4
+  - A read answers the whole target and the module pages, sorts and filters it, up to 200 000 cells; larger targets are refused. Whether the office tool should page is open
 - Media kept in Drive and served as part of a release ([design](../../docs/design/sites.md#8-order-of-work))
 - The company home (S4), built as said above and not settled by the documents:
   - Whether the person who made the Site keeps anything when it is designated. Built: nothing, until an administrator names them a publisher or adds them to the shared drive (SITE-12's "keeps only the access an administrator gives")

@@ -74,3 +74,18 @@ Admin › Apps › Sites is recorded in [admin.md](admin.md).
 
 Not compared with a Google product: all of it. To compare when a Google account can be read: a Site shared with the domain at 1440×900 and 390×844 for the header's height, the place and type of its top navigation and how it collapses on a phone; and the Admin console's Apps › Google Workspace › Sites for the rows of its settings.
 
+## Bound to sheets
+
+Built with S2 on 2026-11-24. The reference named for it is Google Sites with an embedded Google Sheets chart and range. It was not opened: the agent that built this had no access to a Google account or a browser, so nothing here is a measure of Google's. Google Sites embeds a range as a picture of the sheet in a frame; a workspace Site's list and form are elements of the page itself, which the page's own style draws, so there is less to follow than the screens suggest.
+
+| Part | The workspace | From |
+| --- | --- | --- |
+| Insert › Sheets | The tile that was disabled opens "Show data from a sheet", a dialog 640px wide with the workspace's dialog corners and type: the spreadsheet, a named range, a table or a range of cells, the name the page declares it by, a list, a download and a form, and a table of the columns with Show, Type and, for a form, who fills each | The editor's other dialogs (Embed, Insert image) above |
+| More › Data from sheets | The Site's bindings in the list the version history uses, each with List, Form, Download, its columns, and Ready or Needs repair with the reason; a bin removes one | Version history above |
+| Publish | A version with a binding to repair shows the reason as the dialog's alert, and the button becomes "Publish anyway" | Google Sites has no such state |
+| Preview | Bindings to repair are named in a notice at the top, in the preview bar's inverse colors | The preview bar above |
+| In the page | The bridge's script draws `data-workspace-list` as a table with a button in each header to sort, Previous and Next under it and "1–20 of 57"; `data-workspace-form` as a label and a field for each column the visitor fills and a Submit button, with a status line; `data-workspace-download` as a button. It sets no colors and no sizes: the page's style sheet does, through the classes `workspace-list`, `workspace-pages`, `workspace-field`, `workspace-submit` and `workspace-message` | The page is whatever its author writes ([design](../design/sites.md#5-binding-to-a-sheet)) |
+| Without access to the sheet | The list's place holds one sentence: the page opens, the data is in a sheet that has not been shared, ask its owner. A form's fields are disabled and say why | SITE-14 |
+
+Not compared with a Google product: all of it. To compare when a Google account can be read: Google Sites' Insert › Sheets dialog and its embedded range at 1440×900 and 390×844, for the dialog's width and the frame the range is shown in.
+

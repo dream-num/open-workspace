@@ -231,3 +231,135 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await closeAccounts(accounts);
   }
 });
+
+/*
+ * The mailboxes people already have (E3; MAT-06 to MAT-08), against the stand-in of tests/support/mail-providers.mjs
+ * for Google, Microsoft and an IMAP and SMTP server, started here. The addresses of Google's and Microsoft's services
+ * are the deployment's settings, which the tests' fixture points at the stand-in.
+ */
+let providers: { http: string; imap: number; smtp: number; child: ChildProcess } | undefined;
+test.afterAll(() => { providers?.child.kill(); });
+async function startProviders() {
+  if (providers) return providers;
+  const child = spawn(process.execPath, ["tests/support/mail-providers.mjs"], { env: { ...process.env, PORT: "0", CLIENT_ID: "org-app", CLIENT_SECRET: "org-app-secret" }, stdio: ["ignore", "pipe", "inherit"] });
+  const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
+  providers = { ...JSON.parse(line.slice(line.indexOf("{"))), child };
+  return providers!;
+}
+const control = (path: string, body: object) => fetch(`${providers!.http}/control/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft 365 in Web Mail, reconnects one and is refused where Microsoft says so", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [hedy, ada] = accounts;
+  try {
+    const stand = await startProviders();
+    await call(hedy, "mailfixture.provider.point", { endpoints: {
+      "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
+      "mail.microsoft.loginEndpoint": `${stand.http}/microsoft`, "mail.microsoft.graphEndpoint": stand.http,
+    } });
+    await setting(hedy, "mail.imap.servers", ["127.0.0.1"]);
+    for (const prefix of ["mail.google", "mail.microsoft"]) {
+      await setting(hedy, `${prefix}.clientId`, "org-app");
+      await setting(hedy, `${prefix}.clientSecret`, "org-app-secret");
+    }
+    await control("next", { provider: "gmail", address: "ada@gmail.test" });
+    await control("deliver", { provider: "imap", to: "grace@imap.test", from: "carol@example.com", subject: "Plan by IMAP", text: "The plan is ready." });
+    await control("deliver", { provider: "gmail", to: "ada@gmail.test", from: "dave@example.com", subject: "Hello in Gmail", text: "Welcome." });
+
+    // The administrator sees what people may connect and the address to register at Google and Microsoft.
+    await visit(hedy, "#/admin/p/mail.settings");
+    const connected = hedy.getByRole("region", { name: "Mailboxes people connect" });
+    await expect(connected).toContainText("/workspace-api/mail/oauth/callback");
+    await expect(connected.getByRole("list", { name: "Where people may connect a mailbox" })).toContainText("Gmail");
+
+    // MAT-08: Ada has no mailbox yet and adds one by IMAP; a wrong password says so.
+    await visit(ada, "#/mail");
+    await expect(ada.getByRole("heading", { name: "You have no mailbox yet" })).toBeVisible();
+    await ada.getByRole("button", { name: "Add another mailbox" }).click();
+    const dialog = ada.getByRole("dialog", { name: "Add a mailbox" });
+    await dialog.getByRole("button", { name: "Other mail (IMAP)" }).click();
+    await dialog.getByLabel("Email address").fill("grace@imap.test");
+    await dialog.getByLabel("Password for apps").fill("not-the-password");
+    for (const [group, port] of [["Incoming mail (IMAP)", stand.imap], ["Outgoing mail (SMTP)", stand.smtp]] as const) {
+      const server = dialog.getByRole("group", { name: group });
+      await server.getByLabel("Security").selectOption("none");
+      await server.getByLabel("Server").fill("127.0.0.1");
+      await server.getByLabel("Port").fill(String(port));
+    }
+    await dialog.getByRole("button", { name: "Add mailbox" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("refused the user name or the password");
+    await expect(dialog.getByRole("alert")).not.toContainText("not-the-password");
+    await dialog.getByLabel("Password for apps").fill("imap-app-password");
+    await dialog.getByRole("button", { name: "Add mailbox" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/grace%40imap\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Plan by IMAP");
+    await expect(ada.getByText("Connected at IMAP")).toBeVisible();
+
+    // MAT-06: Gmail through the organization's application; Google sends her back to the mailbox.
+    await ada.getByRole("button", { name: "Mailbox: grace@imap.test" }).click();
+    await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+    await ada.getByRole("dialog", { name: "Add a mailbox" }).getByRole("button", { name: "Gmail" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40gmail\.test\/inbox$/);
+    const list = ada.getByRole("list", { name: "Messages" });
+    await list.getByRole("link", { name: /Hello in Gmail/ }).click();
+    await ada.getByRole("button", { name: "Reply", exact: true }).click();
+    const composer = ada.getByRole("dialog", { name: "Re: Hello in Gmail" });
+    await composer.getByRole("textbox", { name: "Message" }).fill("Thank you.");
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+    // Its delivery is not known at Gmail, and Web Mail says so.
+    await expect(ada.getByRole("region", { name: "Message from ada@gmail.test" })).toContainText("Delivery information unavailable");
+    // Switching back to the IMAP mailbox is one step in the menu.
+    await switchTo(ada, "ada@gmail.test", "grace@imap.test");
+
+    // Revoked at Google, the mailbox says reconnect, and signing in again brings it back.
+    await control("revoke", { provider: "gmail", address: "ada@gmail.test" });
+    // The next call to Gmail finds the grant gone.
+    await call(ada, "mail.message.search", { mailbox: "ada@gmail.test" }).catch(() => undefined);
+    await visit(ada, `#/mail/${encodeURIComponent("ada@gmail.test")}/inbox`);
+    await expect(ada.getByRole("alert").filter({ hasText: "needs to be reconnected" })).toBeVisible();
+    await ada.getByRole("button", { name: "Reconnect", exact: true }).click();
+    await ada.getByRole("dialog", { name: "Reconnect a mailbox" }).getByRole("button", { name: "Gmail" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40gmail\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Hello in Gmail");
+
+    // MAT-07: Microsoft 365, and a shared mailbox it gives her where she may read and not send as.
+    await ada.getByRole("button", { name: "Mailbox: ada@gmail.test" }).click();
+    await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+    await ada.getByRole("dialog", { name: "Add a mailbox" }).getByRole("button", { name: "Microsoft 365" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40contoso\.test\/inbox$/);
+    await ada.getByRole("button", { name: "Mailbox: ada@contoso.test" }).click();
+    await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+    const share = ada.getByRole("dialog", { name: "Add a mailbox" });
+    await share.getByRole("button", { name: "A mailbox Microsoft 365 shares with you" }).click();
+    await share.getByLabel("Shared mailbox").fill("board@contoso.test");
+    await share.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(ada).toHaveURL(/#\/mail\/board%40contoso\.test\/inbox$/);
+    await ada.getByRole("button", { name: "Compose" }).click();
+    const fresh = ada.getByRole("dialog", { name: "New Message" });
+    await expect(fresh.locator("output")).toContainText("board@contoso.test");
+    await fresh.getByLabel("To").fill("someone@contoso.test");
+    await fresh.getByPlaceholder("Subject").fill("Minutes");
+    await fresh.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(fresh.getByRole("alert")).toContainText("does not let you send as board@contoso.test");
+    await fresh.getByRole("button", { name: "Discard draft" }).click();
+
+    // On a phone's width the dialog stays inside it.
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await ada.getByRole("button", { name: "Mailbox: board@contoso.test" }).click();
+    await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+    await expect(ada.getByRole("dialog", { name: "Add a mailbox" })).toBeInViewport();
+    expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await ada.getByRole("dialog", { name: "Add a mailbox" }).getByRole("button", { name: "Close" }).click();
+    await ada.setViewportSize({ width: 1440, height: 900 });
+  } finally {
+    // Ada's connections end, and the organization's settings and the server's addresses are as other tests expect.
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list").catch(() => []);
+    const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
+    if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
+    await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
+    await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});

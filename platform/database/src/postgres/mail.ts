@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues,
-  type MailBindingRow, type MailSendRow, type SharedMailboxRow, type SharedMemberRow,
+  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailBindingRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -11,8 +11,10 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       ? await on.query<MailBindingRow>("SELECT * FROM mail_bindings WHERE workspace_id = $1 ORDER BY created_at, address", [workspace])
       : await on.query<MailBindingRow>("SELECT * FROM mail_bindings WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, address", [workspace, user])).rows.map(bindingRow),
     async putBinding(on, binding) {
-      await on.query(`INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at) VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, state = excluded.state`, bindingValues(binding));
+      await on.query(`INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at, secret_ref, kind, via, name, server, reason)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, state = excluded.state, secret_ref = excluded.secret_ref, kind = excluded.kind,
+          via = excluded.via, name = excluded.name, server = excluded.server, reason = excluded.reason`, bindingValues(binding));
     },
     removeBinding: async (on, workspace, user, address) => ((await on.query("DELETE FROM mail_bindings WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rowCount ?? 0) > 0,
     sharedMailboxes: async (on, workspace) => (await on.query<SharedMailboxRow>("SELECT * FROM mail_shared WHERE workspace_id = $1 ORDER BY address", [workspace])).rows.map(sharedRow),
@@ -47,5 +49,13 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
     async removeSend(on, workspace, id) {
       await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
+    async addSignIn(on, signIn) {
+      await on.query("INSERT INTO mail_sign_ins (id, workspace_id, user_id, provider, verifier, redirect_uri, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", signInValues(signIn));
+    },
+    async takeSignIn(on, id) {
+      const row = (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE id = $1 RETURNING *", [id])).rows[0];
+      return row && signInRow(row);
+    },
+    expiredSignIns: async (on, before) => (await on.query<MailSignInRow>("DELETE FROM mail_sign_ins WHERE expires_at < $1 RETURNING *", [before])).rows.map(signInRow),
   });
 }

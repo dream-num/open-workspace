@@ -12,6 +12,7 @@
     "./messages": "./src/messages.ts",
     "./negotiate": "./src/negotiate.ts",
     "./recurrence": "./src/recurrence.ts",
+    "./text": "./src/text.ts",
     "./time": "./src/time.ts"
   },
   "dependencies": {

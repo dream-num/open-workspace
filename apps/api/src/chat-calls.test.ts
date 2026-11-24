@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { CallNotice, ChatMessage } from "@open-workspace/chat-contracts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -13,6 +12,9 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 const KEY = "chat-calls-test-key";
+/** A call's card as chat.message.list gives it: the notice of its message. */
+interface CallNotice { kind: "call"; by: string; call: string; mode: string; startedAt?: number; endedAt?: number; reason?: string }
+interface ChatMessage { id: string; notice?: { kind: string } }
 
 async function homeserver(context: TestContext) {
   const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url))], {

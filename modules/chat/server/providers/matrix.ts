@@ -1,7 +1,8 @@
 import { createHash, createHmac } from "node:crypto";
 import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState } from "../provider.ts";
+import { WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
+import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState, ProviderVoice } from "../provider.ts";
 
 /*
  * The Matrix provider (decisions 0006 and 0039): an organization's conversations carried by a homeserver of its own,
@@ -17,6 +18,10 @@ import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, Prov
  * - A message carries the workspace's own record of it under `org.openworkspace.message`: its id, its mentions by
  *   person, its files and meeting card. Threads are `m.thread` relations, edits `m.replace`, reactions `m.annotation`.
  * - What happened is read as the service account's sync, which a checkpoint in the workspace database resumes.
+ * - A voice message is an `m.audio` event with the voice flag and waveform other Matrix clients read (MSC3245,
+ *   MSC1767); its recording is in the homeserver's media store, the one kind of bytes Chat keeps there (decision
+ *   0026). Its transcript is an event of the service account's, related to it by `org.openworkspace.transcript`,
+ *   whose body is the text the homeserver's search finds.
  */
 
 export interface MatrixSettings {
@@ -35,6 +40,13 @@ const sdk = () => loaded ??= import("matrix-js-sdk");
 
 /** The key of the workspace's own record in a message's content. */
 export const RECORD = "org.openworkspace.message";
+/** How a transcript's event is related to its voice message. */
+export const TRANSCRIPT = "org.openworkspace.transcript";
+/** The keys other Matrix clients read a voice message by, unstable until their proposals are merged. */
+const VOICE_FLAG = "org.matrix.msc3245.voice";
+const VOICE_AUDIO = "org.matrix.msc1767.audio";
+/** How long a recording may take to reach the homeserver or come back: more than a request, since it is megabytes. */
+const MEDIA_WAIT_MS = 60_000;
 /** How long a login's token is asked to last; an expired one is renewed with a new login. */
 const TOKEN_SECONDS = 60 * 60;
 /** The one device the workspace logs in as for each person. */
@@ -62,7 +74,7 @@ function token(settings: MatrixSettings, subject: string) {
   return `${body}.${createHmac("sha256", settings.jwtKey).update(body).digest("base64url")}`;
 }
 
-interface Session { userId: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
+interface Session { userId: string; url: string; accessToken: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
 interface MatrixEventJson { event_id: string; type: string; sender: string; room_id?: string; origin_server_ts: number; content: Record<string, unknown>; redacts?: string; state_key?: string }
 
 const errcodeOf = (error: unknown) => (error as { errcode?: string })?.errcode;
@@ -99,7 +111,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const http = new MatrixHttpApi(new TypedEventEmitter(), {
       baseUrl: found.url, prefix: ClientPrefix.V3, onlyData: true, accessToken: answer.access_token, useAuthorizationHeader: true,
     });
-    return { userId: answer.user_id, http: http as unknown as Session["http"] };
+    return { userId: answer.user_id, url: found.url, accessToken: answer.access_token, http: http as unknown as Session["http"] };
   }
 
   function session(workspace: string, subject: string) {
@@ -130,7 +142,31 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     }
   }
 
+  /**
+   * A request with bytes as its body or its answer, which the SDK's JSON requests do not carry: as someone, logging
+   * in again once when the homeserver no longer knows their token.
+   */
+  async function raw(workspace: string, subject: string, path: string, init: { method: string; headers?: Record<string, string>; body?: Uint8Array }): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const found = await session(workspace, subject);
+      let response: Response;
+      try {
+        response = await fetch(`${found.url}${path}`, {
+          method: init.method, headers: { ...init.headers, Authorization: `Bearer ${found.accessToken}` },
+          ...(init.body ? { body: Buffer.from(init.body.buffer, init.body.byteOffset, init.body.byteLength) } : {}), signal: AbortSignal.timeout(MEDIA_WAIT_MS),
+        });
+      } catch {
+        throw new WorkspaceError("unavailable", "Chat's message server does not answer. Try again in a moment.");
+      }
+      if (response.status === 401 && attempt === 0) { sessions.delete(`${workspace}\u0000${subject}`); await response.arrayBuffer().catch(() => undefined); continue; }
+      if (response.status >= 500) throw new WorkspaceError("unavailable", "Chat's message server does not answer. Try again in a moment.");
+      return response;
+    }
+  }
+
   const service = (workspace: string) => servicePart(workspace);
+  /** Whether a Matrix account is the organization's service account, which alone writes transcripts. */
+  const isService = (workspace: string, sender: string) => /^@([^:]+):/.exec(sender)?.[1] === servicePart(workspace);
   const person = (workspace: string, user: string) => personPart(workspace, user);
   async function matrixId(workspace: string, subject: string) { return (await session(workspace, subject)).userId; }
   /** The workspace's person a Matrix account is, or undefined for the service account and anyone else. */
@@ -159,19 +195,46 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const record = {
       id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files, ...(message.meeting ? { meeting: message.meeting } : {}),
     };
+    const thread = message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {};
+    const mentions = { "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) } };
+    const { voice } = message;
+    if (voice) {
+      // The body stays empty: it is what the homeserver's search reads, and a voice message is found by its transcript.
+      const duration = Math.round(voice.seconds * 1000);
+      return {
+        msgtype: "m.audio", body: "", url: voice.media, info: { duration, mimetype: voice.mediaType, size: voice.size },
+        [VOICE_AUDIO]: { duration, waveform: voice.waveform }, [VOICE_FLAG]: {}, ...mentions,
+        // Whether a transcript is being made travels with the message, so that both ways of learning of it agree.
+        [RECORD]: { ...record, voice: { seconds: voice.seconds, ...(voice.language ? { language: voice.language } : {}), ...(voice.transcript === "pending" ? { transcript: "pending" } : {}) } }, ...thread,
+      };
+    }
+    return { msgtype: "m.text", body: message.text, ...mentions, [RECORD]: record, ...thread };
+  }
+
+  /** A voice message's recording as its event carries it: ours, or another Matrix client's with the voice flag. */
+  function voiceOf(content: Record<string, unknown>, record: { voice?: { seconds?: unknown; language?: unknown; transcript?: unknown } }): ProviderVoice | undefined {
+    if (content.msgtype !== "m.audio" || typeof content.url !== "string" || (!record.voice && !content[VOICE_FLAG])) return undefined;
+    const info = (content.info ?? {}) as { duration?: unknown; mimetype?: unknown; size?: unknown };
+    const audio = (content[VOICE_AUDIO] ?? {}) as { duration?: unknown; waveform?: unknown };
+    const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+    const seconds = number(record.voice?.seconds) ?? (number(info.duration) ?? number(audio.duration) ?? 0) / 1000;
     return {
-      msgtype: "m.text", body: message.text, "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) }, [RECORD]: record,
-      ...(message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {}),
+      media: content.url, mediaType: typeof info.mimetype === "string" ? info.mimetype : "audio/ogg", size: number(info.size) ?? 0, seconds,
+      waveform: Array.isArray(audio.waveform) ? audio.waveform.filter((value): value is number => typeof value === "number").slice(0, WAVEFORM_BARS).map((value) => Math.max(0, Math.min(WAVEFORM_MAX, Math.round(value)))) : [],
+      ...(typeof record.voice?.language === "string" ? { language: record.voice.language } : {}),
+      ...(record.voice?.transcript === "pending" ? { transcript: "pending" as const } : {}),
     };
   }
 
   function messageOf(eventId: string, content: Record<string, unknown>, root?: string): ProviderMessage | undefined {
     if (typeof content.body !== "string") return undefined;
-    const record = (content[RECORD] ?? {}) as Partial<ProviderMessage>;
+    const record = (content[RECORD] ?? {}) as Partial<Omit<ProviderMessage, "voice">> & { voice?: { seconds?: unknown; language?: unknown; transcript?: unknown } };
+    const voice = voiceOf(content, record);
     return {
-      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: content.body, mentions: Array.isArray(record.mentions) ? record.mentions : [],
+      // What another client put in a voice message's body is a file's name, not what was said.
+      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
-      ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}),
+      ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
     };
   }
 
@@ -188,6 +251,15 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       return relates?.rel_type === "m.annotation" && relates.event_id && relates.key ? { ...base, type: "reaction", target: relates.event_id, emoji: relates.key } : undefined;
     }
     if (event.type !== "m.room.message") return undefined;
+    if (relates?.rel_type === TRANSCRIPT) {
+      // Only the workspace writes transcripts; the same relation from anyone else is neither a transcript nor a message.
+      if (!relates.event_id || !isService(workspace, event.sender) || typeof event.content.body !== "string") return undefined;
+      const record = (event.content[RECORD] ?? {}) as { id?: unknown; language?: unknown };
+      return {
+        ...base, type: "transcript", target: relates.event_id, ...(typeof record.language === "string" ? { language: record.language } : {}),
+        message: { id: typeof record.id === "string" ? record.id : idOfEvent(relates.event_id), text: event.content.body, mentions: [], everyone: false, files: [] },
+      };
+    }
     if (relates?.rel_type === "m.replace" && relates.event_id) {
       const message = messageOf(relates.event_id, (event.content["m.new_content"] ?? {}) as Record<string, unknown>);
       return message ? { ...base, type: "edit", target: relates.event_id, message } : undefined;
@@ -310,6 +382,42 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         if (from) cursors.add(from);
       } while (from);
       return [...ids];
+    },
+    async putMedia(workspace, sender, media) {
+      const response = await raw(workspace, person(workspace, sender), `/_matrix/media/v3/upload?filename=${encodeURIComponent(media.name)}`,
+        { method: "POST", headers: { "Content-Type": media.mediaType }, body: media.bytes });
+      if (response.status === 413) throw new WorkspaceError("invalid_input", "The recording is larger than Chat's message server takes.");
+      const answer = response.ok ? await response.json().catch(() => undefined) as { content_uri?: unknown } | undefined : undefined;
+      if (typeof answer?.content_uri !== "string") throw new WorkspaceError("unavailable", "Chat's message server did not keep the recording. Try again in a moment.");
+      return answer.content_uri;
+    },
+    async media(workspace, media) {
+      const found = /^mxc:\/\/([^/?#]+)\/([^/?#]+)$/.exec(media);
+      if (!found) return undefined;
+      const place = `${encodeURIComponent(found[1])}/${encodeURIComponent(found[2])}`;
+      // The authenticated address of Matrix 1.11 first; a homeserver from before it answers the earlier one.
+      for (const path of [`/_matrix/client/v1/media/download/${place}`, `/_matrix/media/v3/download/${place}`]) {
+        const response = await raw(workspace, service(workspace), path, { method: "GET" });
+        if (response.ok) {
+          const mediaType = response.headers.get("content-type") ?? undefined;
+          return { bytes: new Uint8Array(await response.arrayBuffer()), ...(mediaType ? { mediaType } : {}) };
+        }
+        await response.arrayBuffer().catch(() => undefined);
+        if (response.status !== 404) throw new WorkspaceError("unavailable", "Chat's message server did not give the recording. Try again in a moment.");
+      }
+      return undefined;
+    },
+    async transcript(workspace, roomId, target, transcript, transaction) {
+      const answer = await call<{ event_id: string }>(workspace, service(workspace), "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
+        msgtype: "m.notice", body: transcript.text, "m.relates_to": { rel_type: TRANSCRIPT, event_id: target },
+        [RECORD]: { id: transcript.id, ...(transcript.language ? { language: transcript.language } : {}) },
+      });
+      const at = Date.now();
+      remember(`${workspace}\u0000${answer.event_id}`, {
+        room: roomId, eventId: answer.event_id, at, type: "transcript", target, ...(transcript.language ? { language: transcript.language } : {}),
+        message: { id: transcript.id, text: transcript.text, mentions: [], everyone: false, files: [] },
+      });
+      return { eventId: answer.event_id, at };
     },
     async redact(workspace, roomId, target, reason) {
       // The service account removes what the workspace decided may be removed: an author's own, or a manager's choice.

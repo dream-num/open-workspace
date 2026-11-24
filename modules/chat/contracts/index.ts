@@ -56,6 +56,54 @@ export interface MeetingCard { title?: string; link?: string; code?: string }
 
 export interface Reaction { emoji: string; count: number; mine: boolean; people: string[] }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Voice (V3; docs/design/voice-input.md, section 8). Two uses of the models module, declared by Chat's server so that
+// an administrator chooses their models and may turn either off: the composer's microphone, whose words are sent as
+// an ordinary text message (VOI-030), and the transcripts of voice messages, made in the background (VOI-033).
+
+/** The use of the composer's voice input: speech becomes the text of a message. */
+export const CHAT_VOICE_USE = "chat.voice";
+/** The use that turns a voice message's recording into its transcript, in the background. */
+export const CHAT_VOICE_MESSAGE_USE = "chat.voiceMessage";
+
+/**
+ * Where a voice message's transcript stands: `pending` while it is made; `ready` once the message's text is the
+ * transcript; `none` when there is none to make (no speech model, transcripts turned off, nothing was said, a
+ * recording the model cannot read); `failed` when making it failed.
+ */
+export const transcriptStates = ["pending", "ready", "none", "failed"] as const;
+export type TranscriptState = (typeof transcriptStates)[number];
+
+/** The containers a recording may be sent in. The page records WAV, which every browser plays and every speech model reads. */
+export const voiceMediaTypes = ["audio/wav", "audio/ogg", "audio/webm", "audio/mp4", "audio/mpeg"] as const;
+/** How many values a waveform has at most, each from 0 to `WAVEFORM_MAX`, as Matrix draws one (MSC3246). */
+export const WAVEFORM_BARS = 64;
+export const WAVEFORM_MAX = 1024;
+/**
+ * The longest voice message where the organization says nothing: Google Chat's 10 minutes (VOI-008). The models
+ * module's `models.voice.messageMaxSeconds` is the setting.
+ */
+export const VOICE_MESSAGE_SECONDS = 600;
+/** The most bytes a second of a recording may take: what 16 kHz 16-bit mono PCM takes, above any speech codec. */
+export const VOICE_BYTES_PER_SECOND = 32_000;
+
+/**
+ * A voice message's recording, as a message carries it (VOI-033). The bytes are read with `chat.voice.get`; the
+ * transcript, once `ready`, is the message's `text`, which search finds and programs read like any message's.
+ */
+export interface VoiceClip {
+  /** How long the recording is, in seconds. */
+  seconds: number;
+  mediaType: string;
+  /** Its size in bytes. */
+  size: number;
+  /** Loudness over time, for the bars of the player: up to `WAVEFORM_BARS` values from 0 to `WAVEFORM_MAX`. */
+  waveform: number[];
+  transcript: TranscriptState;
+  /** The language spoken, as a tag, where the sender's client said it. */
+  language?: string;
+}
+
 /** A thread as its root shows it to one reader (CHAT-021, CHAT-022). */
 export interface ThreadState {
   replies: number;
@@ -124,6 +172,8 @@ export interface ChatMessage {
   edited?: number;
   removed?: { at: number; by: "author" | "manager" | "administrator" | "retention" };
   reactions: Reaction[];
+  /** A voice message: its recording. Its `text` is the transcript once that is ready, and empty until then. */
+  voice?: VoiceClip;
   /** For a message of the main timeline: its thread. */
   replies?: ThreadState;
   notice?: Notice;
@@ -155,6 +205,8 @@ export interface ConversationPermissions {
   leave: Permission;
   /** Starting a call from the conversation, where calls are installed (RTC-007, RTC-008). */
   call: Permission;
+  /** Sending a voice message, which the organization may turn off apart from voice input (VOI-033). */
+  voiceMessage: Permission;
 }
 
 /** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
@@ -195,9 +247,17 @@ export interface ConversationView {
   readPosition: number;
   createdAt: number;
   lastActivityAt: number;
-  last?: { id: string; sender: ChatPerson; sentAt: number; snippet: string };
+  /** The latest message of the main timeline; `voice` when it is a voice message, whose snippet is empty until its transcript is ready. */
+  last?: { id: string; sender: ChatPerson; sentAt: number; snippet: string; voice?: boolean };
   may: ConversationPermissions;
   history: { member: HistoryPolicy; guest: HistoryPolicy };
+  /** The longest voice message that may be sent here, in seconds (VOI-008). */
+  voiceMessageSeconds: number;
+  /**
+   * The conversation is end-to-end encrypted: the composer's microphone then listens on the device only (VOI-032).
+   * Absent until encrypted conversations are built (README, "Later"); the page honours it from now on.
+   */
+  encrypted?: boolean;
 }
 
 /** A notification as its recipient reads it (CHAT-032 to CHAT-034). */
@@ -284,6 +344,8 @@ export const chatEvents: EventDefinition[] = [
   conversationEvent("chat.message.edited", "A message's text was changed by its author.", { conversation, message, thread }),
   conversationEvent("chat.message.removed", "A message was removed by its author, a manager, an administrator or the retention policy.",
     { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
+  conversationEvent("chat.message.transcribed", "A voice message's transcript was made, or could not be. With `ready` the message's text is the transcript: read it with chat.message.get.",
+    { conversation, message, thread, state: { type: "string", enum: ["ready", "none", "failed"] } }),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
   conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),

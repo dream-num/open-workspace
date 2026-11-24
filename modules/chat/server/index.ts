@@ -1,4 +1,4 @@
-import { chatEvents, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, MESSAGE } from "@open-workspace/chat-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -6,6 +6,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
@@ -32,8 +33,17 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES],
+    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
     configuration: chatSettings, events: chatEvents,
+    // Voice (V3; docs/design/voice-input.md, section 8). Chat only declares the two uses: the models module's voice
+    // endpoint serves the composer's microphone, and an administrator chooses each use's model and may turn it off.
+    models: [{
+      id: CHAT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Chat voice input",
+      description: "Turns what a person says into the text in Chat's composer, as they speak where the model streams. The text is sent as an ordinary message of theirs; the audio is not kept.",
+    }, {
+      id: CHAT_VOICE_MESSAGE_USE, kind: "transcription", priority: "batch", label: "Chat voice message transcripts",
+      description: "Writes down what is said in a voice message, in the background after it is sent. The transcript becomes the message's text, which its readers open and search finds.",
+    }],
   },
   async start({ config, app }, services) {
     const repository = services.get(CHAT_REPOSITORY);
@@ -44,6 +54,8 @@ export const chat: ServerModule = {
     const rtc = services.find(CALLS);
     const service = createChat({
       repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
+      // Without the models module a voice message is its recording alone.
+      models: services.find(MODELS), log: (error) => app.log.error(error),
     });
     registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
     const search = chatSearch(service, repository, provider);
@@ -78,6 +90,8 @@ export const chat: ServerModule = {
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);
+        // A transcript being written is finished before the provider's sessions go.
+        await service.settled();
         await consumer.stop();
         await provider.close();
       },

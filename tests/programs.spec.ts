@@ -77,11 +77,14 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
-    "recording_permission_check", "models_voice_get", "models_voice_set",
+    // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
+    "recording_permission_check", "models_voice_get", "models_voice_set", "models_speech_get",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
+    // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
+    "copilot_speech_get", "copilot_speech_set",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

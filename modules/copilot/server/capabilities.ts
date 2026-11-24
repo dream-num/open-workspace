@@ -6,6 +6,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { Contexts } from "./context.ts";
 import type { Profiles, ProfileChange } from "./profile.ts";
 import { CHAT_USE, type Runs } from "./runs.ts";
+import type { ReadAloud } from "./speech.ts";
 
 /*
  * Copilot's capabilities (COP-07, COP-09, COP-12): what the panel does, a program can do, over HTTP, MCP, the command
@@ -89,9 +90,18 @@ const resolved: JsonSchema = {
   },
 };
 
-export interface CapabilityParts { runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService }
+const readAloudChoice: JsonSchema = {
+  type: "object", required: ["readAloud", "may"],
+  properties: {
+    readAloud: { type: "boolean", description: "Whether each new answer is read aloud to the caller as it arrives." },
+    may: { type: "object", required: ["readAloud"], properties: { readAloud: { type: "boolean", description: "False where the organization locked the choice." } } },
+  },
+};
+const ownChoice = "Not a step of flows: whether answers are read aloud is a person's own choice for their ears.";
 
-export function copilotCapabilities({ runs, contexts, profiles, models }: CapabilityParts): Capability[] {
+export interface CapabilityParts { runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud }
+
+export function copilotCapabilities({ runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
   // Nothing of a run can be done without the model its organization chose for conversations (AI-03).
   const modelReady = { availability: (context: Parameters<ModelService["available"]>[1]) => models.available(CHAT_USE, context) };
@@ -180,6 +190,33 @@ export function copilotCapabilities({ runs, contexts, profiles, models }: Capabi
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: run,
     }, ({ id: runId }, call) => runs.cancel(runId, call)),
+
+    define<{ id: string }>({
+      ...query, id: "copilot.run.speak", openWorld: true,
+      description: "Reads the answer of one of the caller's runs aloud with the speech model the organization chose for Copilot: the answer's text alone, without Markdown's marks and without the calls Copilot made or what they gave back. Answers the audio in base64 with its media type and size, how many characters of the answer it reads, and whether that is all of it, since an organization limits what is read at once. A run that is still working is refused, and so is one without text. Offered only where a speech model serves the use; a page may read with the device's own voice instead, which models.speech.get says.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
+      output: {
+        type: "object", required: ["run", "audio", "mediaType", "size", "characters", "complete"],
+        properties: {
+          run: { type: "string" }, audio: { type: "string", description: "The speech, in base64." }, mediaType: { type: "string", description: "Its container, such as audio/mpeg." }, size: { type: "integer" },
+          characters: { type: "integer", description: "How many characters of the answer's text are read." }, complete: { type: "boolean", description: "Whether that is the whole answer." },
+        },
+      },
+    }, ({ id: runId }, call, signal) => readAloud.speak(runId, call, signal), { availability: (context) => readAloud.available(context) }),
+
+    define({
+      ...query, id: "copilot.speech.get", channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      description: "Reads the caller's choice of having each new answer of Copilot read aloud as it arrives, which is off unless they turned it on, and whether their organization lets them change it. What would read, a speech model or the device's own voice, is models.speech.get with the use copilot.speech.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: readAloudChoice,
+    }, (_input, call) => readAloud.choice(call)),
+
+    define<{ readAloud: boolean | null }>({
+      ...command, id: "copilot.speech.set", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      description: "Sets the caller's own choice of having each new answer of Copilot read aloud as it arrives: true, false, or null to take the organization's again. Refused where the organization locked the choice. It reads nothing by itself: a page reads the next answer that arrives while its person follows the conversation. Answers what copilot.speech.get would.",
+      input: { type: "object", required: ["readAloud"], additionalProperties: false, properties: { readAloud: { type: ["boolean", "null"], description: "null gives the choice back to the organization's." } } },
+      output: readAloudChoice,
+    }, ({ readAloud: value }, call) => readAloud.choose(value, call)),
 
     define<{ limit?: number }>({
       ...query, id: "copilot.session.list",

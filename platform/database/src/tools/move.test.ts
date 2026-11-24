@@ -230,6 +230,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
     { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 },
+    { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

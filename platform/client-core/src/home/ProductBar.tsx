@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { appName, type AppManifest } from "../apps";
+import { useBrand } from "../brand";
 import { useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppPanels } from "../panels";
@@ -18,8 +19,8 @@ export function ProductBar({ app, search, brand, navigation }: {
   search?: { label: string; value: string; onChange: (value: string) => void };
   /**
    * A name and a picture of the organization's own in place of the product's, for a page that is the organization's
-   * rather than a product's, as its company home is. The picture is an image's address; without one the product's
-   * mark stays beside the name.
+   * rather than a product's, as its company home is. The picture is an image's address; without one the
+   * organization's own logo stands there (brand.ts), and without that the product's mark stays beside the name.
    */
   brand?: { name: string; logo?: string | null };
   /** The page's own navigation, drawn in the middle of the bar where a product has its search, and under it on a phone. */
@@ -29,10 +30,13 @@ export function ProductBar({ app, search, brand, navigation }: {
   const locale = useLocale();
   const other = interfaceLocales().find((choice) => choice !== locale);
   const field = useRef<HTMLInputElement>(null);
+  // A page of the organization's own falls back to the organization's brand, and then shows its logo once, here.
+  const organization = useBrand();
+  const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
   return <header className={`ph-bar ${brand ? "branded" : ""}`}>
     <div className="ph-bar-start">
       <a className="ph-logo" href={appPath(app)}>
-        {brand?.logo ? <img className="ph-brand-logo" src={brand.logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
+        {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
         <span>{brand?.name ?? appName(app, locale)}</span>
       </a>
     </div>
@@ -48,7 +52,7 @@ export function ProductBar({ app, search, brand, navigation }: {
         onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
-      <AccountMenu/>
+      <AccountMenu organization={!brand}/>
     </div>
   </header>;
 }

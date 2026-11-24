@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { readReturn } from "@open-workspace/core/navigation";
 import { sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, homeApp, kindById, landingAddress, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
@@ -64,6 +65,17 @@ export function Workspace() {
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [landing, who === undefined, scope]);
+
+  // The organization's brand is worn over the interface pack for every app (brand.ts), and read again when it changes.
+  const rebrand = useRef<() => void>(undefined);
+  const brand = scope && scope !== "offline" ? brandSource() : undefined;
+  useEffect(() => {
+    if (!scope || !brand) return;
+    const { reload, stop } = followBrand(scope, brand);
+    rebrand.current = reload;
+    return () => { rebrand.current = undefined; stop(); };
+  }, [scope, brand]);
+  useLiveEvents(brand?.events ?? [], () => rebrand.current?.(), () => rebrand.current?.());
 
   const reloading = useRef<() => void>(undefined);
   useEffect(() => {

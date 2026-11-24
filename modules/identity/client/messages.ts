@@ -118,7 +118,7 @@ export default {
   "identity.connect.toolsCore": "The core tools: files, documents and sheets (recommended)",
   "identity.security.title": "Signing in and security",
   "identity.security.lead": "How you sign in to your Open Workspace account. A passkey is the safest way; a password can add a second step.",
-  "identity.security.notOwn": "Your account signs in with your organization's sign-in service, which keeps your password and second step.",
+  "identity.security.notOwn": "This account has no password or passkey of the workspace's own: it signs in another way, such as your organization's sign-in service.",
   "identity.security.boundTo": "Your account is connected to {provider}. Your organization may ask you to sign in there.",
   "identity.security.passkeys": "Passkeys",
   "identity.security.passkeysLead": "Passkeys sign you in with your fingerprint, face or screen lock. Name each one after the device it is on.",

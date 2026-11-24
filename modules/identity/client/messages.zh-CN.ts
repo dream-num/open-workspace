@@ -120,7 +120,7 @@ export default {
   "identity.connect.toolsCore": "核心工具：文件、文档和表格（推荐）",
   "identity.security.title": "登录与安全",
   "identity.security.lead": "你登录 Open Workspace 账号的方式。通行密钥最安全；密码可以加上第二步验证。",
-  "identity.security.notOwn": "你的账号通过所在组织的登录服务登录，密码和第二步验证由该服务管理。",
+  "identity.security.notOwn": "此账号没有工作区自己的密码或通行密钥：它通过其他方式登录，例如你所在组织的登录服务。",
   "identity.security.boundTo": "你的账号已关联到 {provider}。你的组织可能会要求你在那里登录。",
   "identity.security.passkeys": "通行密钥",
   "identity.security.passkeysLead": "通行密钥通过指纹、面容或屏幕锁定为你登录。请按所在设备为每个通行密钥命名。",

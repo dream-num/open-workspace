@@ -6,7 +6,8 @@ import { readFlow, type FlowNode, type Slot } from "@open-workspace/automation-c
 import { appName, apps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
-import { Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, GitBranch, GripVertical, Info, Play, Plus, Repeat } from "@open-workspace/client-core/ui/icons";
+import { Bell, Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { decisionSteps, durationParts } from "@open-workspace/automation-contracts/durable";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -34,10 +35,30 @@ export interface ChartProps {
 }
 
 /** A schedule's rule and the zone it is read in: the document's own, or the one it gets when it is turned on. */
-export function scheduleLine(definition: FlowDocument, t: (id: string) => string) {
-  const cron = (definition.schedule as { cron?: string } | undefined)?.cron ?? "";
+export function scheduleLine(definition: FlowDocument, t: (id: string, params?: Record<string, string>) => string) {
+  const schedule = definition.schedule as { cron?: string; every?: unknown; after?: unknown } | undefined;
+  const rule = schedule?.every !== undefined ? t("flows.starter.every", { duration: durationText(schedule.every, t) })
+    : schedule?.after !== undefined ? t("flows.starter.after", { duration: durationText(schedule.after, t) }) : schedule?.cron ?? "";
   const zone = (definition.document.metadata?.schedule as { timeZone?: unknown } | undefined)?.timeZone;
-  return `${cron} · ${typeof zone === "string" ? zone : t("flows.starter.scheduleOwnZone")}`;
+  return `${rule} · ${typeof zone === "string" ? zone : t("flows.starter.scheduleOwnZone")}`;
+}
+
+/** Whether a flow starts by a time: a cron expression, every so often, or some time after its last run (G4, F3). */
+export const isTimed = (definition: FlowDocument) => {
+  const schedule = definition.schedule as { cron?: unknown; every?: unknown; after?: unknown } | undefined;
+  return typeof schedule?.cron === "string" || schedule?.every !== undefined || schedule?.after !== undefined;
+};
+
+/** A length of time in words: "1 day 2 h 30 min", from an ISO 8601 duration or the DSL's parts. */
+export function durationText(value: unknown, t: (id: string, params?: Record<string, string>) => string) {
+  const parts = durationParts(value);
+  if (!parts) return typeof value === "string" ? value : JSON.stringify(value);
+  const seconds = Math.round(parts.ms / 1000);
+  const shown = [
+    parts.days ? t("flows.duration.days", { count: String(parts.days) }) : "", Math.floor(seconds / 3600) ? t("flows.duration.hours", { count: String(Math.floor(seconds / 3600)) }) : "",
+    Math.floor((seconds % 3600) / 60) ? t("flows.duration.minutes", { count: String(Math.floor((seconds % 3600) / 60)) }) : "", seconds % 60 ? t("flows.duration.seconds", { count: String(seconds % 60) }) : "",
+  ].filter(Boolean);
+  return shown.join(" ") || t("flows.duration.seconds", { count: "0" });
 }
 
 export const STARTER = "starter";
@@ -53,6 +74,7 @@ export function stepTitle(fn: string) {
 /** A step's words for a person: an AI step by its own name (Extract, Decide), any other by its capability's. */
 export function stepName(fn: string, t: (id: string) => string) {
   const id = fn.split(":")[0];
+  if (id === decisionSteps.ask.id) return t("flows.step.ask");
   return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
 }
 
@@ -91,6 +113,7 @@ function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
     for (const node of list) {
       pointers.push(node.pointer);
       if (node.kind === "loop" || node.kind === "group") visit(node.body);
+      if (node.kind === "try") { visit(node.body); visit(node.recovery); }
       if (node.kind === "branch") for (const path of node.paths) visit(path.steps);
     }
   };
@@ -179,6 +202,10 @@ export function Chart(props: ChartProps) {
     const module = id.split(".")[0];
     const app = appOfModule(module);
     const ai = isAiStep(id);
+    if (id === decisionSteps.ask.id) {
+      const asked = (node.task as { with?: { message?: unknown } }).with?.message;
+      return card(node, <Hand size={20}/>, t("flows.step.ask"), undefined, typeof asked === "string" ? asked.slice(0, 120) : "");
+    }
     const icon = ai ? <Sparkles size={20}/> : app ? <ProductIcon kind={app.id} size={24}/> : <Bolt size={20}/>;
     const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
     const line = Object.entries(input).slice(0, 2).map(([key, value]) => `${key}: ${valueLine(value, t)}`).join(" · ");
@@ -223,14 +250,30 @@ export function Chart(props: ChartProps) {
         {card(node, <Repeat size={20}/>, node.name, undefined, "")}
         <ol className="fl-seq">{sequence(node.body, node.sequence)}</ol>
       </div>;
+      case "wait": return card(node, <Clock3 size={20}/>, t("flows.step.wait"), undefined, t("flows.step.waitLine", { duration: durationText(node.task.wait, t) }));
+      case "listen": {
+        const starter = node.event ? props.starters.find((entry) => entry.type === node.event) : undefined;
+        return card(node, <Bell size={20}/>, t("flows.step.listen"), undefined, starter?.description.split(". ")[0] ?? node.event ?? "");
+      }
+      case "try": return <div className="fl-frame fl-try">
+        {card(node, <ShieldCheck size={20}/>, t("flows.step.try"), undefined, t("flows.step.tryLine"))}
+        <section className="fl-try-part" aria-label={t("flows.chart.tryBody")}>
+          <span className="fl-path-label">{t("flows.chart.tryBody")}</span>
+          <ol className="fl-seq">{sequence(node.body, node.sequence)}</ol>
+        </section>
+        <section className="fl-try-part catch" aria-label={t("flows.chart.catchBody")}>
+          <span className="fl-path-label">{t("flows.chart.catchBody")}</span>
+          <ol className="fl-seq">{sequence(node.recovery, node.handler)}</ol>
+        </section>
+      </div>;
       case "set": return card(node, <Play size={20}/>, t("flows.step.set"), undefined, valueLine((node.task as { set: unknown }).set, t).slice(0, 120));
       case "raise": return card(node, <CircleAlert size={20}/>, t("flows.step.raise"), undefined, "");
-      default: return card(node, <CircleAlert size={20}/>, node.name, undefined, t("flows.chart.unknown", { kind: node.what }));
+      case "unknown": return card(node, <CircleAlert size={20}/>, node.name, undefined, t("flows.chart.unknown", { kind: node.what }));
     }
   };
 
   const schedule = props.definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
-  const timed = typeof schedule?.cron === "string";
+  const timed = isTimed(props.definition);
   const type = schedule?.on?.one?.with?.type as string | undefined;
   const starter = type ? props.starters.find((entry) => entry.type === type) : undefined;
   const starterProblems = findings.get(STARTER) ?? [];

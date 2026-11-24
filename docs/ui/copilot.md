@@ -31,11 +31,22 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The panel starts below Workspace’s 60px editor header. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
 
-This layout applies to the Docs desktop editor at widths of at least 1024px. Smaller windows, Sheets, Slides, other apps and standalone Copilot use their existing layouts.
+This layout applies to the Docs, Sheets and Slides desktop editors at widths of at least 1024px. Smaller windows, other apps and standalone Copilot use their existing layouts.
 
-## Not measured
+## Gemini in Sheets and Slides, its conversations and its settings, measured on 2026-11-24
 
-The narrow Docs panel, the Sheets and Slides panels, history (≡) and settings still need a signed-in comparison.
+Read at a viewport of 1440×803, light theme, in a new spreadsheet, a new presentation and a document; nothing was asked. The account was the personal Google account signed in to the owner's Chrome that day, which has Gemini, and not the Business Plus test organization, whose session was not open there. Slides' panel agrees with the one measured in Docs in the test organization the day before. Since replicating follows the Plus edition, these measures are to be read once more in the test organization before C1 is closed.
+
+| Part | Gemini |
+| --- | --- |
+| Slides | The same panel as in Docs: 412px wide, white, radius 16px, 1px `#e1e3e1`; a head of 32px round buttons (≡, View, Close) and "Gemini"; "Redesign your presentation" over suggestion rows 378×40; the composer 378×94 with Add files, Tools, Match presentation and Submit, each 32×32 |
+| Sheets | The same parts in a wider panel: 576px at this window, radius 16px, 1px `#e1e3e1`; a "Beta" mark after "Gemini" in 500 12px/16px `#0b57d0`; "Generate a custom spreadsheet"; suggestion rows 534×40, radius 8px, their text 500 12px/16px `#444746`; the composer 534×94 with Add files (32×32), a chip for the sheet in context and a "Build" chip (60×32 on `#f0f4f9`, radius 16px), and Submit |
+| Conversations (≡) | The head becomes Back, New conversation and Close, 32px each. Three groups, "Recents", "More suggestions" and "Gems", headed in 500 12px/16px `#1f1f1f` with a "View all" chip at the right (67×24, radius 12px, padding 0 12px); under them rows 40px high across the panel with padding 0 16px and 14px/20px text; then Settings, Send feedback and Report as rows of the same kind |
+| Settings | Back, "Settings" in 500 16px/24px, and two rows of 40px: History, and Personalization with a "New" mark |
+
+Against these the workspace differs in three places, each on purpose. Its panel is 412px wide in all three editors, where Gemini's is wider in Sheets, so that a conversation does not reflow when a person moves between files. Its list of conversations has no suggestions and no Gems: a person's standing instructions are their agent.md, opened from the panel's head, where Gemini keeps Gems and Personalization under Settings. It has no Settings view of its own: what Gemini puts there, history and personalization, are the panel's Conversations and agent.md.
+
+Narrow windows follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)); Google's editors have no page for a phone browser.
 
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 

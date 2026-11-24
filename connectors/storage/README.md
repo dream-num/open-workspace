@@ -24,7 +24,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| N1 | Verified and write-once blobs, Drive and Office integration, migration and shared-store qualification (AT-14) | in progress ([#6](https://github.com/dream-num/open-workspace/issues/6)) |
+| N1 | Verified and write-once blobs, Drive and Office integration, migration and shared-store qualification (AT-14) | done, on a directory and on SeaweedFS. The run on a cloud store is left to [the second phase](../../docs/roadmap.md#the-second-phase) ([decision 0065](../../docs/decisions/0065-the-second-phase-has-one-list.md)) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

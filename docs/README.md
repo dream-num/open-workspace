@@ -10,7 +10,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
 | How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md), [several machines](design/cluster.md), [models](design/models.md), [voice input](design/voice-input.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
-| What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
+| What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status, and the one list of what is left to the second phase |
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
 | What do we use from others, and under which license | [licenses.md](licenses.md) | The inventory, by [decision 0019](decisions/0019-licenses.md); `pnpm check` refuses a license the rule does not allow |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
@@ -91,6 +91,7 @@ Decisions so far:
 | [0062](decisions/0062-phone-layouts-follow-the-design-standard.md) | On a phone the default client follows the design standard, the tokens and Material Design 3 for compact windows, held by the end-to-end tests; Google's phone page is compared only where one exists |
 | [0063](decisions/0063-voice-listening-states-follow-the-design-standard.md) | The voice input's idle state is compared with Google Docs and Chat; its listening states follow the design standard and are held by tests |
 | [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) | Chat's load test (CAT-27) and Knowledge's ten million passages (KNO-050) are measured, missed on the reference runner, and left to the second phase with what they need |
+| [0065](decisions/0065-the-second-phase-has-one-list.md) | What is left to the second phase is kept in one list in the roadmap; shared storage's run on a cloud store joins it, and N1 is done without it |
 
 ## Rules
 

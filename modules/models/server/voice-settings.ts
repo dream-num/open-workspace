@@ -4,6 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { MODEL_USE_ID } from "@open-workspace/server-core/models";
 import type { ModelPolicy } from "./policy.ts";
 import type { ModelsRepository } from "./repository.ts";
 
@@ -22,7 +23,7 @@ export const voiceKeys = {
   engines: "models.voice.engines", engine: "models.voice.engine", ending: "models.voice.ending", silence: "models.voice.silence",
   maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
   companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
-  onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService",
+  onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService", tidy: "models.voice.tidy",
 } as const;
 
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
@@ -85,6 +86,17 @@ export const voiceSettings: ServerConfigDefinition[] = [{
   key: voiceKeys.monthlySeconds, version: 1, type: "integer", minimum: 0, label: "Voice input: monthly budget in seconds",
   description: "The seconds of audio the organization may have turned into text by speech models in a calendar month (UTC); 0 sets no limit. Used up, voice input is refused with the reason until the month ends; recognition on the device does not count.",
   default: 0, scopes: ["organization"], effect: "live",
+}, {
+  // Tidying (V5, VOI-013). Off until an administrator names a use: configuring a fast model turns nothing on by
+  // itself (decision 0054), and the use `models.voiceTidy` has its own switch besides, in Admin › Apps › AI models.
+  key: voiceKeys.tidy, version: 1, type: "list", label: "Voice input: tidy what was said",
+  description: "The voice uses whose transcripts a fast text model tidies before they are sent, by their ids, such as copilot.voice: filler words and false starts removed, punctuation fixed, no word added and the meaning kept. The model is sent the words said and nothing else. The person sees the result as a proposal and can go back to what they said. Empty unless set, so tidying is off.",
+  default: [], scopes: ["organization"], effect: "live",
+  normalize(value: ConfigValue) {
+    const wrong = (value as string[]).find((entry) => !MODEL_USE_ID.test(entry));
+    if (wrong) throw new WorkspaceError("invalid_input", `${voiceKeys.tidy} lists uses by their ids, such as copilot.voice, not "${wrong}".`);
+    return value;
+  },
 }];
 
 /** What applies to one person's voice input now, from the settings of their organization and their own. */
@@ -96,6 +108,8 @@ export interface VoiceChoices {
   maxSeconds: number;
   language?: string;
   companyOnly: boolean;
+  /** The voice uses whose transcripts are tidied before they are sent. */
+  tidy: string[];
   may: { ending: boolean; silence: boolean };
 }
 
@@ -103,10 +117,10 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   const at = placesOf(context.workspace, context.actor.id);
   const reader = await configuration.snapshot(at);
   const read = async <T extends ConfigValue>(key: string) => (await reader.resolve(key, at)) as { value?: T; locked?: object };
-  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService] = await Promise.all([
+  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService, tidy] = await Promise.all([
     read<string[]>(voiceKeys.engines), read<VoiceEngine>(voiceKeys.engine), read<VoiceEnding>(voiceKeys.ending), read<number>(voiceKeys.silence),
     read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<boolean>(voiceKeys.companyOnly),
-    read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService),
+    read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService), read<string[]>(voiceKeys.tidy),
   ]);
   // What the deployment offers and the organization kept, then the organization's two switches: the device unless
   // turned off, the vendor's service only when turned on.
@@ -116,7 +130,7 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   return {
     engines: [...engines.filter((engine) => engine === first), ...engines.filter((engine) => engine !== first)],
     ending: ending.value ?? "send", silenceSeconds: silence.value ?? 0, maxSeconds: max.value ?? 120,
-    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false,
+    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false, tidy: tidy.value ?? [],
     may: { ending: !ending.locked, silence: !silence.locked },
   };
 }

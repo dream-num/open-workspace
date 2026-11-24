@@ -96,6 +96,8 @@ export interface VoiceOptions {
   repository: ModelsRepository;
   configuration: ConfigurationService;
   audit: AuditRepository;
+  /** Whether what is said into a voice use is tidied for the caller before it is sent (tidy.ts, VOI-013). */
+  tidies?(use: string, context: ExecutionContext): Promise<boolean>;
   now?(): number;
   /** How long a session may go without audio, and how long a socket may wait for its `start`. */
   idleMs?: number;
@@ -223,7 +225,9 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     };
     try {
       const { engine } = await choose(use, context, choices, input);
-      return { ...base, state: "ready", engine };
+      // The words of an end-to-end encrypted conversation stay on the device: they are never tidied by a model.
+      const tidy = !input.encrypted && await options.tidies?.(input.use, context);
+      return { ...base, state: "ready", engine, ...(tidy ? { tidy } : {}) };
     } catch (error) {
       const refusal = refusalOf(error);
       if (!refusal) throw error;

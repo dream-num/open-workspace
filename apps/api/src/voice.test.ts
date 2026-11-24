@@ -466,7 +466,7 @@ test("a person's choices are capabilities over HTTP and MCP, and nothing offered
 
   // The settings are the organization's like every setting, with where each value comes from.
   const listed = ((await capability("admin.setting.list", { scope: "organization" })).body as { key: string; effective: { value: unknown; source: string } }[]).filter((entry) => entry.key.startsWith("models.voice."));
-  assert.deepEqual(listed.map((entry) => entry.key).sort(), ["models.voice.companyOnly", "models.voice.ending", "models.voice.engine", "models.voice.engines", "models.voice.language", "models.voice.maxSeconds", "models.voice.messageMaxSeconds", "models.voice.monthlySeconds", "models.voice.onDevice", "models.voice.silence", "models.voice.vendorService"]);
+  assert.deepEqual(listed.map((entry) => entry.key).sort(), ["models.voice.companyOnly", "models.voice.ending", "models.voice.engine", "models.voice.engines", "models.voice.language", "models.voice.maxSeconds", "models.voice.messageMaxSeconds", "models.voice.monthlySeconds", "models.voice.onDevice", "models.voice.silence", "models.voice.tidy", "models.voice.vendorService"]);
   await setting("models.voice.silence", 2);
   assert.deepEqual(listed.find((entry) => entry.key === "models.voice.engines")!.effective, { key: "models.voice.engines", value: ["server", "device"], source: "default" });
 });

@@ -9,6 +9,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
+import { tidying, tidyUse } from "./tidy.ts";
 import { voicePolicy, voiceSettings } from "./voice-settings.ts";
 import { serveVoice } from "./voice.ts";
 
@@ -25,6 +26,8 @@ export const models: ServerModule = {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS], provides: [MODELS], events: modelEvents,
     configuration: voiceSettings,
+    // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
+    models: [tidyUse],
   },
   start(context, services) {
     const { config, modules = [] } = context;
@@ -35,12 +38,13 @@ export const models: ServerModule = {
     const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
     const configuration = services.get(CONFIGURATION);
     const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: withPrivateConnections(voicePolicy(configuration, repository), configuration) });
-    const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG) });
+    const tidy = tidying({ models: calls.service, uses, configuration });
+    const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG), tidies: tidy.on });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities],
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities, ...tidy.capabilities],
       close: () => voice.close(),
     }));
   },

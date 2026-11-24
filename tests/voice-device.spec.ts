@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { turnOnWithDefaults } from "./support/features";
 import { SERVER } from "./support/workspace";
 
 /*
@@ -35,6 +36,8 @@ test.beforeAll(async () => {
   const { id } = await call("models.connection.create", { name: "Local voice stand-in", preset: "openai", address: speech, key: "stub-speech-key-for-tests" });
   assert.equal((await call("models.connection.test", { id })).ok, true);
   await call("models.default.set", { kind: "transcription", model: { connection: id, model: "gpt-realtime-whisper" } });
+  // A default is only proposed (decision 0054): the fixture's voice input is turned on with it.
+  await turnOnWithDefaults(call, ["modelsfixture.dictation"]);
 });
 test.afterAll(async () => { await close?.(); });
 test.describe.configure({ mode: "serial" });

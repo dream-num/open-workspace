@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 import { synthesizedMicrophone } from "./support/microphone";
+import { turnOff, turnOnWithDefaults } from "./support/features";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 
 /*
@@ -52,6 +53,7 @@ async function use(admin: Page, id: string, change: object) {
   await call(admin, "models.use.update", { use: id, expectedVersion: found.version, ...change });
 }
 
+const CHAT_FEATURES = ["chat.dictation", "chat.voiceTranscripts"];
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
@@ -65,6 +67,9 @@ test.beforeAll(async ({ browser }) => {
   ears = made.id;
   expect((await call<{ ok: boolean }>(hedy, "models.connection.test", { id: ears })).ok).toBe(true);
   await call(hedy, "models.default.set", { kind: "transcription", model: { connection: ears, model: "gpt-realtime-whisper" } });
+  // A default is only proposed (decision 0054): Chat's voice features are turned on with it, then the transcripts get
+  // the model that reads a whole recording.
+  await turnOnWithDefaults((id, input) => call(hedy, id, input), CHAT_FEATURES);
   await use(hedy, "chat.voiceMessage", { model: { connection: ears, model: "whisper-1" } });
 });
 test.beforeEach(async () => {
@@ -77,6 +82,7 @@ test.afterAll(async () => {
     // The organization is left as it was found, for the cases of other files.
     await use(hedy, "chat.voice", { enabled: true }).catch(() => {});
     await use(hedy, "chat.voiceMessage", { model: null }).catch(() => {});
+    await turnOff((id, input) => call(hedy, id, input), CHAT_FEATURES).catch(() => {});
     await setting(hedy, "chat.voiceMessages", true).catch(() => {});
     await setting(hedy, "models.voice.onDevice", true).catch(() => {});
     if (ears) await call(hedy, "models.connection.remove", { id: ears }).catch(() => {});

@@ -3,8 +3,8 @@ import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SERVER } from "./support/workspace";
 
 /*
- * Admin › Apps › AI models (A1), on the server that runs for the tests and so has the fixture module that declares two
- * uses of models. A stand-in provider (support/model-stub.mjs) answers for every model: no real provider is called and
+ * Admin › Apps › AI models (A1, A6), on the server that runs for the tests and so has the fixture module that declares
+ * uses of models and three AI features: one the quick set-up proposes, one that runs by itself, one it does not propose. A stand-in provider (support/model-stub.mjs) answers for every model: no real provider is called and
  * no real key is typed. The person of a workspace of one's own administers the deployment, and adds the connection.
  */
 
@@ -20,9 +20,12 @@ async function capability(request: APIRequestContext, id: string, input: object 
   const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
   return { status: response.status(), body: await response.json() };
 }
-/** Leaves the models as a deployment starts: no connection, every use on and unassigned. */
+/** Leaves the models as a deployment starts: no connection, every feature off, every use on and unassigned. */
 async function clean(request: APIRequestContext) {
   for (const connection of (await capability(request, "models.connection.list")).body as { id: string }[]) await capability(request, "models.connection.remove", { id: connection.id });
+  for (const feature of ((await capability(request, "models.feature.list")).body.features ?? []) as { id: string; enabled: boolean; version: number }[]) {
+    if (feature.enabled) await capability(request, "models.feature.disable", { feature: feature.id, expectedVersion: feature.version });
+  }
   for (const use of ((await capability(request, "models.use.list")).body.uses ?? []) as { id: string; enabled: boolean; model?: object; fallbacks: object[]; version: number }[]) {
     if (!use.enabled || use.model || use.fallbacks.length) await capability(request, "models.use.update", { use: use.id, expectedVersion: use.version, enabled: true, model: null, fallbacks: [] });
   }
@@ -70,7 +73,10 @@ async function connect(page: Page) {
   return row;
 }
 
-test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async ({ page, request }) => {
+/** The row of a feature of the test fixture on the Features tab. */
+const fixtureRow = (page: Page, name: string) => page.getByRole("table", { name: "AI features of modelsfixture" }).locator("tbody tr[data-feature]").filter({ hasText: name });
+
+test("one connection is added and tested and the defaults are chosen: nothing is on until the quick set-up turns on what it proposes; the key is never shown again (AI-01)", async ({ page, request }) => {
   await openAiModels(page);
   await expect(page.getByText("No model provider is connected yet.")).toBeVisible();
   // Policies come with A2: the tab is there, greyed, and says so.
@@ -79,6 +85,8 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
   const row = await connect(page);
   await expect(row).toContainText("Leaves the company");
   await expect(row).toContainText("eu-west");
+  // A connection turns nothing on, and the page says so, offering the quick set-up.
+  await expect(page.getByText("Adding a connection turns no AI feature on.")).toBeVisible();
 
   // The models were fetched with what the catalog says each can do.
   await tab(page, "Models").click();
@@ -87,25 +95,45 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
   await expect(models.getByRole("row").filter({ hasText: "whisper-1" })).toContainText("Transcription");
   await expect(models.getByRole("row").filter({ hasText: /^gpt-4\.1Stand-in/ })).toContainText("ChatToolsStructured outputReads images");
 
-  // Before any default, the fixture's feature is not offered, and says why.
-  await tab(page, "Uses").click();
-  const uses = page.getByRole("table", { name: "Uses of modelsfixture" });
-  const summaries = uses.getByRole("row").filter({ hasText: "Test summaries" });
-  await expect(summaries).toContainText("No model is chosen for Test summaries, and no chat model is the default.");
-  // Five defaults: one connection is then enough for every use.
+  // The defaults, at the top of Features, are proposals: with all five chosen, no feature is on and none is offered.
+  await tab(page, "Features").click();
   for (const [kind, model] of [["Chat", "gpt-4.1"], ["Fast", "gpt-4.1-mini"], ["Vision", "gpt-4.1"], ["Embeddings", "text-embedding-3-small"], ["Transcription", "whisper-1"]]) {
     const select = page.getByRole("combobox", { name: `Default ${kind} model` });
     await select.selectOption({ label: `${model} · Stand-in` });
     await expect(select).toHaveValue(new RegExp(`/${model.replaceAll(".", "\\.")}$`));
   }
-  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
-  await expect(uses.getByRole("row").filter({ hasText: "Test index" })).toContainText("Ready · text-embedding-3-small · Stand-in");
-  await expect(page.getByRole("combobox", { name: "Model for Test summaries" })).toHaveValue("");
+  const summaries = fixtureRow(page, "Test summaries");
+  await expect(summaries).toContainText("Proposed: gpt-4.1 · Stand-in");
+  await expect(summaries).toContainText("When asked");
+  await expect(summaries).toContainText("Sends what a person types or says");
+  await expect(summaries.getByRole("switch", { name: "Turn on Test summaries" })).not.toBeChecked();
+  await expect(fixtureRow(page, "Test indexing")).toContainText("Runs by itself");
+  expect((await summarize(request)).status).toBe(403);
+  expect(await toolNames(request)).not.toContain("modelsfixture_text_summarize");
 
-  // The use works without being assigned, and its call is in Usage.
+  // The quick set-up: ticked where the module proposes it and it runs when asked, never what runs by itself.
+  await page.getByRole("button", { name: "Quick set-up" }).click();
+  const setUp = page.getByRole("dialog", { name: "Quick set-up" });
+  await expect(setUp.getByRole("checkbox", { name: /^Test summaries/ })).toBeChecked();
+  await expect(setUp.getByRole("checkbox", { name: /^Test indexing/ })).not.toBeChecked();
+  await expect(setUp.getByRole("checkbox", { name: /^Test voice input/ })).not.toBeChecked();
+  await expect(setUp.getByRole("checkbox", { name: /^Transcripts of voice messages/ })).not.toBeChecked();
+  await expect(setUp.getByRole("listitem").filter({ hasText: "Test summaries" })).toContainText("Proposed: gpt-4.1 · Stand-in");
+  await setUp.getByRole("button", { name: "Turn on the ticked features" }).click();
+  await expect(setUp).toBeHidden();
+
+  // The ticked feature works with the model shown; the one that runs by itself is still off.
+  await expect(summaries.getByRole("switch", { name: "Turn on Test summaries" })).toBeChecked();
+  await expect(summaries).toContainText("Ready");
+  await expect(summaries).toContainText("gpt-4.1 · Stand-in");
+  await expect(fixtureRow(page, "Test indexing").getByRole("switch", { name: "Turn on Test indexing" })).not.toBeChecked();
   expect(await summarize(request)).toEqual({ status: 200, body: { summary: "Answer from gpt-4.1: The team agreed to ship on Friday." } });
+  // Each feature turned on is in the audit log, as from the list.
+  const audited = (await capability(request, "admin.audit.list", { capability: "models.feature.enable", limit: 50 })).body as { operation?: { resource?: { id: string } } }[];
+  expect(audited.map((record) => record.operation?.resource?.id)).toContain("modelsfixture.summaries");
+
+  // Its call is in Usage, newest first.
   await tab(page, "Usage").click();
-  // Newest first: the call just made.
   const newest = page.getByRole("table", { name: "Usage" }).locator("tbody tr").first();
   await expect(newest).toContainText("modelsfixture.summary");
   await expect(newest).toContainText("Answered");
@@ -124,13 +152,19 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, usage records both (AI-02)", async ({ page, request }) => {
   await openAiModels(page);
   await connect(page);
-  await tab(page, "Uses").click();
-  // Test summaries gets gpt-4.1, with gpt-4.1-mini to fall back on.
-  await page.getByRole("combobox", { name: "Model for Test summaries" }).selectOption({ label: "gpt-4.1 · Stand-in" });
+  await tab(page, "Features").click();
+  // Test summaries is turned on with gpt-4.1, chosen since no default proposes one, then gets gpt-4.1-mini to fall back on.
+  await fixtureRow(page, "Test summaries").getByRole("switch", { name: "Turn on Test summaries" }).check();
+  const turnOn = page.getByRole("dialog", { name: "Turn on Test summaries" });
+  await expect(turnOn.getByRole("button", { name: "Turn on", exact: true })).toBeDisabled();
+  await turnOn.getByLabel("Model for Test summaries").selectOption({ label: "gpt-4.1 · Stand-in" });
+  await turnOn.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(turnOn).toBeHidden();
+  await page.getByRole("button", { name: "Details of Test summaries" }).click();
   await expect(page.getByRole("combobox", { name: "Model for Test summaries" })).toHaveValue(/\/gpt-4\.1$/);
   await page.getByRole("combobox", { name: "Add a fallback for Test summaries" }).selectOption({ label: "gpt-4.1-mini · Stand-in" });
-  const summaries = page.getByRole("table", { name: "Uses of modelsfixture" }).getByRole("row").filter({ hasText: "Test summaries" });
-  await expect(summaries.getByRole("listitem")).toHaveText(["gpt-4.1-mini · Stand-in"]);
+  const use = page.getByRole("table", { name: "AI features of modelsfixture" }).locator("tr.md-use-row").filter({ hasText: "modelsfixture.summary" });
+  await expect(use.getByRole("listitem")).toHaveText(["gpt-4.1-mini · Stand-in"]);
 
   await script("gpt-4.1", [{ status: 500 }]);
   expect((await summarize(request, "Minutes")).body.summary).toBe("Answer from gpt-4.1-mini: Minutes");
@@ -155,19 +189,28 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   await expect(rows.filter({ hasNotText: "Rate-limited" })).toHaveCount(0);
 });
 
-test("a use turned off: its feature is shown off with the reason, and its capability is not offered (AI-03)", async ({ page, request }) => {
+test("a feature turned off is shown off with the reason, and its capability is not offered; on again with the model proposed (AI-03)", async ({ page, request }) => {
   await openAiModels(page);
   await connect(page);
-  await tab(page, "Uses").click();
+  await tab(page, "Features").click();
   await page.getByRole("combobox", { name: "Default Chat model" }).selectOption({ label: "gpt-4.1 · Stand-in" });
-  const summaries = page.getByRole("table", { name: "Uses of modelsfixture" }).getByRole("row").filter({ hasText: "Test summaries" });
-  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
+  const summaries = fixtureRow(page, "Test summaries");
+  const toggle = summaries.getByRole("switch", { name: "Turn on Test summaries" });
+  await expect(summaries).toContainText("Proposed: gpt-4.1 · Stand-in");
+  // Turning it on opens its uses with the model proposed, which is confirmed.
+  await toggle.check();
+  const turnOn = page.getByRole("dialog", { name: "Turn on Test summaries" });
+  await expect(turnOn.getByLabel("Model for Test summaries")).toHaveValue(/\/gpt-4\.1$/);
+  await expect(turnOn).toContainText("It runs when a person or a program asks.");
+  await turnOn.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(toggle).toBeChecked();
+  await expect(summaries).toContainText("Ready");
   expect(await toolNames(request)).toContain("modelsfixture_text_summarize");
 
-  await page.getByRole("switch", { name: "Use AI for Test summaries" }).uncheck();
-  await expect(page.getByRole("switch", { name: "Use AI for Test summaries" })).not.toBeChecked();
-  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models.";
-  await expect(summaries).toContainText(reason);
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+  await expect(summaries).toContainText("Off");
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
 
   // Programs see the same: the capability is not ready, says why, is refused, and MCP does not list it.
   const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json() as { id: string; availability: object }[];
@@ -175,8 +218,9 @@ test("a use turned off: its feature is shown off with the reason, and its capabi
   expect(await summarize(request)).toEqual({ status: 403, body: expect.objectContaining({ code: "not_enabled", message: reason }) });
   expect(await toolNames(request)).not.toContain("modelsfixture_text_summarize");
 
-  // On again, it is offered again.
-  await page.getByRole("switch", { name: "Use AI for Test summaries" }).check();
-  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
+  // On again, with the model it held proposed, it is offered again.
+  await toggle.check();
+  await page.getByRole("dialog", { name: "Turn on Test summaries" }).getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(toggle).toBeChecked();
   expect((await summarize(request)).status).toBe(200);
 });

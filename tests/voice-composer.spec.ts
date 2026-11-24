@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { turnOnWithDefaults } from "./support/features";
 
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream"] } });
 let origin: string, speech: string;
@@ -65,14 +66,16 @@ test.beforeEach(async ({ page }) => {
   if (process.env.WORKSPACE_TEST_SYNTHETIC_MIC === "1") await synthesized(page);
 });
 test.describe.configure({ mode: "serial" });
-test("a disabled microphone explains the missing model, then keyboard dictation uses genuine browser capture and preserves Chinese text at the cursor", async ({ page }) => {
+test("a disabled microphone explains that voice input is off, then keyboard dictation uses genuine browser capture and preserves Chinese text at the cursor", async ({ page }) => {
   await page.goto(pageUrl());
   const mic = page.getByRole("button", { name: "Start voice input" });
   await expect(mic).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("status")).toContainText("No model is chosen");
+  await expect(page.getByRole("status")).toContainText("Test voice input is turned off for your organization");
   const { id } = await call("models.connection.create", { name: "Local voice stand-in", preset: "openai", address: speech, key: "stub-speech-key-for-tests" });
   assert.equal((await call("models.connection.test", { id })).ok, true);
   await call("models.default.set", { kind: "transcription", model: { connection: id, model: "gpt-realtime-whisper" } });
+  // A default is only proposed (decision 0054): the fixture's voice input is turned on with it.
+  await turnOnWithDefaults(call, ["modelsfixture.dictation"]);
   await call("models.voice.set", { use: "modelsfixture.voice", language: "zh-CN", ending: "review" });
   await stub("say", { language: "zh", text: "用 React 写页面。" });
   await page.context().grantPermissions(["microphone"], { origin });

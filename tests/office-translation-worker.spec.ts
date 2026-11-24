@@ -14,6 +14,9 @@ test("AI-07: an interrupted editor request resumes one translated copy through t
   const use = "translation.document";
   const assignment = async () => (await http("models.use.list")).uses.find((entry: { id: string }) => entry.id === use);
   const previous = await assignment();
+  // The feature document translation belongs to, turned on with each translator in turn (decision 0054), and left as found.
+  const feature = async () => (await http("models.feature.list")).features.find((entry: { id: string }) => entry.id === "translation.documents") as { version: number; enabled: boolean };
+  const wasOn = (await feature()).enabled;
   const glossary = "travel-" + Date.now();
   await http("localization.glossary.save", { id: glossary, from: "en", to: "fr", expectedVersion: 0, terms: [{ source: "Rocket", target: "Fusée" }] });
   const source = await http("office.document.create", { kind: "doc", name: "Travel " + glossary, text: "# Rocket" });
@@ -29,6 +32,7 @@ test("AI-07: an interrupted editor request resumes one translated copy through t
       connections.push(connection.id);
       expect((await http("models.connection.test", { id: connection.id })).ok).toBe(true);
       await http("models.use.update", { use, expectedVersion: (await assignment()).version, enabled: true, model: { connection: connection.id, model }, fallbacks: [] });
+      await http("models.feature.enable", { feature: "translation.documents", expectedVersion: (await feature()).version, uses: [{ use, model: { connection: connection.id, model } }] });
 
       const received: { key: string; task: string }[] = [];
       const endpoint = "**/workspace-api/capabilities/translation.document.create";
@@ -78,6 +82,7 @@ test("AI-07: an interrupted editor request resumes one translated copy through t
       }
     }
   } finally {
+    if (!wasOn && (await feature()).enabled) await http("models.feature.disable", { feature: "translation.documents", expectedVersion: (await feature()).version });
     await http("models.use.update", { use, expectedVersion: (await assignment()).version, enabled: previous.enabled, model: previous.model ?? null, fallbacks: previous.fallbacks });
     for (const id of connections) await http("models.connection.remove", { id });
     await stub.close();

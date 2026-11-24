@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
+import { turnOff, turnOnWithDefaults } from "./support/features";
 import { SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
@@ -27,6 +28,14 @@ async function capability(request: APIRequestContext, id: string, input: object 
   const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
   return { status: response.status(), body: await response.json() };
 }
+/** A capability's answer, which must not be a refusal: for the features' helpers (support/features.ts). */
+const ok = (request: APIRequestContext) => async (id: string, input: object) => {
+  const answer = await capability(request, id, input);
+  expect(answer.status, `${id}: ${JSON.stringify(answer.body)}`).toBe(200);
+  return answer.body;
+};
+/** The features these tests turn on, beyond Copilot itself: off again when they end. */
+const VOICE_FEATURES = ["copilot.dictation", "models.tidying", "copilot.answersAloud"];
 /** Leaves the profile and the policy as a deployment starts. */
 async function cleanProfile(request: APIRequestContext) {
   await capability(request, "copilot.profile.update", { scope: "person", items: { name: null, language: null, style: null, instructions: null } });
@@ -54,8 +63,11 @@ test.beforeAll(async ({ request }) => {
   connection = made.body.id;
   await capability(request, "models.connection.test", { id: connection });
   expect((await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } })).status).toBe(200);
+  // A default is only proposed (decision 0054): Copilot and the fixture's tool it calls are turned on with it.
+  await turnOnWithDefaults(ok(request), ["copilot.assistant", "modelsfixture.summaries"]);
 });
 test.afterAll(async ({ request }) => {
+  await turnOff(ok(request), ["copilot.assistant", "modelsfixture.summaries", ...VOICE_FEATURES]);
   await cleanProfile(request);
   await capability(request, "models.connection.remove", { id: connection });
   await stub.close();
@@ -286,14 +298,16 @@ test.describe("voice input in the composer (V2)", () => {
     ears = made.body.id;
     expect((await capability(request, "models.connection.test", { id: ears })).body.ok).toBe(true);
     expect((await capability(request, "models.default.set", { kind: "transcription", model: { connection: ears, model: "gpt-realtime-whisper" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), ["copilot.dictation"]);
   }
 
   test("the microphone stands in the composer and says why it cannot listen; with a speech model, a spoken prompt is sent with the open sheet and shown as spoken (VAT-01)", async ({ page, request }) => {
     const sheet = await budget(request, page);
     const side = await openPanel(page);
-    // No speech model yet: the microphone is there, disabled, with the reason as its tooltip, and the card keeps its size.
+    // Voice input not turned on yet: the microphone is there, disabled, with the reason as its tooltip, and the card keeps its size.
+    await turnOff(ok(request), ["copilot.dictation"]);
     await expect(mic(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(mic(page)).toHaveAttribute("title", /No model is chosen/);
+    await expect(mic(page)).toHaveAttribute("title", /Voice input in Copilot is turned off for your organization/);
     await expect(side.locator(".cp-composer")).toHaveCSS("height", "94px");
     await speechModel(request);
     await mic(page).focus();
@@ -461,6 +475,7 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     ears = made.body.id;
     expect((await capability(request, "models.connection.test", { id: ears })).body.ok).toBe(true);
     expect((await capability(request, "models.default.set", { kind: "transcription", model: { connection: ears, model: "gpt-realtime-whisper" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), ["copilot.dictation"]);
   }
 
   type Voice = { name: string; lang: string; localService: boolean; default?: boolean };
@@ -513,11 +528,13 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     await capability(request, "copilot.speech.set", { readAloud: null });
     await setForOrganization(request, "models.voice.tidy", []);
     for (const kind of ["fast", "speech"]) expect((await capability(request, "models.default.set", { kind, model: null })).status).toBe(200);
+    await turnOff(ok(request), VOICE_FEATURES);
   });
   test.afterEach(async ({ request }) => {
     await capability(request, "copilot.speech.set", { readAloud: null });
     await setForOrganization(request, "models.voice.tidy", []);
     for (const kind of ["fast", "speech"]) await capability(request, "models.default.set", { kind, model: null });
+    await turnOff(ok(request), VOICE_FEATURES);
     if (ears) await capability(request, "models.connection.remove", { id: ears });
     ears = "";
     await speech?.close();
@@ -526,6 +543,7 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
   test("V5-04: with tidying on, what was said waits in the composer tidied, with the words as said beside it; Undo brings them back, nothing is sent until Send, and the model saw the words said alone (VOI-013)", async ({ page, request }) => {
     await speechModel(request);
     expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), ["models.tidying"]);
     await setForOrganization(request, "models.voice.tidy", [VOICE]);
     await page.goto("/");
     const side = await openPanel(page);
@@ -576,6 +594,7 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
   test("V5-04: an answer of the model with words that were not said is not taken, and with tidying off no model is asked: the words go at once, as they were said (VOI-013, VOI-002)", async ({ page, request }) => {
     await speechModel(request);
     expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), ["models.tidying"]);
     await setForOrganization(request, "models.voice.tidy", [VOICE]);
     await page.goto("/");
     const side = await openPanel(page);
@@ -670,7 +689,7 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     await script([{ text: "The costs add up to **1300**." }]);
     await ask(page, "What do the costs add up to?");
     await expect(readButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(readButton(page)).toHaveAttribute("title", /No model is chosen for Copilot answers read aloud.*This device has no voice of its own that reads on the device/);
+    await expect(readButton(page)).toHaveAttribute("title", /Copilot answers read aloud is turned off for your organization.*This device has no voice of its own that reads on the device/);
     await readButton(page).click({ force: true });
     await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
     expect(await voiceFixture(page)).toEqual({ said: [], speaking: false });
@@ -688,6 +707,7 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     // A device with a voice of its own: the organization's speech model still reads first.
     await deviceVoices(page, [{ name: "On-device voice", lang: "en-US", localService: true }]);
     expect((await capability(request, "models.default.set", { kind: "speech", model: { connection, model: "tts-1" } })).status).toBe(200);
+    await turnOnWithDefaults(ok(request), ["copilot.answersAloud"]);
     await page.goto("/");
     const side = await openPanel(page);
     await script([{ toolCalls: [{ name: "drive_file_list", arguments: {} }] }, { text: "You have **no** files." }]);

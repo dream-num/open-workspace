@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
+import { test } from "node:test";
+import { parseJoinToken, type ClusterRole } from "@open-workspace/core/cluster";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { memoryAudit } from "../audit.ts";
+import { sealer } from "../config/secrets.ts";
+import { callNode, startAgent, startMember, type NodeIdentity } from "./control.ts";
+import { makeJoinRequest, openJoinAnswer } from "./join.ts";
+import { memoryCluster } from "./repository.ts";
+import { createClusterService } from "./service.ts";
+import { makeNodeKeys } from "./x509.ts";
+
+/*
+ * Machines speaking over TLS with certificates on both sides (N2): an `api` machine's control listener keeps a
+ * `media` machine's row alive, the `api` calls the `media` machine at its own address through the roster (CL-03), and
+ * a machine removed while it runs is refused at once by the listener and stops at its next heartbeat (CL-04).
+ */
+
+const olga: ExecutionContext = { workspace: "default", actor: { id: "olga", name: "Olga", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
+const FEATURES = ["drive"];
+
+const freePort = () => new Promise<number>((resolve, reject) => {
+  const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as { port: number };
+    server.close(() => resolve(port));
+  });
+});
+
+async function cluster(t: test.TestContext) {
+  const service = createClusterService({
+    repository: memoryCluster(), audit: memoryAudit(), sealer: sealer(randomBytes(32)), version: "1.0.0", features: FEATURES,
+    stores: { database: "postgres", objects: "s3" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }),
+  });
+  // The first machine, as `init` makes it: it holds the stores and runs the control listener.
+  const keys = makeNodeKeys();
+  const port = await freePort();
+  const control = `127.0.0.1:${port}`;
+  const first = await service.registerFirst({ name: "api-1", roles: ["api", "collab", "worker"], address: control, publicKey: keys.publicKey });
+  const api: NodeIdentity = {
+    cluster: first.cluster.id, node: first.node.id, name: "api-1", roles: first.node.roles, address: control,
+    certificate: first.node.certificate, privateKey: keys.privateKey, authority: first.authority, control: [],
+  };
+  const member = await startMember({ cluster: service, identity: api, listen: { host: "127.0.0.1", port } });
+  t.after(() => member.close());
+  const join = async (roles: ClusterRole[], name: string) => {
+    const token = parseJoinToken((await service.createToken(olga, { roles })).token)!;
+    const made = makeJoinRequest(token, { name, roles, address: "127.0.0.1:4999", version: "1.0.0", features: FEATURES });
+    const answer = await service.join(made.request);
+    const given = openJoinAnswer(answer, token, made.request.claims, made.exchangeKey);
+    const identity: NodeIdentity = {
+      cluster: answer.cluster, node: answer.node, name, roles, address: made.request.claims.address, certificate: answer.certificate,
+      privateKey: made.privateKey, authority: answer.authority, control: given.control,
+    };
+    return { identity, given };
+  };
+  return { service, api, control, join };
+}
+
+test("CL-03: a media machine joins, keeps its row through a control listener, and a call from an api machine through it works", async (t) => {
+  const { service, api, join } = await cluster(t);
+  const { identity, given } = await join(["media"], "media-1");
+  assert.deepEqual(given.environment, {}, "no database, object store or secret key");
+  let removed = false;
+  const rooms: unknown[] = [];
+  const agent = await startAgent({
+    identity, listen: { host: "127.0.0.1", port: 0 }, load: () => ({ rooms: rooms.length }), removed: () => { removed = true; },
+    handlers: { "/media/rooms": (input) => { rooms.push(input); return { room: `room-${rooms.length}` }; } },
+  });
+  t.after(() => agent.close());
+  // The api picks the media machine from the roster and calls it at its address, pinned to the machine it chose.
+  const [media] = await service.routable("media");
+  assert.equal(media.id, identity.node);
+  const reached = await callNode<{ room: string }>(api, `127.0.0.1:${agent.port}`, "/media/rooms", { call: "c1" }, { node: media.id });
+  assert.deepEqual([reached.status, reached.body], [200, { room: "room-1" }]);
+  assert.equal((await service.view()).nodes.find((node) => node.id === identity.node)?.load.rooms, 0, "its load came with its heartbeat");
+  await agent.beat();
+  assert.equal((await service.view()).nodes.find((node) => node.id === identity.node)?.load.rooms, 1);
+
+  // Another machine without the stores cannot call it, nor can anyone whose certificate the authority did not sign.
+  const other = await join(["recorder"], "recorder-1");
+  const refused = await callNode(other.identity, `127.0.0.1:${agent.port}`, "/media/rooms", {}, { node: media.id });
+  assert.equal(refused.status, 403);
+  const stranger = { ...api, ...makeNodeKeys() };
+  await assert.rejects(callNode({ ...stranger, certificate: api.certificate }, `127.0.0.1:${agent.port}`, "/media/rooms", {}));
+  // A machine that answers with another machine's certificate is not the one called.
+  await assert.rejects(callNode(api, `127.0.0.1:${agent.port}`, "/media/rooms", {}, { node: other.identity.node }), /is not/);
+  assert.equal(removed, false);
+});
+
+test("CL-04: a machine removed while it runs is refused at once by the control listener, and stops at its next heartbeat", async (t) => {
+  const { service, control, join } = await cluster(t);
+  const { identity } = await join(["media"], "media-2");
+  let removed = false;
+  const agent = await startAgent({ identity, listen: { host: "127.0.0.1", port: 0 }, handlers: {}, removed: () => { removed = true; } });
+  t.after(() => agent.close());
+  assert.equal((await callNode(identity, control, "/cluster/roster")).status, 200);
+  await service.remove(olga, identity.node);
+  const refused = await callNode<{ message: string }>(identity, control, "/cluster/roster");
+  assert.deepEqual([refused.status, /removed/.test(refused.body.message)], [403, true], "at once: the listener asks the roster on each request");
+  assert.equal(await agent.beat(), false);
+  assert.equal(removed, true);
+  await assert.rejects(callNode(identity, `127.0.0.1:${agent.port}`, "/anything", {}), "its own agent stopped listening");
+});
+
+test("a machine leaves by itself through the control listener, and is gone from the roster", async (t) => {
+  const { service, control, join } = await cluster(t);
+  const { identity } = await join(["speech"], "speech-1");
+  assert.equal((await callNode(identity, control, "/cluster/leave", {})).status, 200);
+  assert.equal((await service.view()).nodes.find((node) => node.id === identity.node)?.state, "left");
+  assert.equal((await callNode(identity, control, "/cluster/heartbeat", {})).status, 403);
+});

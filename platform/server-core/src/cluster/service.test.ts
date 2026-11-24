@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import { parseJoinToken, type ClusterRole, type JoinRequest } from "@open-workspace/core/cluster";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { memoryAudit } from "../audit.ts";
+import { sealer } from "../config/secrets.ts";
+import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "./join.ts";
+import { memoryCluster } from "./repository.ts";
+import { createClusterService, JoinRefused } from "./service.ts";
+import { makeAuthority, fingerprintOf, verifyIssued } from "./x509.ts";
+
+/*
+ * Joining and the roster with the stores in memory (N2): each refusal of CL-02 and CL-08 said and audited, what a
+ * media machine and an api machine are each given (CL-03), and a removed machine's tasks given back (CL-04). The same
+ * through HTTP on both databases is apps/api/src/cluster.test.ts; machines speaking over TLS is control.test.ts.
+ */
+
+const olga: ExecutionContext = { workspace: "default", actor: { id: "olga", name: "Olga", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
+const FEATURES = ["drive", "office", "admin"];
+const STORES = { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://workspace:pw@db:5432/workspace", WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "b", WORKSPACE_SECRET_KEY: "key" };
+
+function setup(options: { database?: string; objects?: string } = {}) {
+  let clock = Date.now();
+  const repository = memoryCluster(() => clock);
+  const audit = memoryAudit();
+  const released: string[] = [];
+  const cluster = createClusterService({
+    repository, audit, sealer: sealer(randomBytes(32)), version: "1.2.0", features: FEATURES,
+    stores: { database: options.database ?? "postgres", objects: options.objects ?? "s3" },
+    handOver: () => ({ ...STORES }),
+    release: async (node) => { released.push(node); return 1; },
+  });
+  const claims = (roles: ClusterRole[], change: Partial<{ name: string; version: string; features: string[] }> = {}) =>
+    ({ name: change.name ?? `machine-${roles.join("-")}`, roles, address: "127.0.0.1:4100", version: change.version ?? "1.2.0", features: change.features ?? FEATURES });
+  const refusals = async () => (await audit.list({ workspace: "default", capability: "workspace.cluster.join", limit: 50 })).map((record) => [record.outcome, record.operation?.cluster?.refusal]);
+  return { repository, audit, cluster, claims, refusals, released, tick: (ms: number) => { clock += ms; } };
+}
+
+const refused = async (work: Promise<unknown>, refusal: string) => {
+  await assert.rejects(work, (error: unknown) => error instanceof JoinRefused && error.refusal === refusal && error.message.length > 20);
+};
+
+test("CL-02: a token used twice, expired, for a role it does not name, or presented to another cluster is refused with the reason, and audited", async () => {
+  const { cluster, claims, refusals, tick } = setup();
+  const { token } = await cluster.createToken(olga, { roles: ["media"] });
+  const parsed = parseJoinToken(token)!;
+  const first = makeJoinRequest(parsed, claims(["media"]));
+  const answer = await cluster.join(first.request);
+  assert.ok(openJoinAnswer(answer, parsed, first.request.claims, first.exchangeKey));
+
+  await refused(cluster.join(makeJoinRequest(parsed, claims(["media"], { name: "second" })).request), "token_used");
+
+  const late = parseJoinToken((await cluster.createToken(olga, { roles: ["media"], expiresInMinutes: 1 })).token)!;
+  tick(61_000);
+  await refused(cluster.join(makeJoinRequest(late, claims(["media"], { name: "late" })).request), "token_expired");
+
+  const narrow = parseJoinToken((await cluster.createToken(olga, { roles: ["media"] })).token)!;
+  await refused(cluster.join(makeJoinRequest(narrow, claims(["media", "recorder"], { name: "wider" })).request), "role_not_allowed");
+
+  // A token of another cluster: this one has never seen it and says so.
+  const elsewhere = { cluster: "another-cluster-id-000", secret: "s".repeat(43), fingerprint: fingerprintOf(makeAuthority("x").certificate) };
+  await refused(cluster.join(makeJoinRequest(elsewhere, claims(["media"], { name: "lost" })).request), "cluster_mismatch");
+
+  // The secret itself is never sent: a request that only knows which token, not its secret, is refused.
+  const revoked = await cluster.createToken(olga, { roles: ["media"] });
+  const forged: JoinRequest = makeJoinRequest({ ...parseJoinToken(revoked.token)!, secret: "x".repeat(43) }, claims(["media"], { name: "forger" })).request;
+  forged.lookup = makeJoinRequest(parseJoinToken(revoked.token)!, claims(["media"])).request.lookup;
+  await refused(cluster.join(forged), "proof_invalid");
+  await cluster.revokeToken(olga, revoked.view.id);
+  await refused(cluster.join(makeJoinRequest(parseJoinToken(revoked.token)!, claims(["media"], { name: "after" })).request), "token_revoked");
+
+  assert.deepEqual(await refusals(), [
+    ["forbidden", "token_revoked"], ["forbidden", "proof_invalid"], ["forbidden", "cluster_mismatch"], ["forbidden", "role_not_allowed"],
+    ["forbidden", "token_expired"], ["forbidden", "token_used"], ["done", undefined],
+  ]);
+  assert.deepEqual((await cluster.listTokens()).map((entry) => entry.state).sort(), ["expired", "revoked", "usable", "used"]);
+});
+
+test("CL-02: the joining machine refuses an answer from a cluster whose authority is not the token's", async () => {
+  const { cluster, claims } = setup();
+  const parsed = parseJoinToken((await cluster.createToken(olga, { roles: ["media"] })).token)!;
+  const made = makeJoinRequest(parsed, claims(["media"]));
+  const answer = await cluster.join(made.request);
+  const impostor = { ...parsed, fingerprint: fingerprintOf(makeAuthority("impostor").certificate) };
+  assert.throws(() => openJoinAnswer(answer, impostor, made.request.claims, made.exchangeKey), JoinAnswerRefused);
+  // A configuration changed on the way is refused too: the authority signed it.
+  const tampered = { ...answer, sealed: { ...answer.sealed, data: Buffer.from("{}").toString("base64url") } };
+  assert.throws(() => openJoinAnswer(tampered, parsed, made.request.claims, made.exchangeKey), /not signed/);
+});
+
+test("CL-08: a machine of another version, or with other features, is refused with the reason", async () => {
+  const { cluster, claims, refusals } = setup();
+  const parsed = parseJoinToken((await cluster.createToken(olga, { roles: ["media"], uses: 3 })).token)!;
+  await assert.rejects(cluster.join(makeJoinRequest(parsed, claims(["media"], { version: "1.3.0" })).request), (error: JoinRefused) =>
+    error.refusal === "version_mismatch" && error.code === "conflict" && error.message.includes("1.2.0") && error.message.includes("1.3.0"));
+  await assert.rejects(cluster.join(makeJoinRequest(parsed, claims(["media"], { features: ["drive", "office", "chat"] })).request), (error: JoinRefused) =>
+    error.refusal === "features_mismatch" && /lacks admin/.test(error.message) && /has chat/.test(error.message));
+  assert.deepEqual(await refusals(), [["conflict", "features_mismatch"], ["conflict", "version_mismatch"]]);
+  assert.equal((await cluster.listTokens())[0].usesLeft, 3, "a refused machine does not use the token");
+});
+
+test("CL-03: a media machine receives no database, object store or secret key; an api machine receives them", async () => {
+  const { cluster, claims } = setup();
+  const first = await cluster.registerFirst({ name: "first", roles: ["api", "collab", "worker"], address: "10.0.0.1:3011", publicKey: makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, claims(["api"])).request.claims.publicKey });
+  assert.equal(first.node.state, "active");
+  const media = parseJoinToken((await cluster.createToken(olga, { roles: ["media"] })).token)!;
+  const made = makeJoinRequest(media, claims(["media"]));
+  const answer = await cluster.join(made.request);
+  const given = openJoinAnswer(answer, media, made.request.claims, made.exchangeKey);
+  assert.deepEqual(given.environment, {});
+  assert.deepEqual(given.control, ["10.0.0.1:3011"], "it is told where to keep its row alive");
+  assert.ok(!JSON.stringify(answer).includes("postgres://"), "nothing of the stores travels, sealed or not");
+  assert.equal(verifyIssued(answer.authority, answer.certificate)?.node, answer.node);
+
+  const api = parseJoinToken((await cluster.createToken(olga, { roles: ["api"] })).token)!;
+  const second = makeJoinRequest(api, claims(["api"]));
+  assert.deepEqual(openJoinAnswer(await cluster.join(second.request), api, second.request.claims, second.exchangeKey).environment, STORES);
+});
+
+test("CL-03: on a cluster that keeps its data on one machine, only the optional services may join", async () => {
+  const { cluster, claims } = setup({ database: "sqlite", objects: "local" });
+  await assert.rejects(cluster.createToken(olga, { roles: ["worker"] }), /PostgreSQL/);
+  const media = parseJoinToken((await cluster.createToken(olga, { roles: ["media", "worker"].slice(0, 1) as ClusterRole[] })).token)!;
+  const made = makeJoinRequest(media, claims(["media"]));
+  assert.ok(await cluster.join(made.request));
+  assert.equal((await cluster.view()).stores.shared, false);
+});
+
+test("CL-04 and CL-12: the roster gives work to machines heard from; one removed is refused at once and its tasks go back", async () => {
+  const { cluster, claims, released, tick, audit } = setup();
+  const parsed = parseJoinToken((await cluster.createToken(olga, { roles: ["api"], uses: 2 })).token)!;
+  const one = await cluster.join(makeJoinRequest(parsed, claims(["api"], { name: "one" })).request);
+  const two = await cluster.join(makeJoinRequest(parsed, claims(["api"], { name: "two" })).request);
+  assert.deepEqual((await cluster.routable("api")).map((node) => node.name).sort(), ["one", "two"], "a machine that joined is given work at once");
+  const serialOf = async (id: string) => (await cluster.view()).nodes.find((node) => node.id === id)!.certificate.serial;
+  assert.equal((await cluster.authenticate(await serialOf(one.node)))?.id, one.node);
+
+  tick(20_000);
+  await cluster.heartbeat(two.node, { cpu: 0.5 });
+  tick(15_000);
+  assert.deepEqual((await cluster.routable("api")).map((node) => node.name), ["two"], "silent for thirty seconds, one is given no new work");
+  assert.equal((await cluster.view()).nodes.find((node) => node.name === "one")?.reachable, false);
+
+  const removed = await cluster.remove(olga, two.node);
+  assert.equal(removed.state, "removed");
+  assert.equal(await cluster.authenticate(await serialOf(two.node)), undefined, "refused at once");
+  assert.deepEqual(released, [two.node], "what it held goes back to the queues");
+  await assert.rejects(cluster.heartbeat(two.node), /removed/);
+  assert.deepEqual((await cluster.routable("api")).map((node) => node.name), []);
+  // Its name is free again, for a machine that joins anew.
+  const again = await cluster.createToken(olga, { roles: ["api"] });
+  assert.ok(await cluster.join(makeJoinRequest(parseJoinToken(again.token)!, claims(["api"], { name: "two" })).request));
+  assert.ok((await audit.list({ workspace: "default", limit: 50 })).every((record) => !JSON.stringify(record).includes("postgres://")));
+});
+
+test("the cluster keeps the version and features of the machine that runs alone, and keeps its own while others run", async () => {
+  const repository = memoryCluster();
+  const make = (version: string) => createClusterService({
+    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features: FEATURES, stores: { database: "postgres", objects: "s3" }, handOver: () => ({}),
+  });
+  const older = make("1.0.0");
+  const made = await older.ensure();
+  assert.equal(made.version, "1.0.0");
+  assert.equal((await make("1.1.0").adopt()).version, "1.1.0", "one machine upgraded carries its cluster");
+  const keys = makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, { name: "x", roles: ["api"], address: "a:1", version: "", features: [] }).request.claims.publicKey;
+  const first = await make("1.1.0").registerFirst({ name: "first", roles: ["api"], address: "10.0.0.1:3011", publicKey: keys });
+  assert.equal((await make("1.2.0").adopt("someone-else")).version, "1.1.0", "with another machine running, the cluster stays");
+  assert.equal((await make("1.2.0").adopt(first.node.id)).version, "1.2.0", "the running machine is this one");
+});

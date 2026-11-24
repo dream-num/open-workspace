@@ -180,7 +180,7 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
       <label className="og-check"><input type="checkbox" checked={transfer} onChange={(event) => setTransfer(event.target.checked)}/>
         {t("organization.users.transferDrive")}</label>
       {transfer && <label className="og-field">{t("organization.users.transferTo")}
-        <select value={successor} onChange={(event) => setSuccessor(event.target.value)} required>
+        <select aria-label={t("organization.users.transferTo")} value={successor} onChange={(event) => setSuccessor(event.target.value)} required>
           <option value="" disabled>{t("organization.users.transferChoose")}</option>
           {others.map((candidate) => <option key={candidate.userId} value={candidate.userId}>{candidate.name}{candidate.email ? ` (${candidate.email})` : ""}</option>)}
         </select></label>}

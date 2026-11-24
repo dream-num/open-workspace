@@ -85,5 +85,5 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - Settled in W3: a small container of our own, not `redi` ([decision 0008](../../docs/decisions/0008-own-module-container.md))
 - How a module that is installed but turned off for an organization keeps its capabilities in the catalog as `not_enabled` (W6)
-- The cursor over the outbox follows its sequence. With PostgreSQL a transaction that commits after a later one may take a lower number, and a reader reading at that moment can step past it (it is still delivered). Reading in commit order comes with the bus of several machines (N3)
+- The cursor over the outbox follows its sequence. With PostgreSQL a transaction that commits after a later one may take a lower number; since N6 the outbox's `following` reads only below the number of every publisher still under way, so a cursor never steps past an event that may still commit ([database design](../database/DESIGN.md#how-it-works))
 - A subscription narrowed to a folder takes what is about the folder and what names it in its data, such as the files made directly in it; what is made in a folder inside it does not name it. Narrowing to everything below a folder needs the authorization service to answer where a resource sits, which it does not offer other modules yet

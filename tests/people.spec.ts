@@ -107,7 +107,8 @@ test("a guest is offered only the people of the places they share (PAT-02)", asy
 
 /** Opens the Share dialog of a file in the folder the page shows, once who has access has arrived. */
 async function shareDialog(page: Page, name: string) {
-  await page.getByRole("gridcell", { name, exact: true }).or(page.getByRole("row", { name, exact: true })).click({ button: "right" });
+  // In the grid the cards sit in a row that takes their name too: the card is the last of the two.
+  await page.getByRole("gridcell", { name, exact: true }).or(page.getByRole("row", { name, exact: true })).last().click({ button: "right" });
   await menuItem(page, "Share").hover();
   await page.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: `Share \u201c${name}\u201d` });

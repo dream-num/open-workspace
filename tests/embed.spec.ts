@@ -223,8 +223,10 @@ test("an app opens, edits and saves a document in its WebView without a browser 
     }, EMBED_APP_BRIDGE.android);
     const page = await webView.newPage();
     const scopedHeaders: Promise<Record<string, string>>[] = [];
+    const unscoped: Promise<Record<string, string>>[] = [];
     page.on("request", (request) => {
-      if (request.url().startsWith(PAGE + "/workspace-api/")) scopedHeaders.push(request.allHeaders());
+      if (request.url().startsWith(PAGE + "/workspace-api/embed/")) scopedHeaders.push(request.allHeaders());
+      else if (request.url().startsWith(PAGE + "/workspace-api/")) unscoped.push(request.allHeaders());
     });
     const fromPage = () => page.evaluate(() => (window as unknown as { fromPage: EmbedFrameMessage[] }).fromPage);
     const types = async () => (await fromPage()).map((message) => message.type);
@@ -249,7 +251,8 @@ test("an app opens, edits and saves a document in its WebView without a browser 
     await test.info().attach("webview-editor-390.png", { body: await page.screenshot(), contentType: "image/png" });
 
     // The person edits; the page saves by itself and tells the app.
-    await page.locator(".emb-canvas canvas:visible").last().click({ position: { x: 120, y: 60 } });
+    // The phone's document editor starts editing on a second tap at the text, which is drawn 48px into the canvas.
+    await page.locator(".emb-canvas canvas").last().dblclick({ position: { x: 108, y: 48 } });
     await page.keyboard.press("End");
     await page.keyboard.type(" Seen on site");
     await expect.poll(async () => JSON.stringify((await content()).snapshot), { timeout: 30_000 }).toContain("Seen on site");
@@ -268,7 +271,8 @@ test("an app opens, edits and saves a document in its WebView without a browser 
     await tell({ protocol: EMBED_PROTOCOL, type: "close" });
     await expect.poll(async () => (await fromPage()).filter((message) => message.type === "closed").length).toBe(2);
 
-    // Every request the WebView made carried the session alone, and that session lists nothing of Drive.
+    // Every request for the file carried the session alone, and that session lists nothing of Drive. The page's other
+    // reads, such as its language before a file is open, carry no cookie and nothing that would answer them.
     const seen = await Promise.all(scopedHeaders);
     expect(seen.length).toBeGreaterThan(2);
     for (const headers of seen) {
@@ -276,6 +280,7 @@ test("an app opens, edits and saves a document in its WebView without a browser 
       expect(headers.authorization?.startsWith("Bearer owe_")).toBe(true);
       expect(headers["x-workspace-embed-audience"]).toBe(`app:${client}`);
     }
+    for (const headers of await Promise.all(unscoped)) expect([headers.cookie, headers.authorization]).toEqual([undefined, undefined]);
     expect((await page.request.post(api("capabilities/drive.file.list"), { data: {}, headers: { Authorization: `Bearer ${renewed.token}` } })).status()).toBe(401);
 
     // The same address in a browser, with no app around it, waits for nobody.

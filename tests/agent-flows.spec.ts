@@ -89,7 +89,7 @@ test.describe("The Workspace Agent and flows", () => {
     const main = page.getByRole("main", { name: "Agent" });
     const waiting = main.locator("li").filter({ hasText: "Run Send the signed contract to finance" }).first();
     await expect(waiting).toBeVisible();
-    await expect(main.getByText("Read 1 sources")).toBeVisible();
+    await expect(waiting.getByText("Read 1 sources").or(main.getByText("Read 1 sources")).first()).toBeVisible();
     expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
     // Her yes starts the run as hers.
     await waiting.getByRole("button", { name: "Accept" }).click();
@@ -131,9 +131,12 @@ test.describe("The Workspace Agent and flows", () => {
     const main = page.getByRole("main", { name: "Agent" });
     const every = main.getByRole("checkbox", { name: "Every flow" });
     await expect(every).not.toBeChecked();
-    await every.check();
+    // The box shows the state the server answers, so it is clicked rather than checked.
+    await every.click();
+    await expect(every).toBeChecked();
     await expect.poll(async () => (await capability<{ flows: string[] }>(request, "copilot.approvals.get")).body.flows).toEqual(["*"]);
-    await every.uncheck();
+    await every.click();
+    await expect(every).not.toBeChecked();
     await expect.poll(async () => (await capability<{ flows: string[] }>(request, "copilot.approvals.get")).body.flows).toEqual([]);
   });
 });

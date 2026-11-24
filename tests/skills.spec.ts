@@ -78,7 +78,9 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   const skill = page.getByRole("region", { name });
   const toggle = skill.getByRole("switch", { name: `Turn on ${name}` });
   await expect(toggle).not.toBeChecked();
-  await toggle.check();
+  // The switch shows the state the server answers, so it is clicked rather than checked.
+  await toggle.click();
+  await expect(toggle).toBeChecked();
   await expect(skill.getByRole("status")).toHaveText("Turned on.");
   await expect(skill.getByText(`In Copilot, type @${name} or ask for this kind of work.`)).toBeVisible();
 
@@ -97,7 +99,8 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
 
   // Turned off, @ no longer offers it.
   await page.getByRole("tab", { name: "Skills" }).click();
-  await page.getByRole("switch", { name: `Turn on ${name}` }).uncheck();
+  await page.getByRole("switch", { name: `Turn on ${name}` }).click();
+  await expect(page.getByRole("switch", { name: `Turn on ${name}` })).not.toBeChecked();
   await page.getByRole("tab", { name: "Conversations" }).click();
   await composer.fill("@Weekly");
   await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);

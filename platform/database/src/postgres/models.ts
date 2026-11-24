@@ -1,7 +1,7 @@
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import {
-  connectionRow, connectionValues, defaultRow, defaultValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
-  type ConnectionRow, type DefaultRow, type ModelRow, type UsageRow, type UseRow,
+  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
+  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
 } from "../schema/models.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -59,6 +59,25 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       values.push(limit);
       return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);
     },
+    calls: async (on, workspace, since) => Object.fromEntries((await on.query<{ use_id: string; calls: number | string }>(
+      "SELECT use_id, COUNT(*) AS calls FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY use_id", [workspace, since])).rows.map((row) => [row.use_id, Number(row.calls)])),
+    features: async (on, workspace) => (await on.query<FeatureRow>("SELECT * FROM models_features WHERE workspace_id = $1 ORDER BY feature_id", [workspace])).rows.map(featureRow),
+    feature: async (on, workspace, id) => {
+      const row = (await on.query<FeatureRow>("SELECT * FROM models_features WHERE workspace_id = $1 AND feature_id = $2", [workspace, id])).rows[0];
+      return row && featureRow(row);
+    },
+    async putFeature(on, entry) {
+      await on.query(`INSERT INTO models_features (workspace_id, feature_id, enabled, noticed, version, changed_at, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (workspace_id, feature_id) DO UPDATE SET enabled = excluded.enabled, noticed = excluded.noticed, version = excluded.version,
+          changed_at = excluded.changed_at, changed_by = excluded.changed_by`, featureValues(entry));
+    },
+    arrivals: async (on) => (await on.query<ArrivalRow>("SELECT * FROM models_feature_arrivals ORDER BY feature_id")).rows.map(arrivalRow),
+    async putArrival(on, entry) {
+      await on.query(`INSERT INTO models_feature_arrivals (feature_id, arrived_at, announced) VALUES ($1, $2, $3)
+        ON CONFLICT (feature_id) DO UPDATE SET arrived_at = excluded.arrived_at, announced = excluded.announced`, arrivalValues(entry));
+    },
+    pendingMoves: async (on) => (await on.query<{ workspace_id: string }>("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id")).rows.map((row) => row.workspace_id),
+    async moved(on, workspace) { await on.query("DELETE FROM models_feature_moves WHERE workspace_id = $1", [workspace]); },
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
   });

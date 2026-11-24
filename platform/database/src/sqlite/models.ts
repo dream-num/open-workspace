@@ -1,7 +1,7 @@
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import {
-  connectionRow, connectionValues, defaultRow, defaultValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
-  type ConnectionRow, type DefaultRow, type ModelRow, type UsageRow, type UseRow,
+  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
+  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
 } from "../schema/models.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -34,6 +34,17 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const addUsage = sql(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
     duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
+  const calls = sql("SELECT use_id, COUNT(*) AS calls FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY use_id");
+  const features = sql("SELECT * FROM models_features WHERE workspace_id = ? ORDER BY feature_id");
+  const feature = sql("SELECT * FROM models_features WHERE workspace_id = ? AND feature_id = ?");
+  const putFeature = sql(`INSERT INTO models_features (workspace_id, feature_id, enabled, noticed, version, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, feature_id) DO UPDATE SET enabled = excluded.enabled, noticed = excluded.noticed, version = excluded.version,
+      changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
+  const arrivals = sql("SELECT * FROM models_feature_arrivals ORDER BY feature_id");
+  const putArrival = sql(`INSERT INTO models_feature_arrivals (feature_id, arrived_at, announced) VALUES (?, ?, ?)
+    ON CONFLICT (feature_id) DO UPDATE SET arrived_at = excluded.arrived_at, announced = excluded.announced`);
+  const pendingMoves = sql("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id");
+  const moved = sql("DELETE FROM models_feature_moves WHERE workspace_id = ?");
   return repositoryOf<ModelsRepository>(database, {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),
     connection: (id) => { const row = connection.get(id) as ConnectionRow | undefined; return row && connectionRow(row); },
@@ -50,6 +61,14 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putUse: (entry) => void putUse.run(...useValues(entry)),
     audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
+    calls: (workspace, since) => Object.fromEntries((calls.all(workspace, since) as { use_id: string; calls: number }[]).map((row) => [row.use_id, Number(row.calls)])),
+    features: (workspace) => (features.all(workspace) as FeatureRow[]).map(featureRow),
+    feature: (workspace, id) => { const row = feature.get(workspace, id) as FeatureRow | undefined; return row && featureRow(row); },
+    putFeature: (entry) => void putFeature.run(...featureValues(entry)),
+    arrivals: () => (arrivals.all() as ArrivalRow[]).map(arrivalRow),
+    putArrival: (entry) => void putArrival.run(...arrivalValues(entry)),
+    pendingMoves: () => (pendingMoves.all() as { workspace_id: string }[]).map((row) => row.workspace_id),
+    moved: (workspace) => void moved.run(workspace),
     usage: (workspace, { use: useId, outcome, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];

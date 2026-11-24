@@ -2,7 +2,7 @@ import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
-  ConnectionHealth, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelRef, UsageOutcome, UsageRecord, UseSetting,
+  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelRef, UsageOutcome, UsageRecord, UseSetting,
 } from "@open-workspace/models-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -81,10 +81,42 @@ const tables = (big: string) => `
   CREATE INDEX models_usage_workspace ON models_usage (workspace_id, at);
 `;
 
+/*
+ * AI features an administrator turns on (A6, decision 0054). An organization's switch of each feature; the features
+ * the deployment has had, to tell a later one apart; and the organizations that existed when this step was installed,
+ * whose features the models module turns on once from what they used then (point 6): a use that was on and resolved
+ * to a model keeps it. Only an organization that could have used a model is written down: one with a use of its own
+ * chosen, or any while the deployment had a default. A new database has neither, nor has an organization made later,
+ * and those start with every feature off.
+ */
+const features = (big: string) => `
+  CREATE TABLE models_features (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    feature_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    noticed INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, feature_id)
+  );
+  CREATE TABLE models_feature_arrivals (
+    feature_id TEXT PRIMARY KEY,
+    arrived_at ${big} NOT NULL,
+    announced INTEGER NOT NULL
+  );
+  CREATE TABLE models_feature_moves (
+    workspace_id TEXT PRIMARY KEY
+  );
+  INSERT INTO models_feature_moves (workspace_id) SELECT id FROM workspaces
+    WHERE EXISTS (SELECT 1 FROM models_defaults) OR EXISTS (SELECT 1 FROM models_uses WHERE models_uses.workspace_id = workspaces.id);
+`;
+
 export const modelsMigrations: Migration[] = [
   { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
   { id: 161, name: "the seconds of audio of a call", sqlite: "ALTER TABLE models_usage ADD COLUMN audio_seconds REAL;", postgres: "ALTER TABLE models_usage ADD COLUMN audio_seconds DOUBLE PRECISION;" },
+  { id: 178, name: "AI features an administrator turns on, and the organizations whose features are kept on", sqlite: features("INTEGER"), postgres: features("BIGINT") },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -150,3 +182,13 @@ export const usageRow = (row: UsageRow): UsageRecord => ({
   ...(row.detail !== null ? { detail: row.detail } : {}), requestId: row.request_id, attempt: Number(row.attempt),
   ...(row.audio_seconds !== null && row.audio_seconds !== undefined ? { audioSeconds: Number(row.audio_seconds) } : {}),
 });
+
+export interface FeatureRow { workspace_id: string; feature_id: string; enabled: number | boolean; noticed: number | boolean; version: number; changed_at: number | string; changed_by: string }
+export const featureValues = (entry: FeatureSetting) => [entry.workspace, entry.feature, entry.enabled ? 1 : 0, entry.noticed ? 1 : 0, entry.version, entry.changedAt, entry.changedBy];
+export const featureRow = (row: FeatureRow): FeatureSetting => ({
+  workspace: row.workspace_id, feature: row.feature_id, enabled: Boolean(row.enabled), noticed: Boolean(row.noticed), version: Number(row.version),
+  changedAt: Number(row.changed_at), changedBy: row.changed_by,
+});
+export interface ArrivalRow { feature_id: string; arrived_at: number | string; announced: number | boolean }
+export const arrivalValues = (entry: FeatureArrival) => [entry.feature, entry.arrivedAt, entry.announced ? 1 : 0];
+export const arrivalRow = (row: ArrivalRow): FeatureArrival => ({ feature: row.feature_id, arrivedAt: Number(row.arrived_at), announced: Boolean(row.announced) });

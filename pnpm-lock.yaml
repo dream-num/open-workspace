@@ -690,6 +690,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/protocol-a2a':
+        specifier: workspace:*
+        version: link:../../protocols/a2a
       '@open-workspace/protocol-ag-ui':
         specifier: workspace:*
         version: link:../../protocols/ag-ui
@@ -1417,6 +1420,18 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../intl
+
+  protocols/a2a:
+    dependencies:
+      '@open-workspace/automation-contracts':
+        specifier: workspace:*
+        version: link:../../modules/automation/contracts
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   protocols/ag-ui:
     dependencies:

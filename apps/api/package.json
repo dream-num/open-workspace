@@ -28,6 +28,7 @@
     "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/protocol-a2a": "workspace:*",
     "@open-workspace/protocol-ag-ui": "workspace:*",
     "@open-workspace/protocol-http": "workspace:*",
     "@open-workspace/protocol-mcp": "workspace:*",

@@ -154,7 +154,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   async function toolsFor(live: Live, module: string | undefined): Promise<AgentTool[]> {
     const catalog = await registry.catalog({ ...acting(live) });
     const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot");
-    const first = (entry: CatalogEntry) => entry.module === module ? 0 : entry.module === "drive" ? 1 : 2;
+    // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
+    // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
+    // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
+    const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
+    const asked = stems(live.record.prompt);
+    const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
+    const first = (entry: CatalogEntry) => entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
     return [...offered].sort((left, right) => first(left) - first(right)).slice(0, MAX_TOOLS).map((entry): AgentTool => ({
       name: toolName(entry.id), capability: entry.id, description: entry.description, input: entry.input, effect: entry.effect,
       async execute(_call, input) {

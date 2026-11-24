@@ -629,4 +629,7 @@ export default {
   "admin.setting.identity.credentialAttempts.description": "服务账号的凭据连续出示错误多少次后，后续尝试会被暂时拒绝。同一地址允许的次数是它的十倍。",
   "admin.setting.identity.credentialLockoutSeconds.label": "失败次数过多后的首次延迟",
   "admin.setting.identity.credentialLockoutSeconds.description": "服务账号的凭据出示错误次数过多后，尝试会被拒绝多少秒。之后每失败一次，延迟加倍，最长 15 分钟。",
+  "admin.module.nextcloud": "Nextcloud",
+  "admin.setting.nextcloud.address.label": "Nextcloud 地址",
+  "admin.setting.nextcloud.address.description": "贵组织的 Nextcloud 的访问地址，例如 https://cloud.example.com。成员在那里连接各自的账号，并将其中的文件以只读方式挂载到云端硬盘。位于专用网络的 Nextcloud 还需要设置 WORKSPACE_WEBHOOKS_PRIVATE_ADDRESSES。",
 } satisfies Record<string, string>;

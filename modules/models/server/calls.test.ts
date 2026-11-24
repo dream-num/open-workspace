@@ -17,7 +17,7 @@ import type { ModelConnection } from "./repository.ts";
 
 /*
  * A call (calls.ts) against the stand-in provider of tests/support, started as a process of its own: the use resolved
- * to its model or its kind's default, the connection's queue, fallbacks, Retry-After and usage (AI-02).
+ * to the model confirmed for it (never its kind's default, decision 0054), the connection's queue, fallbacks, Retry-After and usage (AI-02).
  */
 
 const stubPath = fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url));
@@ -137,19 +137,21 @@ test("an answer streams, a schema gets JSON that fits it, and tools come back as
   assert.deepEqual([tooled.finish, tooled.toolCalls.map((call) => [call.name, call.input])], ["tool-calls", [["find_file", { name: "stub" }]]]);
 });
 
-test("a use without a model takes its kind's default; one turned off, without a model, or not built yet is unavailable with the reason", async () => {
+test("a use takes the model confirmed for it and never its kind's default; one turned off, without a model, or not built yet is unavailable with the reason", async () => {
   const { service, repository } = await setUp();
-  assert.deepEqual(await service.available("knowledge.embedding", context), {
-    state: "not_configured", reason: "No model is chosen for Search, and no embedding model is the default. An administrator chooses one in Admin › Apps › AI models.",
-  });
+  const unconfigured = { state: "not_configured", reason: "No model that can serve Search is chosen for it. An administrator chooses one in Admin › Apps › AI models › Features." };
+  assert.deepEqual(await service.available("knowledge.embedding", context), unconfigured);
+  // A default is what Admin proposes when a feature is turned on, not a reason for a use to work (decision 0054).
   await repository.putDefault({ kind: "embedding", model: { connection: "c1", model: "text-embedding-3-small" }, changedAt: 1, changedBy: "ada" });
+  assert.deepEqual(await service.available("knowledge.embedding", context), unconfigured);
+  await repository.putUse({ workspace: "default", use: "knowledge.embedding", enabled: true, model: { connection: "c1", model: "text-embedding-3-small" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
   assert.deepEqual(await service.available("knowledge.embedding", context), { state: "ready" });
   const vectors = await service.embed({ use: "knowledge.embedding", values: ["agenda", "minutes"] }, context);
   assert.deepEqual(vectors.embeddings, [[6, 3, 1], [7, 3, 1]]);
 
   await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 2, changedBy: "ada" });
   const off = await service.available("minutes.summary", context);
-  assert.deepEqual(off, { state: "not_enabled", reason: "Summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models." });
+  assert.deepEqual(off, { state: "not_enabled", reason: "Summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features." });
   await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "not_enabled");
   // Another organization's choice is its own.
   assert.equal((await service.available("minutes.summary", { ...context, workspace: "other" })).state, "not_configured");
@@ -169,7 +171,7 @@ test("a queued embedding rechecks the source and actual private connection befor
   });
   const connection = (await repository.connection("c1"))!;
   await repository.putConnection({ ...connection, private: true });
-  await repository.putDefault({ kind: "embedding", model: { connection: connection.id, model }, changedAt: 1, changedBy: "ada" });
+  await repository.putUse({ workspace: "default", use: id, enabled: true, model: { connection: connection.id, model }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
   const input = { use: id, values: ["Synthetic private passage"], includeSource: true as const };
   await assert.rejects(service.embed({ ...input, authorize: async () => { throw new WorkspaceError("forbidden", "The source was withdrawn."); } }, context),
     (error: WorkspaceError) => error.code === "unavailable");
@@ -220,7 +222,7 @@ test("a buffered speech session holds the connection slot, settles without a tex
   await repository.putConnection(connection);
   calls.queue(connection);
   await repository.putModel({ connection: connection.id, model: "whisper", name: "Whisper", capabilities: ["transcription"], corrected: false, enabled: true });
-  await repository.putDefault({ kind: "transcription", model: { connection: connection.id, model: "whisper" }, changedBy: "ada", changedAt: 1 });
+  await repository.putUse({ workspace: "default", use: "copilot.voice", enabled: true, model: { connection: connection.id, model: "whisper" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
   const input = { use: "copilot.voice", format: { mediaType: "audio/L16", sampleRate: 16000 }, signal: new AbortController().signal };
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -299,7 +301,7 @@ test("a text is read aloud through a use of the kind speech: what a voice reads 
   assert.equal((await service.available("copilot.speech", context)).state, "not_configured");
   await assert.rejects(service.speak({ use: "copilot.speech", text: "Hello." }, context), (error: WorkspaceError) => error.code === "not_configured");
   await repository.putModel({ connection: "c1", model: "tts-1", name: "Speech", capabilities: ["speech"], corrected: false, enabled: true });
-  await repository.putDefault({ kind: "speech", model: { connection: "c1", model: "tts-1" }, changedBy: "ada", changedAt: 1 });
+  await repository.putUse({ workspace: "default", use: "copilot.speech", enabled: true, model: { connection: "c1", model: "tts-1" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
   assert.equal((await service.available("copilot.speech", context)).state, "ready");
 
   const text = "The costs add up to 1300. Rent is the largest of them. Food comes second, far behind it, at 300.";

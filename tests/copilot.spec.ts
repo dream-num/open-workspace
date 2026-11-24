@@ -750,3 +750,43 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech")).toHaveLength(2);
   });
 });
+
+test("Copilot shows the time it read a request in, asks which day ambiguous words mean, and a choice asks again with that date (G8, GAT-28)", async ({ page, request }) => {
+  // On a Saturday, weeks from Monday make "next Sunday" two days; on any other day, weeks from Sunday make "next Saturday" so.
+  const saturday = new Date().getUTCDay() === 6;
+  const [formatLocale, words] = saturday ? ["de-DE", "next Sunday"] : ["en-US", "next Saturday"];
+  const before = (await capability(request, "localization.preferences.get")).body as { preferences: Record<string, { version: number }> };
+  const version = (field: string) => before.preferences[field]?.version ?? 0;
+  expect((await capability(request, "localization.preferences.update", { changes: {
+    formatLocale: { value: formatLocale, expectedVersion: version("formatLocale") }, timeZone: { value: "UTC", expectedVersion: version("timeZone") },
+  } })).status).toBe(200);
+  try {
+    await page.goto("/");
+    const side = await openPanel(page);
+    await script([
+      { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The review." } }] },
+      { text: "Which day do you mean?" },
+    ]);
+    await composer(page).fill(`Summarize the plan for the review ${words}.`);
+    await composer(page).press("Enter");
+    await expect(side.locator(".cp-turn").first()).toHaveAttribute("data-state", "done");
+    const time = side.getByRole("group", { name: "Times in this request" });
+    await expect(time).toContainText("Read in UTC, with weeks starting on");
+    await expect(time).toContainText(`Which do you mean by “${words}”?`);
+    // The call that would have changed something was refused until the person says which day.
+    await expect(step(page, "modelsfixture.text.summarize")).toHaveClass(/cp-step-refused/);
+    const choices = time.getByRole("button", { name: /^I mean / });
+    await expect(choices).toHaveCount(2);
+    const run = (await capability(request, "copilot.session.list")).body[0] as { id: string };
+    const turns = (await capability(request, "copilot.session.read", { id: run.id })).body.turns as { time: { mentions: { candidates: { value: { date: string } }[] }[] } }[];
+    const later = turns[0].time.mentions[0].candidates[1].value.date;
+    await script([{ text: `The review is on ${later}.` }]);
+    await choices.nth(1).click();
+    await expect(side.locator(".cp-prompt").nth(1)).toHaveText(later);
+    await expect(side.locator(".cp-turn").nth(1)).toHaveAttribute("data-state", "done");
+    await expect(side.locator(".cp-turn").nth(1).locator(".cp-time li")).toHaveAttribute("data-state", "resolved");
+  } finally {
+    const now = (await capability(request, "localization.preferences.get")).body as { preferences: Record<string, { version: number }> };
+    await capability(request, "localization.preferences.reset", { expectedVersions: { formatLocale: now.preferences.formatLocale.version, timeZone: now.preferences.timeZone.version } });
+  }
+});

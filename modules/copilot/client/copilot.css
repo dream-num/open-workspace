@@ -290,3 +290,11 @@
 /* The person's rule of which flows' approvals their agent gives (WA4): a list of switches under the settings. */
 .ag-approvals { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 0; border: 0; }
 .ag-check { display: flex; align-items: center; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+
+/* What a turn read of time (G8): quiet, under the prompt, with the readings to choose from as chips. */
+.cp-time { align-self: stretch; margin: 0; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-time-frame { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; }
+.cp-time-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.cp-time-list li[data-state="ambiguous"], .cp-time-list li[data-state="unresolved"] { color: var(--ow-color-on-surface); }
+.cp-time-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 4px; }
+.cp-time-hint { display: block; }

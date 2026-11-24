@@ -47,7 +47,8 @@ test("MW2 opens a spreadsheet's version history in Univer's phone interface", as
   await expect(history).toBeHidden();
   await expect(history).toBeEnabled({ timeout: 30_000 });
   await history.dispatchEvent("click");
-  await expect(page.getByText("Edit History").first()).toBeVisible({ timeout: 30_000 });
+  // Univer's mobile history has no title: it lists the versions, the current one first.
+  await expect(page.getByText("Current Version").first()).toBeVisible({ timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 

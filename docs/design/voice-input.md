@@ -1,6 +1,6 @@
 # Voice input in Copilot and Chat
 
-How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). The shared contract, server recognition and web composer are implemented in the V1 stack, and the engines on the device in V4 (section 5). Copilot's composer holds it since V2 (section 7), and Chat's since V3, with voice messages (section 8). The comparison with Google's products is in [ui/voice-input.md](../ui/voice-input.md), and the listening states follow the design standard by [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md). The [client plan](../../platform/client-core/PLAN.md#v1-shared-voice-input) records the Orca and AT-SPI keyboard qualification.
+How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). The shared contract, server recognition and web composer are implemented in the V1 stack, and the engines on the device in V4 (section 5). Copilot's composer holds it since V2 (section 7), and Chat's since V3, with voice messages (section 8). Tidying transcripts and reading Copilot's answers aloud are built in V5 (sections 2, 4 and 7). The comparison with Google's products is in [ui/voice-input.md](../ui/voice-input.md), and the listening states follow the design standard by [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md). The [client plan](../../platform/client-core/PLAN.md#v1-shared-voice-input) records the Orca and AT-SPI keyboard qualification.
 
 ## 1. The parts
 
@@ -56,7 +56,9 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | `models.voice.ending` | Organization, then person | `send` or `review` | `send` |
 | `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
 | `models.voice.maxSeconds` | Deployment, then organization, per use | Seconds | 120 for voice input, 600 for voice messages |
-| `models.voice.tidy` | Organization | The uses whose transcripts are tidied | None |
+| `models.voice.tidy` | Organization | The uses whose transcripts are tidied, by their ids (V5). The fast model's own switch is the use `models.voiceTidy` | None |
+| `models.speech.voice`, `models.speech.maxCharacters` | Organization | The speech model's voice, and the most characters read aloud at once, a limit (V5) | `alloy`; 4096, what one request of OpenAI's speech API takes |
+| `copilot.readAloud` | Organization, then person | Whether each new answer of Copilot is read aloud as it arrives (V5) | Off |
 | `models.voice.language` | Person | A language tag, or the interface language | The interface language |
 | `models.voice.engine` | Person | One of the engines the organization allows, where it lets people choose | The organization's |
 
@@ -125,7 +127,8 @@ interface ModelService {
   transcribe(input: { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }, ctx: ExecutionContext): Promise<TranscriptResult>;
   // new: a stream in both directions, for voice input and later for live captions.
   streamTranscribe(input: { use: string; format: AudioFormat; language?: string; hints?: string[]; signal: AbortSignal }, ctx: ExecutionContext): Promise<TranscriptStream>;
-  speak(input: { use: string; text: string; language?: string; voice?: string }, ctx: ExecutionContext): Promise<AudioBytes>;   // P1
+  // V5: the audio says how many characters of the text it reads and whether that is all, since an organization limits what is read at once.
+  speak(input: { use: string; text: string; language?: string; voice?: string }, ctx: ExecutionContext): Promise<AudioBytes & { characters: number; complete: boolean }>;
   // ...generate, embed, translate, available as before
 }
 interface TranscriptStream {
@@ -237,7 +240,9 @@ Measured against the references of [requirements section 2](../requirements-voic
 
 The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Built in V2 ([modules/copilot](../../modules/copilot/DESIGN.md)): Copilot keeps a prompt and its answer as one run, so the mark is `input: "voice"` on the run, given on `copilot.run.start` and `copilot.run.steer` by the page and by any program that wrote down what a person said; the model is given the words alone.
 
-Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
+Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types. Built in V5 ([modules/copilot](../../modules/copilot/DESIGN.md), [modules/models](../../modules/models/DESIGN.md)): `models.speech.get` says what may read, by the engines of section 5.1, so `device` is a voice the browser says works on the device and `vendor` one of its maker's service, behind the same two switches as for listening; `copilot.run.speak` has the speech model read a run's answer, of which the server takes the text alone; the page speaks with the device's voice itself, and no text reaches the server for that. Reading starts by the button under an answer or by the person's saved choice `copilot.readAloud`, and ends on the stop control, a new prompt, typing or speaking, and leaving the conversation.
+
+Tidying (VOI-013, P1) is built in V5 too: the shared voice input hands a composer the words that were said and whether the organization tidies the use; Copilot's composer sends those words alone to `models.voice.tidy` and holds the answer as a proposal, the tidied words in the field and the words as said above it, until the person sends or undoes it. The models module takes an answer only when it adds no word. Chat's composer does not tidy yet.
 
 A live conversation (VOI-023, P2) would keep one socket open both ways: this session's frames for what the person says, `speak` for the answers, and the run cancelled when the person interrupts. Nothing here prevents it.
 
@@ -266,7 +271,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 | V2 | Copilot's voice input: the composer, the spoken mark, speaking during a run | V1, C1 | VAT-01, VAT-02 |
 | V3 | Chat's voice input and voice messages: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only; recording, playing, transcripts in the background, search by transcript, choosing between text and a voice message | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15, VAT-17 |
 | V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the device's sessions in the audit; the protocol's description for the iOS and Android apps (section 5) | V1 | VAT-11 with a device engine: `apps/api/src/voice.test.ts` on both databases, `tests/voice-device.spec.ts` in the browser |
-| V5 | P1: tidying transcripts, reading Copilot's answers aloud | V1, A1 | Scenarios of its own |
+| V5 | P1: tidying transcripts, reading Copilot's answers aloud | V1, A1 | Scenarios of its own, V5-01 to V5-10: [modules/models/PLAN.md](../../modules/models/PLAN.md#v5-tidying-and-reading-aloud) and [modules/copilot/PLAN.md](../../modules/copilot/PLAN.md#v5-tidied-transcripts-and-answers-read-aloud) |
 
 `services/speech` comes with R6; whichever of V1 and R6 is built first builds it, and the other uses it. More engines are presets of the same interface and can come at any time after V1.
 

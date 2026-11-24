@@ -102,6 +102,40 @@ function SharedMailboxes({ overview, members }: { overview: MailOverview; member
   </>;
 }
 
+/**
+ * The mailboxes people connect themselves (E3; MAIL-007, MAIL-010): the address to register with the organization's
+ * applications at Google and Microsoft, whether each provider is offered and why not, the IMAP servers allowed (all
+ * set in the settings below), and who connected which mailbox, with ending all of a person's connections.
+ */
+function Connected({ connected, onChange }: { connected: NonNullable<MailOverview["connected"]>; onChange: () => void }) {
+  const t = useT();
+  const [error, setError] = useState("");
+  const people = [...new Map(connected.accounts.map((account) => [account.user, account.name])).entries()];
+  const end = async (user: string) => {
+    setError("");
+    try { await callCapability("mail.admin.account.end", { user }); onChange(); } catch (failure) { setError(errorText(failure)); }
+  };
+  return <>
+    <div className="ad-value"><span>{t("mail.admin.redirectUri")}</span> <code className="ad-code">{connected.redirectUri}</code></div>
+    <ul className="ad-source" aria-label={t("mail.admin.providers")}>
+      {connected.providers.map((option) => <li key={option.provider}>
+        <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
+        {t(`mail.provider.${option.provider}`)}{option.reason ? `: ${option.reason}` : ""}
+      </li>)}
+    </ul>
+    <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>
+    {connected.accounts.length ? <table className="ad-table" aria-label={t("mail.admin.connectedMailboxes")}>
+      <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th>{t("mail.admin.provider")}</th><th>{t("mail.admin.state")}</th></tr></thead>
+      <tbody>{connected.accounts.map((account) => <tr key={`${account.user} ${account.address}`}>
+        <td>{account.name}</td><td>{account.address}</td><td>{t(`mail.provider.${account.provider}`)}</td>
+        <td>{t(account.state === "active" ? "mail.admin.working" : "mail.web.reconnectNeeded")}</td>
+      </tr>)}</tbody>
+    </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
+    {people.length > 0 && <div className="ad-actions">{people.map(([user, name]) => <button key={user} type="button" className="ad-button" onClick={() => void end(user)}>{t("mail.admin.endAll", { name })}</button>)}</div>}
+    {error && <p className="ad-error" role="alert">{error}</p>}
+  </>;
+}
+
 function Row({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   return <section className="ad-setting" aria-labelledby={`mail-admin-${id}`}>
     <div className="ad-setting-head"><h3 id={`mail-admin-${id}`}>{title}</h3><p>{hint}</p></div>
@@ -198,6 +232,9 @@ export default function AdminMail() {
         </>}
       </>}
     </div>}
+    {overview?.connected && <Row id="connected" title={t("mail.admin.connected.title")} hint={t("mail.admin.connected.hint")}>
+      <Connected connected={overview.connected} onChange={load}/>
+    </Row>}
     <h2>{t("mail.admin.settings")}</h2>
   </>;
 }

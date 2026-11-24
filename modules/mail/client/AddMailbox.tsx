@@ -1,0 +1,119 @@
+import { useState, type FormEvent } from "react";
+import { useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import { X } from "@open-workspace/client-core/ui/icons";
+import type { Mailbox, MailConnectOption, MailSecurity } from "@open-workspace/mail-contracts";
+import { mailApi } from "./api";
+
+/*
+ * Adding a mailbox one already has (E3; MAIL-007, MAIL-025): Gmail and Microsoft 365 by signing in there through the
+ * organization's application, which sends the person back to Web Mail; any other by IMAP and SMTP with a password made
+ * for applications, which goes to the server once and is never shown again; and a mailbox Microsoft 365 shares with the
+ * person, through their own. A provider the organization does not offer is shown disabled with why (COM-08).
+ */
+
+interface Server { host: string; port: string; security: MailSecurity }
+
+export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: {
+  options: MailConnectOption[]; mailboxes: Mailbox[]; reconnect?: Mailbox;
+  onClose: () => void; onAdded: (address: string) => void;
+}) {
+  const t = useT();
+  const [kind, setKind] = useState<"choose" | "imap" | "shared">(reconnect?.provider === "imap" ? "imap" : "choose");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ address: reconnect?.address ?? "", name: "", user: "", password: "" });
+  const [imap, setImap] = useState<Server>({ host: "", port: "993", security: "tls" });
+  const [smtp, setSmtp] = useState<Server>({ host: "", port: "465", security: "tls" });
+  const microsoft = mailboxes.filter((mailbox) => mailbox.provider === "microsoft" && mailbox.kind === "personal" && mailbox.state !== "reconnect");
+  const [via, setVia] = useState(microsoft[0]?.address ?? "");
+  const [shared, setShared] = useState("");
+  const option = (provider: MailConnectOption["provider"]) => options.find((entry) => entry.provider === provider);
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem("");
+    try { await work(); } catch (failure) { setProblem(errorText(failure)); } finally { setBusy(false); }
+  };
+  const signIn = (provider: "gmail" | "microsoft") => run(async () => {
+    const { authorizationUrl } = await mailApi.connect(provider, reconnect?.provider === provider ? reconnect.address : undefined);
+    location.assign(authorizationUrl);
+  });
+  const addImap = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      const { account } = await mailApi.addImap({
+        address: form.address.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}), ...(form.user.trim() ? { user: form.user.trim() } : {}), password: form.password,
+        imap: { host: imap.host.trim(), port: Number(imap.port), security: imap.security }, smtp: { host: smtp.host.trim(), port: Number(smtp.port), security: smtp.security },
+      });
+      // The password is not kept in the page once the server has it.
+      setForm({ ...form, password: "" });
+      onAdded(account.address);
+    });
+  };
+  const addShared = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => { onAdded((await mailApi.addShared(via, shared.trim())).account.address); });
+  };
+  const server = (label: string, value: Server, change: (value: Server) => void, ports: [string, string]) => <fieldset className="ml-servers">
+    <legend>{label}</legend>
+    <label className="ml-option"><span>{t("mail.add.host")}</span><input required value={value.host} onChange={(event) => change({ ...value, host: event.target.value })}/></label>
+    <label className="ml-option"><span>{t("mail.add.port")}</span><input required inputMode="numeric" pattern="[0-9]{1,5}" value={value.port} onChange={(event) => change({ ...value, port: event.target.value })}/></label>
+    <label className="ml-option"><span>{t("mail.add.security")}</span>
+      <select value={value.security} onChange={(event) => {
+        const security = event.target.value as MailSecurity;
+        change({ ...value, security, port: security === "tls" ? ports[0] : security === "starttls" ? ports[1] : value.port });
+      }}>
+        <option value="tls">{t("mail.add.tls")}</option><option value="starttls">{t("mail.add.starttls")}</option><option value="none">{t("mail.add.none")}</option>
+      </select></label>
+  </fieldset>;
+
+  return <div className="ml-dialog-backdrop">
+    <div className="ml-dialog" role="dialog" aria-modal="true" aria-label={t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}>
+      <header><h2>{t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}</h2>
+        <button type="button" className="ml-round" aria-label={t("mail.add.close")} title={t("mail.add.close")} onClick={onClose}><X size={20}/></button></header>
+      {reconnect && <p className="ml-why">{t("mail.add.reconnectHint", { address: reconnect.address })}</p>}
+      {kind === "choose" && <div className="ml-providers">
+        {(["gmail", "microsoft"] as const).filter((provider) => !reconnect || reconnect.provider === provider).map((provider) => {
+          const state = option(provider);
+          return <div key={provider}>
+            <button type="button" className="ml-outlined" disabled={busy || !state?.available} aria-describedby={state?.available ? undefined : `ml-why-${provider}`} onClick={() => void signIn(provider)}>
+              {t(`mail.add.${provider}`)}</button>
+            {!state?.available && <p className="ml-why" id={`ml-why-${provider}`}>{state?.reason ?? t("mail.add.notOffered")}</p>}
+          </div>;
+        })}
+        {!reconnect && <div>
+          <button type="button" className="ml-outlined" disabled={!option("imap")?.available} aria-describedby={option("imap")?.available ? undefined : "ml-why-imap"} onClick={() => setKind("imap")}>{t("mail.add.imap")}</button>
+          {!option("imap")?.available && <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
+        </div>}
+        {!reconnect && microsoft.length > 0 && <div>
+          <button type="button" className="ml-outlined" onClick={() => setKind("shared")}>{t("mail.add.shared")}</button>
+        </div>}
+      </div>}
+      {kind === "imap" && <form className="ml-add-form" onSubmit={addImap} aria-label={t("mail.add.imap")}>
+        <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
+        {!reconnect && <label className="ml-option"><span>{t("mail.add.name")}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>}
+        <label className="ml-option"><span>{t("mail.add.user")}</span><input value={form.user} placeholder={form.address} autoComplete="username" onChange={(event) => setForm({ ...form, user: event.target.value })}/></label>
+        <label className="ml-option"><span>{t("mail.add.password")}</span><input type="password" required autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })}/></label>
+        <p className="ml-why">{t("mail.add.passwordHint")}</p>
+        {server(t("mail.add.imapServer"), imap, setImap, ["993", "143"])}
+        {server(t("mail.add.smtpServer"), smtp, setSmtp, ["465", "587"])}
+        <div className="ml-option-actions">
+          {!reconnect && <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>}
+          <button type="submit" className="ml-filled" disabled={busy}>{t(busy ? "mail.add.checking" : reconnect ? "mail.add.reconnect" : "mail.add.add")}</button>
+        </div>
+      </form>}
+      {kind === "shared" && <form className="ml-add-form" onSubmit={addShared} aria-label={t("mail.add.shared")}>
+        <p className="ml-why">{t("mail.add.sharedHint")}</p>
+        <label className="ml-option"><span>{t("mail.add.through")}</span>
+          <select value={via} onChange={(event) => setVia(event.target.value)}>{microsoft.map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</select></label>
+        <label className="ml-option"><span>{t("mail.add.sharedAddress")}</span><input type="email" required value={shared} onChange={(event) => setShared(event.target.value)}/></label>
+        <div className="ml-option-actions">
+          <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>
+          <button type="submit" className="ml-filled" disabled={busy}>{t("mail.add.open")}</button>
+        </div>
+      </form>}
+      {problem && <p className="ml-problem" role="alert">{problem}</p>}
+    </div>
+  </div>;
+}

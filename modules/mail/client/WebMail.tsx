@@ -9,6 +9,7 @@ import {
   ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Mail, Menu, Paperclip, Pencil, Reply, RotateCw, Search, Send, SlidersHorizontal, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailMessage, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
+import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer } from "./Composer";
 import { addressList, draftsOf, type Draft } from "./drafts";
@@ -59,7 +60,7 @@ const sizeText = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` 
   ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 
 /** The menu of mailboxes (MAIL-022): the current one's picture and address at the top right, and the others a click away. */
-function MailboxMenu({ mailboxes, current, onChoose }: { mailboxes: Mailbox[]; current?: Mailbox; onChoose: (mailbox: Mailbox) => void }) {
+function MailboxMenu({ mailboxes, current, onChoose, onAdd }: { mailboxes: Mailbox[]; current?: Mailbox; onChoose: (mailbox: Mailbox) => void; onAdd?: () => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
@@ -84,9 +85,14 @@ function MailboxMenu({ mailboxes, current, onChoose }: { mailboxes: Mailbox[]; c
         onClick={() => { setOpen(false); onChoose(mailbox); }}>
         <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>
         <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
-          {mailbox.kind === "shared" && <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>}</span>
+          {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
+            : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
+              : mailbox.provider !== "stalwart" ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
         {mailbox.address === current.address && <Check size={18} aria-hidden="true"/>}
       </button>)}
+      {onAdd && <button type="button" role="menuitem" className="ml-menu-add" onClick={() => { setOpen(false); onAdd(); }}>
+        <span className="ml-avatar add" aria-hidden="true">+</span><span className="ml-mailbox-names"><strong>{t("mail.web.addMailbox")}</strong></span>
+      </button>}
     </div>}
   </div>;
 }
@@ -163,6 +169,8 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onDownload,
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
   const canSend = mailbox.rights.sendAs;
+  // MAIL-030's "Delivery information unavailable" where the provider does not say what became of a message (E3).
+  const delivery = mailbox.abilities?.find((entry) => entry.ability === "deliveryStatus" && !entry.available)?.reason;
   return <article className="ml-thread" aria-label={thread.subject || t("mail.web.noSubject")}>
     <div className="ml-toolbar">
       <a className="ml-round" href={back} aria-label={t("mail.web.back")} title={t("mail.web.back")}><ArrowLeft size={20}/></a>
@@ -180,6 +188,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onDownload,
         <time className="ml-muted" dateTime={new Date(message.receivedAt).toISOString()}>{fullTime(message.receivedAt, locale)}</time>
       </header>
       <div className="ml-body-text">{message.text}</div>
+      {message.folders.includes("sent") && delivery && <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {delivery}</span></p>}
       {message.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {message.attachments.map((file) => <li key={file.blobId}>
           <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span><span className="ml-muted">{sizeText(file.size, locale)}</span>
@@ -216,6 +225,9 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState("");
   const [threadVersion, setThreadVersion] = useState(0);
+  // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
+  const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
+  const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
   const drafts = useMemo(() => draftsOf(sessionStorage, me), [me]);
 
@@ -249,6 +261,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const loadList = useCallback(() => {
     if (!address || !mailboxes) return;
     setListProblem("");
+    // A mailbox waiting to be reconnected says so once, above the list, rather than failing each call.
+    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
     void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
   useEffect(loadList, [loadList]);
@@ -264,6 +278,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   }, [address, place.message, mailboxes, threadVersion]);
 
   /** Switching mailboxes keeps what was being written as that mailbox's draft, and opens the other's inbox. */
+  const added = (address: string) => { setAdding(undefined); loadMailboxes(); go({ mailbox: address, view: "inbox", query: "" }); };
+  const removeCurrent = () => {
+    if (!current || !window.confirm(t("mail.web.removeConfirm", { address: current.address }))) return;
+    void mailApi.removeAccount(current.address).then(() => { loadMailboxes(); location.hash = "#/mail"; }, (failure) => setNotice(errorText(failure)));
+  };
+  const canAdd = Boolean(status?.connect?.some((option) => option.available));
   const choose = (mailbox: Mailbox) => {
     if (draft) { drafts.put(draft); setDraft(undefined); }
     setOptions(false);
@@ -316,18 +336,22 @@ export default function WebMail({ app, route }: AppPageProps) {
     <div className="ph-bar-end">
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
-      {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} onChoose={choose}/>}
+      {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} onChoose={choose} onAdd={canAdd ? () => setAdding({}) : undefined}/>}
       <AccountMenu organization={false}/>
     </div>
   </header>;
 
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
-  if (status.mode === "off" || (!mailboxes.length && !place.mailbox)) {
-    return <div className="ml-page">{bar}<section className="ml-empty" aria-label={t("mail.web.notReady")}>
-      <h1>{t(status.mode === "off" ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
-      <p>{status.mode === "off" ? status.reason : t("mail.web.noMailboxHint")}</p>
-    </section></div>;
+  const dialog = adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
+  const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
+  if (!mailboxes.length && !place.mailbox) {
+    const off = status.mode === "off" && !canAdd;
+    return <div className="ml-page">{bar}{said}<section className="ml-empty" aria-label={t("mail.web.notReady")}>
+      <h1>{t(off ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
+      <p>{off ? status.reason : t(canAdd ? "mail.web.noMailboxConnect" : "mail.web.noMailboxHint")}</p>
+      {canAdd && <button type="button" className="ml-filled" onClick={() => setAdding({})}>{t("mail.web.addMailbox")}</button>}
+    </section>{dialog}</div>;
   }
 
   const listed = list?.messages ?? [];
@@ -346,9 +370,18 @@ export default function WebMail({ app, route }: AppPageProps) {
             <Icon size={20} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
           </a>;
         })}
-        {current?.kind === "shared" && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
+        {current?.kind === "shared" && current.provider === "stalwart" && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
+        {current && current.provider !== "stalwart" && <div className="ml-nav-note">
+          <p>{t("mail.web.connectedAt", { provider: t(`mail.provider.${current.provider}`) })}</p>
+          <button type="button" className="ml-text-button" onClick={removeCurrent}>{t("mail.web.removeMailbox")}</button>
+        </div>}
       </nav>
       <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
+        {said}
+        {current?.state === "reconnect" && <div className="ml-reconnect" role="alert">
+          <p>{t("mail.web.reconnectSays", { address: current.address })}</p>
+          <button type="button" className="ml-filled" onClick={() => setAdding({ reconnect: current })}>{t("mail.web.reconnect")}</button>
+        </div>}
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !thread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
@@ -382,5 +415,6 @@ export default function WebMail({ app, route }: AppPageProps) {
         else loadList();
       }}
       recipients={addressList}/>}
+    {dialog}
   </div>;
 }

@@ -69,6 +69,11 @@ export interface StoredLink {
   expiresAt: number;
   usedAt?: number;
 }
+/**
+ * A person's Workspace Agent as an account (decision 0032): bound to one member of one organization, named, and
+ * holding no credential. `personName` is read with it, for "Mochi · Ada's agent".
+ */
+export interface StoredAgentAccount { workspace: string; id: string; person: string; name: string; personName?: string; createdAt: number; updatedAt: number }
 
 export interface AccountsRepository {
   /**
@@ -157,6 +162,19 @@ export interface AccountsRepository {
   takeAccountLink(id: string, now: number): Promise<StoredLink | undefined>;
   /** The links of a kind for a user or an address that are unused and have not ended. */
   openAccountLinks(kind: StoredLink["kind"], who: { userId?: string; email?: string }, now: number): Promise<StoredLink[]>;
+  /** An organization's agent account by its id. */
+  agentAccount(workspace: string, id: string): Promise<StoredAgentAccount | undefined>;
+  /** The person's agent account in the organization. */
+  agentAccountOf(workspace: string, person: string): Promise<StoredAgentAccount | undefined>;
+  /** The organization's agent accounts, the first made first. */
+  agentAccounts(workspace: string): Promise<StoredAgentAccount[]>;
+  /**
+   * Makes the account, or renames the one with this id and person. Answers false, keeping nothing, when the person
+   * has another agent or the id is another person's.
+   */
+  putAgentAccount(account: StoredAgentAccount): Promise<boolean>;
+  /** Whether an active member of the organization goes by this name, or by it as their first word, in any case. */
+  memberNamed(workspace: string, name: string): Promise<boolean>;
 
   /** Drops the sessions that ended and the attempts begun before `attemptsBefore`. */
   sweep(now: number, attemptsBefore: number): Promise<void>;

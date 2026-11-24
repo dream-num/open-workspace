@@ -57,6 +57,30 @@ The package has scenarios of its own, from VOI-013 and VOI-022 of [requirements-
 | V5-09 | Without a speech model the device's own voice reads an answer when its person asks: the answer's text alone, by a voice that stays on the device, with nothing sent to the server; nothing is read unasked; reading stops on the stop control, on typing, on a new prompt and on leaving. A device whose only voice is its maker's service, or an organization that turned engines on the device off, reads nothing, and the button says why | VOI-022, VOI-007, VOI-010 | `tests/copilot.spec.ts`, written and not run |
 | V5-10 | With a speech model the answer is read by it, its text alone, with the organization's voice; a person who chose to have answers read hears each new one as it arrives, until they turn that off | VOI-022, VOI-040 | `tests/copilot.spec.ts`, written and not run |
 
+## WA1: The agent's identity
+
+Needs: C1, W4, W5, W6, W16. Decisions [0032](../../docs/decisions/0032-workspace-agent.md), [0042](../../docs/decisions/0042-agent-permissions.md), [0043](../../docs/decisions/0043-agent-faces-and-names.md), [0060](../../docs/decisions/0060-the-agents-face-can-be-adjusted.md), [0061](../../docs/decisions/0061-the-agents-face-is-an-open-bot-avatar.md).
+
+1. The contracts: what an agent is, its names by language, personas, shapes and palette, its first face from its id, its rules and their explanation. Done: `contracts/agent.ts`; `Actor.agent` in `platform/core/src/context.ts`; `AGENT_ACCOUNTS` and `AgentLimits` in `platform/server-core/src/agents.ts`.
+2. The account: the principal kind `agent` bound to its member, in `modules/identity` (`server/agents.ts`); the store of agents and their notes, migration 179 on both databases. Done.
+3. The access: the authorization service decides the agent's calls as its person's and cuts them to its app rules (`modules/authorization`). Done.
+4. The agent and its rules: `server/workspace-agent.ts`, `server/policy.ts`, `server/agent-capabilities.ts`; the gate of `server/runs.ts` reads the rules before every call. Done.
+5. The page: the agent in the panel and on the page, its settings, rules and memory, Admin › Apps › Workspace Agent. Done, with the face drawn by a placeholder behind `client/face.tsx`.
+6. The face by `open-bot-avatar` 0.4.0 (MIT, on the public registry): the lead adds the dependency to the root `package.json` with its license in `docs/licenses.md`, replaces the body of `AgentFaceView` with the package's living face and its still twin (loaded apart from the first script), draws the still SVG on the server, runs `validateAvatar` on every definition before it is kept, copies the gallery's sixteen shapes with the license's notice, and takes the package's eleven colors into `agentPalette`. Not done in WA1: this package may not add a dependency.
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-01 | An agent offered with a name, a persona and a face; renamed Mochi, another shape, color and eyes' color, a draw at random and a reset, no upload; Copilot answers as Mochi; the face's state follows the run; still with reduced motion; Bob's agent has a face of its own | `apps/api/src/workspace-agent.test.ts`; `tests/workspace-agent.spec.ts`, written and not run. The face moves only once the package draws it |
+| WAT-05 | The organization fixed at Suggest: the person's choice overridden with the reason, every change proposed | `apps/api/src/workspace-agent.test.ts`, `server/policy.test.ts`; `tests/workspace-agent.spec.ts` |
+| WAT-09 | The person removed: the agent suspended at once, its questions lapse | `apps/api/src/workspace-agent.test.ts`; `modules/authorization/server/service.test.ts` |
+| WAT-22, WAT-25 | Deployment, organization and groups, the strictest winning, each rule with its level and lock; a group's administrator within the organization's locks | `apps/api/src/workspace-agent.test.ts`, `server/policy.test.ts`, and `apps/api/src/group-policy.test.ts` (W16) |
+| WAT-23 | The person's own rule at once; what the deployment forbids not offered, with the reason | `apps/api/src/workspace-agent.test.ts`, `server/policy.test.ts`; `tests/workspace-agent.spec.ts` |
+| WAT-24 | A rule changed during a run holds for its next call; the run goes on; the run and the audit name the rule and the level | `apps/api/src/workspace-agent.test.ts`; `modules/authorization/server/service.test.ts` |
+| WAT-26 | A name from each person's language's list, never a member's; a face of its own | `apps/api/src/workspace-agent.test.ts` |
+| WAT-27 | `copilot.policy.explain` over MCP for `mail.message.send`: ask first, with the level and the setting | `apps/api/src/workspace-agent.test.ts` |
+
+Left for WA2: the activity list, which will show what the gate refused with its rule (today the run's steps and the audit do), proposals that outlive a run, the stop, the budget and proactive runs, which read `copilot.agentProactive`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

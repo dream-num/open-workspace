@@ -7,6 +7,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { AgentLimit, AgentLimits } from "@open-workspace/server-core/agents";
 import type { AccessList, Authorization, Placement, Reach, ResourceResolver, SubjectProvider } from "@open-workspace/server-core/authorization";
 import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
 
@@ -25,6 +26,11 @@ import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } fr
  *
  * Deleting for good is the owner's. Giving access never goes above the giver's own role, and changing or removing
  * someone else's is managing (AUTH-05).
+ *
+ * A person's Workspace Agent (decision 0032) is decided as its person, the actor of its calls, so it never holds what
+ * its person does not hold at that moment; then held to its rules (decision 0042): an app it may not use gives it
+ * nothing there, an app it may only read in gives it only what reads. Before either, the agent must be its person's,
+ * and its person an active member now: otherwise every question about it is refused. It never administers.
  *
  * The organization's owners and administrators manage any resource of theirs from Admin without a role on it (W13,
  * docs/design/permissions.md, section 5): they see who has access and the settings, change and lock a setting within
@@ -48,6 +54,11 @@ export interface AuthorizationOptions {
    */
   isServiceAccount?(workspace: string, id: string): Promise<boolean>;
   policy(workspace: string): Promise<AccessPolicy>;
+  /**
+   * The agent account with this id in the organization, with the person it acts for and whether it is active, from the
+   * accounts module (decision 0032). Absent where there are no accounts: the agents' limits then vouch for the agent.
+   */
+  agentAccount?(workspace: string, id: string): Promise<{ person: string; active: boolean } | undefined>;
   /** Told after a grant or a setting changed, inside its transaction. */
   changed?(context: ExecutionContext, resource: ResourceRef, change: Record<string, unknown>): Promise<void>;
   now?(): number;
@@ -59,6 +70,18 @@ const verbs: Partial<Record<Action, string>> = {
   manage_access: "Changing who has access", copy: "Copying from it", duplicate: "Making a copy", print: "Printing it", download: "Downloading it",
   export: "Exporting it", read_history: "Seeing its versions", restore_version: "Restoring a version",
 };
+/** How long the standing of an agent found for one call is kept: the call's own span. */
+const VOUCHED_MS = 60_000;
+/** What an agent that may only read in an app may still do there: the actions that change nothing. */
+const readingActions: ReadonlySet<Action> = new Set(["read", "list_access", "print", "download", "export", "read_history"]);
+const levelWords: Record<string, string> = {
+  default: "the workspace's default", deployment: "the deployment", file: "the deployment", environment: "the deployment",
+  organization: "the organization", group: "a group", person: "its person",
+};
+/** The refusal of an agent's call by one of its rules, saying which rule and who set it (WSA-065). */
+const agentRefusal = (verb: string, limit: AgentLimit) => new WorkspaceError("forbidden",
+  `${verb} is not for this agent: ${limit.access === "off" ? "it may not use this app" : "it may only read here"}, by ${limit.rule ?? "its rules"}, set by ${levelWords[limit.level ?? "default"] ?? limit.level}.`,
+  { detail: { access: limit.access, ...(limit.rule ? { rule: limit.rule } : {}), ...(limit.level ? { level: limit.level } : {}) } });
 const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 // Keep removals of default grants apart from the grants that confer a role.
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
@@ -70,6 +93,38 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const transactionReads = new AsyncLocalStorage<true>();
   const readInTransaction = repository.withTransactionReads?.bind(repository);
   const subjectProviders = new Map<string, SubjectProvider>();
+  let agentLimits: AgentLimits | undefined;
+  /** The calls whose agent was found to be its actor's and its person a member, by their request, with when. */
+  const vouched = new Map<string, number>();
+  const unreadable = () => new WorkspaceError("forbidden", "What this agent may do could not be read here, so it may not do it.");
+
+  /**
+   * For a call a person's agent makes, the most its rules let it do in resources of this type; nothing for a person's
+   * own call. Refuses outright an agent that is not its actor's, whose person is not an active member, or that nothing
+   * here can hold to its rules: unknown is a refusal.
+   */
+  async function agentLine(context: ExecutionContext, type: string): Promise<AgentLimit | undefined> {
+    const agent = context.actor.agent;
+    if (!agent) return undefined;
+    const suspended = () => new WorkspaceError("forbidden", "This agent is suspended: its person is not an active member of the organization.");
+    if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "An agent acts only for a person.");
+    if (!agentLimits) throw new WorkspaceError("forbidden", "Nothing here decides what a person's agent may do, so it may do nothing.");
+    // The agent's standing is read once for each call (its request) and kept for that call alone: a module that decides
+    // inside its own transaction cannot read another module's store there. What cannot be read is a refusal.
+    const key = `${context.workspace}\n${context.requestId}\n${context.actor.id}\n${agent.id}`;
+    if (!vouched.has(key)) {
+      const account = options.agentAccount ? await options.agentAccount(context.workspace, agent.id).catch(() => { throw unreadable(); }) : undefined;
+      if (options.agentAccount && (!account || account.person !== context.actor.id)) throw new WorkspaceError("forbidden", "This agent does not act for you.");
+      if (account && !account.active) throw suspended();
+      if (!await options.isMember(context.workspace, context.actor.id).catch(() => { throw unreadable(); })) throw suspended();
+      const at = now();
+      for (const [entry, since] of vouched) if (since < at - VOUCHED_MS) vouched.delete(entry);
+      vouched.set(key, at);
+    }
+    const limit = await agentLimits.limit(context, type.split(".")[0]).catch(() => { throw unreadable(); });
+    if (limit.reason) throw new WorkspaceError("forbidden", limit.reason);
+    return limit;
+  }
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
   const resolver = (type: string) => {
@@ -119,16 +174,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const memberships = matchGrantedSubjects
       ? grantsForResources.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
       : subjectsWithCeilings(context);
-    const [grants, settings, { subjects, ceilings }, policy, removed] = await Promise.all([
+    const [grants, settings, { subjects, ceilings }, policy, removed, agent] = await Promise.all([
       grantsForResources, repository.settings(context.workspace, type, ids), memberships, options.policy(context.workspace),
-      defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [],
+      defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [], agentLine(context, type),
     ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
       const map = new Map<string, T[]>();
       for (const row of rows) map.set(row.resource, [...map.get(row.resource) ?? [], row]);
       return map;
     };
-    return { grants: byResource(grants), settings: byResource(settings), subjects, ceilings, policy, removed: byResource(removed), type };
+    return { grants: byResource(grants), settings: byResource(settings), subjects, ceilings, policy, removed: byResource(removed), type, agent };
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
 
@@ -212,6 +267,14 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (atLeast(role, line.value) || role === "manager") { answers[action] = { allowed: true }; continue; }
       answers[action] = { allowed: false, limitedBy: { kind: line.from === "policy" || line.from === "drive" ? line.from : "setting", setting: key, ...(line.where ? { where: line.where } : {}), needs: line.value } };
     }
+    // An agent has its person's answers, cut to what its rules leave it (decision 0042): never more.
+    const { agent } = data;
+    if (role && agent && agent.access !== "change") {
+      for (const action of actions) {
+        if (!answers[action].allowed || (agent.access === "read" && readingActions.has(action))) continue;
+        answers[action] = { allowed: false, limitedBy: { kind: "agent", ...(agent.rule ? { rule: agent.rule } : {}), ...(agent.level ? { level: agent.level } : {}) } };
+      }
+    }
     return { role, owner, sources, answers };
   }
 
@@ -254,8 +317,9 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     return { placement, data, decision: decide(context, resource.id, placement, data) };
   }
 
-  function refusal(action: Action, limited: NonNullable<AccessExplanation["actions"][Action]["limitedBy"]>) {
+  function refusal(action: Action, limited: NonNullable<AccessExplanation["actions"][Action]["limitedBy"]>, data?: { agent?: AgentLimit }) {
     const verb = verbs[action] ?? "That";
+    if (limited.kind === "agent") return agentRefusal(verb, data?.agent ?? { access: "read", ...(limited.rule ? { rule: limited.rule } : {}), ...(limited.level ? { level: limited.level } : {}) });
     if (limited.kind === "role") return new WorkspaceError("forbidden", action === "delete" ? `${verb} is for its owner.` : `${verb} needs ${article(limited.needs ?? "manager")}'s access.`);
     if (limited.kind === "drive" && !limited.needs) return new WorkspaceError("forbidden", `${verb} is restricted by its project.`);
     const by = limited.kind === "policy" ? "your organization's policy" : limited.kind === "drive" ? "its project"
@@ -278,6 +342,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   /** For Admin: the resource as it is, whoever the administrator is to it. */
   async function administered(context: ExecutionContext, resource: ResourceRef) {
+    if (context.actor.agent) throw new WorkspaceError("forbidden", "A person's agent does not administer, whatever its person may do.");
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its files from Admin.");
     if (resource.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such file in this organization.");
     const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
@@ -315,21 +380,27 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);
     },
+    registerAgentLimits(limits) {
+      if (agentLimits) throw new Error("Two modules hold people's agents to their rules.");
+      agentLimits = limits;
+    },
     registerSubjects(provider) {
       if (!isModuleSubject({ kind: provider.kind, id: "" })) throw new Error(`A module's subjects are named <module>.<type>, not ${provider.kind}.`);
       if (subjectProviders.has(provider.kind)) throw new Error(`Two modules provide the subjects ${provider.kind}.`);
       subjectProviders.set(provider.kind, provider);
     },
     async check(context, resource, action) {
-      const { decision } = await one(context, resource, action === "read" && !transactionReads.getStore());
+      const { decision, data } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
-      if (!answer.allowed) throw refusal(action, answer.limitedBy!);
+      if (!answer.allowed) throw refusal(action, answer.limitedBy!, data);
       return { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
     },
     async reach(context, type, placements) {
       const data = await loaded(context, type, placements);
       const reached = new Map<string, Reach>();
+      // An app the agent may not use shows it nothing.
+      if (data.agent?.access === "off") return reached;
       for (const [id, placement] of placements) {
         const decision = decide(context, id, placement, data);
         if (decision.role) reached.set(id, { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
@@ -344,14 +415,14 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     async access(context, resource) {
       const { placement, data, decision } = await one(context, resource);
       if (!decision.role) throw unknown();
-      if (!decision.answers.list_access.allowed) throw refusal("list_access", decision.answers.list_access.limitedBy!);
+      if (!decision.answers.list_access.allowed) throw refusal("list_access", decision.answers.list_access.limitedBy!, data);
       return accessList(context, resource, placement, data);
     },
     async checkPublication(context, source, audiences) {
       const from = await one(context, source);
       if (!from.decision.role) throw unknown();
       for (const action of ["read", "export", "share"] as const) {
-        if (!from.decision.answers[action].allowed) throw refusal(action, from.decision.answers[action].limitedBy!);
+        if (!from.decision.answers[action].allowed) throw refusal(action, from.decision.answers[action].limitedBy!, from.data);
       }
       const subjects = new Map<string, Subject>();
       const add = (subject: Subject) => { subjects.set(subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`, subject); };
@@ -372,12 +443,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     async grant(context, resource, subject, role) {
       const { placement, data, decision } = await one(context, resource);
       if (!decision.role) throw unknown();
-      if (!decision.answers.share.allowed) throw refusal("share", decision.answers.share.limitedBy!);
+      if (!decision.answers.share.allowed) throw refusal("share", decision.answers.share.limitedBy!, data);
       if (rank(role) > rank(decision.role)) throw new WorkspaceError("forbidden", `You can give at most the access you have yourself: ${decision.role}.`);
       await grantable(context, placement, subject);
       const there = grantsAt(resource.id, placement, data).find((grant) => sameSubject(grant.subject, subject));
       // Adding people is sharing; changing someone who is there already is managing.
-      if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
+      if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
       await repository.atomically(async (store) => {
         await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
         await options.changed?.(context, resource, { subject, role });
@@ -385,10 +456,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return reload(context, resource);
     },
     async revoke(context, resource, subject) {
-      const { placement, decision } = await one(context, resource);
+      const { placement, decision, data } = await one(context, resource);
       if (!decision.role) throw unknown();
+      if (data.agent && data.agent.access !== "change") throw agentRefusal(verbs.manage_access ?? "That", data.agent);
       const leaving = subject.kind === "user" && subject.id === context.actor.id;
-      if (!leaving && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
+      if (!leaving && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
       await repository.atomically(async (store) => {
         await removeGrant(store, context, resource, subject, placement);
         await options.changed?.(context, resource, { subject, removed: true });
@@ -399,7 +471,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     async setSetting(context, resource, key, value, expectedVersion) {
       const { placement, data, decision } = await one(context, resource);
       if (!decision.role) throw unknown();
-      if (!decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
+      if (!decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
       const line = chosen(key, value, resource.id, placement, data);
       if (line.locked) throw new WorkspaceError("forbidden", `An administrator locked this setting: ${line.locked.reason}`);
       await stored(context, resource, { key, value, expectedVersion }, { setting: key, value });
@@ -435,12 +507,13 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return (await administered(context, resource)).list();
     },
     async grantedTo(context, subject) {
-      if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see what a subject was given.");
+      if (context.actor.agent || !administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see what a subject was given.");
       // The removals of default grants are kept under a type of their own and give nothing.
       return (await repository.grantsOf(context.workspace, subject)).filter((grant) => !grant.type.includes("/"))
         .map((grant) => ({ type: grant.type, id: grant.resource, role: grant.role }));
     },
     async sharedWith(context, type) {
+      if ((await agentLine(context, type))?.access === "off") return [];
       const subjects = await subjectsOf(context);
       if (!subjects.length) return [];
       const ids = await repository.granted(context.workspace, type, subjects);

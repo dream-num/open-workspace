@@ -369,3 +369,68 @@ test("a service account has what it was given by name and nothing else, whatever
   assert.equal((await refused(authorization.grantedTo!(as("ada"), { kind: "user", id: "robot" }))).code, "forbidden");
   assert.deepEqual(await authorization.grantedTo!({ ...as("hedy", "admin"), workspace: "other" }, { kind: "user", id: "robot" }), []);
 });
+
+/*
+ * A person's Workspace Agent (WA1; WSA-002, WSA-065; decisions 0032 and 0042): decided as its person, never wider, then
+ * cut to its rules; refused outright when it is not its person's, its person left, or nothing holds it to rules.
+ */
+test("a person's agent holds its person's access at most, cut to its rules, and nothing once its person leaves", async () => {
+  const members = new Set(["ada", "bob", "grace"]);
+  const accounts = new Map([["agent-bob", { person: "bob", active: true }], ["agent-ada", { person: "ada", active: true }]]);
+  let drive: "off" | "read" | "change" = "change";
+  const authorization = createAuthorization({
+    repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "bob" ? ["finance"] : [],
+    isMember: async (_workspace, user) => members.has(user), policy: async () => ({ floors: {}, shareWithMembers: true }), now: () => 1000,
+    agentAccount: async (_workspace, id) => accounts.get(id),
+  });
+  authorization.register({ type: "drive.file", async resolve(_workspace, ids) { return new Map(ids.filter((id) => tree.has(id)).map((id) => [id, tree.get(id)!])); } });
+  let call = 0;
+  // Each call is a request of its own: what an agent may do is read again for each.
+  const agentOf = (person: string, agent = `agent-${person}`): ExecutionContext => ({ ...as(person), requestId: `call-${++call}`, actor: { id: person, name: person, kind: "person", agent: { id: agent, name: `Mochi · ${person}'s agent` } } });
+
+  // Nothing holds agents to rules yet: an agent may do nothing, while its person may.
+  await authorization.grant(as("ada"), file("budget"), { kind: "group", id: "finance" }, "editor");
+  assert.equal((await authorization.check(as("bob"), file("budget"), "edit")).role, "editor");
+  assert.equal((await refused(authorization.check(agentOf("bob"), file("budget"), "read"))).code, "forbidden");
+
+  const asked: string[] = [];
+  authorization.registerAgentLimits!({ async limit(context, module) { asked.push(`${context.actor.agent!.id}:${module}`); return { access: drive, rule: "copilot.agentAppDrive", level: drive === "change" ? "default" : "organization" }; } });
+  assert.throws(() => authorization.registerAgentLimits!({ limit: async () => ({ access: "change" }) }), /Two modules/);
+  // With every app open to it, the agent has exactly its person's access: an editor's, and no manager's.
+  const reach = await authorization.check(agentOf("bob"), file("budget"), "edit");
+  assert.deepEqual([reach.role, reach.capabilities.canEdit, reach.capabilities.canManageAccess], ["editor", true, false]);
+  assert.equal((await refused(authorization.check(agentOf("bob"), file("notes"), "read"))).code, "not_found", "what its person cannot open, it cannot");
+  assert.deepEqual(asked.slice(-1), ["agent-bob:drive"]);
+  // An agent that is not the caller's, or is unknown, is refused, whatever the person may do.
+  assert.match((await refused(authorization.check(agentOf("ada", "agent-bob"), file("budget"), "read"))).message, /does not act for you/);
+  assert.match((await refused(authorization.check(agentOf("ada", "agent-nobody"), file("budget"), "read"))).message, /does not act for you/);
+  // It never administers, even for an owner.
+  assert.match((await refused(authorization.administer({ ...agentOf("ada"), role: "owner" }, file("budget")))).message, /does not administer/);
+
+  // Read only in Drive: reading stays, changing and sharing go, with the rule and the level.
+  drive = "read";
+  assert.equal((await authorization.check(agentOf("bob"), file("budget"), "read")).capabilities.canEdit, false);
+  const writing = await refused(authorization.check(agentOf("bob"), file("budget"), "edit"));
+  assert.equal(writing.code, "forbidden");
+  assert.match(writing.message, /may only read here, by copilot\.agentAppDrive, set by the organization/);
+  assert.equal((await refused(authorization.grant(agentOf("ada"), file("budget"), { kind: "user", id: "grace" }, "viewer"))).code, "forbidden");
+  assert.equal((await refused(authorization.revoke(agentOf("bob"), file("budget"), { kind: "group", id: "finance" }))).code, "forbidden");
+  const explained = await authorization.explain(agentOf("bob"), file("budget"));
+  assert.deepEqual(explained.actions.edit.limitedBy, { kind: "agent", rule: "copilot.agentAppDrive", level: "organization" });
+  // The person themselves is not touched by their agent's rules.
+  assert.equal((await authorization.check(as("bob"), file("budget"), "edit")).capabilities.canEdit, true);
+
+  // Off: a list shows it nothing, and nothing is shared with it.
+  drive = "off";
+  assert.equal((await authorization.reach(agentOf("bob"), "drive.file", new Map([["budget", tree.get("budget")!]]))).size, 0);
+  assert.deepEqual(await authorization.sharedWith(agentOf("bob"), "drive.file"), []);
+  assert.equal((await refused(authorization.check(agentOf("bob"), file("budget"), "read"))).code, "forbidden");
+
+  // Its person leaves the organization: the agent is refused at once, before any rule (WAT-09).
+  drive = "change";
+  members.delete("bob");
+  assert.match((await refused(authorization.check(agentOf("bob"), file("budget"), "read"))).message, /suspended/);
+  members.add("bob");
+  accounts.set("agent-bob", { person: "bob", active: false });
+  assert.match((await refused(authorization.check(agentOf("bob"), file("budget"), "read"))).message, /suspended/);
+});

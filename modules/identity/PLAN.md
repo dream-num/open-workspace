@@ -53,6 +53,14 @@ Proves: ACT-01 to ACT-05 (`apps/api/src/own-accounts.test.ts`, `tests/own-accoun
 
 Left: an organization requiring the second step, sessions listed and ended with a new-device notice, open registration and joining by domain for own accounts; a script `account:recover` in the root package.json for the recovery command.
 
+## WA1: The principal kind agent
+
+Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).
+
+1. The port `AGENT_ACCOUNTS` in `platform/server-core`; the account in `server/agents.ts`, kept in `agent_accounts` (migration 179) on both databases, held together by `server/testing.ts`. Done.
+
+Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`apps/api/src/workspace-agent.test.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -79,7 +79,11 @@ export interface AccessExplanation {
   role: Role | null;
   owner: boolean;
   sources: { via: "owner" | "direct" | "group" | "members" | "folder" | "drive"; on: string; role: Role; subject?: Subject }[];
-  actions: Record<Action, { allowed: boolean; limitedBy?: { kind: "role" | "setting" | "policy" | "drive"; setting?: AccessSetting; where?: string; needs?: Role } }>;
+  actions: Record<Action, { allowed: boolean; limitedBy?: {
+    kind: "role" | "setting" | "policy" | "drive" | "agent"; setting?: AccessSetting; where?: string; needs?: Role;
+    /** For `agent`: the rule of the person's agent that drew the line, and the level that set it (decision 0042). */
+    rule?: string; level?: string;
+  } }>;
 }
 
 /** A setting as it is in effect on one file: its own value, and what limits it. */

@@ -152,3 +152,29 @@ export const accountsMigrations: Migration[] = [{
   sqlite: ownAccounts("INTEGER"),
   postgres: ownAccounts("BIGINT"),
 }];
+
+/*
+ * People's Workspace Agents as accounts (WA1, decision 0032): one per member of an organization, bound to them, with
+ * the name it goes by. It has no row in `users`, `memberships` or `user_identities`: it signs in nowhere and belongs to
+ * nobody but its person. Made by migration 179 with Copilot's tables of the agent, whose step it shares.
+ */
+export const agentAccountsTable = (big: string) => `
+  CREATE TABLE agent_accounts (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, person_id)
+  );
+`;
+
+export interface AgentAccountRow { workspace_id: string; id: string; person_id: string; name: string; person_name: string | null; created_at: number | string; updated_at: number | string }
+export const agentAccountRow = (row: AgentAccountRow) => ({
+  workspace: row.workspace_id, id: row.id, person: row.person_id, name: row.name, personName: row.person_name ?? row.person_id,
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+/** An agent's account with its person's name, as every read of one answers. */
+export const agentAccountSelect = "SELECT a.*, u.name AS person_name FROM agent_accounts a LEFT JOIN users u ON u.id = a.person_id";

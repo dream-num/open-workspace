@@ -61,6 +61,14 @@ Needs: W5, and K6 of `modules/identity`.
 
 Proves: AGT-25 and AGT-26 with `modules/identity`.
 
+## WA1: A person's agent
+
+Needs: W5, WA1 of `modules/identity`.
+
+1. `registerAgentLimits` on the port; the agent's standing checked once per call; its person's answers cut to its app rule; no administration. Done: `server/service.ts`.
+
+Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `apps/api/src/workspace-agent.test.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

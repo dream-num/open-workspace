@@ -78,6 +78,9 @@ export interface RunStep {
   endedAt?: number;
 }
 
+/** The use of a speech model the composer's voice input asks by; the server's manifest declares it (VOI-001). */
+export const COPILOT_VOICE_USE = "copilot.voice";
+
 /** A question the run waits on: may it make this call? (Confirmation before what cannot be undone or leaves the workspace.) */
 export interface RunAsk { id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string }
 

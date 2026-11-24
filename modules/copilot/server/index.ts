@@ -1,6 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { runEventsRoute, COPILOT_RUNS } from "@open-workspace/copilot-contracts";
+import { runEventsRoute, COPILOT_RUNS, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -84,6 +84,11 @@ export const copilot: ServerModule = {
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations",
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
+    }, {
+      // The composer's microphone (V2; docs/design/voice-input.md, section 7). The models module's voice endpoint serves
+      // it; this module only declares it, so that an administrator chooses its model and may turn it off.
+      id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input",
+      description: "Turns what a person says into the prompt in Copilot's composer, as they speak where the model streams. The text is sent as their message; the audio is not kept.",
     }],
   },
   async start({ app, allow, config, isOn }, services) {

@@ -358,7 +358,8 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await expect(microphone(scope)).toBeVisible();
     await expect(record).toHaveCount(0);
     await scope.getByLabel("Voice input settings").click();
-    await expect(scope.getByRole("option", { name: "A voice message" })).toBeDisabled();
+    // Playwright asks an option's state of its select, which is enabled: the option's own property is what is meant.
+    await expect(scope.getByRole("option", { name: "A voice message" })).toHaveJSProperty("disabled", true);
     await expect(scope.getByText("Your organization has turned voice messages off.")).toBeVisible();
     // What was sent before is still there to be played.
     await expect(clip(grace)).toHaveCount(1);
@@ -440,7 +441,8 @@ test("VAT-11: in an encrypted conversation the microphone is disabled with the r
     expect([refused.status(), (await refused.json()).detail]).toEqual([403, { voice: "device_only" }]);
     // A recording could not be kept encrypted yet, so a voice message is not offered here.
     await scope.getByLabel("Voice input settings").click();
-    await expect(scope.getByRole("option", { name: "A voice message" })).toBeDisabled();
+    // Playwright asks an option's state of its select, which is enabled: the option's own property is what is meant.
+    await expect(scope.getByRole("option", { name: "A voice message" })).toHaveJSProperty("disabled", true);
     await expect(scope.getByText("Voice messages are not sent in an end-to-end encrypted conversation yet.")).toBeVisible();
 
     // The organization allows engines on the device: the page listens there, and says so.

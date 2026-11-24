@@ -95,6 +95,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMessage(message("r2", 7, { thread: "m2", removedAt: 8, removedBy: "author" }));
     await store.putMessage(message("n1", 8, { eventId: "notice:n1", notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
     assert.deepEqual(await store.message("default", "r1"), message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
+    // A voice message keeps its recording's facts and where its transcript stands; the transcript's event is found like an edit's.
+    const clip = { media: "mxc://chat.test/abc", mediaType: "audio/wav", size: 64_044, seconds: 2, waveform: [0, 512, 1024], transcript: "pending" as const, language: "en-US" };
+    await store.putMessage(message("v1", 20, { voice: clip }));
+    assert.deepEqual(await store.message("default", "v1"), message("v1", 20, { voice: clip }));
+    await store.putMessage(message("v1", 20, { voice: { ...clip, transcript: "ready" }, editEvent: "$v1-transcript" }));
+    assert.deepEqual((await store.messagesByEvents("default", ["$v1-transcript"])).map((entry) => entry.voice?.transcript), ["ready"]);
+    assert.deepEqual(await store.deleteMessages("default", ["v1"]), [message("v1", 20, { voice: { ...clip, transcript: "ready" }, editEvent: "$v1-transcript" })]);
     assert.equal((await store.messageByEvent("default", "$m3"))?.id, "m3");
     assert.equal(await store.hasMessage("default", "m3", "$new-event"), true);
     assert.equal(await store.hasMessage("default", "new-id", "$m3"), true);

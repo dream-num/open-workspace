@@ -1,6 +1,6 @@
 import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
-  ChatRepository, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+  ChatRepository, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredVoice,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -173,11 +173,15 @@ const broadcastIndex = `CREATE INDEX chat_messages_broadcasts ON chat_messages (
   WHERE everyone = 1 AND removed_at IS NULL AND notice IS NULL;`;
 // The content index reads every message of an organization in its order, a page at a time (KG1).
 const orderIndex = "CREATE INDEX chat_messages_order ON chat_messages (workspace_id, position);";
+// A voice message's recording (V3): how long it is, its waveform, where the provider keeps it and where its transcript
+// stands, as JSON like the other small records of a message. The transcript's text stays with the provider.
+const voice = "ALTER TABLE chat_messages ADD COLUMN voice TEXT;";
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
   { id: 112, name: "chat: index visible broadcasts for unread counts", sqlite: broadcastIndex, postgres: broadcastIndex },
   { id: 113, name: "chat: index messages in the organization's order", sqlite: orderIndex, postgres: orderIndex },
+  { id: 114, name: "chat: keep a voice message's recording with its message", sqlite: voice, postgres: voice },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -214,6 +218,7 @@ const messageRow = (row: Row): StoredMessage => ({
   ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
   mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[],
   ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
+  ...(row.voice !== null && row.voice !== undefined ? { voice: JSON.parse(String(row.voice)) as StoredVoice } : {}),
 });
 const reactionRow = (row: Row): StoredReaction => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
@@ -360,13 +365,13 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        mentions, everyone, files, meeting, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        mentions, everyone, files, meeting, notice, voice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files,
-        meeting = excluded.meeting, notice = excluded.notice`,
+        meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.meeting), json(entry.notice));
+    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.meeting), json(entry.notice), json(entry.voice));
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);

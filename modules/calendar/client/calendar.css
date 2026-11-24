@@ -157,6 +157,129 @@
 .cal-share-add input { flex: 1; min-width: 160px; }
 .cal-new-calendar input { width: 100%; }
 
+/*
+ * To-dos (L2), after Google Calendar's tasks and Google Tasks as Calendar shows them (docs/ui/calendar.md, "Events and
+ * tasks" and "Tasks", measured 2026-11-23): the switch's two 40px segments (54 and 53 wide); a task in the grid a chip
+ * on #4285f4, radius 6px, with a 14px white ring that finishes it; "Mark completed" a tonal 40px button #c2e7ff with
+ * 500 14px #004a77; the Tasks page's 256px column, Create 116×56, filters 240×32 with the chosen one #c2e7ff, radius
+ * 100px; cards 680px wide, white, radius 16px, 1px #f1f3f4, the list's name 400 18px/24px; "Add a task" 500 14px
+ * #0b57d0; an 18px ring; the date chip 24px high, white, radius 15px, 1px #c4c7c5, 500 12px/16px #0b57d0.
+ */
+.cal-switch { display: inline-flex; flex: none; height: 40px; margin-left: 8px; border: 1px solid #747775; border-radius: 20px; overflow: hidden; }
+.cal-switch a, .cal-switch-off { display: inline-grid; place-items: center; width: 54px; height: 38px; color: #444746; }
+.cal-switch a + a, .cal-switch a + .cal-switch-off { width: 53px; border-left: 1px solid #747775; }
+.cal-switch a:hover { background: var(--ow-color-state-hover, rgba(68, 71, 70, .08)); }
+.cal-switch a.chosen { background: #c2e7ff; color: #001d35; }
+.cal-switch-off { width: 53px; border-left: 1px solid #747775; opacity: .38; cursor: not-allowed; }
+.cal-create-place { position: relative; }
+.cal-create-menu { position: absolute; top: 60px; left: 16px; z-index: 30; display: flex; flex-direction: column; width: 175px; padding: 8px 0; border-radius: 4px;
+  background: var(--ow-color-surface, #fff); box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 6px 2px rgba(0, 0, 0, .15); }
+.cal-create-menu button { height: 40px; padding: 8px 16px; border: 0; background: transparent; color: #1f1f1f; font: 14px/20px var(--ow-font-family-body); text-align: start; cursor: pointer; }
+.cal-create-menu button:hover { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
+.cal-create-menu button:disabled { opacity: .38; cursor: default; }
+.cal-show-done { display: flex; align-items: center; gap: 4px; margin: 0 0 12px 24px; color: #1f1f1f; }
+.cal-show-done input { width: 18px; height: 18px; margin: 7px; accent-color: #4285f4; }
+.cal-tonal { height: 40px; min-width: 96px; padding: 0 24px; border: 0; border-radius: 20px; background: #c2e7ff; color: #004a77; font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
+.cal-tonal:hover { box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15); }
+
+/* In the grid: the planned block, the Due marks. */
+.cal-task-block { position: absolute; z-index: 1; display: flex; align-items: flex-start; gap: 6px; min-height: 14px; padding: 4px 8px; border: 1px solid var(--ow-color-surface, #fff);
+  border-radius: 6px; overflow: hidden; background: #4285f4; color: #fff; touch-action: none; cursor: grab; }
+.cal-task-block.short { align-items: center; padding-top: 1px; padding-bottom: 1px; }
+.cal-task-block.done { opacity: .7; }
+.cal-task-block.done .cal-task-title { text-decoration: line-through; }
+.cal-task-block.late { box-shadow: inset 3px 0 0 #b3261e; }
+.cal-task-open { display: flex; flex: 1; flex-direction: column; align-items: flex-start; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit;
+  font: 400 12px/15px var(--ow-font-family-body); text-align: start; cursor: inherit; }
+.cal-task-title { max-width: 100%; overflow: hidden; font: 500 14px/16px var(--ow-font-family-body); white-space: nowrap; text-overflow: ellipsis; }
+.cal-block-ring { flex: none; width: 14px; height: 14px; margin-top: 1px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: transparent; cursor: pointer; }
+.cal-block-ring.done { background: #fff; }
+.cal-stretch { position: absolute; right: 0; bottom: 0; left: 0; height: 6px; cursor: ns-resize; }
+.cal-due { z-index: 1; min-width: 0; height: 22px; margin: 0 8px 2px 2px; touch-action: none; }
+.cal-due-label { display: flex; align-items: center; gap: 4px; width: 100%; max-width: 100%; height: 22px; padding: 0 8px; border: 1px solid #4285f4; border-radius: 6px; overflow: hidden;
+  background: var(--ow-color-surface, #fff); color: #1967d2; font: 500 12px/20px var(--ow-font-family-body); white-space: nowrap; text-overflow: ellipsis; text-align: start; cursor: grab; }
+.cal-due-word { flex: none; padding: 0 4px; border-radius: 4px; background: #4285f4; color: #fff; font: 500 10px/16px var(--ow-font-family-body); text-transform: uppercase; }
+.cal-due.overdue .cal-due-label, .cal-due-line.overdue .cal-due-label { border-color: #b3261e; color: #b3261e; }
+.cal-due.overdue .cal-due-word, .cal-due-line.overdue .cal-due-word { background: #b3261e; }
+.cal-due.done .cal-due-label, .cal-due-line.done .cal-due-label, .cal-due-chip.done, .cal-task-chip.done { text-decoration: line-through; opacity: .7; }
+/* A due time takes no time: a 2px line at its minute, the label hanging from it. */
+.cal-due-line { position: absolute; right: 8px; left: 0; z-index: 3; height: 0; border-top: 2px solid #4285f4; touch-action: none; }
+.cal-due-line .cal-due-label { position: absolute; top: -11px; left: 0; width: auto; max-width: 100%; }
+.cal-due-chip .cal-due-word { margin-right: 2px; }
+.cal-task-dot { background: #4285f4; }
+
+/* The Tasks page. */
+.cal-tasks { background: var(--ow-color-page, #f8fafd); }
+.cal-tasks-side { padding: 12px 8px 0; }
+.cal-tasks-create { width: 116px; margin-left: 8px; }
+.cal-tasks-filters { margin: 0 0 16px; padding: 0; list-style: none; }
+.cal-tasks-filters button { display: flex; align-items: center; justify-content: space-between; width: 240px; height: 32px; padding: 0 16px 0 24px; border: 0; border-radius: 100px;
+  background: transparent; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); text-align: start; cursor: pointer; }
+.cal-tasks-filters button:hover { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
+.cal-tasks-filters button.chosen { background: #c2e7ff; color: #001d35; }
+.cal-count { color: #444746; font: 500 12px/16px var(--ow-font-family-body); }
+.cal-tasks .cal-list li { justify-content: space-between; width: 240px; padding-right: 16px; }
+.cal-new-list { display: inline-flex; align-items: center; gap: 8px; margin-left: 12px; }
+.cal-new-list-field { width: 216px; height: 32px; margin-left: 24px; padding: 0 8px; border: 0; border-bottom: 2px solid var(--ow-color-primary, #0b57d0); background: transparent; font: 14px/20px var(--ow-font-family-body); }
+.cal-board { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 16px; min-width: 0; padding: 0 16px 24px; overflow: auto; }
+.cal-card { width: min(680px, 100%); padding: 16px 8px 8px; border: 1px solid #f1f3f4; border-radius: 16px; background: var(--ow-color-surface, #fff); }
+.cal-card h2 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; padding: 0 8px 0 16px; color: #1f1f1f; font: 400 18px/24px var(--ow-font-family-display); }
+.cal-pending { border-color: #c2e7ff; }
+.cal-add-task { display: flex; align-items: center; gap: 12px; width: min(662px, 100%); height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: transparent;
+  color: var(--ow-color-primary, #0b57d0); font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
+.cal-add-task:hover { background: var(--ow-color-state-hover, rgba(11, 87, 208, .08)); }
+.cal-add-field { width: calc(100% - 24px); height: 32px; margin: 0 12px; padding: 0 8px; border: 0; border-bottom: 2px solid var(--ow-color-primary, #0b57d0); background: transparent; font: 14px/20px var(--ow-font-family-body); }
+.cal-todos { margin: 4px 0 0; padding: 0; list-style: none; }
+.cal-todo-row { display: flex; align-items: flex-start; gap: 12px; min-height: 40px; padding: 8px 12px; border-radius: 8px; }
+.cal-todo-row:hover { background: #f0f4f9; }
+.cal-todo-row.step { padding-left: 42px; }
+.cal-todo-row.done .cal-todo-open { color: #444746; text-decoration: line-through; }
+.cal-todo-row[draggable="true"] { cursor: grab; }
+.cal-ring { flex: none; width: 18px; height: 18px; margin-top: 1px; padding: 0; border: 2px solid #444746; border-radius: 50%; background: transparent; cursor: pointer; }
+.cal-ring:hover { border-color: var(--ow-color-primary, #0b57d0); }
+.cal-ring.done { border-color: var(--ow-color-primary, #0b57d0); background: var(--ow-color-primary, #0b57d0) content-box; padding: 2px; }
+.cal-ring:disabled { opacity: .38; cursor: default; }
+.cal-todo-main { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.cal-todo-open { max-width: 100%; padding: 0; border: 0; background: transparent; color: #1f1f1f; font: 14px/20px var(--ow-font-family-body); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.cal-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cal-chips:empty { display: none; }
+.cal-date-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px 0 8px; border: 1px solid #c4c7c5; border-radius: 15px; background: var(--ow-color-surface, #fff);
+  color: var(--ow-color-primary, #0b57d0); font: 500 12px/16px var(--ow-font-family-body); white-space: nowrap; }
+.cal-date-chip.planned { color: #444746; }
+.cal-date-chip.overdue { color: #b3261e; }
+.cal-chip-icon { display: inline-grid; place-items: center; color: #444746; }
+.cal-steps-count { color: #444746; font: 500 12px/16px var(--ow-font-family-body); }
+.cal-faces { display: inline-flex; }
+.cal-face { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: -4px; border: 2px solid var(--ow-color-surface, #fff); border-radius: 50%; background: #7986cb; color: #fff;
+  font: 500 10px/1 var(--ow-font-family-body); }
+.cal-face:first-child { margin-left: 0; }
+.cal-done-toggle { display: inline-flex; align-items: center; gap: 8px; height: 32px; margin: 4px 0 0 4px; padding: 0 12px 0 4px; border: 0; border-radius: 16px; background: transparent;
+  color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
+.cal-empty { padding: 8px 16px; }
+
+/* The to-do's panel: the task popover's frame, with the fields of the task's details. */
+.app-dialog.cal-todo { max-height: calc(100dvh - 32px); overflow: auto; }
+.cal-todo .cal-row { padding-right: 16px; padding-left: 26px; }
+.cal-todo .cal-dialog-actions { padding: 0 16px; }
+.cal-task-swatch { background: #4285f4; }
+.cal-todo-title { margin: 0; width: 100%; }
+.cal-todo-notes { position: relative; flex: 1; min-width: 0; }
+.cal-todo-notes textarea { width: 100%; min-height: 32px; padding: 6px 8px; border: 0; border-radius: 4px; background: #e9eef6; color: #1f1f1f; font: 14px/20px var(--ow-font-family-body); resize: vertical; }
+.cal-field-label { min-width: 64px; color: #444746; }
+.cal-late { color: #b3261e; font: 500 12px/16px var(--ow-font-family-body); }
+.cal-todo-pending { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 16px 8px 26px; padding: 8px 12px; border-radius: 12px; background: #d3e3fd; color: #041e49; }
+.cal-todo-steps { margin: 4px 16px 8px 70px; }
+.cal-todo-steps h3 { margin: 8px 0 4px; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); }
+.cal-todo-steps ul { margin: 0; padding: 0; list-style: none; }
+.cal-todo-steps li { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.cal-todo-steps li.done .cal-step-title { color: #444746; text-decoration: line-through; }
+.cal-step-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cal-todo-steps input[type="date"] { min-height: 28px; padding: 0 4px; border: 0; border-radius: 4px; background: #e9eef6; font: 12px/16px var(--ow-font-family-body); }
+.cal-step-add input { width: 100%; height: 32px; padding: 0 8px; border: 0; border-bottom: 1px solid #747775; background: transparent; font: 14px/20px var(--ow-font-family-body); }
+.cal-text-button.small { height: 28px; padding: 0 8px; font-size: 12px; }
+.cal-todo-ask { margin: 8px 16px 0 26px; padding: 12px 16px; border-radius: 12px; background: #fff8e1; color: #1f1f1f; }
+.cal-todo-ask p { margin: 0; }
+
 /* On a phone the column becomes a drawer over the grid, and the bar keeps the arrows and the period. */
 @media (max-width: 899px) {
   /* The bar's navigation takes a row of its own under the logo and the account, as a branded bar's does. */
@@ -170,4 +293,10 @@
   .cal-period { margin-left: 4px; font-size: 18px; }
   .cal-view { min-width: 0; padding: 0 8px; }
   .cal-event { padding: 2px 4px; }
+  .cal-switch a, .cal-switch-off { width: 44px; }
+  .cal-tasks-side { position: static; flex-basis: auto; width: 100%; box-shadow: none; }
+  .cal-tasks { flex-direction: column; overflow: auto; }
+  .cal-tasks-filters { display: flex; gap: 4px; overflow-x: auto; }
+  .cal-tasks-filters button { width: auto; white-space: nowrap; }
+  .cal-board { padding: 0 8px 16px; overflow: visible; }
 }

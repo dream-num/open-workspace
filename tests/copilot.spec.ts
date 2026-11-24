@@ -12,6 +12,11 @@ import { SERVER, startEmpty, tool } from "./support/workspace";
  *
  * Voice input in the composer (V2) is at the end: VAT-01 and VAT-02 of docs/requirements-voice-input.md, with the
  * speech stand-in of support/speech-stub.mjs told what was said and a tone for a microphone.
+ *
+ * After it, V5: a transcript tidied before it is sent (VOI-013) and answers read aloud (VOI-022), the scenarios V5-04,
+ * V5-09 and V5-10 of modules/copilot/PLAN.md. The fast model that tidies and the speech model that reads are the same
+ * stand-in; the device's own voice is an object with the shape of the browser's speechSynthesis, which records what
+ * it was given to say and says nothing.
  */
 
 let stub: Awaited<ReturnType<typeof startModelStub>>;
@@ -426,5 +431,301 @@ test.describe("voice input in the composer (V2)", () => {
     await expect(turn).toHaveAttribute("data-state", "done");
     await expect(side.locator(".cp-text li")).toHaveText(["Rent 1000", "Food 300"]);
     expect((await modelAsked()).at(-1)!.messages.at(-1)).toEqual({ role: "user", content: "Use bullet points please." });
+  });
+});
+
+test.describe("tidied transcripts and answers read aloud (V5)", () => {
+  const VOICE = "copilot.voice";
+  let speech: Awaited<ReturnType<typeof startSpeechStub>>;
+  let ears = "";
+  const hears = (text: string) => fetch(`http://127.0.0.1:${speech.port}/stub/say`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  /** What a model of the stand-in answers next: the fast model that tidies, the speech model that reads. */
+  const scriptFor = (model: string, responses: object[]) =>
+    fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, responses }) });
+  type Asked = { path: string; model?: string; input?: string; voice?: string; messages: { role: string; content: string }[] };
+  const stubAsked = async () => await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as Asked[];
+  const mic = (page: Page) => panel(page).getByRole("button", { name: "Start voice input" });
+  const proposal = (page: Page) => panel(page).getByRole("group", { name: "Tidied transcript" });
+  /** Taps the microphone, speaks until the first words are shown, and ends with Send. */
+  async function speakAndSend(page: Page, text: string) {
+    await hears(text);
+    await mic(page).click();
+    await expect(panel(page).locator(".ow-voice-words")).not.toBeEmpty({ timeout: 15_000 });
+    await panel(page).getByRole("button", { name: "Send transcript" }).click();
+  }
+  /** A speech model for the microphone, as an administrator chooses one in Admin › Apps › AI models. */
+  async function speechModel(request: APIRequestContext) {
+    speech = await startSpeechStub();
+    const made = await capability(request, "models.connection.create", { preset: "openai", name: "Speech stand-in", address: speech.url, key: SPEECH_KEY });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    ears = made.body.id;
+    expect((await capability(request, "models.connection.test", { id: ears })).body.ok).toBe(true);
+    expect((await capability(request, "models.default.set", { kind: "transcription", model: { connection: ears, model: "gpt-realtime-whisper" } })).status).toBe(200);
+  }
+
+  type Voice = { name: string; lang: string; localService: boolean; default?: boolean };
+  type Said = { text: string; voice?: string; local?: boolean; lang: string };
+  type VoiceFixture = { said: Said[]; speaking: boolean };
+  /**
+   * The device's voices: an object with the shape of the browser's speechSynthesis, which keeps what it is given to
+   * say. `localService` is how a browser says that a voice reads on the device; one without it is its maker's service.
+   */
+  async function deviceVoices(page: Page, voices: Voice[]) {
+    await page.addInitScript((voices) => {
+      type Utterance = { text: string; voice: { name: string; localService: boolean } | null; lang: string; onend: (() => void) | null; onerror: ((event: { error: string }) => void) | null };
+      const fixture: { said: Said[]; speaking: boolean; current?: Utterance } = { said: [], speaking: false };
+      const synthesis = {
+        get speaking() { return fixture.speaking; }, pending: false, paused: false,
+        getVoices: () => voices.map((voice) => ({ voiceURI: voice.name, default: false, ...voice })),
+        speak(utterance: Utterance) {
+          fixture.said.push({ text: utterance.text, voice: utterance.voice?.name, local: utterance.voice?.localService, lang: utterance.lang });
+          fixture.current = utterance;
+          fixture.speaking = true;
+        },
+        cancel() {
+          const utterance = fixture.current;
+          fixture.current = undefined;
+          fixture.speaking = false;
+          if (utterance) setTimeout(() => utterance.onerror?.({ error: "canceled" }), 0);
+        },
+        pause() {}, resume() {}, addEventListener() {}, removeEventListener() {},
+      };
+      class FixtureUtterance { text: string; voice = null; lang = ""; onend = null; onerror = null; constructor(text: string) { this.text = text; } }
+      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: synthesis });
+      Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, writable: true, value: FixtureUtterance });
+      Object.defineProperty(window, "fixtureVoice", { value: fixture });
+    }, voices);
+  }
+  const voiceFixture = (page: Page) => page.evaluate(() => { const { said, speaking } = (window as unknown as { fixtureVoice: VoiceFixture }).fixtureVoice; return { said, speaking }; });
+  const readButton = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).getByRole("button", { name: "Read aloud", exact: true });
+  const stopButton = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).getByRole("button", { name: "Stop reading", exact: true });
+  const readStatus = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).locator(".cp-read-status");
+  /** Asks Copilot by typing, and waits for its answer. */
+  async function ask(page: Page, prompt: string, turn = 0) {
+    await composer(page).fill(prompt);
+    await composer(page).press("Enter");
+    await expect(panel(page).locator(".cp-turn").nth(turn)).toHaveAttribute("data-state", "done");
+  }
+
+  test.beforeEach(async ({ page, request, baseURL }) => {
+    await synthesizedMicrophone(page, baseURL!);
+    await capability(request, "models.voice.set", { use: VOICE, ending: null, silenceSeconds: null, language: null });
+    await capability(request, "copilot.speech.set", { readAloud: null });
+    await setForOrganization(request, "models.voice.tidy", []);
+    for (const kind of ["fast", "speech"]) expect((await capability(request, "models.default.set", { kind, model: null })).status).toBe(200);
+  });
+  test.afterEach(async ({ request }) => {
+    await capability(request, "copilot.speech.set", { readAloud: null });
+    await setForOrganization(request, "models.voice.tidy", []);
+    for (const kind of ["fast", "speech"]) await capability(request, "models.default.set", { kind, model: null });
+    if (ears) await capability(request, "models.connection.remove", { id: ears });
+    ears = "";
+    await speech?.close();
+  });
+
+  test("V5-04: with tidying on, what was said waits in the composer tidied, with the words as said beside it; Undo brings them back, nothing is sent until Send, and the model saw the words said alone (VOI-013)", async ({ page, request }) => {
+    await speechModel(request);
+    expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+    await setForOrganization(request, "models.voice.tidy", [VOICE]);
+    await page.goto("/");
+    const side = await openPanel(page);
+    await mic(page).focus();
+    await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
+
+    // Something typed first, which the model must not see; then the person speaks and ends with Send.
+    const spoken = "um so what do the the costs add up to";
+    await composer(page).fill("About the budget:");
+    await composer(page).evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(input.value.length, input.value.length));
+    await scriptFor("gpt-4.1-mini", [{ text: "So, what do the costs add up to?" }]);
+    await speakAndSend(page, spoken);
+    // The tidied words stand in the composer as a proposal, the words as said are shown, and nothing was sent.
+    await expect(proposal(page)).toContainText("Tidied before sending. You said:");
+    await expect(proposal(page).locator("q")).toHaveText(spoken);
+    await expect(composer(page)).toHaveValue("About the budget: So, what do the costs add up to?");
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+    expect((await capability(request, "copilot.session.list", {})).body).toEqual([]);
+    // The fast model was asked once, with its instructions and the words said: not what was typed, not what is open.
+    const tidy = (await stubAsked()).filter((asked) => asked.model === "gpt-4.1-mini");
+    expect(tidy.map((asked) => asked.messages.map((message) => message.role))).toEqual([["system", "user"]]);
+    expect(tidy[0].messages[1].content).toBe(spoken);
+    expect(JSON.stringify(tidy)).not.toContain("About the budget");
+
+    // Undo: the words as said are back, the proposal is gone, and still nothing was sent.
+    await proposal(page).getByRole("button", { name: "Use what I said" }).click();
+    await expect(composer(page)).toHaveValue(`About the budget: ${spoken}`);
+    await expect(proposal(page)).toHaveCount(0);
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+
+    // Said again and sent as proposed: the prompt is the tidied one, marked as spoken, and the words as said are let go.
+    await composer(page).fill("");
+    await scriptFor("gpt-4.1-mini", [{ text: "What do the costs add up to?" }]);
+    await script([{ text: "They add up to **1300**." }]);
+    await speakAndSend(page, spoken);
+    await expect(composer(page)).toHaveValue("What do the costs add up to?");
+    await expect(proposal(page).locator("q")).toHaveText(spoken);
+    await composer(page).press("Enter");
+    const prompt = side.locator(".cp-prompt");
+    await expect(prompt).toHaveText("What do the costs add up to?");
+    await expect(prompt).toHaveAttribute("data-input", "voice");
+    await expect(proposal(page)).toHaveCount(0);
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    const { run } = (await capability(request, "copilot.run.read", { id: await side.locator(".cp-turn").getAttribute("data-run") })).body;
+    expect([run.input, run.prompt]).toEqual(["voice", "What do the costs add up to?"]);
+  });
+
+  test("V5-04: an answer of the model with words that were not said is not taken, and with tidying off no model is asked: the words go at once, as they were said (VOI-013, VOI-002)", async ({ page, request }) => {
+    await speechModel(request);
+    expect((await capability(request, "models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } })).status).toBe(200);
+    await setForOrganization(request, "models.voice.tidy", [VOICE]);
+    await page.goto("/");
+    const side = await openPanel(page);
+    await mic(page).focus();
+    await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
+    // The stand-in answers a prompt it was told nothing about with words of its own, as a model that took the
+    // transcript for a request would. Speak and send then does what it does without tidying.
+    await script([{ text: "They add up to **1300**." }]);
+    await speakAndSend(page, "what do the costs add up to");
+    await expect(side.locator(".cp-prompt")).toHaveText("what do the costs add up to");
+    await expect(side.locator(".cp-prompt")).toHaveAttribute("data-input", "voice");
+    await expect(proposal(page)).toHaveCount(0);
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    expect((await stubAsked()).filter((asked) => asked.model === "gpt-4.1-mini")).toHaveLength(1);
+
+    // An administrator turns tidying off again: the next thing said reaches no tidying model.
+    await setForOrganization(request, "models.voice.tidy", []);
+    await mic(page).focus();
+    await script([{ text: "You're welcome." }]);
+    await speakAndSend(page, "um thanks");
+    await expect(side.locator(".cp-prompt").nth(1)).toHaveText("um thanks");
+    await expect(side.locator(".cp-turn").nth(1)).toHaveAttribute("data-state", "done");
+    expect((await stubAsked()).filter((asked) => asked.model === "gpt-4.1-mini")).toHaveLength(1);
+  });
+
+  test("V5-09: without a speech model the device's own voice reads an answer when its person asks: the answer's text alone, by a voice that stays on the device, with nothing sent to the server; it stops on the stop control, on typing, on a new prompt and on leaving (VOI-022, VOI-007)", async ({ page }) => {
+    // The browser's usual voice is its maker's service; one voice reads on the device.
+    await deviceVoices(page, [{ name: "Maker cloud voice", lang: "en-US", localService: false, default: true }, { name: "On-device voice", lang: "en-US", localService: true }]);
+    await page.goto("/");
+    const side = await openPanel(page);
+    // An answer after a call, with marks and a code block: only its words are for a voice.
+    await script([{ toolCalls: [{ name: "drive_file_list", arguments: {} }] }, { text: "You have **no** files.\n\n```\n[]\n```" }]);
+    await ask(page, "Which files do I have?");
+    await expect(side.locator(".cp-step")).toHaveCount(1);
+    // Off unless asked for: the answer arrived and nothing was read.
+    await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(readButton(page)).toHaveAttribute("aria-disabled", "false");
+    expect(await voiceFixture(page)).toEqual({ said: [], speaking: false });
+
+    const sent: { path: string; body: string }[] = [];
+    page.on("request", (request) => { const url = new URL(request.url()); if (url.pathname.startsWith("/workspace-api/")) sent.push({ path: url.pathname, body: request.postData() ?? "" }); });
+    await readButton(page).click();
+    await expect(stopButton(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(readStatus(page)).toHaveText("Reading aloud with this device's voice");
+    expect(await voiceFixture(page)).toEqual({ said: [{ text: "You have no files.", voice: "On-device voice", local: true, lang: "en-US" }], speaking: true });
+    // The page asked what may read, and sent the server neither the answer nor a request to speak it.
+    expect(sent.map((request) => request.path)).toContain("/workspace-api/capabilities/models.speech.get");
+    expect(sent.filter((request) => request.path.endsWith("/copilot.run.speak") || request.body.includes("no files"))).toEqual([]);
+
+    // The stop control.
+    await stopButton(page).click();
+    await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(readStatus(page)).toHaveText("");
+    expect((await voiceFixture(page)).speaking).toBe(false);
+    // Typing into the composer.
+    await readButton(page).click();
+    await expect(stopButton(page)).toBeVisible();
+    await composer(page).pressSequentially("T");
+    await expect(readButton(page)).toBeVisible();
+    expect((await voiceFixture(page)).speaking).toBe(false);
+    // A new prompt: the first answer stops being read, and the new one is not read, since nobody asked.
+    await readButton(page).click();
+    await expect(stopButton(page)).toBeVisible();
+    await script([{ text: "You're welcome." }]);
+    await composer(page).fill("Thanks.");
+    await side.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(side.locator(".cp-turn").nth(1)).toHaveAttribute("data-state", "done");
+    await expect(readButton(page, 0)).toBeVisible();
+    await expect(readButton(page, 1)).toHaveAttribute("aria-pressed", "false");
+    expect(await voiceFixture(page)).toMatchObject({ speaking: false, said: [{ text: "You have no files." }, { text: "You have no files." }, { text: "You have no files." }] });
+    // Leaving the conversation: a new one, and the panel closed.
+    await readButton(page, 1).click();
+    await expect(stopButton(page, 1)).toBeVisible();
+    expect((await voiceFixture(page)).said.at(-1)).toMatchObject({ text: "You're welcome.", local: true });
+    await side.getByRole("button", { name: "New conversation" }).click();
+    await expect(side.locator(".cp-turn")).toHaveCount(0);
+    expect((await voiceFixture(page)).speaking).toBe(false);
+    await side.getByRole("button", { name: "Conversations" }).click();
+    await side.getByRole("button", { name: /^Which files do I have\?/ }).click();
+    await readButton(page, 0).click();
+    await expect(stopButton(page, 0)).toBeVisible();
+    await side.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(side).toHaveCount(0);
+    expect((await voiceFixture(page)).speaking).toBe(false);
+  });
+
+  test("V5-09: a device whose only voice is its maker's service reads nothing, and neither does any device once the organization turned engines on the device off: the button says why (VOI-007)", async ({ page, request }) => {
+    await deviceVoices(page, [{ name: "Maker cloud voice", lang: "en-US", localService: false, default: true }]);
+    await page.goto("/");
+    const side = await openPanel(page);
+    await script([{ text: "The costs add up to **1300**." }]);
+    await ask(page, "What do the costs add up to?");
+    await expect(readButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(readButton(page)).toHaveAttribute("title", /No model is chosen for Copilot answers read aloud.*This device has no voice of its own that reads on the device/);
+    await readButton(page).click({ force: true });
+    await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
+    expect(await voiceFixture(page)).toEqual({ said: [], speaking: false });
+    await setForOrganization(request, "models.voice.onDevice", false);
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(readButton(page)).toHaveAttribute("title", /does not allow the device's own voice/);
+      await expect(side.locator(".cp-turn")).toHaveCount(1);
+    } finally {
+      await setForOrganization(request, "models.voice.onDevice", true);
+    }
+  });
+
+  test("V5-10: with a speech model the answer is read by it, its text alone; a person who chose to have answers read hears each new one as it arrives, until they turn that off (VOI-022, VOI-040)", async ({ page, request }) => {
+    // A device with a voice of its own: the organization's speech model still reads first.
+    await deviceVoices(page, [{ name: "On-device voice", lang: "en-US", localService: true }]);
+    expect((await capability(request, "models.default.set", { kind: "speech", model: { connection, model: "tts-1" } })).status).toBe(200);
+    await page.goto("/");
+    const side = await openPanel(page);
+    await script([{ toolCalls: [{ name: "drive_file_list", arguments: {} }] }, { text: "You have **no** files." }]);
+    await ask(page, "Which files do I have?");
+    // Nothing is read until the person asks.
+    expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech")).toEqual([]);
+    await scriptFor("tts-1", [{ seconds: 20 }]);
+    await readButton(page).click();
+    await expect(stopButton(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(readStatus(page)).toHaveText("Reading aloud");
+    // The speech model was sent the answer's words and the organization's voice; the device's voice said nothing.
+    expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech").map((asked) => [asked.model, asked.input, asked.voice])).toEqual([["tts-1", "You have no files.", "alloy"]]);
+    expect((await voiceFixture(page)).said).toEqual([]);
+    await stopButton(page).click();
+    await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
+
+    // The person's choice, with their other voice choices: each new answer is read as it arrives.
+    await side.locator(".ow-voice-settings summary").click();
+    const always = side.getByRole("checkbox", { name: "Read answers aloud" });
+    await expect(always).not.toBeChecked();
+    await always.click();
+    await expect(always).toBeChecked();
+    await expect.poll(async () => (await capability(request, "copilot.speech.get")).body.readAloud).toBe(true);
+    await script([{ text: "You're welcome." }]);
+    await scriptFor("tts-1", [{ seconds: 20 }]);
+    await ask(page, "Thanks.", 1);
+    await expect(stopButton(page, 1)).toHaveAttribute("aria-pressed", "true");
+    await expect(readStatus(page, 1)).toHaveText("Reading aloud");
+    expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech").map((asked) => asked.input)).toEqual(["You have no files.", "You're welcome."]);
+
+    // Turned off again: the reading ends, and the next answer is not read.
+    await side.locator(".ow-voice-settings summary").click();
+    await expect(always).toBeChecked();
+    await always.click();
+    await expect(always).not.toBeChecked();
+    await expect(readButton(page, 1)).toHaveAttribute("aria-pressed", "false");
+    await script([{ text: "Goodbye." }]);
+    await ask(page, "Bye.", 2);
+    await expect(readButton(page, 2)).toHaveAttribute("aria-pressed", "false");
+    expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech")).toHaveLength(2);
   });
 });

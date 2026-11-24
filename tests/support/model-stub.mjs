@@ -37,13 +37,13 @@ const read = (request) => new Promise((resolve, reject) => {
 });
 const textOf = (content) => typeof content === "string" ? content : (content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
 const tokens = (text) => Math.max(1, Math.ceil(text.length / 4));
-/** A WAV file of silence: 8-bit PCM, mono, 8 kHz, which every browser plays. */
+/** A WAV file of silence: 16-bit PCM, mono, 8 kHz, which every browser plays. */
 function silence(seconds) {
-  const samples = Math.max(1, Math.round(seconds * 8000));
-  const file = Buffer.alloc(44 + samples, 0x80);
-  file.write("RIFF", 0, "latin1"); file.writeUInt32LE(36 + samples, 4); file.write("WAVEfmt ", 8, "latin1");
-  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(8000, 24); file.writeUInt32LE(8000, 28);
-  file.writeUInt16LE(1, 32); file.writeUInt16LE(8, 34); file.write("data", 36, "latin1"); file.writeUInt32LE(samples, 40);
+  const bytes = Math.max(1, Math.round(seconds * 8000)) * 2;
+  const file = Buffer.alloc(44 + bytes);
+  file.write("RIFF", 0, "latin1"); file.writeUInt32LE(36 + bytes, 4); file.write("WAVEfmt ", 8, "latin1");
+  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(8000, 24); file.writeUInt32LE(16000, 28);
+  file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34); file.write("data", 36, "latin1"); file.writeUInt32LE(bytes, 40);
   return file;
 }
 /** A value of a JSON Schema, as small as it can be. */

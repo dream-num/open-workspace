@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { readDeploymentFile } from "./config/loader.ts";
+import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
 import { platformSettings, s3PathStyle } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
@@ -86,6 +87,11 @@ export interface Config {
   worker: "embedded" | "off" | "only";
   /** How often the worker looks for work when nothing told it of any, in milliseconds. */
   workerInterval: number;
+  /**
+   * Who this machine is in its cluster, when `open-workspace init` or `join` made it a member (N2): its node file in
+   * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
+   */
+  node?: NodeFile;
 }
 
 /** An S3-compatible object store. The secret key is never printed. */
@@ -161,7 +167,10 @@ function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
   return { license, licenseKey, development: false };
 }
 
-export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
+  // A machine that joined a cluster was given its settings then; what the environment sets still wins.
+  const node = readNodeFile(resolve(given.WORKSPACE_DATA ?? ".data"));
+  const env = withNodeEnvironment(node, given);
   const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
   const deploymentFile = readDeploymentFile(configFile);
   return {
@@ -192,5 +201,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     worker: workerOf(env.WORKSPACE_WORKER),
     workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
     serverLicense: serverLicense(env),
+    ...(node ? { node } : {}),
   };
 }

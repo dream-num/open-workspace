@@ -187,6 +187,8 @@ export function adminFileCapabilities(options: {
         const entry = catalog.find((candidate) => candidate.id === file);
         if (!entry) throw new WorkspaceError("not_found", "There is no such file in this organization.");
         if (driveIdOf(catalog, file)) throw new WorkspaceError("forbidden", "The shared drive owns this file.");
+        // A mounted file is opened at its source in its owner's own name there, which nobody else can be handed.
+        if (entry.source) throw new WorkspaceError("forbidden", `${entry.name} is mounted from an outside source by its owner and cannot be handed over. The new owner mounts it themselves.`);
         if (entry.owner === to) throw new WorkspaceError("conflict", "That person owns it already.");
         await store.setOwner(context.workspace, file, to);
         await announce(callerOf(context), "files.file.transferred", { id: file, kind: entry.kind, from: entry.owner, to }, file);

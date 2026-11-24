@@ -1,7 +1,7 @@
 import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixedRole, higher, roles, settingOf, type AccessSetting, type Action, type FileCapabilities, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
@@ -61,8 +61,30 @@ export function placementsOf(catalog: OwnedFile[], drives = new Map<string, Stor
 
 const everything = Object.fromEntries(Object.keys(capabilityOf).map((name) => [name, true])) as unknown as FileCapabilities;
 
-export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined, memberships?: Memberships) {
+/** On a mounted file every action is answered here, and only reading is allowed: no role, grant or setting adds to it. */
+const mountActions = Object.fromEntries(actions.map((action) => [action, action === "read"])) as Record<Action, boolean>;
+/**
+ * The line around a file mounted from an outside source (sources.ts): it is the person's who mounted it and hidden
+ * from everyone else, it only reads, and no grant may be put on it. The authorization service answers every check
+ * from this, so each way in is refused in the one place that decides, whatever it is called.
+ */
+const mountBoundary = (file: OwnedFile, caller: Caller): AccessBoundary => {
+  const own = file.owner === caller.user && caller.context?.actor.kind !== "system";
+  return { id: file.id, ...(own ? { role: "viewer" as const } : {}), hidden: !own, actions: mountActions, permitsGrant: async () => false };
+};
+
+export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined, memberships?: Memberships,
+  /** Says why a mounted file refuses a change, by the name of where it is kept (sources.ts). */
+  mountRefusal?: (file: OwnedFile) => WorkspaceError) {
   async function placements(caller: Caller, catalog: OwnedFile[], store = repository) {
+    const placed = await placedInDrives(caller, catalog, store);
+    for (const file of catalog) {
+      // A mount keeps no place of its own in a Drive: its line replaces whatever the folders above would give.
+      if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: mountBoundary(file, caller) });
+    }
+    return placed;
+  }
+  async function placedInDrives(caller: Caller, catalog: OwnedFile[], store: FilesRepository) {
     if (!catalog.some((file) => file.kind === "project")) return placementsOf(catalog);
     const drives = new Map((await store.teamDrives(caller.workspace, caller.user)).map((drive) => [drive.id, drive]));
     return placementsOf(catalog, drives, (drive, file, parents) => {
@@ -127,7 +149,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>, situated: Map<string, Placement>, byId: Map<string, OwnedFile>): FileView {
     const { owner, ownerName, driveId: _driveId, starred: _starred, openedAt: _openedAt, ...entry } = file;
     const it = reached.get(file.id)!;
-    const driveId = situated.get(file.id)?.boundary?.id;
+    const driveId = file.source ? undefined : situated.get(file.id)?.boundary?.id;
     const driveName = driveId && reached.has(driveId) ? byId.get(driveId)?.name : undefined;
     // A folder the person cannot see is not shown: the file is at the top of what they have (AT-06).
     const parentShown = Boolean(file.parentId && reached.has(file.parentId));
@@ -143,6 +165,18 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
 
   /** Refuses unless the caller may do the action to the file. */
   async function check(caller: Caller, id: string, action: Action, store = repository) {
+    try {
+      await decided(caller, id, action, store);
+    } catch (error) {
+      // The refusal stands either way; for a mounted file it says where the file is kept instead of naming a role.
+      if (mountRefusal && isWorkspaceError(error) && error.code === "forbidden") {
+        const file = (await store.catalog(caller.workspace, [id])).find((entry) => entry.id === id);
+        if (file?.source) throw mountRefusal(file);
+      }
+      throw error;
+    }
+  }
+  async function decided(caller: Caller, id: string, action: Action, store: FilesRepository) {
     if (!authorization || !caller.context) {
       const catalog = await store.catalog(caller.workspace);
       const granted = (await reach(caller, catalog, await placements(caller, catalog, store))).get(id);

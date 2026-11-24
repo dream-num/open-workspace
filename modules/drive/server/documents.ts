@@ -37,6 +37,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     read: async (caller, id) => {
       const file = await find(caller, id);
       if (!file) throw new CatalogError("The file is unavailable.");
+      // A mounted file has no snapshot here: its content is its source's, read there at each opening (sources.ts).
+      if (file.source) throw new CatalogError(`${file.name} is kept outside the workspace and only reads here.`);
       const stored = await repository.content(caller.workspace, id);
       // An Office file that was opened with an editor is kept as it came until that editor converts it.
       if (stored && stored.kind !== "snapshot") throw new CatalogError(`${file.name} has not been converted yet. Open it in its editor once.`);
@@ -128,7 +130,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     mirror: (by, id, content) => repository.atomically(async (store) => {
       const { workspace } = by;
       const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
-      if (!file) return;
+      // Nothing is kept here for a mounted file, whoever asks: its content is its source's.
+      if (!file || file.source) return;
       const now = Date.now();
       const { owner, ownerName: _name, ...entry } = file;
       await store.put(workspace, owner, { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now });

@@ -22,6 +22,10 @@ import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
 import { rangeTools } from "./range.tools.ts";
 import { slideTools } from "./slide.tools.ts";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { OFFICE_REPOSITORY } from "../locale/repository.ts";
+import { documentLocales } from "../locale/settings.ts";
+import { localeEvents, localeTools } from "../locale/tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
 
 /*
@@ -66,7 +70,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS], events: Object.values(officeEvents) },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents)] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -74,6 +78,9 @@ export const office: ServerModule = {
     const license = config.browserLicense;
     const events = services.find(EVENTS);
     const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
+    // A document's own locale and the context of its exports (G6), where the database keeps them.
+    const repository = services.find(OFFICE_REPOSITORY);
+    const locales = repository && documentLocales({ repository, documents, snapshots: collaboration ?? documents, localization: services.find(LOCALIZATION), events });
     /** Tells the workspace that a tool changed a document, once the change is kept. */
     const changed = async (context: ExecutionContext, capability: string, file: WorkspaceFile, revision: number | undefined) => {
       if (revision !== undefined) await events?.publish(context, officeEvents.changed.type, { id: file.id, kind: file.kind, capability, revision }, { subject: file.id });
@@ -230,7 +237,7 @@ export const office: ServerModule = {
     ];
 
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
-      documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events,
+      documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     for (const tool of tools) {
       if (tool.definition.kind !== "command" || tool.definition.execution === "task") continue;
@@ -241,6 +248,9 @@ export const office: ServerModule = {
     }
     const registry = services.find(CAPABILITIES);
     const tasks = services.find(TASKS);
-    return { capabilities: registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools };
+    // Reading and changing settings, previewing and importing CSV and reading an export's record run at once: none
+    // works on an open document through the headless queue.
+    const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
+    return { capabilities: [...registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools, ...own] };
   },
 };

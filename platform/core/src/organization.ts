@@ -47,6 +47,8 @@ export interface Member {
   name: string;
   email?: string;
   picture?: string;
+  /** How the name is read (pinyin, kana, a romanization), given by the member or an administrator (PE1). */
+  reading?: string;
   role: WorkspaceRole;
   state: MembershipState;
   /** How they came to be a member: `invitation`, `domain`, `open`, `first`, `created` or `migrated`. */

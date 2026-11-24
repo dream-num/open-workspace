@@ -32,9 +32,11 @@ async function setForOrganization(request: APIRequestContext, key: string, value
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 }
 /** The person's own value of a rule, given back to the levels above. */
-async function clearOwnRule(request: APIRequestContext, key: string) {
+/** Clears the person's own choice of a rule and answers the version to save the next one against. */
+async function clearOwnRule(request: APIRequestContext, key: string): Promise<number> {
   const rule = ((await capability(request, "copilot.policy.get")).body as { key: string; own?: unknown; version: number }[]).find((entry) => entry.key === key);
-  if (rule?.own !== undefined) await capability(request, "copilot.policy.update", { key, value: null, expectedVersion: rule.version });
+  if (rule?.own === undefined) return rule?.version ?? 0;
+  return ((await capability(request, "copilot.policy.update", { key, value: null, expectedVersion: rule.version })).body as { version: number }).version;
 }
 
 test.beforeAll(async ({ request }) => {
@@ -101,7 +103,7 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
 
   // Back in the conversation, it answers as Mochi; its face thinks while the model is asked, and is done after.
   await listed.getByRole("button", { name: "Back" }).click();
-  await expect(listed.getByText(/^Mochi · .+'s agent$/)).toBeVisible();
+  await expect(listed.locator(".cp-agent-label").filter({ hasText: /^Mochi · .+'s agent$/ })).toBeVisible();
   await script([{ text: "I am Mochi, and I work for you.", delayMs: 400 }]);
   await listed.getByRole("textbox", { name: "Ask Copilot" }).fill("Who are you?");
   await listed.getByRole("button", { name: "Send" }).click();
@@ -115,19 +117,19 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   // With less motion asked, the face is still.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/copilot");
-  await page.getByRole("tab", { name: "Your agent" }).click();
+  await page.getByRole("tab", { name: "Your agent", exact: true }).click();
   await expect(page.getByRole("form", { name: "Your agent" }).getByRole("img").first()).toHaveAttribute("data-still", "true");
   await capability(request, "copilot.agent.update", { name: agent.name, expectedVersion: (await capability(request, "copilot.agent.get")).body.version });
 });
 
 test("the agent's rules show who set each, a rule the organization fixed overrides the person's choice with the reason, and what a level above forbids is not offered (WAT-05, WAT-23)", async ({ page, request }) => {
-  await clearOwnRule(request, "copilot.agentAutonomy");
-  const own = await capability(request, "copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMe", expectedVersion: 0 });
+  const version = await clearOwnRule(request, "copilot.agentAutonomy");
+  const own = await capability(request, "copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMe", expectedVersion: version });
   expect(own.status, JSON.stringify(own.body)).toBe(200);
   await setForOrganization(request, "copilot.agentAutonomy", "suggest", "Agents propose everything during the pilot.");
   try {
     await page.goto("/#/copilot");
-    await page.getByRole("tab", { name: "Your agent" }).click();
+    await page.getByRole("tab", { name: "Your agent", exact: true }).click();
     const rules = page.getByRole("region", { name: "What your agent may do" });
     const autonomy = rules.getByRole("group", { name: "Autonomy" });
     await expect(autonomy.getByText("In effect: Suggest, set by the organization")).toBeVisible();

@@ -85,7 +85,9 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
   await expect(row("Drive")).toContainText("On");
-  await expect(row("Calendar")).toContainText("Coming");
+  // The calendar's server answers time for programs since G4; Contacts is still to come.
+  await expect(row("Calendar")).toContainText("On");
+  await expect(row("Contacts")).toContainText("Coming");
   await expect(row("AI models test fixture")).toContainText("On");
   // A module's settings are a page under Apps, the server's under Account.
   await expect(nav.locator(".ad-nav-section").filter({ hasText: "Account" }).getByRole("link", { name: "Server", exact: true })).toBeVisible();

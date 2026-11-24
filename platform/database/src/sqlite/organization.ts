@@ -20,7 +20,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.role, memberships.state, memberships.source, memberships.joined_at
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -34,6 +34,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
   `);
   const removeMember = sql("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?");
+  const setReading = sql("UPDATE memberships SET reading = ? WHERE workspace_id = ? AND user_id = ?");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
   const invitations = sql("SELECT * FROM invitations WHERE workspace_id = ? ORDER BY created_at, email");
   const invitation = sql("SELECT * FROM invitations WHERE id = ?");
@@ -125,6 +126,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now) => void putMember.run(workspace, userId, role, state, source, now),
     removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
+    setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,
     invitations: (workspace) => (invitations.all(workspace) as InvitationRow[]).map(invitationRow),
     invitation: (id) => {

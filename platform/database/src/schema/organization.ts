@@ -92,7 +92,11 @@ export const organizationMigrations: Migration[] = [{
   name: "organizations",
   sqlite: tables("INTEGER") + firstOrganization("CAST(strftime('%s', 'now') AS INTEGER) * 1000"),
   postgres: tables("BIGINT") + firstOrganization("(EXTRACT(EPOCH FROM now()) * 1000)::BIGINT"),
-}, { id: 72, name: "administrators of individual groups", sqlite: groupAdministrators, postgres: groupAdministrators }];
+}, { id: 72, name: "administrators of individual groups", sqlite: groupAdministrators, postgres: groupAdministrators },
+// How a member's name is read (PE1): pinyin, kana or a romanization, given by the member or an administrator, so that
+// the directory finds them by it. Kept with the membership: a person's name is the accounts module's, how their
+// organization finds it is the organization's.
+{ id: 177, name: "the reading of a member's name", sqlite: "ALTER TABLE memberships ADD COLUMN reading TEXT;", postgres: "ALTER TABLE memberships ADD COLUMN reading TEXT;" }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string }
@@ -100,11 +104,11 @@ export const organizationRow = (row: OrganizationRow): Organization =>
   ({ id: row.id, name: row.name, joinPolicy: row.join_policy as JoinPolicy, createdAt: Number(row.created_at) });
 
 export interface MemberRow {
-  user_id: string; name: string; email: string | null; picture: string | null; role: string; state: string; source: string; joined_at: number;
+  user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
 }
 export const memberRow = (row: MemberRow): Member => ({
   userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
-  role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
+  ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
 });
 
 export interface InvitationRow { id: string; workspace_id: string; email: string; role: string; invited_by: string; created_at: number; expires_at: number }

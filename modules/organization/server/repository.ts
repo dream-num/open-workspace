@@ -40,6 +40,8 @@ export interface OrganizationRepository {
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
   putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number): Promise<void>;
   removeMember(workspace: string, userId: string): Promise<void>;
+  /** Sets or, with `undefined`, removes how a member's name is read. Answers whether they are a member. */
+  setReading(workspace: string, userId: string, reading: string | undefined): Promise<boolean>;
   /** How many active owners the organization has. */
   owners(workspace: string): Promise<number>;
 

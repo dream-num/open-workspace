@@ -40,6 +40,23 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
   });
 
+  test(`${name}: a member's reading is kept with their membership in one organization, and removed again`, async () => {
+    const store = await make(people);
+    await store.putOrganization({ id: "w-2", name: "Second", joinPolicy: "invitation", createdAt: 5, createdBy: "u-ada" });
+    await store.putMember("default", "u-ada", "member", "active", "test", 1);
+    await store.putMember("w-2", "u-ada", "member", "active", "test", 2);
+    assert.equal(await store.setReading("default", "u-ada", "Ai Da"), true);
+    assert.equal(await store.setReading("default", "u-eve", "Yi Fu"), false, "nobody who is not a member gets a reading");
+    assert.equal((await store.member("default", "u-ada"))?.reading, "Ai Da");
+    assert.equal((await store.member("w-2", "u-ada"))?.reading, undefined, "each organization keeps its own");
+    assert.deepEqual((await store.members("default", ["u-ada"])).map((entry) => entry.reading), ["Ai Da"]);
+    // Changing the role keeps the reading; it goes only when removed.
+    await store.putMember("default", "u-ada", "admin", "active", "test", 3);
+    assert.equal((await store.member("default", "u-ada"))?.reading, "Ai Da");
+    assert.equal(await store.setReading("default", "u-ada", undefined), true);
+    assert.equal("reading" in plain(await store.member("default", "u-ada")), false);
+  });
+
   test(`${name}: a deployment starts with its first organization, open to everyone it lets sign in`, async () => {
     const store = await make(people);
     const first = await store.organization("default");

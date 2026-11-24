@@ -5,7 +5,7 @@ import {
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
-const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.role, memberships.state, memberships.source, memberships.joined_at
+const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at
   FROM memberships JOIN users ON users.id = memberships.user_id`;
 const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count
   FROM workspace_groups`;
@@ -59,6 +59,8 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
       `, [workspace, userId, role, state, source, now]);
     },
+    setReading: async (on, workspace, userId, reading) =>
+      ((await on.query("UPDATE memberships SET reading = $1 WHERE workspace_id = $2 AND user_id = $3", [reading ?? null, workspace, userId])).rowCount ?? 0) > 0,
     async removeMember(on, workspace, userId) { await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]); },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
       "SELECT COUNT(*)::integer AS owners FROM memberships WHERE workspace_id = $1 AND role = 'owner' AND state = 'active'", [workspace])).rows[0].owners,

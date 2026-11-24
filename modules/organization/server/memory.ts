@@ -79,6 +79,13 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const there = state.members.get(key(workspace, userId));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });
     },
+    setReading: async (workspace, userId, reading) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there) return false;
+      const { reading: _old, ...rest } = there;
+      state.members.set(key(workspace, userId), reading ? { ...rest, reading } : rest);
+      return true;
+    },
     removeMember: async (workspace, userId) => {
       state.members.delete(key(workspace, userId));
       for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.userId === userId) state.administrators.delete(at);

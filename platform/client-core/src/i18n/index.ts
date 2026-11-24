@@ -52,6 +52,9 @@ let current = initialLocale();
 const show = (locale: Locale) => {
   document.documentElement.lang = locale;
   document.documentElement.dir = interfaceLanguages.find(({ tag }) => tag === locale)?.direction ?? "ltr";
+  // The language's script is drawn with the deployment's fonts for it, and the system's behind them (GLB-043).
+  // They are worked out apart from the first script: text shows in the system's fonts until then.
+  void import("../fonts").then(({ showFonts }) => showFonts(locale)).catch(() => undefined);
 };
 show(current);
 

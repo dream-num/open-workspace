@@ -4,6 +4,7 @@ import { useSession } from "./account";
 import { appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
 import { useLocale, useT } from "./i18n";
 import { ProductIcon } from "./shell";
+import { composing } from "./text";
 import { X } from "./ui/icons";
 
 /*
@@ -38,7 +39,8 @@ export function AppPanels({ current }: { current: string }) {
   }, [current]);
   useEffect(() => {
     if (!open) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") openPanel(undefined); };
+    // Escape pressed while an input method composes discards its candidate, and closes nothing.
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !composing(event)) openPanel(undefined); };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [open]);

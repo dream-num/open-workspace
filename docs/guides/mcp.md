@@ -41,6 +41,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `workspace.event.list` | `workspace_event_list` | The organization's events after a cursor, oldest first, as the caller may read them: what a subscriber missed |
 | `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
 | `drive.file.list` | `drive_file_list` | Lists the files and folders the caller has, their own and those shared with them, without Trash; each says whether it is the caller's and their role on it |
+| `drive.file.search` | `drive_file_search` | Finds the caller's files by name, each name searched in its own language and returned as written, and lists them page by page in a stated order: the collation of a language, by default the caller's, with its release. `nextCursor` continues; a cursor from another order is refused as `cursor_expired` |
 | `drive.file.read` | `drive_file_read` | Reads one file: an editor's file as its Univer snapshot, an uploaded text file as text |
 | `drive.folder.create` | `drive_folder_create` | Makes a folder or a project |
 | `drive.file.update` | `drive_file_update` | Renames, moves or stars; changes only what is given |

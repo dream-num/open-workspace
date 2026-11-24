@@ -33,6 +33,17 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Creating a file gives its creator the manager role on it; in a team Drive that is a grant and not ownership.
 - Trash marks first; cleaning happens later and never removes a version something still refers to.
 
+## Finding and ordering (G5)
+
+`drive.file.search` (`server/search.ts`) answers one page of the caller's files, for programs; the page holds the whole catalog and orders and finds in it by the same functions of `platform/intl`.
+
+- **Permission first.** The capability works on `access.visible`, the caller's own view of the catalog, as `drive.file.list` does. Matching, ordering, counting and paging happen on that view, so a file the caller may not see shifts no page and lends nothing to an answer (GLB-048). A page asked for after a grant was taken away holds what the caller may see then.
+- **The order is stated.** Names are sorted by the collation of one language with digits by value: the `collation` asked for, a BCP 47 tag that may name rules (`de-DE-u-co-phonebk`), or else the caller's interface language from the execution context. The answer names the locale applied, the rules and the release of the collation data. `modifiedAt` is the other order. A file's id breaks ties, compared by code unit: no language's rules order, fold or find an id (GLB-047, GLB-012).
+- **Cursors.** `nextCursor` is bound to the sort field, the direction, the collation's id, the question, its language and the folder. With any of them changed it is refused, `precondition_failed` with `detail.reason` `cursor_expired`, and the caller starts again; this is what happens to a cursor held across a change of the caller's language when no collation was named. The page size is not part of the order.
+- **The order is the server's, not a database's.** The catalog is read whole and ordered in the process with `Intl.Collator`, so SQLite and PostgreSQL answer the same pages and no migration was needed. The release of the data is the runtime's ICU; two servers of one deployment on different releases would refuse each other's cursors rather than page wrongly.
+- **Search.** Each name is searched in its own language, told from its script and the caller's language (`language` overrides the latter), by the derived index of `platform/intl/src/search.ts`. The name comes back as written. A hit says what it was found by: `name`, or `alias` with the other spelling, which today is the name a file was imported under (`importName`) and whatever an `AliasProvider` gives; none ships.
+- **Numbers.** A page holds 100 files unless the caller names a `limit`, of at most 1000: the Google Drive API's `pageSize` for `files.list`. A question is at most 200 graphemes.
+
 ## Team Drive roles (W15)
 
 The Drive's role supplies a file role to everything it holds. The file's own grants and settings still go through Authorization, where the Drive's settings are ceilings. The Drive owns the file. The creator can manage it under an ordinary, revocable grant when `creatorsManage` allows it.
@@ -60,3 +71,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Storage quotas; retention of the trash
+- The page size of `drive.file.search` is a constant with its source, not yet a setting: a setting's label and description are translated in Admin's catalog, which is another part's
+- A catalog too large to read whole needs the order in the database: a stored sort key per collation, or the databases' own ICU collations, which SQLite does not have. Until then a request reads the organization's catalog, as every other Drive capability does
+- Readings such as pinyin, and Traditional and Simplified Chinese found by one another, need data that is a dependency; `AliasProvider` is their place
+- `drive.admin.file.search` still finds by a part of the name in any case, as its description says, and was left as it is

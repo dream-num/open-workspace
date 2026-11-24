@@ -22,6 +22,12 @@ async function clear(request: APIRequestContext, from: string, to: string) {
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
 const snackbar = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 const side = (page: Page) => page.getByRole("complementary", { name: "Calendars" });
+/** Moves to the next or the previous period, and waits for its events: until they come, the grid is the one left. */
+async function move(page: Page, name: string) {
+  const listed = page.waitForResponse((response) => response.url().includes("/calendar.event.list"));
+  await page.getByRole("button", { name }).click();
+  await listed;
+}
 
 test.beforeEach(async ({ request }) => {
   await clear(request, "2026-11-08T00:00:00.000Z", "2026-12-14T00:00:00.000Z");
@@ -47,7 +53,7 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
   await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
   await expect(page.getByRole("button", { name: /^Friday, November 20$/ })).toBeVisible();
   // The arrows go a week at a time, and the view menu changes the view.
-  await page.getByRole("button", { name: "Next week" }).click();
+  await move(page, "Next week");
   await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-27$/);
   await page.getByLabel("View", { exact: true }).selectOption("month");
   await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-27$/);
@@ -98,7 +104,7 @@ test("a repeating event is changed and deleted one occurrence at a time, as Goog
   await made.getByLabel("Repeat").selectOption("weekly");
   await made.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
-  await page.getByRole("button", { name: "Next week" }).click();
+  await move(page, "Next week");
   await page.getByRole("button", { name: /^Weekly sync, / }).click();
   await dialog(page, "Weekly sync").getByRole("button", { name: "Delete event" }).click();
   const scope = dialog(page, "Delete recurring event");
@@ -107,10 +113,10 @@ test("a repeating event is changed and deleted one occurrence at a time, as Goog
   await expect(snackbar(page, "Event deleted")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Weekly sync, / })).toHaveCount(0);
   // The week after keeps its occurrence, and so does the first.
-  await page.getByRole("button", { name: "Next week" }).click();
+  await move(page, "Next week");
   await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
-  await page.getByRole("button", { name: "Previous week" }).click();
-  await page.getByRole("button", { name: "Previous week" }).click();
+  await move(page, "Previous week");
+  await move(page, "Previous week");
   await expect(page.getByRole("button", { name: /^Weekly sync, / })).toBeVisible();
 });
 

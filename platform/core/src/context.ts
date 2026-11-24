@@ -23,7 +23,17 @@ export interface Actor {
    * as delivering an event, for nobody in particular.
    */
   kind: "person" | "agent" | "service" | "system";
+  /**
+   * The person's Workspace Agent, when it does this work for them (decision 0032). The actor stays the person, so that
+   * every module decides as it would for them and the agent never holds what its person does not hold now; the
+   * authorization service narrows that further by the agent's rules and refuses it once the agent is not its person's
+   * or the person is no longer a member. The audit log keeps the actor whole, so its records name both.
+   */
+  agent?: AgentActor;
 }
+
+/** A person's Workspace Agent, as the work it does for them names it: its account's id and "Mochi · Ada's agent". */
+export interface AgentActor { id: string; name: string }
 
 /** The workspace itself, as the actor of work nobody asked for in person. */
 export const SYSTEM_ACTOR: Actor = { id: "system", name: "Open Workspace", kind: "system" };

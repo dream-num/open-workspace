@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/mail-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mail's contract: the provider with its declared abilities, mailboxes, bindings, sends and delivery records, its events and what Admin reads",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

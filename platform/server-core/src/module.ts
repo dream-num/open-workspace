@@ -144,7 +144,8 @@ export interface ModuleManifest {
    */
   models?: ModelUseDeclaration[];
   /**
-   * Its AI features (decision 0054): each use above belongs to exactly one, which says what it sends and when it runs.
+   * Its AI features (decision 0054): each use above belongs to exactly one, which says when it runs; what it sends is
+   * what its uses send.
    * A feature is off for an organization until an administrator turns it on in Admin › Apps › AI models › Features.
    * Checked when the server starts with the uses.
    */

@@ -77,10 +77,29 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       await on.query(`
         INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (workspace_id, email) DO UPDATE SET id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
-          created_at = excluded.created_at, expires_at = excluded.expires_at
+          created_at = excluded.created_at, expires_at = excluded.expires_at, link_hash = NULL
       `, [entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt]);
     },
     async removeInvitation(on, id) { await on.query("DELETE FROM invitations WHERE id = $1", [id]); },
+    async setInvitationLink(on, id, linkHash) { await on.query("UPDATE invitations SET link_hash = $1 WHERE id = $2", [linkHash, id]); },
+    async invitationByLink(on, linkHash, now) {
+      const [row] = (await on.query<InvitationRow & { workspace_name: string; invited_by_name: string }>(`
+        SELECT invitations.*, workspaces.name AS workspace_name, COALESCE(users.name, invitations.invited_by) AS invited_by_name
+        FROM invitations JOIN workspaces ON workspaces.id = invitations.workspace_id
+        LEFT JOIN users ON users.id = invitations.invited_by
+        WHERE invitations.link_hash = $1 AND invitations.expires_at > $2
+      `, [linkHash, now])).rows;
+      return row && { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+    },
+    // Removed in the statement that finds it, so a link is taken once.
+    async takeInvitationByLink(on, linkHash, now) {
+      const [row] = (await on.query<InvitationRow & { workspace_name: string; invited_by_name: string }>(`
+        WITH taken AS (DELETE FROM invitations WHERE link_hash = $1 AND expires_at > $2 RETURNING *)
+        SELECT taken.*, workspaces.name AS workspace_name, COALESCE(users.name, taken.invited_by) AS invited_by_name
+        FROM taken JOIN workspaces ON workspaces.id = taken.workspace_id LEFT JOIN users ON users.id = taken.invited_by
+      `, [linkHash, now])).rows;
+      return row && { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+    },
     domains: async (on, workspace) => (await on.query<DomainRow>("SELECT * FROM workspace_domains WHERE workspace_id = $1 ORDER BY added_at, domain", [workspace])).rows.map(domainRow),
     domain: async (on, name) => {
       const [row] = (await on.query<DomainRow>("SELECT * FROM workspace_domains WHERE domain = $1", [name.toLowerCase()])).rows;

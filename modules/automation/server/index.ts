@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
+import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -15,6 +16,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
@@ -22,9 +24,10 @@ import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startDrafts } from "./draft.ts";
+import { startDurable } from "./durable.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
-import { EXECUTE, matchesFilter, startRunner } from "./runner.ts";
+import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.ts";
 import { startSchedules } from "./schedule.ts";
 
 /*
@@ -67,6 +70,8 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Longest wait for a callback", description: "The most seconds a flow's step waits for an outside service to call back before it takes its timeout branch. 86,400 is the 24 hours the requirements give (AGF-014); a step may ask for less." },
   { key: "automation.connectionsPrivateOnly", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Flows call only the company's own services", description: "Keeps flows to outside connections marked as running on the company's own machines, so that what a flow sends does not leave the company. A step through any other connection stops and names this setting." },
+  { key: "automation.waitDays", version: 1, type: "integer", default: 30, minimum: 1, maximum: 365, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Longest wait in a run", description: "The most days a run waits at one step: for a time, an event or a person's approval. A wait for an event or an approval that nobody answers ends after it. 30 days is how long Power Automate lets a flow run, and when its approvals time out." },
   { key: "automation.researchWeb", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Research in flows may search the web", description: "Whether a flow's research step may search the web as well as the workspace's knowledge. Off, a report is written from the workspace's knowledge only and says so. No web search is connected to the workspace yet, so today a report says which of the two kept it from the web." },
 ];
@@ -188,8 +193,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents)], configuration: automationSettings,
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
@@ -224,7 +229,7 @@ export const automation: ServerModule = {
         callbackSeconds: (workspace) => value<number>("automation.callbackSeconds", workspace),
         privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
       },
-      runner: { wake: (workspace, run) => runner.wake(workspace, run), runContext: (run, causation) => runner.runContext(run, causation) },
+      runner: { wake: (workspace, run) => runner.wake(workspace, run), runContext: (run, causation) => runner.runContext(run, causation), taskContext: (run, causation) => runner.taskContext(run, causation) },
       // Where the server may make a request for someone else is one rule, the deployment's, for deliveries and for flows.
       rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
@@ -233,9 +238,19 @@ export const automation: ServerModule = {
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace) });
-    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, ...(connections ? { steps: connections.steps } : {}) });
+    // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
+    const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}) };
+    const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
+    const runner = startRunner({
+      repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
+      standing: (workspace, actor) => durable.standing(workspace, actor),
+      ended: (run) => schedules.ended(run),
+    });
+    // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
+    const durable = startDurable({ repository, tasks, events, runner, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
+    Object.assign(steps, durable.steps);
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
     const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 
@@ -310,7 +325,7 @@ export const automation: ServerModule = {
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
-        ...(documents ? [...ai.capabilities, ...drafts.capabilities] : []),
+        ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities] : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
         }, (input, context) => schedules.preview(input, context)),

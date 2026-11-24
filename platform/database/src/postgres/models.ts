@@ -78,6 +78,9 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     pendingMoves: async (on) => (await on.query<{ workspace_id: string }>("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id")).rows.map((row) => row.workspace_id),
     async moved(on, workspace) { await on.query("DELETE FROM models_feature_moves WHERE workspace_id = $1", [workspace]); },
+    spent: async (on, workspace, since, actor) => Number((await on.query<{ micros: number | string }>(
+      `SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2${actor ? " AND (actor::jsonb ->> 'id') = $3" : ""}`,
+      actor ? [workspace, since, actor] : [workspace, since])).rows[0].micros),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
   });

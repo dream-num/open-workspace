@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import type { User } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
@@ -14,6 +14,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
 
@@ -30,6 +31,8 @@ import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./reposito
  */
 
 const INVITATION_LIFE = 30 * 24 * 60 * 60 * 1000;
+/** An invitation link's token is kept as its SHA-256, as the identity module looks it up. */
+const linkHash = (token: string) => createHash("sha256").update(token).digest("hex");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Nothing here reaches beyond the workspace, but verifying a domain, which asks DNS.
@@ -180,6 +183,21 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return (await repository.members(workspace, userIds))
         .map((member) => ({ id: member.userId, name: member.name, ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}) }));
     },
+    async invitationLink(tokenHash, now) {
+      const found = await repository.invitationByLink(tokenHash, now);
+      return found && { workspace: found.workspace, workspaceName: found.workspaceName, invitedByName: found.invitedByName, email: found.email, role: found.role };
+    },
+    // The link is taken in the transaction that makes the membership: a second opening finds nothing.
+    redeemLink: (tokenHash, user, now) => repository.atomically(async (store) => {
+      const invitation = await store.takeInvitationByLink(tokenHash, now);
+      if (!invitation) return undefined;
+      if (!await store.member(invitation.workspace, user.id)) {
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+        await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+      }
+      const joined = await store.member(invitation.workspace, user.id);
+      return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
+    }),
     async local(): Promise<WorkspaceSummary> {
       const organization = await repository.organization(DEFAULT_WORKSPACE);
       return { id: DEFAULT_WORKSPACE, name: organization?.name ?? "My organization", role: "owner" };
@@ -188,7 +206,13 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
 }
 
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
-export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews } = {}): Capability[] {
+export function organizationCapabilities(repository: OrganizationRepository, options: {
+  verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews;
+  /** The page's origin, for invitation links; without it no link is made. */
+  page?: string;
+  /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
+  mail?: OutboundMail;
+} = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
   const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
@@ -309,12 +333,15 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       check.administering(context);
       return repository.invitations(context.workspace);
     }),
-    capability<{ email: string; role?: WorkspaceRole }>({
-      ...command, ...admin, id: "organization.invitation.create", idempotent: true,
-      description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. An invitation lasts 30 days; inviting the same address again renews it.",
-      input: { type: "object", required: ["email"], additionalProperties: false, properties: { email: { type: "string" }, role } },
-      output: invitationSchema,
-    }, async ({ email, role: as = "member" }, context) => {
+    capability<{ email: string; role?: WorkspaceRole; link?: boolean }>({
+      ...command, ...admin, id: "organization.invitation.create", idempotent: false, oneTimeResult: true,
+      description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. With link true the answer also carries a link, shown only in this answer, that makes an account of the workspace's own for that address once, or lets someone signed in join; where the workspace sends mail, the link is mailed instead when link is left out. An invitation lasts 30 days; inviting the same address again renews it and ends its earlier link.",
+      input: {
+        type: "object", required: ["email"], additionalProperties: false,
+        properties: { email: { type: "string" }, role, link: { type: "boolean", description: "Answer a link to give the person, which works once and ends with the invitation." } },
+      },
+      output: { ...invitationSchema, properties: { ...(invitationSchema.properties as Record<string, JsonSchema>), link: { type: "string", description: "The invitation's link, shown only in this answer." } } },
+    }, async ({ email, role: as = "member", link }, context) => {
       check.administering(context);
       if (as === "owner" && context.role !== "owner" && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
       const address = email.trim().toLowerCase();
@@ -322,6 +349,17 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       const now = Date.now();
       const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
       await repository.putInvitation(invitation);
+      // A link is a random token in the page's fragment, kept as its SHA-256: a copy of the database joins nobody.
+      if (!options.page || (!link && !options.mail)) return invitation;
+      const token = randomBytes(32).toString("base64url");
+      await repository.setInvitationLink(invitation.id, linkHash(token));
+      const joinAddress = `${options.page}/#/join/${token}`;
+      if (link) return { ...invitation, link: joinAddress };
+      const organizationName = (await repository.organization(context.workspace))?.name ?? context.workspace;
+      await options.mail!.send({
+        to: address, subject: `${context.actor.name} invited you to ${organizationName}`,
+        text: `${context.actor.name} invited you to ${organizationName} on Open Workspace.\n\nOpen this link to join. It works once, until ${new Date(invitation.expiresAt).toUTCString()}:\n${joinAddress}\n`,
+      });
       return invitation;
     }),
     capability<{ id: string }>({
@@ -499,7 +537,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
-    optional: [EVENTS, AUDIT_LOG],
+    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -514,8 +552,9 @@ export const organization: ServerModule = {
       },
     ],
   },
-  start(_context, services) {
+  start(context, services) {
     const repository = services.get(ORGANIZATION_REPOSITORY);
+    const page = context.config.url && URL.canParse(context.config.url) ? new URL(context.config.url).origin : undefined;
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
     services.provide(MEMBERSHIPS, membershipsOf(repository, news));
@@ -530,6 +569,6 @@ export const organization: ServerModule = {
           parent: { workspace, type: "organization.group", id: change.groupId }, resource: { workspace, type: "organization.member", id: change.userId },
         } });
     };
-    return { capabilities: organizationCapabilities(repository, { news, groupRoleNews }) };
+    return { capabilities: organizationCapabilities(repository, { news, groupRoleNews, page, mail: services.find(OUTBOUND_MAIL) }) };
   },
 };

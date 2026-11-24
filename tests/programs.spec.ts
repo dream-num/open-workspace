@@ -52,19 +52,25 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
-    // What keeps its place in a sheet, for whatever binds to it (S2).
-    "office_range_list", "office_range_read", "office_range_append", "office_range_name", "office_range_remove",
+    // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
+    "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
-    "admin_brand_color_check", "admin_brand_get", "automation_connection_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
+    "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
+    // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
+    "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
-    // The calendar's first tools are time for programs and business calendars (G4); saving the organization's calendars is administration.
+    // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
+    // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
     "calendar_workingday_add", "calendar_workinghours_save",
+    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
+    "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
+    "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
     // Where the organization's data lives and may go (G9); planning a move and registering regions are administration.
     "region_region_list", "region_assignment_get", "region_residency_check",
     "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",
@@ -79,8 +85,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore",
-    // A Site's bound data, as the caller; making and changing a binding is for people, and an agent proposes one (S2).
-    "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_mutate", "sites_binding_export",
+    // A Site's bound data, as the caller; making and changing a binding is for people, and an agent proposes one (S2). A record tried unsaved (S3).
+    "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
@@ -91,6 +97,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check", "models_voice_get", "models_voice_set", "models_speech_get",
+    // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",

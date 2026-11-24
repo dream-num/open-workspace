@@ -90,29 +90,30 @@ export const copilot: ServerModule = {
     requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY], provides: [COPILOT_RUNS],
     configuration: settings, events: copilotEvents,
     models: [{
-      id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations",
+      id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
     }, {
       // The composer's microphone (V2; docs/design/voice-input.md, section 7). The models module's voice endpoint serves
       // it; this module only declares it, so that an administrator chooses its model and may turn it off.
-      id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input",
+      id: COPILOT_VOICE_USE, kind: "transcription", priority: "interactive", label: "Copilot voice input", sends: ["recordings"],
       description: "Turns what a person says into the prompt in Copilot's composer, as they speak where the model streams. The text is sent as their message; the audio is not kept.",
     }, {
       // Answers read aloud (V5; section 7 there). The models module calls the speech model; this module declares the use,
       // so that an administrator chooses its model and may turn it off, and gives it an answer's text and nothing else.
-      id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud",
+      // An answer may repeat what Copilot read for the person, so it is held to the policy as all of that.
+      id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud", sends: ["typed", "documents", "messages"],
       description: "Reads an answer of Copilot aloud when its person asks for that. It is sent the answer's text, without the calls Copilot made or what they gave back; the audio is not kept. Without a model here, the device's own voice reads where the organization allows engines on the device.",
     }],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
     // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
     aiFeatures: [{
-      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], sends: ["typed", "documents", "messages"], runs: "asked", proposed: true,
+      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true,
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
-      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], sends: ["recordings"], runs: "asked",
+      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked",
       description: "Turns what a person says into Copilot's prompt with a speech model; the audio goes to the model while they speak.",
     }, {
-      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], sends: ["answers"], runs: "asked",
+      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked",
       description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
     }],
   },

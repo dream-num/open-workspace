@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Calendar on the server: time zones and the time types for programs, and business calendars with their versions",
+  "description": "Calendar on the server: calendars and events kept as series, free and busy, sharing, iCalendar, time zones and the time types for programs, and business calendars with their versions",
   "exports": {
     ".": "./index.ts",
     "./memory": "./memory.ts",

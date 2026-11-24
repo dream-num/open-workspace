@@ -29,7 +29,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),
   deployment("configFile", "WORKSPACE_CONFIG_FILE", "string", "Deployment file", "A JSON file of settings by key, read before the environment, which overrides it."),
   deployment("modules", "WORKSPACE_MODULES", "list", "Modules", "The modules this server loads; without it all of them, and `none` loads none."),
-  deployment("auth", "WORKSPACE_AUTH", "enum", "Sign-in", "How people sign in: local for a workspace of one's own, oidc for accounts.", { options: ["local", "oidc"], default: "local" }),
+  deployment("auth", "WORKSPACE_AUTH", "enum", "Sign-in", "How people sign in: local for a workspace of one's own, oidc for accounts signed in by a company's provider, accounts for accounts the workspace keeps itself.", { options: ["local", "oidc", "accounts"], default: "local" }),
   deployment("url", "WORKSPACE_URL", "url", "Address", "The address people open the workspace at."),
   deployment("oidc.issuer", "WORKSPACE_OIDC_ISSUER", "url", "OpenID Connect provider", "The provider people sign in with."),
   deployment("oidc.clientId", "WORKSPACE_OIDC_CLIENT_ID", "string", "Client id", "The workspace's id with the provider."),

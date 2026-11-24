@@ -153,6 +153,23 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual(await store.calls("nobody", 0), {});
   });
 
+  test(`${name}: what calls cost is summed for an organization, or for one person in it, since a time (A2)`, async () => {
+    const store = await make();
+    const grace = { id: "grace", name: "Grace", kind: "person" as const };
+    await store.addUsage(record("p1", { at: 100, costMicros: 1_000 }));
+    await store.addUsage(record("p2", { at: 200, costMicros: 2_500 }));
+    await store.addUsage(record("p3", { at: 300, costMicros: 4_000, actor: grace }));
+    await store.addUsage(record("p4", { at: 300, costMicros: undefined, outcome: "failed" }));
+    await store.addUsage(record("p5", { at: 300, costMicros: 8_000, workspace: "other" }));
+    assert.equal(await store.spent("default", 0), 7_500);
+    assert.equal(await store.spent("default", 150), 6_500);
+    assert.equal(await store.spent("default", 0, "ada"), 3_500);
+    assert.equal(await store.spent("default", 150, "grace"), 4_000);
+    assert.equal(await store.spent("default", 0, "nobody"), 0);
+    assert.equal(await store.spent("other", 0), 8_000);
+    assert.equal(await store.spent("nobody", 0), 0);
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

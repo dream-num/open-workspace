@@ -125,9 +125,10 @@ scenario("AI-01: a connection and the defaults turn nothing on; the quick set-up
   // After the connection and the defaults, no feature is on and none is offered, to people or to programs.
   const listed = await features();
   assert.deepEqual(on(listed), []);
+  // What each feature sends is what its uses declare they send, in the kinds of the policy on where data may go (A2).
   assert.deepEqual(listed.map((entry) => `${entry.id} ${entry.runs} ${entry.proposed} ${entry.sends.join("+")}`), [
     "models.tidying asked false typed",
-    "modelsfixture.dictation asked false recordings", "modelsfixture.indexing itself false index", "modelsfixture.summaries asked true typed",
+    "modelsfixture.dictation asked false recordings", "modelsfixture.documents asked false documents", "modelsfixture.indexing itself false files", "modelsfixture.summaries asked true typed",
   ]);
   const summaries = listed.find((entry) => entry.id === "modelsfixture.summaries")!;
   assert.deepEqual([summaries.new, summaries.uses[0].proposal, summaries.uses[0].model], [false, { connection, model: "gpt-4.1" }, undefined]);
@@ -255,10 +256,10 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   await later.openAdministration();
   const arrived = await later.tool("models_feature_list");
   assert.deepEqual((arrived.features as Feature[]).filter((entry) => entry.new).map((entry) => `${entry.id} ${entry.enabled}`),
-    ["modelsfixture.dictation false", "modelsfixture.indexing false", "modelsfixture.summaries false"]);
+    ["modelsfixture.dictation false", "modelsfixture.documents false", "modelsfixture.indexing false", "modelsfixture.summaries false"]);
   assert.deepEqual(on(arrived.features), ["copilot.assistant", "translation.chat"]);
   assert.equal((await later.offered("modelsfixture.text.summarize"))?.state, "not_enabled");
-  assert.deepEqual(await later.tool("models_feature_acknowledge"), { acknowledged: ["modelsfixture.dictation", "modelsfixture.indexing", "modelsfixture.summaries"] });
+  assert.deepEqual(await later.tool("models_feature_acknowledge"), { acknowledged: ["modelsfixture.dictation", "modelsfixture.documents", "modelsfixture.indexing", "modelsfixture.summaries"] });
   assert.ok((await later.features()).every((entry) => !entry.new));
   assert.deepEqual(await later.ok("models.feature.acknowledge"), { acknowledged: [] });
 

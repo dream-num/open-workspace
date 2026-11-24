@@ -38,10 +38,42 @@ export interface SignInAttempt {
   createdAt: number;
 }
 
+export interface StoredPassword { hash: string; changedAt: number }
+export interface StoredPasskey {
+  /** The credential's id, base64url. */
+  id: string;
+  userId: string;
+  name: string;
+  /** The public key as a JSON Web Key. */
+  publicKey: string;
+  /** Its COSE algorithm. */
+  algorithm: number;
+  signCount: number;
+  transports: string[];
+  createdAt: number;
+  usedAt?: number;
+}
+/** The second step's key is kept as a reference to the sealed secrets, never in this table itself. */
+export interface StoredSecondStep { secret: string; confirmedAt?: number; lastStep: number }
+/** A link that signs in or makes an account once, kept by the SHA-256 of its token. */
+export interface StoredLink {
+  id: string;
+  kind: "setup" | "recovery";
+  /** The account a recovery link is for. */
+  userId?: string;
+  /** The address a set-up link makes an account for. */
+  email?: string;
+  /** Who issued it: an administrator's id, `mail` or `machine`. */
+  issuedBy: string;
+  createdAt: number;
+  expiresAt: number;
+  usedAt?: number;
+}
+
 export interface AccountsRepository {
   /**
-   * How many people have signed in: users an identity is bound to. The local person of a workspace without accounts
-   * is a user no identity is bound to, until the first account takes it over.
+   * How many people have signed in: users an identity is bound to, and accounts of the workspace's own. The local
+   * person of a workspace without accounts is neither, until the first account takes it over.
    */
   countSignedIn(): Promise<number>;
   /** Whether a user is stored, including the local person before accounts are enabled. */
@@ -77,6 +109,54 @@ export interface AccountsRepository {
   /** Ties an administrator's address to the person who signed in with it, once. */
   claimAdministrator(email: string, userId: string): Promise<void>;
   isAdministrator(userId: string): Promise<boolean>;
+
+  /* ---- accounts of the workspace's own (K7) ---- */
+
+  /** The account that signs in with this address, compared in lower case. */
+  ownAccount(email: string): Promise<{ userId: string; email: string } | undefined>;
+  /** The address an account of the workspace's own signs in with. */
+  ownAccountOf(userId: string): Promise<string | undefined>;
+  /** Gives a user an address to sign in with. Answers false when the address is someone else's already. */
+  createOwnAccount(email: string, userId: string, now: number): Promise<boolean>;
+  /** The identities a provider vouches for that are bound to this user. */
+  identitiesOf(userId: string): Promise<{ issuer: string; subject: string }[]>;
+  /** Removes a user and everything that hangs on them: for an account whose making could not be finished. */
+  removeUser(id: string): Promise<void>;
+  /** Ends every session of a user but `except`. */
+  removeSessionsOf(userId: string, except?: string): Promise<void>;
+
+  password(userId: string): Promise<StoredPassword | undefined>;
+  putPassword(userId: string, hash: string, now: number): Promise<void>;
+  removePassword(userId: string): Promise<void>;
+
+  passkeys(userId: string): Promise<StoredPasskey[]>;
+  passkey(id: string): Promise<StoredPasskey | undefined>;
+  putPasskey(passkey: StoredPasskey): Promise<void>;
+  /** Answers whether the user had that passkey. */
+  renamePasskey(userId: string, id: string, name: string): Promise<boolean>;
+  removePasskey(userId: string, id: string): Promise<boolean>;
+  /** Keeps a passkey's new signature counter and when it signed in. */
+  usePasskey(id: string, signCount: number, now: number): Promise<void>;
+
+  secondStep(userId: string): Promise<StoredSecondStep | undefined>;
+  /** Keeps a new key, not confirmed until `confirmedAt`. */
+  putSecondStep(userId: string, secret: string, confirmedAt: number | undefined): Promise<void>;
+  /** Takes a code's time step once: answers false when that step or a later one was taken already. */
+  takeStep(userId: string, step: number): Promise<boolean>;
+  removeSecondStep(userId: string): Promise<void>;
+  /** Replaces the recovery codes with these, by their hashes. */
+  putRecoveryCodes(userId: string, hashes: string[]): Promise<void>;
+  /** Uses a recovery code once: answers whether it was there and unused. */
+  useRecoveryCode(userId: string, hash: string, now: number): Promise<boolean>;
+  recoveryCodesLeft(userId: string): Promise<number>;
+
+  putAccountLink(link: StoredLink): Promise<void>;
+  /** A link while it is unused and has not ended, without using it. */
+  accountLink(id: string, now: number): Promise<StoredLink | undefined>;
+  /** Uses a link once: answers it when it was unused and had not ended, in one statement. */
+  takeAccountLink(id: string, now: number): Promise<StoredLink | undefined>;
+  /** The links of a kind for a user or an address that are unused and have not ended. */
+  openAccountLinks(kind: StoredLink["kind"], who: { userId?: string; email?: string }, now: number): Promise<StoredLink[]>;
 
   /** Drops the sessions that ended and the attempts begun before `attemptsBefore`. */
   sweep(now: number, attemptsBefore: number): Promise<void>;

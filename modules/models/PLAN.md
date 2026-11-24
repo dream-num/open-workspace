@@ -31,11 +31,11 @@ Proves: AI-01 to AI-03, in `apps/api/src/models.test.ts` (HTTP and MCP) and `tes
 
 Needs: A1, W4, W5, G9.
 
-1. Models allowed by organization, a person's own choice where allowed
-2. Where data may go: the region check before each call, private connections only where a policy says so
-3. Budgets and quotas, soft and hard; prompts kept for diagnosis for a limited time when turned on
+1. Models allowed by organization, a person's own choice where allowed. Done: `models.policy.allowedModels`, `models.policy.personalChoice`, `models.personal.get` and `.set` for uses declared `personal`
+2. Where data may go: the region check before each call, private connections only where a policy says so. Done: `models.policy.privateData` against what a use `sends`, and `REGION_POLICY` for `process` and `send`, asked again where the call is made
+3. Budgets and quotas, soft and hard; prompts kept for diagnosis for a limited time when turned on. Budgets and quotas done (`models.budget.*`); prompts for diagnosis not built (DESIGN.md, Open)
 
-Proves: AI-04 to AI-06.
+Proves: AI-04 to AI-06, in `apps/api/src/model-policies.test.ts` (HTTP and MCP, SQLite and PostgreSQL), `server/policy.test.ts` and `tests/models.spec.ts` (the Policies tab).
 
 ## A6: AI features an administrator turns on
 

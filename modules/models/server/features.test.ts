@@ -23,7 +23,7 @@ import type { ModelsRepository } from "./repository.ts";
 const context: ExecutionContext = { workspace: "default", role: "owner", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "r1" };
 const use = (id: string, kind: ModelUseDeclaration["kind"]): ModelUseDeclaration => ({ id, kind, label: id, description: `The use ${id}.` });
 const feature = (id: string, uses: string[], extra: Partial<ModelFeatureDeclaration> = {}): ModelFeatureDeclaration =>
-  ({ id, name: `Feature ${id}`, description: "Does a thing.", uses, sends: ["typed"], runs: "asked", ...extra });
+  ({ id, name: `Feature ${id}`, description: "Does a thing.", uses, runs: "asked", ...extra });
 const minutes = { id: "minutes", models: [use("minutes.summary", "chat"), use("minutes.title", "fast")], aiFeatures: [feature("minutes.notes", ["minutes.summary", "minutes.title"])] };
 const chat = { id: "chat", models: [use("chat.voice", "transcription"), use("chat.voiceMessage", "transcription")],
   aiFeatures: [feature("chat.dictation", ["chat.voice"]), feature("chat.voiceTranscripts", ["chat.voiceMessage"], { runs: "itself" })] };

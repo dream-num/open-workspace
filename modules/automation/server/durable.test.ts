@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { flowDslVersion, flowEvents, type FlowDocument, type FlowTasks } from "@open-workspace/automation-contracts";
+import { durableEvents, durationParts, type FlowDecision } from "@open-workspace/automation-contracts/durable";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { createTimeService, epochMilliseconds, fixedClock } from "@open-workspace/intl/time";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
+import { createEvents } from "@open-workspace/server-core/events";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { namesOf, readFlow, removeTask, variablesAt, walk } from "@open-workspace/automation-contracts/tree";
+import { addDuration } from "./durations.ts";
+import { startDurable } from "./durable.ts";
+import { memoryAutomation } from "./memory.ts";
+import type { AutomationRepository, RunActor } from "./repository.ts";
+import { startRunner, type EngineStep } from "./runner.ts";
+import { verifyFlow } from "./verify.ts";
+
+/*
+ * Durable runs (F3; EVT-04): a run keeps its steps' state and what it waits for, so that it waits for a time, an
+ * event or a person's decision, takes a failure path, and survives a server that stops, without doing again a step
+ * that changed something. A "server" here is what one process holds in memory, on a shared store of flows and tasks.
+ */
+
+const ada = { id: "ada", name: "Ada" };
+const bob = { id: "bob", name: "Bob" };
+const person = (who: { id: string; name: string }): ExecutionContext => ({ workspace: "default", role: "member", actor: { ...who, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "test" });
+
+function world(beginning = "2026-03-06T14:00:00.000Z") {
+  const clock = fixedClock(beginning);
+  const now = () => epochMilliseconds(clock.now());
+  const repository: AutomationRepository = memoryAutomation();
+  const taskStore = memoryTasks();
+  const outbox = memoryOutbox();
+  const calls: string[] = [];
+  const guard = { forbidden: false };
+  const accounts = new Map<string, { id: string; workspace: string; name: string; active: boolean }>();
+
+  /** One server: its queue's worker, its registry, its runner, on the shared stores. */
+  function server() {
+    const time = createTimeService({ clock });
+    const tasks = createTasks({ repository: taskStore, now });
+    tasks.defineQueue({ name: "automation", concurrency: 4, timeoutMs: 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 1000, organizationShare: 4 });
+    const events = createEvents({ outbox, tasks, now });
+    events.declare("automation", [...Object.values(flowEvents), ...Object.values(durableEvents)]);
+    events.declare("notes", [{ type: "notes.note.created", version: 1, description: "A note was made.", data: { type: "object", properties: { tag: { type: "string" } } } }]);
+    const registry = createRegistry();
+    const steps: Record<string, EngineStep> = {};
+    let durable: ReturnType<typeof startDurable> | undefined;
+    const runner = startRunner({
+      repository, tasks, events, registry, now, time, steps, blocked: async () => [], waitDays: async () => 30,
+      limits: async () => ({ runsPerDay: 6000, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }),
+      standing: (workspace, actor) => durable!.standing(workspace, actor),
+    });
+    durable = startDurable({ repository, tasks, events, runner, now, waitDays: async () => 30, serviceAccounts: { of: async (id) => accounts.get(id), people: async () => [] } });
+    Object.assign(steps, durable.steps);
+    const definition = (id: string, kind: "query" | "command") => ({
+      id, version: 1, module: "notes", kind, description: `${id}, a stand-in for a step.`, input: { type: "object" }, output: { type: "object" },
+      channels: ["http", "automation"], requires: { scopes: [kind === "query" ? "read" : "write"] }, effect: kind === "query" ? "none" : "write", execution: "inline", idempotent: false, openWorld: false,
+    } as const);
+    registry.register([
+      { definition: definition("notes.note.add", "command"), run: async (input: Record<string, unknown>) => { calls.push(String(input.text)); return { count: calls.length }; } },
+      { definition: definition("notes.note.guarded", "command"), run: async (input: Record<string, unknown>) => {
+        calls.push(`guarded:${String(input.text)}`);
+        if (guard.forbidden) throw new WorkspaceError("forbidden", "Ada can no longer edit Notes.");
+        return { ok: true };
+      } },
+      ...durable.capabilities,
+    ]);
+    const work = async () => { for (let pass = 0; pass < 12; pass++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); } };
+    return { tasks, events, registry, runner, work, time };
+  }
+
+  let flows = 0;
+  /** Starts a live run of a flow with these steps, as Ada or as whom it is given. */
+  async function start(on: ReturnType<typeof server>, steps: FlowTasks, change: { metadata?: Record<string, unknown>; actor?: RunActor } = {}) {
+    const flow = `flow${++flows}`;
+    const actor = change.actor ?? ada;
+    const document: FlowDocument = { document: { dsl: flowDslVersion, namespace: "default", name: flow, version: "1.0.0", ...(change.metadata ? { metadata: change.metadata } : {}) }, do: steps };
+    await repository.putDocumentFlow({ id: flow, workspace: "default", name: flow, owner: ada, createdAt: now(), enabled: true, activeRevision: 1, enabledBy: actor });
+    await repository.putRevision({ flow, workspace: "default", revision: 1, definition: document, savedAt: now(), verified: true });
+    const { run } = await on.runner.start({ id: `${flow}-run`, flow, workspace: "default", revision: 1, mode: "live", state: "queued", at: now(), correlationId: `${flow}-chain`, actor, input: {} }, person(ada));
+    return run.id;
+  }
+  const run = async (id: string) => (await repository.documentRun("default", id))!;
+  const steps = async (id: string) => Object.fromEntries((await repository.steps(id)).map((step) => [step.name, step]));
+  return { clock, now, repository, calls, guard, accounts, server, start, run, steps };
+}
+
+const note = (text: string) => ({ call: "notes.note.add:1@default", with: { text } });
+
+test("a duration's days are natural days in the flow's zone, the rest exact time (GLB-032)", () => {
+  const time = createTimeService({ clock: fixedClock("2026-03-07T14:00:00.000Z") });
+  assert.deepEqual(durationParts("P1DT2H30M"), { days: 1, ms: 9_000_000 });
+  assert.deepEqual(durationParts({ hours: 1, minutes: 30 }), { days: 0, ms: 5_400_000 });
+  assert.equal(durationParts("P1M"), undefined, "a month is no fixed length");
+  // Nine in New York on Saturday, a day later across the change of the clocks: nine on Sunday, 23 hours later.
+  const from = Date.parse("2026-03-07T14:00:00.000Z");
+  assert.equal(new Date(addDuration(time, from, { days: 1, ms: 0 }, "America/New_York")).toISOString(), "2026-03-08T13:00:00.000Z");
+  assert.equal(new Date(addDuration(time, from, { days: 0, ms: 86_400_000 }, "America/New_York")).toISOString(), "2026-03-08T14:00:00.000Z");
+});
+
+test("EVT-04: a run waits a day at nine in New York, survives a restart while it waits, and goes on at nine the next day", async () => {
+  const at = world("2026-03-07T14:00:00.000Z");
+  const first = at.server();
+  const id = await at.start(first, [{ before: note("before") }, { pause: { wait: "P1D" } }, { after: note("after") }], { metadata: { schedule: { timeZone: "America/New_York" } } });
+  await first.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  assert.deepEqual((await at.steps(id)).pause.awaiting, { for: "time", until: Date.parse("2026-03-08T13:00:00.000Z"), reason: "Waiting until 2026-03-08T13:00:00.000Z." });
+  assert.deepEqual(at.calls, ["before"]);
+  // The server stops; another starts on the same store. An hour short of the time, nothing goes on.
+  const second = at.server();
+  at.clock.set("2026-03-08T12:00:00.000Z");
+  await second.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  at.clock.set("2026-03-08T13:00:00.000Z");
+  await second.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["before", "after"], "the step that changed something before the wait is not done again");
+});
+
+test("EVT-04: a run waits for an event its filter takes, and only one that came after it began to wait", async () => {
+  const at = world();
+  const on = at.server();
+  await on.events.publish(person(bob), "notes.note.created", { tag: "invoice" }, { subject: "n0" });
+  await on.work();
+  const id = await at.start(on, [{ waitFor: { listen: { to: { one: { with: { type: "notes.note.created", data: { tag: "invoice" } } } } }, export: { as: "${ $context + { waitFor: . } }" } } },
+    { after: { call: "notes.note.add:1@default", with: { text: "${ $context.waitFor[0].subject }" } } }]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  assert.equal((await at.steps(id)).waitFor.awaiting?.event, "notes.note.created");
+  at.clock.advance(1000);
+  await on.events.publish(person(bob), "notes.note.created", { tag: "other" }, { subject: "n1" });
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting", "an event the filter does not take changes nothing");
+  await on.events.publish(person(bob), "notes.note.created", { tag: "invoice" }, { subject: "n2" });
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["n2"]);
+});
+
+test("EVT-04: a listen whose time runs out fails with the timeout error, which a catch takes", async () => {
+  const at = world();
+  const on = at.server();
+  const id = await at.start(on, [{ guard: {
+    try: [{ waitFor: { listen: { to: { one: { with: { type: "notes.note.created" } } } }, timeout: { after: "PT1H" } } }],
+    catch: { errors: { with: { type: "https://serverlessworkflow.io/spec/1.0.0/errors/timeout" } }, as: "problem", do: [{ late: { call: "notes.note.add:1@default", with: { text: "${ $problem.status }" } } }] },
+  } }]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  at.clock.advance(3_600_000);
+  await on.work();
+  const run = await at.run(id);
+  assert.equal(run.state, "done");
+  assert.deepEqual(at.calls, ["408"]);
+  const kept = await at.steps(id);
+  assert.equal(kept.waitFor.state, "failed");
+  assert.equal(kept.guard.path, "catch");
+});
+
+test("EVT-04: a failure a catch takes is recorded, and a run read again takes the same path without calling the failed step again", async () => {
+  const at = world();
+  const on = at.server();
+  at.guard.forbidden = true;
+  const id = await at.start(on, [
+    { guard: { try: [{ first: note("first") }, { edit: { call: "notes.note.guarded:1@default", with: { text: "row" } } }], catch: { errors: { with: { status: 403 } }, do: [{ pause: { wait: "PT1H" } }, { tell: { call: "notes.note.add:1@default", with: { text: "${ $error.title }" } } }] } } },
+    { end: note("end") },
+  ]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting", "the catch's own steps wait");
+  assert.deepEqual(at.calls, ["first", "guarded:row"]);
+  assert.equal((await at.steps(id)).guard.caught?.key, "/do/0/guard/try/1/edit");
+  // Access came back meanwhile: the run read again still takes the catch, as it did, and calls nothing of the try again.
+  at.guard.forbidden = false;
+  at.clock.advance(3_600_000);
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["first", "guarded:row", "Ada can no longer edit Notes.", "end"]);
+});
+
+test("a failure no catch takes fails the run; resumed after it was fixed, the run goes on from the step that failed", async () => {
+  const at = world();
+  const on = at.server();
+  at.guard.forbidden = true;
+  const id = await at.start(on, [{ guard: { try: [{ edit: { call: "notes.note.guarded:1@default", with: { text: "row" } } }], catch: { errors: { with: { status: 404 } } } } }, { end: note("end") }]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "failed");
+  assert.equal((await at.run(id)).error?.code, "forbidden");
+  at.guard.forbidden = false;
+  await on.runner.resume(await at.run(id), [], person(ada));
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["guarded:row", "guarded:row", "end"]);
+});
+
+test("EVT-04: Ask for approval waits for one of the people it names; the first answer decides and the run branches on it", async () => {
+  const at = world();
+  const on = at.server();
+  const ask = (approvers?: string[]) => ({ approve: { call: "automation.decision.ask:1@default", with: { message: "Pay the invoice?", ...(approvers ? { approvers } : {}) }, export: { as: "${ $context + { approve: . } }" } } });
+  const then = { pay: { call: "notes.note.add:1@default", if: "${ $context.approve.approved }", with: { text: "${ \"paid after \" + $context.approve.decision }" } } };
+  const id = await at.start(on, [ask(["bob", "hedy"]), then]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  const awaiting = (await at.steps(id)).approve.awaiting!;
+  assert.equal(awaiting.for, "decision");
+  assert.deepEqual(awaiting.approvers?.map((entry) => entry.id), ["bob", "hedy"]);
+  const list = (who: { id: string; name: string }) => on.registry.execute("automation.decision.list", {}, person(who)) as Promise<FlowDecision[]>;
+  assert.deepEqual((await list(bob)).map((decision) => [decision.message, decision.state, decision.asker.id]), [["Pay the invoice?", "pending", "ada"]]);
+  assert.deepEqual(await list(ada), [], "Ada asks; she is not among those who answer");
+  await assert.rejects(on.registry.execute("automation.decision.answer", { id: awaiting.decision, approved: true }, person(ada)), /no such decision/);
+  const answered = await on.registry.execute("automation.decision.answer", { id: awaiting.decision, approved: true, note: "Checked." }, person(bob)) as FlowDecision;
+  assert.deepEqual([answered.state, answered.answeredBy?.id, answered.note], ["approved", "bob", "Checked."]);
+  await assert.rejects(on.registry.execute("automation.decision.answer", { id: awaiting.decision, approved: false }, person({ id: "hedy", name: "Hedy" })), /answered already/);
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["paid after approved"]);
+  assert.deepEqual((await at.steps(id)).approve.output, { decision: "approved", approved: true, by: bob, note: "Checked.", at: at.now() });
+
+  // Declined, the path is not taken; left unanswered, the decision expires after its time.
+  const declined = await at.start(on, [ask(["bob"]), then]);
+  await on.work();
+  await on.registry.execute("automation.decision.answer", { id: (await at.steps(declined)).approve.awaiting!.decision, approved: false }, person(bob));
+  await on.work();
+  assert.equal((await at.run(declined)).state, "done");
+  assert.equal((await at.steps(declined)).pay.state, "skipped");
+  const unanswered = await at.start(on, [ask(), then]);
+  await on.work();
+  assert.deepEqual((await at.steps(unanswered)).approve.awaiting?.approvers, [ada], "left out, whom the run runs as decides");
+  at.clock.advance(30 * 24 * 3_600_000);
+  await on.work();
+  assert.equal((await at.run(unanswered)).state, "done");
+  assert.equal(((await at.steps(unanswered)).approve.output as { decision: string }).decision, "expired");
+  assert.deepEqual(at.calls, ["paid after approved"]);
+});
+
+test("a cancelled run asks nobody any more, and its decision cannot be answered", async () => {
+  const at = world();
+  const on = at.server();
+  const id = await at.start(on, [{ approve: { call: "automation.decision.ask:1@default", with: { message: "Go?", approvers: ["bob"] } } }]);
+  await on.work();
+  await on.runner.end(await at.run(id), "cancelled");
+  assert.deepEqual(await on.registry.execute("automation.decision.list", {}, person(bob)), []);
+  await assert.rejects(on.registry.execute("automation.decision.answer", { id: (await at.steps(id)).approve.awaiting!.decision, approved: true }, person(bob)), /no longer waits/);
+});
+
+test("an organization's flow runs as its service account, and stops with the reason once the account is turned off", async () => {
+  const at = world();
+  const on = at.server();
+  const robot: RunActor = { id: "sa1", name: "Invoices robot", kind: "service" };
+  at.accounts.set("sa1", { id: "sa1", workspace: "default", name: "Invoices robot", active: true });
+  const id = await at.start(on, [{ one: note("one") }, { pause: { wait: "PT1H" } }, { two: note("two") }], { actor: robot });
+  await on.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  at.accounts.set("sa1", { id: "sa1", workspace: "default", name: "Invoices robot", active: false });
+  at.clock.advance(3_600_000);
+  await on.work();
+  const stopped = await at.run(id);
+  assert.equal(stopped.state, "failed");
+  assert.equal(stopped.error?.code, "unauthenticated");
+  assert.match(stopped.error?.message ?? "", /Invoices robot .* is turned off/);
+  // Turned on again, the run is resumed and goes on from where it stopped, as the account.
+  at.accounts.set("sa1", { id: "sa1", workspace: "default", name: "Invoices robot", active: true });
+  await on.runner.resume(stopped, [], person(ada));
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["one", "two"]);
+});
+
+test("the flowchart reads waits, listens and failure paths, and the steps of a catch read the error", () => {
+  const definition: FlowDocument = { document: { dsl: flowDslVersion, namespace: "default", name: "f", version: "1.0.0" }, do: [
+    { pause: { wait: "PT1H" } },
+    { reply: { listen: { to: { one: { with: { type: "notes.note.created" } } } }, export: { as: "${ $context + { reply: . } }" } } },
+    { guard: { try: [{ first: note("a") }], catch: { as: "problem", do: [{ second: { call: "notes.note.add:1@default", with: { text: "${ $problem.title }" } } }] } } },
+  ] };
+  const nodes = readFlow(definition);
+  assert.deepEqual(nodes.map((node) => node.kind), ["wait", "listen", "try"]);
+  assert.deepEqual([...walk(nodes)].map((node) => node.pointer), ["/do/0/pause", "/do/1/reply", "/do/2/guard", "/do/2/guard/try/0/first", "/do/2/guard/catch/do/0/second"]);
+  const inCatch = variablesAt(definition, { sequence: "/do/2/guard/catch/do", index: 0 }, () => undefined);
+  assert.ok(inCatch.some((variable) => variable.reference.variable === "problem" && variable.reference.path[0] === "title"));
+  assert.ok(inCatch.some((variable) => variable.reference.variable === "context" && variable.reference.path[0] === "reply"));
+  assert.ok(!variablesAt(definition, { sequence: "/do/2/guard/try", index: 0 }, () => undefined).some((variable) => variable.reference.variable === "problem"));
+  assert.deepEqual(readFlow(removeTask(definition, "/do/2/guard/try/0/first")).map((node) => node.kind === "try" ? node.body.length : -1), [-1, -1, 0]);
+  assert.equal(namesOf(definition).has("second"), true);
+});
+
+test("the checks before turning on take waits, listens and failure paths, and say what is wrong with them", async () => {
+  const registry = createRegistry();
+  registry.register([{ definition: { id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: { type: "object" },
+    channels: ["http", "automation"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false, openWorld: false }, run: async () => ({}) }]);
+  const events = (): EventDefinition[] => [{ type: "notes.note.created", version: 1, description: "A note was made.", data: { type: "object" } }];
+  const check = async (steps: FlowTasks, schedule?: FlowDocument["schedule"]) => (await verifyFlow({ document: { dsl: flowDslVersion, namespace: "default", name: "f", version: "1.0.0", metadata: { schedule: { timeZone: "UTC" } } }, ...(schedule ? { schedule } : {}), do: steps },
+    person(ada), { registry, events, limits: { steps: 50, loop: 20, aiSteps: 0 }, waitDays: 30, time: createTimeService() })).findings.filter((finding) => finding.severity === "error").map((finding) => `${finding.code} ${finding.pointer ?? ""}`);
+  assert.deepEqual(await check([{ pause: { wait: "PT1H" } }, { reply: { listen: { to: { one: { with: { type: "notes.note.created" } } } }, timeout: { after: "P2D" } } },
+    { guard: { try: [{ first: note("a") }], catch: { do: [{ second: { call: "notes.note.add:1@default", with: { text: "${ $error.title }" } } }] } } }]), []);
+  assert.deepEqual(await check([{ pause: { wait: "P31D" } }]), ["wait_too_long /do/0/pause/wait"]);
+  assert.deepEqual(await check([{ pause: { wait: "P1M" } }]), ["duration_invalid /do/0/pause/wait"]);
+  assert.deepEqual(await check([{ reply: { listen: { to: { one: { with: { type: "notes.note.gone" } } } } } }]), ["listen_unknown /do/0/reply/listen/to/one/with/type"]);
+  assert.deepEqual(await check([{ guard: { try: [{ first: note("a") }], catch: { retry: { limit: { attempt: { count: 3 } } }, do: [] } } as never }]), ["catch_retry /do/0/guard/catch/retry"]);
+  assert.deepEqual(await check([{ first: note("a") }], { every: "PT15M" }), []);
+  assert.deepEqual(await check([{ first: note("a") }], { every: "PT30S" }), ["schedule_duration /schedule/every"]);
+  assert.deepEqual(await check([{ first: note("a") }], { after: "P1D" }), []);
+});

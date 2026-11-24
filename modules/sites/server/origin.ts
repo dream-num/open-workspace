@@ -3,7 +3,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { defaultTheme, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type SiteFile, type SiteInfo } from "@open-workspace/sites-contracts";
+import { defaultTheme, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo } from "@open-workspace/sites-contracts";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
@@ -90,6 +90,7 @@ export interface OriginOptions {
 /** What a page's bridge may ask of a binding, and the capability that answers it: the same one a program calls. */
 const dataActions: Record<string, string> = {
   "binding.list": "sites.binding.describe", "binding.query": "sites.binding.query", "binding.append": "sites.binding.mutate", "binding.export": "sites.binding.export",
+  "binding.try": "sites.binding.try",
 };
 
 export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry }: OriginOptions) {
@@ -273,17 +274,21 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
    * are put there from the ticket, and the rest goes to the capability a program would call, whose schema takes a
    * binding and fields of it and nothing else. A frame of a release that is no longer the one served is told to reload,
    * so that a binding taken out of the Site stops with the release that took it out.
+   *
+   * One action is the workspace's page's own and never the page's (S3): `binding.watch`, every binding of the frame
+   * with what the visitor may do now and the workbook of each they may read, which the page matches against the live
+   * channel's events. The workspace's page does not carry it for a frame, since the frame's bridge lists no such action.
    */
   app.post<{ Body: { site: string; ticket: string; action: string; input?: Record<string, unknown> } }>(`${API}/sites/frame-data`, {
     preHandler: allow("read"),
     schema: {
       tags: ["sites"], summary: "Answer a Site's page about one of its bindings to a sheet, as the visitor",
-      description: "For the workspace's page, which carries a request of the page in its frame: the bindings and what the visitor may do with each, a page of records, one more record, a download, or whether access still holds.",
+      description: "For the workspace's page, which carries a request of the page in its frame: the bindings and what the visitor may do with each, a page of records, one more record, a record tried without saving, a download, or whether access still holds. binding.watch is the workspace's page's own: every binding with the visitor's access now and the workbook of each they may read.",
       body: {
         type: "object", required: ["site", "ticket", "action"], additionalProperties: false,
         properties: {
           site: { type: "string", minLength: 1, maxLength: 80 }, ticket: { type: "string", minLength: 1, maxLength: 4096 },
-          action: { enum: [...Object.keys(dataActions), "binding.check"] }, input: { type: "object", description: "What the page asks: a binding and fields of it." },
+          action: { enum: [...Object.keys(dataActions), "binding.check", FRAME_WATCH] }, input: { type: "object", description: "What the page asks: a binding and fields of it." },
         },
       },
     },
@@ -308,6 +313,13 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         const binding = typeof asked.binding === "string" ? asked.binding : "";
         return reply.send(await bindings.check(who, ticket.s, binding, shown.version).catch((error: unknown) => {
           if (isWorkspaceError(error)) return gone;
+          throw error;
+        }));
+      }
+      if (action === FRAME_WATCH) {
+        // Asked every few seconds too, and answered the same way: a Site the visitor no longer sees has nothing to watch.
+        return reply.send(await bindings.watched(who, ticket.s, shown.version).catch((error: unknown): BindingWatch => {
+          if (isWorkspaceError(error)) return { bindings: [] };
           throw error;
         }));
       }

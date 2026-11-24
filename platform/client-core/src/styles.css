@@ -147,6 +147,26 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .sign-in-ways button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-out { align-self: flex-start; }
+/*
+ * The steps of accounts of the workspace's own (K7), after Google's password step (docs/ui/sign-in.md): an outlined
+ * field 52px high with radius 4px, 16px/24px and padding 12px 14px; text buttons 14px/20px/500 in the primary color;
+ * the account as a chip 32px high with radius 16px; Next filled at the end of the row.
+ */
+.sign-in-ways.own, .sign-in-card.own .sign-in-ways { justify-content: flex-start; padding-top: 24px; }
+.sign-in-field { display: grid; gap: 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
+.sign-in-field input { box-sizing: border-box; width: 100%; height: 52px; padding: 12px 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-control-height-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.sign-in-field input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; border-color: transparent; }
+.sign-in-field small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.sign-in-check { display: flex; align-items: center; gap: 12px; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.sign-in-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.sign-in-actions .primary { margin-inline-start: auto; }
+.sign-in-ways button.sign-in-text { padding: 8px 12px; border: 0; background: transparent; color: var(--ow-color-primary); }
+.sign-in-ways button:disabled { opacity: .6; cursor: default; }
+.sign-in-or { text-align: center; }
+.sign-in-chip { padding-inline: 12px; }
+/* Beside the workspace's own Next, the provider's button is the other way, outlined. */
+.sign-in-card.own .sign-in-ways a:first-of-type { border-color: var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
+
 .sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }
 .sign-in-foot button { margin-inline-start: -16px; padding: 8px 16px; border: 0; border-radius: var(--ow-radius-8); background: transparent; font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface); cursor: pointer; }
 .sign-in-foot button:hover { background: var(--ow-color-state-hover); }

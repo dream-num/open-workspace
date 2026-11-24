@@ -1,6 +1,6 @@
 {
   "name": "AI models",
-  "description": "Connections to model providers, the models they offer and the uses modules declare, called through one service.",
+  "description": "Connections to model providers, the models they offer and the uses modules declare, called through one service under the organization's policies and budgets.",
   "order": 147,
   "translations": {
     "zh-CN": {

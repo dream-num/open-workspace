@@ -197,6 +197,11 @@ export interface ModelsRepository {
   pendingMoves(): Promise<string[]>;
   /** The organization's features were introduced; it is no longer pending. */
   moved(workspace: string): Promise<void>;
+  /**
+   * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
+   * when `actor` names them: what its budgets are held against (A2).
+   */
+  spent(workspace: string, since: number, actor?: string): Promise<number>;
   atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
 }
 

@@ -35,14 +35,14 @@ export const translation: ServerModule = {
     requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES],
     events: [translatedDocumentCreated],
     models: [
-      { id: translationUses.document, kind: "translation", label: "Document translation", description: "Translates the text of a document, spreadsheet or presentation.", priority: "batch" },
-      { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates a chat message for the person reading it." },
+      { id: translationUses.document, kind: "translation", label: "Document translation", description: "Translates the text of a document, spreadsheet or presentation.", priority: "batch", sends: ["documents"] },
+      { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates a chat message for the person reading it.", sends: ["messages"] },
     ],
     // Decision 0054: "Translation in Chat" is what CHAT-016 calls configured once it is on with its translator (A5).
     aiFeatures: [
-      { id: "translation.documents", name: "Document translation", uses: [translationUses.document], sends: ["documents"], runs: "asked", proposed: true,
+      { id: "translation.documents", name: "Document translation", uses: [translationUses.document], runs: "asked", proposed: true,
         description: "Translates a document, spreadsheet or presentation a person asks for into a new file, sending its text." },
-      { id: "translation.chat", name: "Translation in Chat", uses: [translationUses.message], sends: ["messages"], runs: "asked", proposed: true,
+      { id: "translation.chat", name: "Translation in Chat", uses: [translationUses.message], runs: "asked", proposed: true,
         description: "Translates Chat messages for the person reading them, sending those messages' text." },
     ],
   },

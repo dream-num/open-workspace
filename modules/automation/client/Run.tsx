@@ -77,6 +77,7 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
           <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "decline"))}><X size={18}/>{t("flows.connections.decline")}</button>
         </div>}
       </div>}
+      {step.awaiting && step.state === "waiting" && <Awaiting run={run} awaiting={step.awaiting} busy={busy} act={act}/>}
       {mine && decisionOf(step.outputValue) && <div className="fl-decision" role="note">
         <p className="fl-failure-message">{t(decisionOf(step.outputValue)!.decision ? "flows.run.decidedYes" : "flows.run.decidedNo")}</p>
         <p>{decisionOf(step.outputValue)!.reason}</p>
@@ -86,6 +87,29 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
       {!mine && (step.input || step.output) && <p className="fl-field-hint">{t("flows.run.notYours", { name: run.actor?.name ?? "" })}</p>}
     </section>)}
     {failure && <p className="fl-error" role="alert">{failure}</p>}
+  </div>;
+}
+
+/**
+ * What a step of a durable run waits for (F3): a time, an event, or people's decision. Someone the decision names
+ * answers it here, as `automation.decision.answer` does for programs.
+ */
+function Awaiting({ run, awaiting, busy, act }: { run: FlowRunView; awaiting: NonNullable<FlowRunStep["awaiting"]>; busy: boolean; act(work: () => Promise<unknown>): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const me = useSession()?.principal?.user?.id;
+  const until = awaiting.until ? formatWhen(awaiting.until, locale) : "";
+  const line = awaiting.for === "time" ? t("flows.run.waitsTime", { when: until })
+    : awaiting.for === "event" ? t("flows.run.waitsEvent", { event: awaiting.event ?? "", when: until })
+    : t("flows.run.waitsDecision", { names: (awaiting.approvers ?? []).map((entry) => entry.name ?? entry.id).join(", "), when: until });
+  const mayAnswer = awaiting.for === "decision" && awaiting.decision && (awaiting.approvers ?? []).some((entry) => entry.id === me) && run.state === "waiting";
+  return <div className="fl-waiting" role="status">
+    <p className="fl-failure-message">{t(`flows.run.awaiting.${awaiting.for}`)}</p>
+    <p>{line}</p>
+    {mayAnswer && <div className="fl-waiting-actions">
+      <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, true))}><Check size={18}/>{t("flows.decision.approve")}</button>
+      <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, false))}><X size={18}/>{t("flows.decision.decline")}</button>
+    </div>}
   </div>;
 }
 
@@ -123,9 +147,9 @@ export function RunPage({ id, functions, starters, me }: { id: string; functions
   const [selected, setSelected] = useState<string>();
   usePolling(Boolean(run.value && !finished(run.value.state) && run.value.state !== "waiting"), run.reload);
   // A run that waits for an administrator or for an outside service goes on by itself: the page looks again, less often.
-  usePolling(Boolean(run.value?.state === "waiting" && run.value.steps.some((step) => step.waiting)), run.reload, 3000);
+  usePolling(Boolean(run.value?.state === "waiting" && run.value.steps.some((step) => step.waiting || step.awaiting)), run.reload, 3000);
   const steps = useMemo(() => stepsByPointer(run.value), [run.value]);
-  const firstFailed = run.value?.steps.find((step) => step.state === "failed" || (step.state === "waiting" && (step.confirm || step.waiting)))?.pointer;
+  const firstFailed = run.value?.steps.find((step) => step.state === "failed" || (step.state === "waiting" && (step.confirm || step.waiting || step.awaiting)))?.pointer;
   const shown = selected ?? firstFailed;
   if (run.error) return <p className="fl-error" role="alert">{run.error instanceof CapabilityRefusal ? run.error.message : errorText(run.error)}</p>;
   if (!run.value) return <p className="fl-loading" role="status">{t("flows.loading")}</p>;

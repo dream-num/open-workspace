@@ -84,6 +84,12 @@ export function useSession() {
   return who;
 }
 
+/** The token of a link the page was opened at (K7): `#/join/<token>` for an account or an invitation, `#/recover/<token>` to get back in. */
+export function linkRoute(route: string): { kind: "join" | "recover"; token: string } | undefined {
+  const match = /^\/(join|recover)\/([\w-]{20,100})$/.exec(route);
+  return match ? { kind: match[1] as "join" | "recover", token: match[2] } : undefined;
+}
+
 /** Where a way of signing in starts. The server brings the browser back to the address it is on now. */
 export const signInAddress = (method: SignInMethod) => `${at(method.start ?? "")}?return=${encodeURIComponent(window.location.hash)}`;
 

@@ -36,7 +36,41 @@ interface BusinessCalendar {
 
 The event types an event is stored in are `EventTime` and `EventSeries` of `platform/intl` (`recurrence.ts`): all-day with an exclusive end, in a zone of its own with its policy, floating, or an instant; a series with its RRULE, taken-out and added occurrences and overrides named by `recurrenceId`; `expandSeries` for a range and a viewer's zone; `overrideOccurrence` and `splitSeries` for "this event" and "this and following"; `importICalendar` and `exportICalendar` for exchange.
 
-The rest is a sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+### Built with L1
+
+Calendars and events on the workspace's own store, in `server/service.ts` with their schemas in `server/definitions.ts`. The page reads the same answers; their shapes are repeated in `client/api.ts` until L2 needs them on a second side and they move to `contracts/`.
+
+```ts
+interface CalendarRecord { id; owner; name; description?; color; timeZone?; primary; organization: "none" | "freeBusy" | "read"; version }
+interface EventRecord {
+  id; calendar; series: EventSeries;                       // platform/intl: kind of time, zone and policy, RRULE, exdates, rdates, overrides, uid
+  title; description?; location?; attendees: string[]; attachments: { type; id }[];
+  busy: boolean; visibility: "default" | "public" | "private";
+  source?: { timeZone?; kept?; keptComponents? };          // what an imported event said that is not modelled, written back as it came
+  defaults?: string[];                                     // settings left to their defaults, such as dst
+  firstAt; lastAt: number | null;                          // only where occurrences can fall, with two days to spare; never the occurrences
+  version;
+}
+```
+
+A person's own calendar is `primary:<id>`, there for every member and kept once something is put in it or changed about it.
+
+| Capability | Does | Channels |
+| --- | --- | --- |
+| `calendar.calendar.list`, `create`, `update`, `delete` | The caller's calendars with their level; a calendar of one's own; name, color, zone and what the organization sees; deleting one made by the caller, never the own one | all |
+| `calendar.event.list` | Occurrences between two instants for a viewer's zone, at most 400 days; without calendars, everything the caller reads and their invitations | all |
+| `calendar.event.get` | One event with its series; a private one is busy only for whoever merely reads its calendar | all |
+| `calendar.event.create` | An event in a calendar the caller writes to. A start the clocks skip or repeat is refused with the reason and the choices until `dst` chooses; without one, the start must exist once and later occurrences are read as RFC 5545 reads them, and a flow's default is skip and earlier (GLB-030); either way `defaults` says what was left | all |
+| `calendar.event.update`, `delete` | From `expectedVersion`. `scope`: `all`, `this` (an override of its time, or an exdate), `following` (`splitSeries`: the series ends before, and a new event with its own uid starts there). A new time for the whole series drops the single changes named by the old starts and lists them in `dropped` | all |
+| `calendar.event.import`, `export` | `importICalendar` and `exportICalendar`; a UID that is there already updates its event, never doubles it | all |
+| `calendar.freebusy.query` | Merged busy intervals of people's own calendars or of calendars, free events left out, and a person's working hours with their version (GLB-033); `unavailable` for what is not shared | all |
+| `calendar.access.list`, `share`, `remove` | Google Calendar's four levels: `freeBusy` a viewer of `calendar.freebusy`; `read`, `write`, `manage` a viewer, editor or manager of `calendar.calendar` | all |
+
+Events, each about `calendar.calendar` with the calendar's id as subject, so the live channel asks whether a reader may read the calendar before it sends one: `calendar.calendar.created`, `.updated`, `.deleted`; `calendar.event.created`, `.updated`, `.deleted` (with `scope` and `recurrenceId`, `imported` from iCalendar); `calendar.access.changed`. They carry ids and the names of fields, never titles or times.
+
+Who sees what (`server/access.ts`, AUTH-13): three resource types of the authorization service. `calendar.calendar` places the calendar with its owner, and its organization setting `read` as a container's viewer role for members; `calendar.freebusy` takes whatever role the caller has on the calendar, a viewer's for members where the organization sees free and busy, and its own grants; `calendar.event` takes the calendar's role, or a viewer's for whoever the event invites. A linked file is checked as a file, by Drive, so an invitation opens nothing (AT-36).
+
+The provider sketch below stays a sketch: the workspace's own store is the only provider, and the shape is settled when CalDAV comes.
 
 ```ts
 interface CalendarProvider { supports: { write: boolean; freeBusy: boolean }; events(context, range): Promise<CalendarEvent[]>; freeBusy(context, people, range): Promise<Busy[]> }
@@ -45,6 +79,8 @@ interface CalendarProvider { supports: { write: boolean; freeBusy: boolean }; ev
 // In the core, filled by the `todos` module: planned blocks count as busy without the calendar reading to-dos' tables.
 interface BusySource { busy(context, people, range): Promise<Busy[]> }
 ```
+
+Where L2 goes: the port for busy time is read in `calendar.freebusy.query` (service.ts, where each calendar's spans are merged); due marks and planned blocks are drawn beside `layOut` in `client/layout.ts` and `TimeGrid` in `client/Calendar.tsx`; the Calendar and Tasks switch sits in the bar's navigation there.
 
 The to-dos' shape is the `todos` module's, sketched here until L2 makes its place:
 
@@ -69,7 +105,7 @@ interface Todo {
 In the workspace database, in both of its forms, every row with its workspace.
 
 - Built with G4 (migration 166): `calendar_business_calendars` (organization, id, name, whose it is, newest version) and `calendar_business_calendar_versions` (one row per version, the rules as JSON text, when and by whom, a note). A version is added and never changed
-- `calendars`, `calendar_events`: the workspace's own store, the first provider
+- Built with L1 (migration 173): `calendar_calendars` (organization, id, owner, whether it is the person's own, the rest as JSON text, version), `calendar_events` (organization, id, calendar, uid unique in its calendar, the series and details as JSON text, `first_at` and `last_at`, version) and `calendar_event_attendees` (who each event invites), the first provider
 - `calendar_connections`: outside providers, later
 - The `todos` module's `todo_lists` and `todos`, its own
 
@@ -84,11 +120,17 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Interface
 
-Follows Google Calendar: the week grid, the small month on the left, the event dialog; its Tasks view and the task chips in the grid for the to-dos.
+Follows Google Calendar (docs/ui/calendar.md): the bar of every app with Today, the arrows, the period and a view menu of day, week and month; Create, the small month, "Search for people" for others' free and busy, My calendars and Other calendars on the left, as a drawer on a phone; the grid on a white panel at 48px an hour, the all-day row, today's circle and the red line of now; the month with its cells. An event opens its details (`Dialogs.tsx`); Edit opens the event dialog (`EventDialog.tsx`), which holds everything the full event page has. A change or deletion of a repeating event asks This event, This and following events or All events. When the server refuses a start the clocks skip or repeat, the dialog shows its reason and the choices and saves only once one is chosen. A calendar's ⋮ opens its sharing at the four levels and what the organization sees. Its Tasks view and the task chips in the grid for the to-dos come with L2.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
+
+- Answering an invitation (going, maybe, no), and whether an invitation counts as busy in the invitee's free and busy: today an event is busy in its own calendar's free and busy only, and an invitee sees it in their list and opens it (G7 renders invitations)
+- One occurrence changes only its time with scope `this`: a title or a description of one occurrence would need fields beside `SeriesOverride` of platform/intl
+- Reminders and notifications of events, appointment schedules and booking pages, working locations, conferencing: not part of L1
+- The event dialog opens in the middle of the page, not beside the slot as Google Calendar's does, and "More options" has no page of its own: the dialog holds every field. Dragging to make or move an event is not built
+- Others' calendars the organization reads (`organization: "read"`) are not listed unless shared by name: Google Calendar's "subscribe to calendar" is not built
 
 - A holiday provider that fetches public holidays: today `holidaySource` records where a list came from and which edition, and the list is entered. A provider is an outside service by decision 0016
 - Where the affected flows and deadlines of a calendar change are shown together: `compare` answers for the deadlines it is given, and a flow shows the version it keeps to; one view over both belongs to Admin's page for business calendars, which is not built

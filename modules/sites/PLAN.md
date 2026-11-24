@@ -25,13 +25,13 @@ Needs: S1.
 
 Proves: SAT-08, SAT-10, SAT-11, SAT-15, SAT-16, SAT-17, SAT-18 step 3, in `apps/api/src/sites-bindings.test.ts` and `tests/sites-bindings.spec.ts`.
 
-## S3: Binding in the browser
+## S3: Binding in the browser (done, without an engine in the browser)
 
 Needs: S2, W8.
 
-1. An engine joined to collaboration; live values; trying values unsaved. It takes the place of two things S2 does by asking: the list read again after a submission, and the check every four seconds that the visitor may still see a binding (`BINDING_RECHECK_MS`). The contract, the capabilities and the page's declarations stay; `window.workspace.bindings` in `server/bridge.ts` is where a live source is put behind the same calls
+1. An engine joined to collaboration; live values; trying values unsaved. It takes the place of two things S2 does by asking: the list read again after a submission, and the check every four seconds that the visitor may still see a binding (`BINDING_RECHECK_MS`). The contract, the capabilities and the page's declarations stay; `window.workspace.bindings` in `server/bridge.ts` is where a live source is put behind the same calls. Done: the workspace's page tells the frame of changes from the live channel (`client/SiteFrame.tsx`) and asks `binding.watch` for all its bindings at once; lists read again on a notice; `sites.binding.try` and `office.range.try` work a record out unsaved on the server's headless Univer; a record added takes the formulas its last record computes. Not built: an engine in the visitor's browser and the inspection view (DESIGN.md, Open)
 
-Proves: SAT-07, and SAT-15 step 2 with the page open.
+Proves: SAT-07, and SAT-15 step 2 with the page open, in `apps/api/src/sites-live.test.ts` and `tests/sites-live.spec.ts`.
 
 ## S4: The company home
 

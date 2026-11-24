@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | COM-07, COM-08, GLB-012, GLB-027 to GLB-031, GLB-033, GLB-050; [CAL-001, CAL-020 to CAL-024](../../docs/requirements-calendar-todos.md) for to-dos in the calendar |
 | Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Google Calendar, measured](../../docs/ui/calendar.md) |
 | Depends on | `platform/*`, `modules/authorization` |
-| Today | `server/` runs with what G4 gave it: `calendar.timezone.list` and `calendar.time.resolve` (the kinds of time converted explicitly, skipped and repeated local times explained), and business calendars with versions in both databases (migration 166): `calendar.businesscalendar.list`, `get`, `compare` and `save`, `calendar.workingday.add`, `calendar.workinghours.save`, and the event `calendar.businesscalendar.updated`. No calendars, events or free and busy yet. `client/` is its place only: greyed in the launcher with a page that says what is coming. |
+| Today | L1 is built on what G4 gave. `server/` keeps calendars and events on the workspace's own store in both databases (migrations 166 and 173): an event is its `EventSeries` of `platform/intl`, expanded for the range and the viewer's zone. It serves `calendar.calendar.*`, `calendar.event.*` (list, get, create, update and delete by this, following or all, iCalendar import and export), `calendar.freebusy.query` and `calendar.access.*`, with their events, over HTTP, MCP, the command line and flows; who sees what is answered by the authorization service through `calendar.calendar`, `calendar.freebusy` and `calendar.event` (`server/access.ts`). G4's time for programs and business calendars are unchanged. `client/` is the Calendar app: day, week and month, the small month, the event dialog and details, people's free and busy, and a calendar's sharing, after Google Calendar. To-dos (L2) are not built. |
 
 ## Owns
 
@@ -26,7 +26,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| L1 | Calendars and events on the workspace's own store, the grid following Google Calendar, creating and changing events, free and busy, the `calendar.*` capabilities and events | planned |
+| L1 | Calendars and events on the workspace's own store, the grid following Google Calendar, creating and changing events, free and busy, the `calendar.*` capabilities and events | done |
 | L2 | The Calendar and Tasks switch; to-dos' Due marks and planned blocks in the grid, dragging a block changing only its planned time; planned blocks counted as busy | planned |
 | G4 | Events on the time types: local time, IANA zone, RRULE with exceptions, a policy for daylight saving time; all-day events as dates; business calendars with versions (GAT-14 to GAT-17) | done as far as it goes without the calendar: the event types, series, exceptions and iCalendar are in `platform/intl` (`recurrence.ts`, `icalendar.ts`), where GAT-14 to GAT-16 pass at their level, for L1 to store and draw; business calendars and time for programs are served here (GAT-13, GAT-15, GAT-17) |
 | G7 | Each attendee sees an event in their own time zone with the event's named; invitations rendered per recipient (GAT-12) | planned |

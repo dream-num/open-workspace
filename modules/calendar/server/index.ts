@@ -12,13 +12,18 @@ import {
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TIME } from "@open-workspace/server-core/time";
+import { calendarAccess } from "./access.ts";
+import { calendarEvents } from "./definitions.ts";
+import { eventCapabilities } from "./service.ts";
 import { CALENDAR_REPOSITORY, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarOwner, type CalendarRepository } from "./repository.ts";
 
 /*
- * Calendar on the server. With G4 it does two things, and the calendar itself (calendars, events, the grid, free and
- * busy) comes with L1 on what is here and in platform/intl:
+ * Calendar on the server. G4 gave it time for programs and business calendars, here; L1 the calendar itself on the
+ * workspace's own store, in service.ts, with who may see what in access.ts:
  *
  * - Time for programs (GLB-012, GLB-027, GLB-030): which time zones this server knows and which release of the
  *   database they are, and what a local date and time is in a zone, with the reason and the choices when the clocks
@@ -326,9 +331,22 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 }
 
 export const calendar: ServerModule = {
-  manifest: { id: "calendar", version: "0.1.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME], events: [businessCalendarUpdated] },
+  manifest: {
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS],
+    events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
+  },
   start(_context, services) {
     const time = services.find(TIME) ?? createTimeService();
-    return { capabilities: calendarCapabilities(services.get(CALENDAR_REPOSITORY), services.get(EVENTS), time) };
+    const repository = services.get(CALENDAR_REPOSITORY);
+    const memberships = services.find(MEMBERSHIPS);
+    // Without the organization module there is one person, who is who they say.
+    const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;
+    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
+    return {
+      capabilities: [
+        ...calendarCapabilities(repository, services.get(EVENTS), time),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(memberships ? { memberships } : {}) }),
+      ],
+    };
   },
 };

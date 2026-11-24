@@ -651,13 +651,13 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     expect((await voiceFixture(page)).speaking).toBe(false);
     // Typing into the composer.
     await readButton(page).click();
-    await expect(stopButton(page)).toBeVisible();
+    await expect(readStatus(page)).toHaveText("Reading aloud with this device's voice");
     await composer(page).pressSequentially("T");
     await expect(readButton(page)).toBeVisible();
     expect((await voiceFixture(page)).speaking).toBe(false);
     // A new prompt: the first answer stops being read, and the new one is not read, since nobody asked.
     await readButton(page).click();
-    await expect(stopButton(page)).toBeVisible();
+    await expect(readStatus(page)).toHaveText("Reading aloud with this device's voice");
     await script([{ text: "You're welcome." }]);
     await composer(page).fill("Thanks.");
     await side.getByRole("button", { name: "Send", exact: true }).click();

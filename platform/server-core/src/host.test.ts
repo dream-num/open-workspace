@@ -44,8 +44,8 @@ test("modules start in the order their needs give, get what they declared, and c
 
 test("every module is told which modules the server loaded, so one can serve what the others declare", async () => {
   const seen: string[][] = [];
-  const minutes: ServerModule = { manifest: { id: "minutes", version: "1.0.0", platform: PLATFORM_API, models: [{ id: "minutes.summary", kind: "chat", label: "Summary", description: "Summarizes a meeting." }],
-    aiFeatures: [{ id: "minutes.notes", name: "Meeting notes", description: "Summarizes meetings.", uses: ["minutes.summary"], sends: ["recordings"], runs: "itself" }] }, start: () => ({}) };
+  const minutes: ServerModule = { manifest: { id: "minutes", version: "1.0.0", platform: PLATFORM_API, models: [{ id: "minutes.summary", kind: "chat", label: "Summary", description: "Summarizes a meeting.", sends: ["recordings"] }],
+    aiFeatures: [{ id: "minutes.notes", name: "Meeting notes", description: "Summarizes meetings.", uses: ["minutes.summary"], runs: "itself" }] }, start: () => ({}) };
   const models: ServerModule = {
     manifest: { id: "models", version: "1.0.0", platform: PLATFORM_API },
     start(started) {

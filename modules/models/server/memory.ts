@@ -67,6 +67,10 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async putArrival(arrival) { state.arrivals.set(arrival.feature, copy(arrival)); },
     async pendingMoves() { return [...state.pending].sort(); },
     async moved(workspace) { state.pending.delete(workspace); },
+    async spent(workspace, since, actor) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (!actor || record.actor.id === actor))
+        .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
+    },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

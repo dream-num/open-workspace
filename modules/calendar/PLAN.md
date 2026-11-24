@@ -16,12 +16,12 @@ Proves: GAT-13, GAT-15 and GAT-17 through HTTP and MCP; GAT-14 to GAT-16 for eve
 
 Needs: W5, W7, G4.
 
-1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract, stored as `EventSeries` of `platform/intl` with their `uid`, kind of time, zone and policy
-2. The grid following Google Calendar: day, week and month, the small month, the event dialog
-3. Creating and changing events, free and busy, details visible apart from busy
-4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows
+1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract, stored as `EventSeries` of `platform/intl` with their `uid`, kind of time, zone and policy. Done (migration 173)
+2. The grid following Google Calendar: day, week and month, the small month, the event dialog. Done
+3. Creating and changing events, free and busy, details visible apart from busy. Done
+4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows. Done
 
-Proves: AT-36, GAT-14 to GAT-17.
+Proves: AT-36, GAT-14 to GAT-17, through HTTP and MCP on both databases (`apps/api/src/calendar.test.ts`) and in the page (`tests/calendar.spec.ts`).
 
 ## L2: To-dos in the calendar
 

@@ -45,6 +45,9 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     ON CONFLICT (feature_id) DO UPDATE SET arrived_at = excluded.arrived_at, announced = excluded.announced`);
   const pendingMoves = sql("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id");
   const moved = sql("DELETE FROM models_feature_moves WHERE workspace_id = ?");
+  const spent = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ?");
+  // Who made a call is kept as the actor's JSON: a person's share is read from it.
+  const spentBy = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? AND json_extract(actor, '$.id') = ?");
   return repositoryOf<ModelsRepository>(database, {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),
     connection: (id) => { const row = connection.get(id) as ConnectionRow | undefined; return row && connectionRow(row); },
@@ -60,6 +63,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     use: (workspace, id) => { const row = use.get(workspace, id) as UseRow | undefined; return row && useRow(row); },
     putUse: (entry) => void putUse.run(...useValues(entry)),
     audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
+    spent: (workspace, since, actor) => Number(((actor ? spentBy.get(workspace, since, actor) : spent.get(workspace, since)) as { micros: number }).micros),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
     calls: (workspace, since) => Object.fromEntries((calls.all(workspace, since) as { use_id: string; calls: number }[]).map((row) => [row.use_id, Number(row.calls)])),
     features: (workspace) => (features.all(workspace) as FeatureRow[]).map(featureRow),

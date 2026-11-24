@@ -1,6 +1,7 @@
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { DataKind } from "./data-policy.ts";
 import { token } from "./module.ts";
 
 /*
@@ -38,6 +39,16 @@ export interface ModelUseDeclaration {
   priority?: "interactive" | "batch";
   /** The embedding module’s organization boolean setting which restricts this use to connections marked private. */
   privateConnectionSetting?: string;
+  /**
+   * The kinds of data a call of this use sends to its model (data-policy.ts): what an organization's policy keeps on
+   * connections marked private (A2). A use that says nothing is held to every kind a policy names.
+   */
+  sends?: DataKind[];
+  /**
+   * A person may choose their own model for this use, among those their organization allows, where it lets people
+   * choose (COP-07, A2): Copilot's conversations and writing help. Without it the organization's choice holds.
+   */
+  personal?: boolean;
 }
 
 /** The form of a use's id. */
@@ -50,15 +61,6 @@ export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9]*$/;
  * default is only proposed. A module groups every use it declares into exactly one of its features.
  */
 
-/**
- * What a feature sends to its models, for the administrator who decides and the policy on where data may go:
- * `messages` people wrote to each other, `documents` (files, sheets, presentations and passages of them), `recordings`
- * of speech, what a person `typed` or said to the feature itself, file contents for an `index`, and `answers` the
- * workspace's assistant wrote.
- */
-export const modelSends = ["messages", "documents", "recordings", "typed", "index", "answers"] as const;
-export type ModelSend = (typeof modelSends)[number];
-
 /** When a feature calls its models: when a person or a program `asked`, or by `itself`, on events or a schedule. */
 export const modelRuns = ["asked", "itself"] as const;
 export type ModelRun = (typeof modelRuns)[number];
@@ -70,9 +72,11 @@ export interface ModelFeatureDeclaration {
   /** A few words and a sentence on what it does, for Admin. English; translations are the page's. */
   name: string;
   description: string;
-  /** The ids of its uses, each a use the same module declares; a use belongs to exactly one feature. */
+  /**
+   * The ids of its uses, each a use the same module declares; a use belongs to exactly one feature. What the feature
+   * sends is what its uses send (`sends` on each use, data-policy.ts), so each of them says it.
+   */
   uses: string[];
-  sends: ModelSend[];
   runs: ModelRun;
   /**
    * Whether the quick set-up proposes it ticked (decision 0054, point 4). A feature that runs by itself is never
@@ -142,6 +146,11 @@ export interface GenerateResult {
   toolCalls: ToolCall[];
   finish: "stop" | "length" | "tool-calls" | "content-filter" | "other";
   usage: ModelUsage;
+  /**
+   * What the caller should tell the person beside the answer, in their words (A2): the organization's budget nearly
+   * or fully used, or their own choice of model no longer allowed and the organization's answering instead.
+   */
+  notices?: string[];
 }
 
 export interface EmbedInput {
@@ -159,6 +168,8 @@ export interface Embeddings {
   usage: ModelUsage;
   /** The space actually used, including when an allowed fallback served the request. */
   source?: { connection: string; model: string };
+  /** As a generated answer's: what to tell the person beside it. */
+  notices?: string[];
 }
 
 /** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */

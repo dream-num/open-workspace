@@ -44,9 +44,14 @@ Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts
 
 ## F3: Durable
 
-Needs: F1.
+Needs: F1, G4.
 
-1. Step state kept; waiting for approval or time; resume with a new permission check; organization flows
+1. Step state kept; waiting for approval or time; resume with a new permission check; organization flows. The contracts in `contracts/durable.ts` and by addition in `contracts/index.ts`. Done
+2. What a step waits for kept on both databases (migration 77, `automation_waits`), with the repository's contract tests. Done
+3. `wait`, `listen` with a timeout and `try` with `catch` in the runner; Ask for approval and its answer; the waits' ends as tasks of the queue; `schedule.every` and `.after`; organization flows as service accounts, asked again each time a run goes on. Done: `server/runner.ts`, `server/durable.ts`, `server/schedule.ts`, `server/durable.test.ts`
+4. What a run waits for on its page, decisions in Activity, and the four steps in the editor. Done; the browser test `tests/flows-durable.spec.ts` is written
+
+Proves: EVT-04's scenarios of F3 in `apps/api/src/flows-durable.test.ts`, on both databases, over HTTP and MCP.
 
 ## G4: Schedules in a named time zone
 

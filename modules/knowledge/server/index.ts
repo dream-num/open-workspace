@@ -33,15 +33,15 @@ export const knowledge: ServerModule = {
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
     models: [
-      { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" },
-      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on." },
+      { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch", sends: ["files"] },
+      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages"] },
     ],
     // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
     // organization's `knowledge.privateEmbeddings` still keeps its text on private connections once it is on.
     aiFeatures: [
-      { id: "knowledge.index", name: "Search by meaning", uses: [knowledgeEmbeddingUse], sends: ["index"], runs: "itself",
+      { id: "knowledge.index", name: "Search by meaning", uses: [knowledgeEmbeddingUse], runs: "itself",
         description: "Indexes the passages of files and messages with an embedding model as they change, so that search finds them by meaning." },
-      { id: "knowledge.answers", name: "Answers from your workspace", uses: [knowledgeAnswerUse], sends: ["typed", "documents", "messages"], runs: "asked", proposed: true,
+      { id: "knowledge.answers", name: "Answers from your workspace", uses: [knowledgeAnswerUse], runs: "asked", proposed: true,
         description: "Answers a person's question from the passages they may read, sending the question and those passages." },
     ],
   },

@@ -7,7 +7,8 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
-import { modelKinds, modelRuns, modelSends, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
+import { dataKinds } from "@open-workspace/server-core/data-policy";
+import { modelKinds, modelRuns, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
@@ -23,6 +24,8 @@ import type { FeatureSetting, KindDefault, ModelRef, ModelsRepository, UseSettin
  *   proposals, as from the list, with an event and an audit record each.
  * - The deployment says which features an organization may turn on at all (`models.features.withheld`); the
  *   organization turns them on; a person chooses nothing here (CFG-04).
+ * - What a feature sends is what its uses send (`sends`, which A2 added for the policy on where data may go): the
+ *   administrator decides on the same kinds the policy names.
  * - A feature the deployment did not have when features were introduced arrived later, with a module installed or an
  *   upgrade: it stays off, and each organization's administrators see it marked new until they acknowledge it, turn
  *   it on or turn it off.
@@ -82,7 +85,7 @@ const featureSchema: JsonSchema = {
   type: "object", required: ["id", "module", "name", "description", "sends", "runs", "proposed", "enabled", "version", "new", "withheld", "availability", "calls", "uses"],
   properties: {
     id: { type: "string" }, module: { type: "string" }, name: { type: "string" }, description: { type: "string" },
-    sends: { type: "array", items: { enum: [...modelSends] }, description: "What it sends to its models: messages, documents, recordings, what a person typed, file contents for an index, the assistant's answers." },
+    sends: { type: "array", items: { enum: [...dataKinds] }, description: "What it sends to its models, as its uses declare it: messages, documents, recordings, what a person typed, file contents read for an index. The kinds an organization's policy may keep on private connections." },
     runs: { enum: [...modelRuns], description: "asked: when a person or a program asks; itself: by itself, on events or a schedule." },
     proposed: { type: "boolean", description: "The quick set-up proposes it ticked. Never for a feature that runs by itself." },
     enabled: { type: "boolean" }, version: { type: "integer", description: "The version to name when turning it on or off; 0 before its first change." },
@@ -137,6 +140,9 @@ export function createFeatures(options: FeatureOptions) {
   const byUse = new Map<string, DeclaredFeature>([...features.values()].flatMap((feature) => feature.declaration.uses.map((use) => [use, feature] as const)));
   const sorted = [...features.values()].sort((left, right) => left.module.localeCompare(right.module) || left.declaration.id.localeCompare(right.declaration.id));
 
+  /** What a feature sends: what its uses send, in the order of the policy's kinds (A2's `sends`, data-policy.ts). */
+  const sendsOf = (declaration: ModelFeatureDeclaration) =>
+    dataKinds.filter((kind) => declaration.uses.some((use) => (uses.get(use)?.declaration.sends as readonly string[] | undefined)?.includes(kind)));
   const withheld = async (workspace: string) => new Set(await configuration.value<string[]>(FEATURES_WITHHELD, placesOf(workspace)) ?? []);
 
   /** Why the use's feature does not serve the organization now, or nothing. What `calls.ts` asks first. */
@@ -193,7 +199,7 @@ export function createFeatures(options: FeatureOptions) {
     const availability: Availability = live.find((use) => use.availability.state !== "ready")?.availability ?? live[0]?.availability
       ?? { state: "not_enabled", reason: `Every use of ${declaration.name} is turned off.` };
     return {
-      id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description, sends: declaration.sends, runs: declaration.runs,
+      id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description, sends: sendsOf(declaration), runs: declaration.runs,
       proposed: Boolean(declaration.proposed) && declaration.runs !== "itself", enabled: setting?.enabled ?? false, version: setting?.version ?? 0,
       new: Boolean(extra.arrivals.get(declaration.id)?.announced) && !setting?.noticed, withheld: extra.withheld.has(declaration.id),
       ...(setting && setting.version > 0 ? { changedAt: setting.changedAt, changedBy: setting.changedBy } : {}),

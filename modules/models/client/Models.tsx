@@ -10,8 +10,9 @@ import "./models.css";
 
 /*
  * Admin › Apps › AI models (docs/design/models.md, section 6), where Google's Admin console keeps its generative AI
- * settings, under Apps. Connections, Models, Features (with the quick set-up) and Usage are tabs of one page; Policies is greyed, naming the
- * package that brings it. Every action calls the models module's capabilities, which decide what the reader may do
+ * settings, under Apps. Connections, Models, Features (with the quick set-up), Policies and Usage are tabs of one page.
+ * Every action calls the models module's capabilities, or Admin's for a setting of the policy, which decide what the
+ * reader may do
  * whatever the page shows: the deployment's administrators connect providers and set the defaults, an organization's
  * turn on each AI feature with the models of its uses (decision 0054); a default by kind is only what is proposed.
  * A key is typed once and only ever said to be set or not.
@@ -133,16 +134,14 @@ export default function AiModels({ route }: AdminPageProps) {
     <h1>{t("models.title")}</h1>
     <p className="ad-lead">{t("models.lead")}</p>
     <div className="md-tabs" role="tablist" aria-label={t("models.title")}>
-      {tabs.map((each) => each === "policies"
-        ? <span key={each} role="tab" aria-selected={false} aria-disabled="true" className="md-tab planned" title={t("models.policies.comesWith")}>{t("models.tab.policies")}</span>
-        : <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
+      {tabs.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
     {reader.administers && <NewFeatures/>}
     {!reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment}/>}
     {reader.administers && tab === "features" && <FeaturesTab deployment={reader.deployment} setUp={setUp} onSetUp={openSetUp}/>}
-    {reader.administers && tab === "policies" && <p className="ad-message">{t("models.policies.comesWith")}</p>}
+    {reader.administers && tab === "policies" && <PoliciesTab/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
   </>;
 }
@@ -610,5 +609,135 @@ function UsageTab() {
         </tr>)}</tbody>
       </table>)}
     {hasMore && shown && <button type="button" className="ad-button ad-more" disabled={loading} onClick={() => void load(shown.at(-1))}>{t("models.usage.more")}</button>}
+  </section>;
+}
+
+interface PolicySetting { key: string; value?: unknown; source: string; locked?: { by: string; reason: string }; version: number }
+interface Policy {
+  settings: PolicySetting[];
+  budget: { month: number; spentMicros: number; limitMicros?: number; personLimitMicros?: number; state: "ok" | "warning" | "reached"; warnPercent: number; interactive: "refuse" | "warn" };
+  models: (Ref & { name: string; connectionName: string; private: boolean; enabled: boolean; allowed: boolean })[];
+  dataKinds: string[];
+}
+/** The policy's settings by the last part of their keys, as models.policy.get lists them. */
+const policy = {
+  allowed: "allowedModels", personal: "personalChoice", privateData: "privateData", limit: "monthlyLimit", quota: "personMonthlyLimit", warn: "warnPercent", interactive: "interactive",
+} as const;
+
+/**
+ * The organization's policy (A2): the models allowed, whether people choose their own, the data kept on the
+ * company's own servers, and the budgets with what was spent this month. Each part is a setting, changed with
+ * Admin's capability for settings against the version the policy was read at; a locked one is shown with the reason.
+ */
+function PoliciesTab() {
+  const t = useT();
+  const locale = useLocale();
+  const refusal = useRefusal();
+  const read = useAnswer<Policy>("models.policy.get");
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [budget, setBudget] = useState<Record<string, string>>({});
+  const setting = (name: string) => read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`));
+  useEffect(() => {
+    const value = (name: string) => { const found = read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`))?.value; return found === undefined ? "" : String(found); };
+    setBudget({ [policy.limit]: value(policy.limit), [policy.quota]: value(policy.quota), [policy.warn]: value(policy.warn), [policy.interactive]: value(policy.interactive) || "warn" });
+  }, [read.answer]);
+  /** Saves settings one after the other, each against the version read; then reads the policy again. */
+  async function save(changes: { key: string; value: unknown }[]) {
+    setBusy(true);
+    setFailure("");
+    try {
+      for (const { key: name, value } of changes) {
+        const current = setting(name);
+        if (!current) continue;
+        await capability("admin.setting.change", { key: current.key, expectedVersion: current.version, ...(value === undefined ? {} : { value }) });
+      }
+    } catch (error) { setFailure(refusal(error)); }
+    setBusy(false);
+    read.reload();
+  }
+  const money = (micros: number) => new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(micros / 1e6);
+  const month = (at: number) => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(at);
+  const locked = (key: string) => setting(key)?.locked;
+  const Lock = ({ name }: { name: string }) => { const lock = locked(name); return lock ? <p className="md-hint">{t("models.policies.locked", { reason: lock.reason })}</p> : null; };
+  if (!read.answer) return <section>{read.failure ? <Failure text={read.failure}/> : <p className="ad-message" role="status">{t("models.loading")}</p>}</section>;
+  const { budget: spent, models, dataKinds } = read.answer;
+  const allowedList = setting(policy.allowed)?.value as string[] | undefined;
+  const limited = allowedList !== undefined;
+  const allowed = new Set(models.filter((model) => model.allowed).map(keyOf));
+  const kept = new Set((setting(policy.privateData)?.value as string[] | undefined) ?? []);
+  const personal = setting(policy.personal)?.value !== false;
+  const amount = (key: string) => budget[key]?.trim() ? Number(budget[key]) : undefined;
+  return <section>
+    <p className="ad-message">{t("models.policies.lead")}</p>
+    <Failure text={failure}/>
+
+    <div className="ad-section">
+      <h2 id="md-policy-models">{t("models.policies.models")}</h2>
+      <p className="md-hint">{t("models.policies.modelsLead")}</p>
+      <label className="md-check"><input type="checkbox" checked={limited} disabled={busy || Boolean(locked(policy.allowed))}
+        onChange={(event) => void save([{ key: policy.allowed, value: event.target.checked ? models.map(keyOf) : undefined }])}/>{t("models.policies.limitModels")}</label>
+      <Lock name={policy.allowed}/>
+      {models.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
+        : <table className="ad-table md-table" aria-labelledby="md-policy-models">
+          <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.connections.data")}</th><th>{t("models.policies.allowed")}</th></tr></thead>
+          <tbody>{models.map((model) => <tr key={keyOf(model)} className={model.enabled ? undefined : "md-off"}>
+            <td><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}</td>
+            <td>{model.connectionName}</td>
+            <td>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
+            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={allowed.has(keyOf(model))} disabled={busy || !limited || Boolean(locked(policy.allowed))}
+              aria-label={t("models.policies.allow", { name: model.name, connection: model.connectionName })}
+              onChange={(event) => void save([{ key: policy.allowed, value: models.map(keyOf).filter((each) => each === keyOf(model) ? event.target.checked : allowed.has(each)) }])}/>
+              <span>{allowed.has(keyOf(model)) ? t("models.policies.yes") : t("models.policies.no")}</span></label></td>
+          </tr>)}</tbody>
+        </table>}
+      <label className="md-check"><input type="checkbox" checked={personal} disabled={busy || Boolean(locked(policy.personal))}
+        onChange={(event) => void save([{ key: policy.personal, value: event.target.checked }])}/>{t("models.policies.personal")}</label>
+      <p className="md-hint">{t("models.policies.personalLead")}</p>
+      <Lock name={policy.personal}/>
+    </div>
+
+    <div className="ad-section">
+      <h2>{t("models.policies.data")}</h2>
+      <p className="md-hint">{t("models.policies.dataLead")}</p>
+      <fieldset className="md-choices"><legend>{t("models.policies.dataKinds")}</legend>
+        {dataKinds.map((kind) => <label key={kind} className="md-check"><input type="checkbox" checked={kept.has(kind)} disabled={busy || Boolean(locked(policy.privateData))}
+          onChange={(event) => { const next = dataKinds.filter((each) => each === kind ? event.target.checked : kept.has(each)); void save([{ key: policy.privateData, value: next.length ? next : undefined }]); }}/>
+          {t(`models.data.${kind}`)}</label>)}
+      </fieldset>
+      <Lock name={policy.privateData}/>
+      <p className="md-hint">{t("models.policies.regions")}</p>
+    </div>
+
+    <div className="ad-section">
+      <h2>{t("models.policies.budget")}</h2>
+      <p className="ad-message" role="status">{spent.limitMicros === undefined
+        ? t("models.policies.spentNoLimit", { spent: money(spent.spentMicros), month: month(spent.month) })
+        : t("models.policies.spent", { spent: money(spent.spentMicros), limit: money(spent.limitMicros), month: month(spent.month) })}
+        {spent.state !== "ok" && <span className={`ad-status ${spent.state === "reached" ? "refused" : "task-waiting"} md-state`}>{t(`models.policies.state.${spent.state}`)}</span>}</p>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void save([
+          { key: policy.limit, value: amount(policy.limit) }, { key: policy.quota, value: amount(policy.quota) },
+          { key: policy.warn, value: amount(policy.warn) }, { key: policy.interactive, value: budget[policy.interactive] },
+        ].filter(({ key, value }) => (setting(key)?.value ?? undefined) !== value && !locked(key)));
+      }}>
+        <div className="md-fields md-budget">
+          <label className="md-field">{t("models.policies.limit")}<input type="number" min={0} step="any" value={budget[policy.limit] ?? ""} placeholder={t("models.policies.none")}
+            onChange={(event) => setBudget((current) => ({ ...current, [policy.limit]: event.target.value }))}/></label>
+          <label className="md-field">{t("models.policies.quota")}<input type="number" min={0} step="any" value={budget[policy.quota] ?? ""} placeholder={t("models.policies.none")}
+            onChange={(event) => setBudget((current) => ({ ...current, [policy.quota]: event.target.value }))}/></label>
+          <label className="md-field">{t("models.policies.warn")}<input type="number" min={1} max={100} value={budget[policy.warn] ?? ""}
+            onChange={(event) => setBudget((current) => ({ ...current, [policy.warn]: event.target.value }))}/></label>
+          <label className="md-field">{t("models.policies.interactive")}<select value={budget[policy.interactive] ?? "warn"}
+            onChange={(event) => setBudget((current) => ({ ...current, [policy.interactive]: event.target.value }))}>
+            <option value="warn">{t("models.policies.interactive.warn")}</option><option value="refuse">{t("models.policies.interactive.refuse")}</option>
+          </select></label>
+        </div>
+        <p className="md-hint">{t("models.policies.budgetLead")}</p>
+        <button className="ad-button primary" disabled={busy}>{t("models.save")}</button>
+      </form>
+    </div>
+    <p className="md-hint">{t("models.policies.diagnosis")}</p>
   </section>;
 }

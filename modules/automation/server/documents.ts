@@ -15,8 +15,9 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ITimeService } from "@open-workspace/intl/time";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { Tasks } from "@open-workspace/server-core/tasks";
-import type { AutomationRepository, DocumentFlow, DocumentRun } from "./repository.ts";
+import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor } from "./repository.ts";
 import type { startRunner } from "./runner.ts";
 import { scheduleOf, scheduleView, type startSchedules } from "./schedule.ts";
 import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
@@ -51,14 +52,22 @@ export interface DocumentOptions {
   /** Plans the flows that start on a schedule. Without it such a flow fails its checks and is never turned on. */
   schedules?: ReturnType<typeof startSchedules>;
   time?: ITimeService;
+  /** The organization's service accounts, which an organization's flow runs as (F3, decision 0056). */
+  serviceAccounts?: ServiceAccounts;
+  /** The longest a run waits at one step, in days (F3). */
+  waitDays?(workspace: string): Promise<number>;
 }
+
+/** Whom a run runs as, as a reader is shown it: a name and an id. */
+const shownActor = (actor: RunActor) => ({ id: actor.id, name: actor.name });
 
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
 
 /** A few lines a file list shows of a flow: its starter and its steps' names. */
 export function summaryOf(definition: FlowDocument) {
-  const cron = scheduleOf(definition)?.cron;
-  const starter = cron ? `On a schedule (${cron})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
+  const timed = scheduleOf(definition);
+  const rule = timed?.cron ?? (timed?.every !== undefined ? `every ${JSON.stringify(timed.every)}` : timed?.after !== undefined ? `after ${JSON.stringify(timed.after)}` : undefined);
+  const starter = rule ? `On a schedule (${rule})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
   return [starter, ...[...walk(readFlow(definition))].map((node) => node.name)].filter(Boolean).join(" → ").slice(0, 500);
 }
 
@@ -126,7 +135,8 @@ export function documentCapabilities(options: DocumentOptions) {
     ]);
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
-      ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(flow.enabledBy ? { enabledBy: flow.enabledBy } : {}),
+      ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(flow.enabledBy ? { enabledBy: shownActor(flow.enabledBy) } : {}),
+      ...(flow.enabledBy?.kind === "service" && flow.service ? { service: { id: flow.enabledBy.id, name: flow.enabledBy.name, by: flow.service.by, at: flow.service.at } } : {}),
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
       canEdit, shared: flow.owner.id !== context.actor.id,
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
@@ -136,7 +146,8 @@ export function documentCapabilities(options: DocumentOptions) {
 
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}) });
+    const waitDays = await options.waitDays?.(context.workspace);
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}) });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
@@ -167,11 +178,28 @@ export function documentCapabilities(options: DocumentOptions) {
     return view(context, flow, saved);
   }
 
-  async function turnOn(id: string, revision: number, context: ExecutionContext): Promise<FlowView> {
+  /**
+   * Whom a flow turned on now runs as: the caller, or for an organization's flow a service account of the
+   * organization that one of its administrators names (F3; decision 0056, item 7). The checks are then made as that
+   * account, which has only the access it was given: installing a flow gives the administrator's own access to nothing.
+   */
+  async function principal(context: ExecutionContext, serviceAccount?: string): Promise<{ actor: RunActor; asked: ExecutionContext; service?: DocumentFlow["service"] }> {
+    if (!serviceAccount) return { actor: { id: context.actor.id, name: context.actor.name }, asked: context };
+    if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's administrators may have a flow run as a service account.");
+    const account = await options.serviceAccounts?.of(serviceAccount);
+    if (!account || account.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such service account in this organization.", { hint: "An administrator makes one in Admin › Security › App access control." });
+    if (!account.active) throw new WorkspaceError("precondition_failed", `The service account ${account.name} is turned off.`, { hint: "Turn it on in Admin › Security › App access control, then turn the flow on again." });
+    const actor: RunActor = { id: account.id, name: account.name, kind: "service" };
+    const { delegation: _delegation, ...rest } = context;
+    return { actor, asked: { ...rest, role: "guest", actor: { id: account.id, name: account.name, kind: "service" } }, service: { by: { id: context.actor.id, name: context.actor.name }, at: Date.now() } };
+  }
+
+  async function turnOn(id: string, revision: number, context: ExecutionContext, serviceAccount?: string): Promise<FlowView> {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
-    const { findings } = await verify(context, definition, id);
+    const runAs = await principal(context, serviceAccount);
+    const { findings } = await verify(runAs.asked, definition, id);
     const errors = findings.filter((finding) => finding.severity === "error");
     if (errors.length) {
       throw new WorkspaceError("precondition_failed", `${file.name} stays off: ${errors.length === 1 ? "a check" : `${errors.length} checks`} failed. ${errors[0].message} ${errors[0].fix}`);
@@ -181,7 +209,7 @@ export function documentCapabilities(options: DocumentOptions) {
     const schedule = await options.schedules?.arm(definition, revision, context);
     let on: DocumentFlow = {
       id: flow.id, workspace: flow.workspace, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: true, activeRevision: revision,
-      enabledBy: { id: context.actor.id, name: context.actor.name }, ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
+      enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
       const kept = await store.revision(context.workspace, id, revision);
@@ -218,14 +246,14 @@ export function documentCapabilities(options: DocumentOptions) {
         ...(step.input !== undefined ? { input: ref("input") } : {}), ...(step.output !== undefined ? { output: ref("output") } : {}),
         ...(mine && step.input !== undefined ? { inputValue: step.input } : {}), ...(mine && step.output !== undefined ? { outputValue: step.output } : {}),
         ...(step.preview ? { preview: true as const } : {}), ...(step.confirm ? { confirm: true as const } : {}), ...(step.path !== undefined ? { path: step.path } : {}),
-        ...(step.wait && step.state === "waiting" ? { waiting: step.wait } : {}),
+        ...(step.wait && step.state === "waiting" ? { waiting: step.wait } : {}), ...(step.awaiting && step.state === "waiting" ? { awaiting: step.awaiting } : {}),
         ...(step.error ? { error: step.error } : {}),
       };
     });
     return { ...summary(run), steps };
   }
   const summary = (run: DocumentRun, name?: string): FlowRunSummary => ({
-    id: run.id, flow: run.flow, ...(name ? { name } : {}), actor: run.actor, revision: run.revision, mode: run.mode, state: run.state, at: run.at,
+    id: run.id, flow: run.flow, ...(name ? { name } : {}), actor: shownActor(run.actor), revision: run.revision, mode: run.mode, state: run.state, at: run.at,
     ...(run.event ? { event: run.event } : {}), ...(run.task ? { task: run.task } : {}), ...(run.reason ? { reason: run.reason } : {}), ...(run.error ? { error: run.error } : {}),
   });
 
@@ -233,7 +261,9 @@ export function documentCapabilities(options: DocumentOptions) {
   async function readableRun(context: ExecutionContext, id: string) {
     const run = await repository.documentRun(context.workspace, id);
     if (!run) throw new WorkspaceError("not_found", "There is no such run.");
-    if (run.actor.id !== context.actor.id && !await documents().find(callerOf(context), run.flow)) throw new WorkspaceError("not_found", "There is no such run.");
+    // An organization's run is followed by its administrators, who see what it did and not what it read (FLW-041).
+    const organization = run.actor.kind === "service" && administers(context.role);
+    if (run.actor.id !== context.actor.id && !organization && !await documents().find(callerOf(context), run.flow)) throw new WorkspaceError("not_found", "There is no such run.");
     return run;
   }
 
@@ -283,7 +313,11 @@ export function documentCapabilities(options: DocumentOptions) {
     if (input.mode === "live") {
       if (!flow.enabled || flow.activeRevision === undefined || !flow.enabledBy) throw new WorkspaceError("precondition_failed", `${file.name} is off. Turn it on first, or test it.`);
       // A flow runs as whoever turned it on: only they start it, so nobody runs a flow with another person's access.
-      if (flow.enabledBy.id !== context.actor.id) throw new WorkspaceError("forbidden", `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);
+      if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
+        throw new WorkspaceError("forbidden", flow.enabledBy.kind === "service"
+          ? `${file.name} is an organization's flow that runs as ${flow.enabledBy.name}: its administrators run it.`
+          : `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);
+      }
       revision = flow.activeRevision;
       definition = (await repository.revision(context.workspace, flow.id, revision))!.definition;
     } else {
@@ -324,7 +358,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 })).map((run) => ({ id: run.id, state: run.state, at: run.at }));
       // What a flow is built from and how it went, never what its runs read (FLW-041).
       return {
-        id: flow.id, name: flow.name, owner: flow.owner, enabled: flow.enabled, ...(flow.enabledBy ? { enabledBy: flow.enabledBy } : {}), ...(flow.paused ? { paused: flow.paused } : {}),
+        id: flow.id, name: flow.name, owner: flow.owner, enabled: flow.enabled, ...(flow.enabledBy ? { enabledBy: shownActor(flow.enabledBy) } : {}), ...(flow.paused ? { paused: flow.paused } : {}),
         ...(starter ? { starter } : {}), functions: [...new Set(calls)], steps: definition ? stepCount(definition) : 0, lastRuns,
       };
     }));
@@ -373,12 +407,12 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       const definition = await flows.at(context, flow, revision);
       return { id, revision, findings: (await flows.verify(context, definition, id)).findings };
     }),
-    capability<{ id: string; revision: number }>({
+    capability<{ id: string; revision: number; serviceAccount?: string }>({
       ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,
       channels: ["http", "cli"],
       leftOut: { ...base.leftOut, mcp: "Turning a flow on is a person's decision (FLW-042): an agent drafts and verifies a flow over MCP, and the person turns it on in Flows or from the command line." },
-      description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. Refused, with the first failed check, when a check fails; the flow then stays as it was.",
-    }, ({ id, revision }, context) => flows.turnOn(id, revision, context)),
+      description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. An administrator may give serviceAccount to make it an organization's flow, which runs as that service account of the organization and is checked as it. Refused, with the first failed check, when a check fails; the flow then stays as it was.",
+    }, ({ id, revision, serviceAccount }, context) => flows.turnOn(id, revision, context, serviceAccount)),
     capability<{ id: string }>({
       ...command, id: ops.turnOff.id, idempotent: true, input: ops.turnOff.input, output: ops.turnOff.output,
       description: "Turns a flow off: its starter starts no more runs, and runs already queued stop before their next step. Its definition and history stay. Answers with the flow as it is now. Its editors may turn it off; administrators pause any flow from Admin.",
@@ -401,7 +435,9 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       description: "Resumes a run that failed, was cancelled or waits for a confirmation, from the step where it stopped: the steps already done are not done again, and the step is asked again with the access its runner has now. Only whom the run runs as may resume it.",
     }, async ({ id, confirmedTasks }, context) => {
       const run = await flows.readableRun(context, id);
-      if (run.actor.id !== context.actor.id) throw new WorkspaceError("forbidden", `This run runs as ${run.actor.name}, so only they can resume it.`);
+      if (run.actor.kind === "service" ? !administers(context.role) : run.actor.id !== context.actor.id) {
+        throw new WorkspaceError("forbidden", run.actor.kind === "service" ? `This run of an organization's flow runs as ${run.actor.name}: its administrators resume it.` : `This run runs as ${run.actor.name}, so only they can resume it.`);
+      }
       if (!["failed", "cancelled", "waiting"].includes(run.state)) throw new WorkspaceError("conflict", `The run is ${run.state}; only a run that failed, was cancelled or waits can be resumed.`);
       const confirmed = [...new Set([...(run.confirmed ?? []), ...(confirmedTasks ?? [])])];
       const { task } = await runner.resume(run, confirmed, context);
@@ -412,7 +448,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       description: "Cancels a run that has not ended: one that waits stops at once, one that runs stops before its next step. Steps already done stay done. Whom it runs as, and the flow's editors, may cancel it. Answers with the run and its task.",
     }, async ({ id }, context) => {
       const run = await flows.readableRun(context, id);
-      if (run.actor.id !== context.actor.id) await flows.editable(context, run.flow);
+      if (run.actor.id !== context.actor.id && !(run.actor.kind === "service" && administers(context.role))) await flows.editable(context, run.flow);
       if (["done", "failed", "cancelled", "suppressed"].includes(run.state)) throw new WorkspaceError("conflict", `The run is ${run.state} already.`);
       const task = run.task ? await tasks.cancel(run.task) : undefined;
       await runner.end(run, "cancelled");

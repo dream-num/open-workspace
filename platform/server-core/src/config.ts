@@ -33,7 +33,7 @@ export interface Config {
    * which of the two it is. The pair never leaves the server.
    */
   serverLicense: { license: string; licenseKey: string; development: boolean };
-  /** How people sign in: `local` for a workspace of one's own, `oidc` for accounts (platform/server-core/src/identity.ts). */
+  /** How people sign in: `local` for a workspace of one's own, `oidc` for accounts a company's provider signs in, `accounts` for accounts the workspace keeps (platform/server-core/src/identity.ts). */
   auth: string;
   /**
    * The address people open the workspace at, such as https://workspace.example.com. A way of signing in sends

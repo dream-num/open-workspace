@@ -1,12 +1,13 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
 import { declarationProblems } from "@open-workspace/core/ontology";
-import { MODEL_USE_ID, modelKinds, modelNeeds, modelRuns, modelSends } from "./models.ts";
+import { dataKinds } from "./data-policy.ts";
+import { MODEL_USE_ID, modelKinds, modelNeeds, modelRuns } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
 /**
  * What is wrong in the manifests of the modules a server has, loaded or not: a setting, an event or a use of a model
  * outside the module's own name, an event type of the wrong form or declared twice, data that is not described as an
- * object, a use of a kind or with a need nobody knows, a use in no AI feature or in two, a feature that does not say what it sends or when it runs, a declaration for the knowledge graph the ontology refuses, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
+ * object, a use of a kind or with a need nobody knows, a use in no AI feature or in two, a use of a feature that does not say what it sends, a feature that does not say when it runs, a declaration for the knowledge graph the ontology refuses, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
  * which modules are loaded (missing services, circles) is the host's to check (host.ts).
  */
 export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): string[] {
@@ -40,6 +41,9 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
           problems.push(`${manifest.id}: the private connection setting of ${use.id} must be its own organization boolean for an embedding use.`);
         }
       }
+      for (const kind of use.sends ?? []) {
+        if (!(dataKinds as readonly string[]).includes(kind)) problems.push(`${manifest.id}: the use ${use.id} sends ${kind}, which is not one of ${dataKinds.join(", ")}.`);
+      }
       for (const need of use.needs ?? []) {
         if (!modelNeeds.includes(need)) problems.push(`${manifest.id}: the use ${use.id} needs ${need}, which is not one of ${modelNeeds.join(", ")}.`);
       }
@@ -48,7 +52,8 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (uses.has(use.id)) problems.push(`${manifest.id} declares the use ${use.id} twice.`);
       uses.add(use.id);
     }
-    // Its AI features (decision 0054): every use in exactly one, each saying what it sends and when it runs.
+    // Its AI features (decision 0054): every use in exactly one. What a feature sends is what its uses send (A2's
+    // `sends`), so each of its uses says it; the feature says when it runs.
     const grouped = new Map<string, string>();
     const features = new Set<string>();
     for (const feature of manifest.aiFeatures ?? []) {
@@ -63,10 +68,10 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
         else if (grouped.has(use)) problems.push(`${manifest.id}: the use ${use} belongs to both ${grouped.get(use)} and ${feature.id}.`);
         else grouped.set(use, feature.id);
       }
-      for (const sent of feature.sends ?? []) {
-        if (!modelSends.includes(sent)) problems.push(`${manifest.id}: the AI feature ${feature.id} sends ${sent}, which is not one of ${modelSends.join(", ")}.`);
+      for (const use of feature.uses ?? []) {
+        const declared = (manifest.models ?? []).find((entry) => entry.id === use);
+        if (declared && !declared.sends?.length) problems.push(`${manifest.id}: the use ${use} of the AI feature ${feature.id} says what it sends.`);
       }
-      if (!feature.sends?.length) problems.push(`${manifest.id}: the AI feature ${feature.id} says what it sends.`);
       if (!modelRuns.includes(feature.runs)) problems.push(`${manifest.id}: the AI feature ${feature.id} runs ${feature.runs}, which is not one of ${modelRuns.join(", ")}.`);
       if (feature.runs === "itself" && feature.proposed) problems.push(`${manifest.id}: the AI feature ${feature.id} runs by itself, so the quick set-up never proposes it ticked.`);
     }

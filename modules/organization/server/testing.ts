@@ -96,6 +96,26 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.invitation("i-2"), undefined);
   });
 
+  test(`${name}: an invitation's link is taken once, and renewing the invitation takes the link away (K7)`, async () => {
+    const store = await make(people);
+    await store.putInvitation({ id: "i-1", workspace: "default", email: "bob@example.com", role: "member", invitedBy: "u-ada", createdAt: 1, expiresAt: 100 });
+    await store.setInvitationLink("i-1", "h-1");
+    assert.deepEqual(plain(await store.invitationByLink("h-1", 50)), {
+      id: "i-1", workspace: "default", email: "bob@example.com", role: "member", invitedBy: "u-ada", createdAt: 1, expiresAt: 100, workspaceName: "My organization", invitedByName: "Ada",
+    });
+    assert.equal(await store.invitationByLink("h-1", 100), undefined, "a link ends with its invitation");
+    assert.equal(await store.invitationByLink("h-other", 50), undefined);
+    const taken = await Promise.all([store.takeInvitationByLink("h-1", 50), store.takeInvitationByLink("h-1", 50)]);
+    assert.deepEqual(taken.filter(Boolean).map((entry) => entry!.id), ["i-1"]);
+    assert.equal(await store.invitation("i-1"), undefined);
+
+    await store.putInvitation({ id: "i-2", workspace: "default", email: "grace@example.com", role: "member", invitedBy: "u-ada", createdAt: 1, expiresAt: 100 });
+    await store.setInvitationLink("i-2", "h-2");
+    await store.putInvitation({ id: "i-3", workspace: "default", email: "grace@example.com", role: "admin", invitedBy: "u-ada", createdAt: 2, expiresAt: 200 });
+    assert.equal(await store.invitationByLink("h-2", 50), undefined, "the renewed invitation has no link until it is given one");
+    assert.equal((await store.invitation("i-3"))?.role, "admin");
+  });
+
   test(`${name}: a domain is one organization's`, async () => {
     const store = await make(people);
     await store.putOrganization({ id: "w-2", name: "Second", joinPolicy: "invitation", createdAt: 5, createdBy: "u-ada" });

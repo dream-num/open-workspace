@@ -55,6 +55,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
+    "automation_schedule_preview",
+    // The calendar's first tools are time for programs and business calendars (G4); saving the organization's calendars is administration.
+    "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
+    "calendar_workingday_add", "calendar_workinghours_save",
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     // Chat without a message server offers only the tool that says so (AT-20).

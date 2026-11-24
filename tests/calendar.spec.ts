@@ -64,6 +64,7 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
 test("an event is made from the grid, opened, changed and deleted, and the dialog follows Google Calendar's", async ({ page }) => {
   await page.goto("/#/calendar/week/2026-11-20");
   await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
   const made = dialog(page, "New event");
   await expect(made).toHaveCSS("width", "448px");
   await expect(made).toHaveCSS("border-radius", "28px");
@@ -96,6 +97,7 @@ test("an event is made from the grid, opened, changed and deleted, and the dialo
 test("a repeating event is changed and deleted one occurrence at a time, as Google Calendar asks", async ({ page }) => {
   await page.goto("/#/calendar/week/2026-11-20");
   await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
   const made = dialog(page, "New event");
   await made.getByLabel("Add title").fill("Weekly sync");
   await made.getByLabel("Start date").fill("2026-11-20");
@@ -126,6 +128,7 @@ test("a repeating event is changed and deleted one occurrence at a time, as Goog
 test("a time the clocks skip is explained with its choices before the event is saved (GAT-15)", async ({ page }) => {
   await page.goto("/#/calendar/week/2026-03-08");
   await side(page).getByRole("button", { name: "Create", exact: true }).click();
+  await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
   const made = dialog(page, "New event");
   await made.getByLabel("Add title").fill("Night shift handover");
   await made.getByLabel("Start date").fill("2026-03-08");

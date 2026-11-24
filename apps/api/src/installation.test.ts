@@ -71,7 +71,9 @@ for (const database of ["sqlite", "postgres"] as const) {
       const grant = "urn:ietf:params:oauth:grant-type:device_code";
       const client = await post<{ client_id: string }>(routes.oauthRegister, { client_name: "Installed CLI", grant_types: [grant, "refresh_token"] });
       const device = await post<{ user_code: string; device_code: string }>(routes.oauthDevice, new URLSearchParams({ client_id: client.client_id, scope: "read" }));
-      await post(routes.oauthConsent, { userCode: device.user_code, approve: true }, { cookie });
+      // The page's answer names the account and the organization it showed (AGF-030).
+      const asked = await post<{ person: { id: string }; workspace: { id: string } }>(routes.oauthRequest, { userCode: device.user_code }, { cookie });
+      await post(routes.oauthConsent, { userCode: device.user_code, approve: true, account: asked.person.id, workspace: asked.workspace.id }, { cookie });
       const delegated = await post<{ access_token: string }>(routes.oauthToken, new URLSearchParams({ grant_type: grant, client_id: client.client_id, device_code: device.device_code }));
       const cli = await post<{ id: string }[]>(routes.capability("workspace.module.list"), {}, { authorization: "Bearer " + delegated.access_token, "x-workspace-client": "cli" });
       assert.ok(cli.some((module) => module.id === "identity"));

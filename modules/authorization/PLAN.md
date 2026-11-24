@@ -52,6 +52,15 @@ Needs: W5 and W13.
 
 Proves: DRV-02 and AUTH-01 to AUTH-06.
 
+## K6: Grants to a service account
+
+Needs: W5, and K6 of `modules/identity`.
+
+1. A grant may name a service account of the organization; a caller of the kind `service` is only itself as a subject
+2. `grantsOf` in the repository and both databases; `grantedTo` on the port; the capability `authorization.grant.list` for administrators
+
+Proves: AGT-25 and AGT-26 with `modules/identity`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

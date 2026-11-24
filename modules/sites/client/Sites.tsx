@@ -4,6 +4,7 @@ import { FileAppHome } from "@open-workspace/client-core/home";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Monitor, Pencil, RectangleVertical, Smartphone, X } from "@open-workspace/client-core/ui/icons";
 import { getProject, type Project } from "./api";
+import { RepairNotice } from "./Bindings";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
@@ -25,6 +26,7 @@ function Preview({ site, version }: { site: string; version: number }) {
   const width = devices[device];
   const back = () => { if (history.length > 1) history.back(); else location.hash = `#/file/${site}`; };
   return <div className="ss-preview">
+    <RepairNotice site={site} version={version}/>
     <div className={`ss-preview-stage ${width ? "framed" : ""}`}>
       <div className="ss-preview-device" style={width ? { width } : undefined}>
         <SiteFrame target={{ site, version }} title={t("sites.previewOf", { name })} className="ss-preview-frame" onOpened={(frame) => setName(frame.info.name)}/>

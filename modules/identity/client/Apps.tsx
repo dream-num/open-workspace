@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import ServiceAccounts from "./ServiceAccounts";
+import "./apps.css";
 
 interface Client { id: string; name: string; uri?: string; policy?: "trusted" | "blocked"; people: number; registeredAt: number }
 
@@ -9,6 +11,10 @@ interface Client { id: string; name: string; uri?: string; policy?: "trusted" | 
  * Security › App access control: the apps the organization's people gave access to their accounts, and the ones its
  * administrators trusted or blocked, after Google's console. Blocking an app stops its calls at once, for everyone.
  * Whether people may use apps nobody trusted is the setting "Apps people may use" on the organization's settings.
+ *
+ * The page shows two kinds of caller apart (K6, decision 0056): the apps people gave access to their own accounts,
+ * each acting for a person, and the organization's service accounts, which act for no person and have a section of
+ * their own below (ServiceAccounts.tsx).
  */
 export default function Apps() {
   const t = useT();
@@ -29,6 +35,8 @@ export default function Apps() {
   }
   return <>
     <h1>{t("identity.apps.title")}</h1>
+    <section className="ad-section" aria-labelledby="id-apps-title">
+    <h2 id="id-apps-title">{t("identity.apps.people.title")}</h2>
     <p className="ad-lead">{t("identity.apps.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {clients && !clients.length && <p className="ad-message">{t("identity.apps.none")}</p>}
@@ -45,5 +53,7 @@ export default function Apps() {
         </select></td>
       </tr>)}</tbody>
     </table>}
+    </section>
+    <ServiceAccounts/>
   </>;
 }

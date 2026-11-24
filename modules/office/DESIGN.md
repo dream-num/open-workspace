@@ -17,10 +17,13 @@ interface DocumentSession {                    // how an editor, a tool or a scr
   commit(): Promise<string>;                   // through collaboration once W8 is there; a conditional save until then
 }
 
-interface BindingProvider {                    // for modules/sites
-  query(context: ExecutionContext, binding: DataBinding): Promise<BoundData>;
-  mutate(context: ExecutionContext, binding: DataBinding, change: BoundChange): Promise<void>;
-}
+// For modules/sites, built (S2) as capabilities of the catalog instead of an interface of its own, so that the
+// pipeline asks who is calling and any program can use them: server/tools/range.tools.ts.
+//   office.range.list   { id }                                   -> worksheets, named ranges and tables, by id
+//   office.range.read   { id, sheet, name | table }              -> { state: "found", headers, rows } | { state: "missing", missing }
+//   office.range.append { id, sheet, name | table, record, stamp } -> the record as written and its row
+//   office.range.name   { id, sheet?, range, name? }             -> the ids of the worksheet and the new named range
+//   office.range.remove { id, name }
 ```
 
 ## Data
@@ -37,6 +40,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The editors register the collaboration client with their own plugins, leave undo, permissions and mentions to it, and give pictures and a Base's attachments to its storage. They reach it through its services, not its Facade: the Facade's extension of `FUniver` would ask every later Univer for the client, and the page also makes short-lived editors without one, to convert an upload or fill a template. Typing in a document reaches the changes 300 ms later; a flush settles it first. A shared workbook opens on its first sheet.
 - The collaboration client's `IAuthzIoService` asks the server's authorization routes, which answer every `UnitAction` with the workspace's action for that file and person, so the SDK's own menus follow the same answer. The service checks every read, join and change on the server, and people in an open document again every two seconds ([design/permissions.md](../../docs/design/permissions.md#7-where-it-is-enforced)).
 - Version history and comments are the SDK's history and comment services, in the same database, behind the same checks; names and pictures come from the organization.
+- What binds to a sheet names a named range or a table by its id and the worksheet by its id (`server/tools/ranges.ts`): the spreadsheet moves both with rows and columns inserted or deleted, and the ids stay through a rename, where a cell address would drift. The Facade names a defined name by its name alone, so its id is read from the workbook's own record of them, the `SHEET_DEFINED_NAME_PLUGIN` resource of a save. A record is added after the last row, as text and values and never as a formula, and the named range or the table grows to hold it in the same changeset; what stands right under it moves down.
 - An Office file is an import or an export of a stated version, never a second writable source. Each conversion is a task of the `exchange` queue; the SDK's Exchange Service converts it as the person who asked when its turn comes.
 
 ## Interface

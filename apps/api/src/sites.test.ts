@@ -377,9 +377,13 @@ test(`${database}: proposals from agents change nothing until a person accepts t
   assert.equal(proposed.body.via, "Claude");
   assert.deepEqual((await capability("sites.project.get", { site }, ada)).body.navigation, [], "nothing changes before it is accepted");
   assert.equal((await tool("sites_proposal_create", { site, kind: "navigation", content: { items: [{ label: "", target: {} }] } }, agent.headers)).error, true);
-  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { source: "catalog", sheet: "Inventory" } }, agent.headers);
+  // A binding is proposed as sites.binding.create takes it, without data; it is made when a person who may read the sheet accepts it
+  // (apps/api/src/sites-bindings.test.ts). One that points at a file the person cannot read is refused when accepted.
+  assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { source: "catalog", sheet: "Inventory" } }, agent.headers)).error, true);
+  assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", target: { name: "n" }, records: [["Laptop"]] } }, agent.headers)).error, true);
+  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", sheet: "Inventory", target: { name: "n" } } }, agent.headers);
   assert.equal(binding.error, false);
-  assert.equal((await capability("sites.proposal.accept", { proposal: binding.body.id }, ada)).status, 501);
+  assert.equal((await capability("sites.proposal.accept", { proposal: binding.body.id }, ada)).status, 403);
   assert.equal((await capability("sites.proposal.reject", { proposal: binding.body.id }, ada)).status, 200);
   assert.equal((await tool("sites_proposal_accept", { proposal: proposed.body.id }, agent.headers)).error, true);
   // Someone who cannot edit the draft cannot accept it.

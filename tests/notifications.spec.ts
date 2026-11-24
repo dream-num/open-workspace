@@ -27,9 +27,10 @@ async function registerPhone(page: Page, input: { service: string; token: string
   expect(device.ok()).toBe(true);
   const { user_code, device_code } = await device.json();
   const consent = await page.evaluate(async (code: string) => {
-    const response = await fetch("/workspace-api/oauth/consent", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userCode: code, approve: true }),
-    });
+    const post = (path: string, body: object) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // The page's answer names the account and the organization it showed (AGF-030).
+    const asked = await (await post("/workspace-api/oauth/request", { userCode: code })).json();
+    const response = await post("/workspace-api/oauth/consent", { userCode: code, approve: true, account: asked.person?.id, workspace: asked.workspace?.id });
     return { status: response.status, detail: response.ok ? "" : await response.text() };
   }, user_code);
   expect(consent.status, consent.detail).toBe(200);

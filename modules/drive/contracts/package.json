@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/drive-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What Drive asks of a connector to an outside source of files: the DriveProvider contract",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

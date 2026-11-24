@@ -99,6 +99,12 @@ export interface Authorization {
   administerGrant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
   /** An administrator removes a subject's direct role, as a manager would. */
   administerRevoke(context: ExecutionContext, resource: ResourceRef, subject: Subject): Promise<AccessList>;
+  /**
+   * What a subject was given a role on by name, across every type of resource, for the organization's owners and
+   * administrators: what a service account reaches, as Admin lists it (decision 0056). Names and ids only: none of
+   * it opens a resource. Optional, for implementations made before it.
+   */
+  grantedTo?(context: ExecutionContext, subject: Subject): Promise<{ type: string; id: string; role: Role }[]>;
   /** The resources of a type granted to the caller directly, by name, by a group or as a member: what is shared with them. */
   sharedWith(context: ExecutionContext, type: string): Promise<string[]>;
   /** Forgets the grants and settings of resources that are gone. */

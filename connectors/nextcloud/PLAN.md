@@ -6,10 +6,11 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W5.
 
-1. `DriveProvider` in the Drive contracts
-2. Open one file read-only; a forged user parameter changes nothing
+1. `DriveProvider` in the Drive contracts (`modules/drive/contracts`), with the tests every provider runs (`testing.ts`). Done.
+2. Open one file read-only; a forged user parameter changes nothing. Done: `drive.ts` over WebDAV and the OCS share API, each member's sealed binding, the address rules of outside calls, and Drive's mount of the file.
+3. Run it against a real Nextcloud server and correct what the stand-in got wrong. Open: none was available to this step.
 
-Proves: AT-15.
+Proves: AT-15, in `nextcloud.test.ts` here (the connector and the provider contract), `modules/drive/server/sources.test.ts` (Drive alone), `apps/api/src/nextcloud.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/nextcloud.spec.ts` (the page).
 
 Can run beside: `connectors/storage`.
 

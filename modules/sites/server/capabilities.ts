@@ -4,13 +4,15 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses, type ProposalKind, type SiteFileInput, type SiteProject, type SiteProposal,
+  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses, type BindingState, type ProposalKind, type SiteFileInput, type SiteProject, type SiteProposal,
 } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import { siteRef, type SiteAccessService } from "./access.ts";
+import { bindingStateSchema } from "./binding.capabilities.ts";
+import type { BindingInput, Bindings } from "./bindings.ts";
 import { checkedNavigation, personOf, releaseOf, versionSummary, viaOf, type DraftChange, type Drafts, type Limits } from "./drafts.ts";
 import type { SitesRepository, StoredProject, StoredProposal } from "./repository.ts";
 import { templateFiles, templateIds, type TemplateId } from "./templates.ts";
@@ -105,6 +107,7 @@ const subjectSchema: JsonSchema = {
   type: "object", required: ["kind"], additionalProperties: false,
   properties: { kind: { enum: ["user", "group", "members"] }, id: { type: "string", description: "The user's or the group's id; none for members." } },
 };
+const repairList: JsonSchema = { type: "array", items: bindingStateSchema, description: "The bindings to sheets that need repair in what was published: visitors see those parts as unavailable. Absent when there are none." };
 const accessListSchema: JsonSchema = {
   type: "object", required: ["owner", "grants"],
   properties: {
@@ -119,6 +122,8 @@ export interface CapabilityOptions {
   assets: SiteAssets;
   repository: SitesRepository;
   drafts: Drafts;
+  /** The Site's bindings to sheets: what a preview and a publish say of them, and how a proposed one is made. */
+  bindings: Bindings;
   access: SiteAccessService;
   documents: Documents;
   authorization: Authorization;
@@ -137,7 +142,10 @@ export interface CapabilityOptions {
 export const fromProgram = (context: ExecutionContext) => context.actor.kind === "agent" || Boolean(context.delegation) || context.channel === "mcp" || context.channel === "automation" || context.channel === "cli";
 
 export function siteCapabilities(options: CapabilityOptions): Capability[] {
-  const { repository, drafts, access, documents, authorization, events, publishing } = options;
+  const { repository, drafts, bindings, access, documents, authorization, events, publishing } = options;
+  /** The bindings of a version that cannot be resolved, as the caller may know them. */
+  const toRepair = async (context: ExecutionContext, id: string, number: number): Promise<BindingState[]> =>
+    (await bindings.validate(context, id, number)).bindings.filter((binding) => binding.state === "repair");
   const now = options.now ?? Date.now;
   const link = (path: string) => `${options.workspaceUrl?.replace(/\/+$/, "") ?? ""}${path.startsWith("#") ? `/${path}` : path}`;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -202,7 +210,10 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       if (unknown.length || !Object.keys(content).length) throw new WorkspaceError("invalid_input", "A branding proposal names a theme, a logo or both.");
       return;
     }
-    if (!Object.keys(content).length) throw new WorkspaceError("invalid_input", "Describe the proposed binding.");
+    // What it points at is checked when a person accepts it, with that person's access to the spreadsheet (SITE-13).
+    if (typeof content.name !== "string" || typeof content.source !== "string" || typeof content.target !== "object" || content.target === null || "data" in content || "records" in content) {
+      throw new WorkspaceError("invalid_input", "A proposed binding gives what sites.binding.create takes: a name, the spreadsheet's id in source and a target, with its fields and operations. It carries no data.");
+    }
   }
 
   async function decideProposal(store: SitesRepository, context: ExecutionContext, proposal: StoredProposal, state: "accepted" | "rejected") {
@@ -354,44 +365,60 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       ...query, id: "sites.preview.create",
       description: "Gives the address of a preview of a Site's draft, at its latest version or the one named. The preview opens only for people who edit the draft or publish the Site, after they sign in; someone who only sees the published site is refused.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } } },
-      output: { type: "object", required: ["site", "version", "url"], properties: { site: { type: "string" }, version: { type: "integer" }, url: { type: "string" } } },
+      output: {
+        type: "object", required: ["site", "version", "url"],
+        properties: { site: { type: "string" }, version: { type: "integer" }, url: { type: "string" }, repair: { type: "array", items: bindingStateSchema, description: "The bindings to sheets that cannot be resolved and need repair before visitors can use them. Absent when there are none." } },
+      },
     }, async ({ site: id, version: asked }, context) => {
       await access.preview(context, id);
       const project = await drafts.project(context, id);
       const number = asked ?? project.version;
       if (number < 1 || !await drafts.version(context.workspace, id, number)) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
-      return { site: id, version: number, url: link(sitesAddresses.preview(id, number)) };
+      const repair = await toRepair(context, id, number);
+      return { site: id, version: number, url: link(sitesAddresses.preview(id, number)), ...(repair.length ? { repair } : {}) };
     }),
-    capability<{ site: string; version?: number; address?: string }>({
+    capability<{ site: string; version?: number; address?: string; confirmRepair?: boolean }>({
       ...command, id: "sites.release.publish", idempotent: false,
-      description: "Publishes a version of a Site's draft, the latest unless one is named, as its next release, served at its published address to the people who may see the published site. Needs the Site's publishing permission; from a program, also the organization's permission for programs to publish. Answers with the release and the address.",
+      description: "Publishes a version of a Site's draft, the latest unless one is named, as its next release, served at its published address to the people who may see the published site. Needs the Site's publishing permission; from a program, also the organization's permission for programs to publish. A version with a binding to a sheet that needs repair is refused with the bindings named, until confirmRepair is true; visitors then see those parts as unavailable. Answers with the release and the address.",
       input: {
         type: "object", required: ["site"], additionalProperties: false,
         properties: {
           site, version: { type: "integer", minimum: 1, description: "The draft version to publish. Left out, the latest." },
           address: { type: "string", description: "The name of the published address. Left out, the one it has, or one made from its name." },
+          confirmRepair: { type: "boolean", description: "Publish although a binding needs repair: visitors see that part of the page as unavailable until it is bound again." },
         },
       },
-      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" } } },
-    }, async ({ site: id, version: asked, address }, context) => {
+      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" }, repair: repairList } },
+    }, async ({ site: id, version: asked, address, confirmRepair }, context) => {
       await publishing(context, id);
       const entry = (await access.entryOf(context.workspace, id))!;
       const project = await drafts.project(context, id);
-      const { release, address: name } = await drafts.publish(context, id, entry.name, { version: asked ?? project.version }, address);
+      const number = asked ?? project.version;
+      // A release with a binding that cannot be resolved says so before it goes ahead (SITE-14).
+      const repair = number >= 1 && number <= project.version ? await toRepair(context, id, number) : [];
+      if (repair.length && !confirmRepair) {
+        throw new WorkspaceError("precondition_failed", `${repair.length === 1 ? "A binding needs" : `${repair.length} bindings need`} repair: ${repair.map((binding) => `${binding.name} (${binding.message})`).join("; ")} Visitors would see ${repair.length === 1 ? "that part" : "those parts"} of the page as unavailable.`, {
+          detail: { repair: repair.map(({ binding, name, problem }) => ({ binding, name, problem: problem ?? null })) }, retryable: false,
+          hint: "Repair the bindings with `sites.binding.update`, or publish as it is by sending confirmRepair: true.", hintCapabilities: ["sites.binding.update"],
+        });
+      }
+      const { release, address: name } = await drafts.publish(context, id, entry.name, { version: number }, address);
       await options.released?.(context, id, "publish");
-      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
+      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)), ...(repair.length ? { repair } : {}) };
     }),
     capability<{ site: string; release: string }>({
       ...command, id: "sites.release.restore", idempotent: false,
-      description: "Publishes an earlier release of a Site again, as its next release, at the same address. Its bound data is not rolled back and access taken away is not given back. Needs the Site's publishing permission, and from a program the organization's permission for programs to publish. sites.release.list gives the releases.",
+      description: "Publishes an earlier release of a Site again, as its next release, at the same address, with the pages and the bindings it had. Its bound data is not rolled back and access taken away is not given back. Needs the Site's publishing permission, and from a program the organization's permission for programs to publish. Answers with the release, and with the bindings that need repair now, if any. sites.release.list gives the releases.",
       input: { type: "object", required: ["site", "release"], additionalProperties: false, properties: { site, release: { type: "string", description: "The id of the release to publish again." } } },
-      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" } } },
+      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" }, repair: repairList } },
     }, async ({ site: id, release: earlier }, context) => {
       await publishing(context, id);
       const entry = (await access.entryOf(context.workspace, id))!;
       const { release, address: name } = await drafts.publish(context, id, entry.name, { restore: earlier });
       await options.released?.(context, id, "restore");
-      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
+      // Restoring is the way back from a release that went wrong, so it is not held up; it says what needs repair.
+      const repair = await toRepair(context, id, release.version).catch(() => []);
+      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)), ...(repair.length ? { repair } : {}) };
     }),
     capability<{ site: string }>({
       ...query, id: "sites.release.list",
@@ -404,12 +431,12 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; kind: ProposalKind; content: Record<string, unknown>; note?: string }>({
       ...command, id: "sites.proposal.create", idempotent: false,
-      description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a sheet (what sites.binding.create takes). It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
+      description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a sheet (the binding sites.binding.create takes). It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
       input: {
         type: "object", required: ["site", "kind", "content"], additionalProperties: false,
         properties: {
           site, kind: { enum: [...proposalKinds] },
-          content: { type: "object", description: "branding: { theme?, logo? }. navigation: { items: [{ label, target }] }. binding: { source, sheet, target, fields, operations, direction }." },
+          content: { type: "object", description: "branding: { theme?, logo? }. navigation: { items: [{ label, target }] }. binding: { name, source, sheet, target, fields, operations, direction, allow }, as sites.binding.create takes it." },
           note: { type: "string", maxLength: 2000, description: "Why, for the person who decides." },
         },
       },
@@ -447,8 +474,15 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       await access.edit(context, found.site);
       if (found.state !== "open") throw new WorkspaceError("conflict", `That proposal was ${found.state} already.`);
       if (fromProgram(context)) throw new WorkspaceError("forbidden", "A person decides a proposal in the workspace.");
-      if (found.kind === "binding") throw new WorkspaceError("unsupported", "This installation does not support applying sheet bindings.");
       const project = await drafts.project(context, found.site);
+      if (found.kind === "binding") {
+        // The binding is made as the person accepting it, with their access to the spreadsheet and not the proposer's.
+        let decided: StoredProposal;
+        const made = await bindings.create(context, found.site, project.version, found.content as BindingInput, async (store) => {
+          decided = await decideProposal(store, context, found, "accepted");
+        });
+        return { ...proposalOf(decided!), version: made.version };
+      }
       const settings = found.kind === "navigation" ? { navigation: found.content.items as never }
         : { ...("theme" in found.content ? { theme: found.content.theme as never } : {}), ...("logo" in found.content ? { logo: found.content.logo as never } : {}) };
       let decided: StoredProposal;

@@ -20,6 +20,7 @@ import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { rangeTools } from "./range.tools.ts";
 import { slideTools } from "./slide.tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
 
@@ -228,7 +229,7 @@ export const office: ServerModule = {
       }),
     ];
 
-    const tools = [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events,
     })];
     for (const tool of tools) {

@@ -1,5 +1,7 @@
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
-import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TokenHolder } from "@open-workspace/identity-server/apps-repository";
+import type {
+  AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, CredentialAttempts, ServiceAccountEntry, StoredServiceAccount, StoredServiceCredential, TokenHolder,
+} from "@open-workspace/identity-server/apps-repository";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface ClientRow { id: string; name: string; redirect_uris: string; uri: string | null; created_at: number }
@@ -29,21 +31,28 @@ export const joinedClient = (row: Joined) => clientOf({ id: row.c_id, name: row.
 /** The query that answers what a token stands for, the same on both databases but for the placeholder. */
 export const tokenQuery = (placeholder: string) => `
   SELECT oauth_tokens.kind AS t_kind, oauth_tokens.expires_at AS t_expires_at, oauth_tokens.revoked_at AS t_revoked_at, ${grantColumns}, ${clientColumns},
-    users.name AS u_name, users.email AS u_email, users.picture AS u_picture
+    users.name AS u_name, users.email AS u_email, users.picture AS u_picture, service_accounts.state AS s_state, workspaces.name AS s_workspace_name
   FROM oauth_tokens JOIN oauth_grants ON oauth_grants.id = oauth_tokens.grant_id JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
-  JOIN users ON users.id = oauth_grants.user_id WHERE oauth_tokens.id = ${placeholder}`;
-export type TokenRow = Joined & { t_kind: string; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null };
+  JOIN users ON users.id = oauth_grants.user_id
+  LEFT JOIN service_accounts ON service_accounts.grant_id = oauth_grants.id LEFT JOIN workspaces ON workspaces.id = service_accounts.workspace_id
+  WHERE oauth_tokens.id = ${placeholder}`;
+export type TokenRow = Joined & {
+  t_kind: string; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null;
+  s_state: string | null; s_workspace_name: string | null;
+};
 export const holderOf = (row: TokenRow): TokenHolder => ({
   kind: row.t_kind as TokenHolder["kind"], expiresAt: Number(row.t_expires_at), ...(row.t_revoked_at !== null ? { revokedAt: Number(row.t_revoked_at) } : {}),
   grant: grantOf(row), client: joinedClient(row),
   user: { id: row.user_id, name: row.u_name, ...(row.u_email ? { email: row.u_email } : {}), ...(row.u_picture ? { picture: row.u_picture } : {}) },
+  ...(row.s_state ? { service: { state: row.s_state as StoredServiceAccount["state"], workspaceName: row.s_workspace_name ?? "" } } : {}),
 });
 export const clientsInQuery = (placeholder: string) => `
   SELECT ${clientColumns}, oauth_client_policies.policy,
     (SELECT COUNT(*) FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder} AND oauth_grants.revoked_at IS NULL) AS people
   FROM oauth_clients LEFT JOIN oauth_client_policies ON oauth_client_policies.client_id = oauth_clients.id AND oauth_client_policies.workspace_id = ${placeholder}
-  WHERE oauth_client_policies.policy IS NOT NULL
-    OR EXISTS (SELECT 1 FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder})
+  WHERE (oauth_client_policies.policy IS NOT NULL
+    OR EXISTS (SELECT 1 FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder}))
+    AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.id = oauth_clients.id)
   ORDER BY oauth_clients.name, oauth_clients.id`;
 export type ClientsInRow = Joined & { policy: string | null; people: number };
 
@@ -56,8 +65,50 @@ export const grantsInQuery = (backend: "sqlite" | "postgres") => {
   const [ws, app, after, limit] = backend === "sqlite" ? ["?1", "?2", "?3", "?4"] : ["$1", "$2", "$3", "$4"];
   return `SELECT g.id, g.client_id, g.user_id, u.name, g.scopes, g.created_at, g.used_at FROM oauth_grants g JOIN users u ON u.id = g.user_id
     WHERE g.workspace_id = ${ws} AND g.client_id = ${app} AND g.revoked_at IS NULL AND g.id > ${after}
+      AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.grant_id = g.id)
     ORDER BY g.id LIMIT ${limit}`;
 };
+
+/** A person's grants with the organization each is for. A service account's own grant is not a person's and is left out. */
+export const grantsOfQuery = (placeholder: string) => `
+  SELECT ${grantColumns}, ${clientColumns}, workspaces.name AS w_name FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
+  LEFT JOIN workspaces ON workspaces.id = oauth_grants.workspace_id
+  WHERE oauth_grants.user_id = ${placeholder} AND oauth_grants.revoked_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.grant_id = oauth_grants.id)
+  ORDER BY oauth_clients.name, oauth_grants.workspace_id`;
+export type GrantsOfRow = Joined & { w_name: string | null };
+export const grantsOfEntry = (row: GrantsOfRow) => ({ grant: grantOf(row), client: joinedClient(row), ...(row.w_name ? { workspaceName: row.w_name } : {}) });
+
+/* ---- service accounts (K6): the same statements on both databases but for the placeholders ---- */
+
+export interface ServiceAccountRow {
+  id: string; workspace_id: string; name: string; purpose: string; responsible: string; scopes: string; grant_id: string; state: string; version: number;
+  created_by: string; created_at: number; workspace_name: string | null; responsible_name: string | null; used_at: number | null;
+}
+export const serviceAccountOf = (row: ServiceAccountRow): ServiceAccountEntry => ({
+  id: row.id, workspace: row.workspace_id, name: row.name, purpose: row.purpose, responsible: row.responsible, scopes: row.scopes.split(" ").filter(Boolean),
+  grantId: row.grant_id, state: row.state as StoredServiceAccount["state"], version: Number(row.version), createdBy: row.created_by, createdAt: Number(row.created_at),
+  workspaceName: row.workspace_name ?? "", responsibleName: row.responsible_name ?? row.responsible, ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}),
+});
+export const serviceAccountQuery = (where: string) => `
+  SELECT service_accounts.*, workspaces.name AS workspace_name, answering.name AS responsible_name, oauth_grants.used_at AS used_at
+  FROM service_accounts JOIN workspaces ON workspaces.id = service_accounts.workspace_id JOIN oauth_grants ON oauth_grants.id = service_accounts.grant_id
+  LEFT JOIN users AS answering ON answering.id = service_accounts.responsible
+  WHERE ${where} ORDER BY service_accounts.name, service_accounts.id`;
+export interface ServiceCredentialRow {
+  id: string; account_id: string; kind: string; secret_hash: string | null; public_key: string | null; algorithm: string | null;
+  created_by: string; created_at: number; expires_at: number | null; revoked_at: number | null; used_at: number | null;
+}
+export const serviceCredentialOf = (row: ServiceCredentialRow): StoredServiceCredential => ({
+  id: row.id, accountId: row.account_id, kind: row.kind as StoredServiceCredential["kind"],
+  ...(row.secret_hash ? { secretHash: row.secret_hash } : {}), ...(row.public_key ? { publicKey: row.public_key } : {}), ...(row.algorithm ? { algorithm: row.algorithm } : {}),
+  createdBy: row.created_by, createdAt: Number(row.created_at), ...(row.expires_at !== null ? { expiresAt: Number(row.expires_at) } : {}),
+  ...(row.revoked_at !== null ? { revokedAt: Number(row.revoked_at) } : {}), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}),
+});
+export const serviceCredentialColumns = (entry: StoredServiceCredential) => [entry.id, entry.accountId, entry.kind, entry.secretHash ?? null, entry.publicKey ?? null,
+  entry.algorithm ?? null, entry.createdBy, entry.createdAt, entry.expiresAt ?? null, entry.revokedAt ?? null, entry.usedAt ?? null];
+export interface AttemptsRow { failures: number; last_at: number; blocked_until: number }
+export const attemptsOf = (row: AttemptsRow): CredentialAttempts => ({ failures: Number(row.failures), lastAt: Number(row.last_at), blockedUntil: Number(row.blocked_until) });
 
 export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const putClient = database.prepare("INSERT INTO oauth_clients (id, name, redirect_uris, uri, created_at) VALUES (?, ?, ?, ?, ?)");
@@ -71,8 +122,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const grant = database.prepare(`SELECT ${grantColumns} FROM oauth_grants WHERE id = ?`);
   const putGrant = database.prepare(`INSERT INTO oauth_grants (id, workspace_id, user_id, client_id, scopes, created_at, used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET scopes = excluded.scopes, created_at = excluded.created_at, used_at = excluded.used_at, revoked_at = excluded.revoked_at`);
-  const grantsOf = database.prepare(`SELECT ${grantColumns}, ${clientColumns} FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
-    WHERE oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL ORDER BY oauth_clients.name, oauth_grants.workspace_id`);
+  const grantsOf = database.prepare(grantsOfQuery("?"));
   const grantsIn = database.prepare(grantsInQuery("sqlite"));
   const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
@@ -82,12 +132,42 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const codeByUserCode = database.prepare("SELECT * FROM oauth_codes WHERE user_code = ?");
   const moveCode = database.prepare("UPDATE oauth_codes SET state = ?, grant_id = COALESCE(?, grant_id) WHERE id = ? AND state = ?");
   const pollCode = database.prepare("UPDATE oauth_codes SET polled_at = ? WHERE id = ?");
-  const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)");
+  const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id) VALUES (?, ?, ?, ?, ?, ?)");
   const token = database.prepare(tokenQuery("?"));
   const revokeToken = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
   const touchGrant = database.prepare("UPDATE oauth_grants SET used_at = ? WHERE id = ? AND (used_at IS NULL OR used_at < ?)");
   const oldCodes = database.prepare("DELETE FROM oauth_codes WHERE expires_at <= ?");
   const oldTokens = database.prepare("DELETE FROM oauth_tokens WHERE expires_at <= ?");
+  // A service account (K6): a user for its name, a client and a grant for its tokens, and its own row.
+  const putServiceUser = database.prepare("INSERT INTO users (id, name, created_at) VALUES (?, ?, ?)");
+  const nameServiceUser = database.prepare("UPDATE users SET name = ? WHERE id = ?");
+  const nameClient = database.prepare("UPDATE oauth_clients SET name = ? WHERE id = ?");
+  const scopeGrant = database.prepare("UPDATE oauth_grants SET scopes = ? WHERE id = ?");
+  const putServiceAccount = database.prepare(`INSERT INTO service_accounts (id, workspace_id, name, purpose, responsible, scopes, grant_id, state, version, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateServiceAccount = database.prepare("UPDATE service_accounts SET name = ?, purpose = ?, responsible = ?, scopes = ?, state = ?, version = version + 1 WHERE id = ? AND version = ?");
+  const serviceAccount = database.prepare(serviceAccountQuery("service_accounts.id = ?"));
+  const serviceAccountsIn = database.prepare(serviceAccountQuery("service_accounts.workspace_id = ?"));
+  const putServiceCredential = database.prepare(`INSERT INTO service_account_credentials
+    (id, account_id, kind, secret_hash, public_key, algorithm, created_by, created_at, expires_at, revoked_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const serviceCredentials = database.prepare("SELECT * FROM service_account_credentials WHERE account_id = ? AND revoked_at IS NULL ORDER BY created_at DESC, id");
+  const expireCredentials = database.prepare(`UPDATE service_account_credentials SET expires_at = ?1
+    WHERE account_id = ?2 AND id <> ?3 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)`);
+  const expireCredentialTokens = database.prepare(`UPDATE oauth_tokens SET expires_at = ?1 WHERE revoked_at IS NULL AND expires_at > ?1
+    AND credential_id IN (SELECT id FROM service_account_credentials WHERE account_id = ?2 AND id <> ?3)`);
+  const standingCredentials = database.prepare("SELECT id FROM service_account_credentials WHERE account_id = ?1 AND revoked_at IS NULL AND (?2 IS NULL OR id = ?2) ORDER BY id");
+  const revokeCredential = database.prepare("UPDATE service_account_credentials SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
+  const revokeCredentialTokens = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE credential_id = ? AND revoked_at IS NULL");
+  const touchCredential = database.prepare("UPDATE service_account_credentials SET used_at = ? WHERE id = ? AND (used_at IS NULL OR used_at < ?)");
+  const attempts = database.prepare("SELECT failures, last_at, blocked_until FROM credential_attempts WHERE key = ?");
+  const failAttempt = database.prepare(`INSERT INTO credential_attempts (key, failures, last_at, blocked_until) VALUES (?1, 1, ?2, 0)
+    ON CONFLICT (key) DO UPDATE SET failures = CASE WHEN credential_attempts.last_at < ?3 THEN 1 ELSE credential_attempts.failures + 1 END, last_at = ?2
+    RETURNING failures`);
+  const blockAttempts = database.prepare("UPDATE credential_attempts SET blocked_until = ? WHERE key = ?");
+  const clearAttempts = database.prepare("DELETE FROM credential_attempts WHERE key = ?");
+  const useAssertion = database.prepare("INSERT INTO service_account_assertions (id, expires_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING");
+  const oldAttempts = database.prepare("DELETE FROM credential_attempts WHERE blocked_until <= ?1 AND last_at <= ?2");
+  const oldAssertions = database.prepare("DELETE FROM service_account_assertions WHERE expires_at <= ?");
 
   return repositoryOf<AppsRepository>(database, {
     putClient: (entry) => void putClient.run(entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt),
@@ -103,7 +183,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     grantOf: (workspace, userId, clientId) => { const row = grantOfStatement.get(workspace, userId, clientId) as GrantRow | undefined; return row && grantOf(row); },
     grant: (id) => { const row = grant.get(id) as GrantRow | undefined; return row && grantOf(row); },
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),
-    grantsOf: (userId) => (grantsOf.all(userId) as Joined[]).map((row) => ({ grant: grantOf(row), client: joinedClient(row) })),
+    grantsOf: (userId) => (grantsOf.all(userId) as GrantsOfRow[]).map(grantsOfEntry),
     grantsIn: (workspace, app, after, limit) => (grantsIn.all(workspace, app, after, limit) as OrganizationGrantRow[]).map(organizationGrantOf),
     revokeGrant(id, now) {
       revokeGrant.run(now, id);
@@ -115,14 +195,54 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     codeByUserCode: (userCode) => { const row = codeByUserCode.get(userCode) as CodeRow | undefined; return row && codeOf(row); },
     moveCode: (id, from, to, grantId) => moveCode.run(to, grantId ?? null, id, from).changes > 0,
     pollCode: (id, now) => void pollCode.run(now, id),
-    putToken: (id, grantId, kind, now, expiresAt) => void putToken.run(id, grantId, kind, now, expiresAt),
+    putToken: (id, grantId, kind, now, expiresAt, credentialId) => void putToken.run(id, grantId, kind, now, expiresAt, credentialId ?? null),
     token: (id) => { const row = token.get(id) as TokenRow | undefined; return row && holderOf(row); },
     revokeToken: (id, now) => void revokeToken.run(now, id),
     touchGrant: (id, now) => void touchGrant.run(now, id, now - 60_000),
+    createServiceAccount(entry) {
+      putServiceUser.run(entry.id, entry.name, entry.createdAt);
+      putClient.run(entry.id, entry.name, "[]", null, entry.createdAt);
+      putGrant.run(entry.grantId, entry.workspace, entry.id, entry.id, entry.scopes.join(" "), entry.createdAt, null, null);
+      putServiceAccount.run(entry.id, entry.workspace, entry.name, entry.purpose, entry.responsible, entry.scopes.join(" "), entry.grantId, entry.state, entry.version,
+        entry.createdBy, entry.createdAt);
+    },
+    updateServiceAccount(entry, expectedVersion) {
+      if (!updateServiceAccount.run(entry.name, entry.purpose, entry.responsible, entry.scopes.join(" "), entry.state, entry.id, expectedVersion).changes) return false;
+      nameServiceUser.run(entry.name, entry.id);
+      nameClient.run(entry.name, entry.id);
+      scopeGrant.run(entry.scopes.join(" "), entry.grantId);
+      return true;
+    },
+    serviceAccount: (id) => { const row = serviceAccount.get(id) as ServiceAccountRow | undefined; return row && serviceAccountOf(row); },
+    serviceAccountsIn: (workspace) => (serviceAccountsIn.all(workspace) as ServiceAccountRow[]).map(serviceAccountOf),
+    putServiceCredential: (entry) => void putServiceCredential.run(...serviceCredentialColumns(entry)),
+    serviceCredentials: (accountId) => (serviceCredentials.all(accountId) as ServiceCredentialRow[]).map(serviceCredentialOf),
+    expireServiceCredentials(accountId, except, at) {
+      expireCredentialTokens.run(at, accountId, except);
+      expireCredentials.run(at, accountId, except);
+    },
+    revokeServiceCredentials(accountId, credentialId, now) {
+      const ids = (standingCredentials.all(accountId, credentialId ?? null) as { id: string }[]).map((row) => row.id);
+      for (const id of ids) {
+        revokeCredential.run(now, id);
+        revokeCredentialTokens.run(now, id);
+      }
+      return ids;
+    },
+    touchServiceCredential: (id, now) => void touchCredential.run(now, id, now - 60_000),
+    revokeTokensOf: (grantId, now) => void revokeTokensOf.run(now, grantId),
+    credentialAttempts: (key) => { const row = attempts.get(key) as AttemptsRow | undefined; return row && attemptsOf(row); },
+    failCredentialAttempt: (key, now, resetBefore) => Number((failAttempt.get(key, now, resetBefore) as { failures: number }).failures),
+    blockCredentialAttempts: (key, until) => void blockAttempts.run(until, key),
+    clearCredentialAttempts: (key) => void clearAttempts.run(key),
+    useAssertion: (id, expiresAt) => useAssertion.run(id, expiresAt).changes > 0,
     sweep(now) {
       oldCodes.run(now);
       // An ended token is kept a day, so that one used again after it ended is still told apart from one never made.
       oldTokens.run(now - 24 * 60 * 60 * 1000);
+      // A count of failed attempts is kept a day past its last failure and its block.
+      oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
+      oldAssertions.run(now);
     },
   });
 }

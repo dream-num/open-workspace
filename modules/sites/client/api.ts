@@ -1,5 +1,5 @@
 import { API } from "@open-workspace/core/api";
-import type { SiteInfo, SiteProject, SiteProposal, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
+import type { BindingState, DataBinding, SiteInfo, SiteProject, SiteProposal, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -15,7 +15,7 @@ export const listVersions = (site: string) => callCapability<SiteVersion[]>("sit
 export const listProposals = (site: string) => callCapability<SiteProposal[]>("sites.proposal.list", { site });
 export const readFile = (site: string, path: string) => callCapability<{ content: string; encoding: string; version: number }>("sites.file.read", { site, path });
 export const updateDraft = (input: object) => callCapability<{ version: number; preview: string }>("sites.draft.update", input);
-export const publish = (input: { site: string; version?: number; address?: string }) =>
+export const publish = (input: { site: string; version?: number; address?: string; confirmRepair?: boolean }) =>
   callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.publish", input);
 export const restore = (site: string, release: string) => callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.restore", { site, release });
 
@@ -31,3 +31,28 @@ async function readFrame<T>(path: string, input: object): Promise<T> {
 
 export const openFrame = (input: { site: string; version?: number; page?: string }) => readFrame<Frame>("frame", input);
 export const frameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("frame-info", { site, ticket });
+
+/* Bound to sheets (S2): the draft's bindings as its editors see them, and what a spreadsheet offers to bind to. */
+export const listBindings = (site: string) => callCapability<{ version: number; bindings: DataBinding[] }>("sites.binding.list", { site });
+export const validateBindings = (site: string, version?: number) =>
+  callCapability<{ version: number; bindings: BindingState[] }>("sites.binding.validate", { site, ...(version ? { version } : {}) });
+export const createBinding = (input: { site: string; baseVersion: number; binding: object }) => callCapability<{ version: number; binding: DataBinding }>("sites.binding.create", input);
+export const removeBinding = (input: { site: string; baseVersion: number; binding: string }) => callCapability<{ version: number }>("sites.binding.remove", input);
+/** A spreadsheet's worksheets, named ranges and tables, by the ids a binding keeps. Answered by the office module, when the workspace has it. */
+export interface SheetRanges {
+  sheets: { id: string; name: string }[];
+  names: { id: string; name: string; sheet: string | null; range: string | null }[];
+  tables: { id: string; name: string; sheet: string; range: string }[];
+}
+export const listRanges = (id: string) => callCapability<SheetRanges>("office.range.list", { id });
+export const readHeaders = async (id: string, target: { sheet: string; name?: string; table?: string } | { sheetName: string; range: string }) => {
+  if ("range" in target) {
+    const block = await callCapability<{ values: unknown[][] }>("office.sheet.read", { id, sheet: target.sheetName, range: target.range });
+    return (block.values[0] ?? []).map((cell) => String(cell ?? "").trim()).filter(Boolean);
+  }
+  const found = await callCapability<{ headers?: string[] }>("office.range.read", { id, ...target });
+  return (found.headers ?? []).filter(Boolean);
+};
+
+/** What the page in a frame asks about one of the Site's bindings, carried to the server under the visitor's own session. */
+export const frameData = <T,>(site: string, ticket: string, action: string, input?: unknown) => readFrame<T>("frame-data", { site, ticket, action, ...(input && typeof input === "object" ? { input } : {}) });

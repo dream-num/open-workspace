@@ -1,10 +1,13 @@
-import { accessSettingKeys, type AccessSetting, type Role } from "@open-workspace/core/access";
+import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
+import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, type AccessPolicy } from "./service.ts";
 
@@ -34,9 +37,40 @@ const settings: ConfigDefinition[] = [
   },
 ];
 
+/**
+ * What one subject was given by name, for the organization's administrators: the one question about access that is
+ * not about a resource, so no module's own capability answers it. Admin lists a service account's reach with it
+ * (decision 0056). It names resources and roles and opens none of them.
+ */
+const grantList: CapabilityDefinition = {
+  id: "authorization.grant.list", version: 1, module: "authorization", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
+  administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] },
+  description: "Lists every resource of the caller's organization that one subject was given a role on by name: a person, a service account or a group. For the organization's administrators; it names each resource's type and id with the role, and opens none of them.",
+  input: {
+    type: "object", required: ["subject"], additionalProperties: false,
+    properties: {
+      subject: {
+        type: "object", required: ["kind", "id"], additionalProperties: false, description: "Who the grants name: a person or a service account as user, or a group.",
+        properties: { kind: { enum: ["user", "group"] }, id: { type: "string", minLength: 1, description: "The person's, the service account's or the group's id." } },
+      },
+    },
+  },
+  output: {
+    type: "object", required: ["grants"], additionalProperties: false,
+    properties: {
+      grants: {
+        type: "array", items: {
+          type: "object", required: ["type", "id", "role"], additionalProperties: false,
+          properties: { type: { type: "string", description: "The resource's type, such as drive.file." }, id: { type: "string" }, role: { enum: [...roles] } },
+        },
+      },
+    },
+  },
+};
+
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [{
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -50,18 +84,27 @@ export const authorization: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const memberships = services.find(MEMBERSHIPS);
     const events = services.find(EVENTS);
+    // Present where the deployment has accounts: the accounts module keeps the organization's service accounts.
+    const serviceAccounts = services.find(SERVICE_ACCOUNTS);
     const policy = async (workspace: string): Promise<AccessPolicy> => {
       const floors: AccessPolicy["floors"] = {};
       for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), placesOf(workspace)) ?? "viewer";
       return { floors, shareWithMembers: await configuration.value<boolean>("authorization.shareWithMembers", placesOf(workspace)) ?? true };
     };
-    services.provide(AUTHORIZATION, createAuthorization({
+    const service = createAuthorization({
       repository: services.get(ACCESS_REPOSITORY),
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
+      // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
+      isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,
       policy,
       changed: async (context, resource, change) => { await events?.publish(context, "authorization.access.changed", { type: resource.type, resource: resource.id, ...change }, { subject: resource.id }); },
-    }));
-    return {};
+    });
+    services.provide(AUTHORIZATION, service);
+    const capabilities: Capability[] = [{
+      definition: grantList,
+      run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
+    }];
+    return { capabilities };
   },
 };

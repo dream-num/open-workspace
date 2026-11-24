@@ -105,7 +105,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
     "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
-    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
+    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).

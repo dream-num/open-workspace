@@ -1,0 +1,299 @@
+import { connect as connectTcp, type Socket } from "node:net";
+import { connect as connectTls, type TLSSocket } from "node:tls";
+import type { MailSecurity } from "@open-workspace/mail-contracts";
+
+/*
+ * The few IMAP4rev1 commands Mail uses (RFC 3501; LIST's special-use marks, RFC 6154), over node:net and node:tls
+ * with no library (E3): signing in with a password for applications, listing and selecting folders, searching,
+ * fetching messages whole or their start, setting \Seen and appending a sent message. One command at a time; no IDLE,
+ * no CONDSTORE, no compression. Responses are read with their literals, so a message's bytes come as they are.
+ */
+
+export interface ImapServer { host: string; port: number; security: MailSecurity }
+/** An IMAP or SMTP server refused the user name or the password. */
+export class SignInRefused extends Error {}
+/** A server did not answer, or broke the connection. */
+export class ServerUnreachable extends Error {}
+
+/** One value of a response: an atom or a string, NIL, a literal's bytes, or a parenthesized list. */
+export type ImapValue = string | null | Buffer | ImapValue[];
+interface Response { line: string; literals: Buffer[] }
+
+const LITERAL = /\{(\d+)\+?\}$/;
+const TIMEOUT_MS = 20_000;
+
+/** Opens a connection as the server's security asks: TLS at once, plain then STARTTLS, or plain on this machine. */
+export async function openSocket(server: ImapServer, greeting: (socket: Socket | TLSSocket) => Promise<void>, upgrade: (socket: Socket) => Promise<void>, timeoutMs = TIMEOUT_MS): Promise<Socket | TLSSocket> {
+  const opened = await new Promise<Socket | TLSSocket>((resolve, reject) => {
+    const socket = server.security === "tls" ? connectTls({ host: server.host, port: server.port, servername: server.host }) : connectTcp({ host: server.host, port: server.port });
+    const fail = (error: Error) => reject(new ServerUnreachable(`${server.host}:${server.port} does not answer: ${error.message}`));
+    socket.once("error", fail);
+    socket.once(server.security === "tls" ? "secureConnect" : "connect", () => { socket.off("error", fail); resolve(socket); });
+    socket.setTimeout(timeoutMs, () => socket.destroy(new Error("no answer in time")));
+  });
+  await greeting(opened);
+  if (server.security !== "starttls") return opened;
+  await upgrade(opened);
+  return new Promise<TLSSocket>((resolve, reject) => {
+    const secured = connectTls({ socket: opened, servername: server.host });
+    secured.once("error", (error) => reject(new ServerUnreachable(`${server.host} refused TLS: ${error.message}`)));
+    secured.once("secureConnect", () => { secured.setTimeout(timeoutMs, () => secured.destroy(new Error("no answer in time"))); resolve(secured); });
+  });
+}
+
+/** A string as IMAP takes it: quoted when it can be, a literal when it holds what a quoted string cannot. */
+export function astring(value: string): string | Buffer {
+  // eslint-disable-next-line no-control-regex
+  return /^[\x20-\x7e]*$/.test(value) ? `"${value.replace(/[\\"]/g, "\\$&")}"` : Buffer.from(value, "utf8");
+}
+
+/** Reads one response's values. Literals stand in the line as \u0000<index>\u0000. */
+export function tokens(response: Response): ImapValue[] {
+  const text = response.line;
+  let at = 0;
+  const list = (): ImapValue[] => {
+    const found: ImapValue[] = [];
+    while (at < text.length) {
+      const character = text[at];
+      if (character === " ") { at++; continue; }
+      if (character === ")") { at++; return found; }
+      if (character === "(") { at++; found.push(list()); continue; }
+      if (character === "\"") {
+        let value = "";
+        at++;
+        while (at < text.length && text[at] !== "\"") { if (text[at] === "\\") at++; value += text[at++]; }
+        at++;
+        found.push(value);
+        continue;
+      }
+      if (character === "\u0000") {
+        const end = text.indexOf("\u0000", at + 1);
+        found.push(response.literals[Number(text.slice(at + 1, end))]);
+        at = end + 1;
+        continue;
+      }
+      let end = at;
+      // An atom such as BODY[]<0> keeps its brackets; a bracket's contents may hold spaces (a response code).
+      let depth = 0;
+      while (end < text.length && (depth > 0 || !" ()\"\u0000".includes(text[end]))) {
+        if (text[end] === "[") depth++;
+        if (text[end] === "]") depth--;
+        end++;
+      }
+      const atom = text.slice(at, end);
+      found.push(atom.toUpperCase() === "NIL" ? null : atom);
+      at = end;
+    }
+    return found;
+  };
+  return list();
+}
+
+export interface ImapFolder { name: string; flags: string[] }
+
+export class ImapSession {
+  readonly #socket: Socket | TLSSocket;
+  #buffer = Buffer.alloc(0);
+  #waiting: ((response: Response | Error) => void)[] = [];
+  #ready: (Response | Error)[] = [];
+  #tag = 0;
+  #closed = false;
+
+  constructor(socket: Socket | TLSSocket) {
+    this.#socket = socket;
+    socket.on("data", this.#data);
+    socket.on("error", this.#end);
+    socket.on("close", this.#closedNow);
+  }
+
+  readonly #data = (chunk: Buffer) => { this.#buffer = Buffer.concat([this.#buffer, chunk]); this.#drain(); };
+  readonly #end = (error?: Error) => {
+    this.#closed = true;
+    this.#deliver(new ServerUnreachable(error ? `The server broke the connection: ${error.message}` : "The server closed the connection."));
+  };
+  readonly #closedNow = () => this.#end();
+
+  /** Stops reading the socket, which TLS takes over after STARTTLS. */
+  release() {
+    this.#socket.off("data", this.#data);
+    this.#socket.off("error", this.#end);
+    this.#socket.off("close", this.#closedNow);
+  }
+
+  #deliver(item: Response | Error) {
+    const next = this.#waiting.shift();
+    if (next) next(item);
+    else this.#ready.push(item);
+  }
+
+  /** Takes every complete response out of what came, a literal's bytes with it. */
+  #drain() {
+    for (;;) {
+      let line = "";
+      const literals: Buffer[] = [];
+      let at = 0;
+      let complete = false;
+      for (;;) {
+        const end = this.#buffer.indexOf("\r\n", at);
+        if (end < 0) break;
+        const piece = this.#buffer.subarray(at, end).toString("utf8");
+        const literal = LITERAL.exec(piece);
+        if (!literal) { line += piece; at = end + 2; complete = true; break; }
+        const size = Number(literal[1]);
+        if (this.#buffer.length < end + 2 + size) break;
+        line += `${piece.slice(0, literal.index)}\u0000${literals.length}\u0000`;
+        literals.push(Buffer.from(this.#buffer.subarray(end + 2, end + 2 + size)));
+        at = end + 2 + size;
+      }
+      if (!complete) return;
+      this.#buffer = this.#buffer.subarray(at);
+      this.#deliver({ line, literals });
+    }
+  }
+
+  #next(): Promise<Response> {
+    const ready = this.#ready.shift();
+    if (ready) return ready instanceof Error ? Promise.reject(ready) : Promise.resolve(ready);
+    if (this.#closed) return Promise.reject(new ServerUnreachable("The IMAP server closed the connection."));
+    return new Promise((resolve, reject) => this.#waiting.push((item) => item instanceof Error ? reject(item) : resolve(item)));
+  }
+
+  /** The server's first line: OK to go on, PREAUTH, or BYE. */
+  async greeting() {
+    const first = await this.#next();
+    if (/^\* BYE/i.test(first.line)) throw new ServerUnreachable(`The IMAP server would not talk: ${first.line.slice(6)}`);
+  }
+
+  /**
+   * Runs a command made of text and literals, waiting for the server's go-ahead before each literal, and answers its
+   * untagged responses. A NO or BAD throws with what the server said.
+   */
+  async run(...parts: (string | Buffer)[]): Promise<Response[]> {
+    const tag = `w${++this.#tag}`;
+    const untagged: Response[] = [];
+    let pending = `${tag} `;
+    for (const part of parts) {
+      if (typeof part === "string") { pending += part; continue; }
+      this.#socket.write(`${pending}{${part.byteLength}}\r\n`);
+      pending = "";
+      for (;;) {
+        const answer = await this.#next();
+        if (answer.line.startsWith("+")) break;
+        if (answer.line.startsWith(`${tag} `)) throw new Error(`The IMAP server refused: ${answer.line.slice(tag.length + 1)}`);
+        untagged.push(answer);
+      }
+      this.#socket.write(part);
+    }
+    this.#socket.write(`${pending}\r\n`);
+    for (;;) {
+      const answer = await this.#next();
+      if (!answer.line.startsWith(`${tag} `)) { untagged.push(answer); continue; }
+      const status = answer.line.slice(tag.length + 1);
+      if (/^OK/i.test(status)) return untagged;
+      const error = new Error(status.replace(/^(NO|BAD)\s*/i, ""));
+      (error as Error & { status?: string }).status = status.slice(0, 3).trim().toUpperCase();
+      throw error;
+    }
+  }
+
+  async login(user: string, password: string) {
+    try {
+      await this.run("LOGIN ", ...spaced([astring(user), astring(password)]));
+    } catch (error) {
+      if (error instanceof ServerUnreachable) throw error;
+      // Whatever the server says about a refused sign-in is not repeated: it may echo what it was given.
+      throw new SignInRefused("The IMAP server refused the user name or the password.");
+    }
+  }
+
+  async list(): Promise<ImapFolder[]> {
+    const found: ImapFolder[] = [];
+    for (const response of await this.run("LIST \"\" \"*\"")) {
+      const values = tokens(response);
+      if (values[0] !== "*" || String(values[1]).toUpperCase() !== "LIST") continue;
+      const flags = (values[2] as ImapValue[] ?? []).map((flag) => String(flag).toLowerCase());
+      const name = values[4];
+      if (name === null || name === undefined) continue;
+      found.push({ name: Buffer.isBuffer(name) ? name.toString("utf8") : String(name), flags });
+    }
+    return found;
+  }
+
+  /** Selects a folder and answers its UIDVALIDITY. */
+  async select(folder: string): Promise<string> {
+    const responses = await this.run("SELECT ", astring(folder));
+    for (const response of responses) {
+      const match = /\[UIDVALIDITY (\d+)\]/i.exec(response.line);
+      if (match) return match[1];
+    }
+    return "0";
+  }
+
+  /** UIDs that match a search, in the order the server gave them. */
+  async search(criteria: (string | Buffer)[]): Promise<number[]> {
+    const hasLiteral = criteria.some((part) => Buffer.isBuffer(part));
+    const responses = await this.run(`UID SEARCH ${hasLiteral ? "CHARSET UTF-8 " : ""}`, ...(criteria.length ? spaced(criteria) : ["ALL"]));
+    return responses.flatMap((response) => /^\* SEARCH/i.test(response.line) ? response.line.slice(8).trim().split(/\s+/).filter(Boolean).map(Number) : []);
+  }
+
+  /** Fetches items of messages by UID: each message's items by their names in upper case. */
+  async fetch(uids: number[], items: string): Promise<Map<string, ImapValue>[]> {
+    if (!uids.length) return [];
+    const answers: Map<string, ImapValue>[] = [];
+    for (const response of await this.run(`UID FETCH ${uids.join(",")} (${items})`)) {
+      const values = tokens(response);
+      if (values[0] !== "*" || String(values[2]).toUpperCase() !== "FETCH" || !Array.isArray(values[3])) continue;
+      const pairs = values[3];
+      const map = new Map<string, ImapValue>();
+      for (let index = 0; index + 1 < pairs.length; index += 2) map.set(String(pairs[index]).toUpperCase(), pairs[index + 1]);
+      answers.push(map);
+    }
+    return answers;
+  }
+
+  async store(uids: number[], add: boolean, flag: string) {
+    if (uids.length) await this.run(`UID STORE ${uids.join(",")} ${add ? "+" : "-"}FLAGS.SILENT (${flag})`);
+  }
+
+  async append(folder: string, flags: string, message: Buffer) {
+    await this.run("APPEND ", astring(folder), ` (${flags}) `, message);
+  }
+
+  async logout() {
+    if (this.#closed) return;
+    await this.run("LOGOUT").catch(() => undefined);
+    this.#socket.destroy();
+  }
+
+  destroy() { this.#socket.destroy(); }
+}
+
+/** Parts with a space between each, as a command lists its arguments. */
+function spaced(parts: (string | Buffer)[]): (string | Buffer)[] {
+  return parts.flatMap((part, index) => index ? [" ", part] : [part]);
+}
+
+/** Connects and signs in. A refused sign-in throws SignInRefused; one that does not answer, ServerUnreachable. */
+export async function imapSession(server: ImapServer, user: string, password: string, timeoutMs = TIMEOUT_MS): Promise<ImapSession> {
+  let session: ImapSession | undefined;
+  const socket = await openSocket(server, async (plain) => { session = new ImapSession(plain); await session.greeting(); }, async () => {
+    await session!.run("STARTTLS");
+    // The plain session lets go of the socket, which TLS now wraps.
+    session!.release();
+  }, timeoutMs);
+  if (server.security === "starttls") session = new ImapSession(socket);
+  try {
+    await session!.login(user, password);
+  } catch (error) {
+    session!.destroy();
+    throw error;
+  }
+  return session!;
+}
+
+/** A date as IMAP's SEARCH takes it (RFC 3501, date): 1-Jan-2024. */
+export function searchDate(time: number): string {
+  const date = new Date(time);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${date.getUTCDate()}-${months[date.getUTCMonth()]}-${date.getUTCFullYear()}`;
+}

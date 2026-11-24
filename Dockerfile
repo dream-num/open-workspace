@@ -10,7 +10,7 @@
 #
 # Building the editors needs about 5 GB of memory: give Docker 8 GB.
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=24
 
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 WORKDIR /workspace

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
+import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -29,6 +30,7 @@ import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
 import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.ts";
 import { startSchedules } from "./schedule.ts";
+import { startTables } from "./tables.ts";
 
 /*
  * Flows across modules (W7, F1; docs/design/automation.md). A flow's starter is an event some module declares or
@@ -194,7 +196,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 export const automation: ServerModule = {
   manifest: {
     id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents)], configuration: automationSettings,
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents), ...Object.values(tableEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
@@ -249,8 +251,10 @@ export const automation: ServerModule = {
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
     const durable = startDurable({ repository, tasks, events, runner, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
+    // Flows that start on a table read it through the office module's capabilities, as whom they run as (F4).
+    const tables = startTables({ repository, registry, events, runner, blocked: settings.blocked, now, limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }) });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
     const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 
@@ -276,6 +280,8 @@ export const automation: ServerModule = {
     events.subscribe({
       name: "automation.documents", types: ["*"],
       async wants(event) {
+        // A table's record starts its flow through the table's watch, which publishes this event itself (tables.ts).
+        if (event.type === tableEvents.recordAdded.type) return false;
         for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
           const revision = flow.activeRevision !== undefined ? await repository.revision(flow.workspace, flow.id, flow.activeRevision) : undefined;
           const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
@@ -326,6 +332,7 @@ export const automation: ServerModule = {
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities] : []),
+        ...tables.capabilities,
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
         }, (input, context) => schedules.preview(input, context)),

@@ -42,6 +42,8 @@ export interface VerifyOptions {
   time?: ITimeService;
   /** The longest a run waits at one step, in days (`automation.waitDays`, F3). */
   waitDays?: number;
+  /** What a starter of a module's own finds, as the owner: a table starter reads its table (F4). */
+  starter?(context: ExecutionContext, definition: FlowDocument): Promise<FlowFinding[]>;
 }
 /** A finding of a step's own check; `path` is a JSON Pointer into the step's `with`. */
 export type StepFinding = Omit<FlowFinding, "pointer"> & { path?: string };
@@ -361,6 +363,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     }
   }
   await Promise.all(checks);
+  if (options.starter) findings.push(...await options.starter(context, definition));
   findings.sort((left, right) => (left.severity === right.severity ? 0 : left.severity === "error" ? -1 : 1));
   return { findings, functions };
 }

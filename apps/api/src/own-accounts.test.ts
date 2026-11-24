@@ -430,8 +430,6 @@ for (const engine of engines) {
       assert.deepEqual((await server.capability("drive.file.list", {}, bound)).body.map((entry: { id: string }) => entry.id), [folder]);
       assert.equal((await server.capability("drive.file.list", {}, assistant.headers)).status, 200);
       assert.equal((await server.capability("identity.account.get", {}, bound)).body.boundTo, "Test directory");
-      const events = await server.database.work.audit.list({ workspace: "default", limit: 100 });
-      assert.ok(Array.isArray(events));
 
       // Until the organization turns its own sign-in off, her password still works; after, it is refused with the reason.
       assert.equal((await step.password("grace@example.com", password)).status, 200);

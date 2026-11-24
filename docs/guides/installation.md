@@ -166,10 +166,9 @@ For development, `pnpm postgres` starts a PostgreSQL from the `embedded-postgres
 
 ## Backing up
 
-- **SQLite.** Stop the server and copy the whole data directory. A copy taken while the server writes may not open.
-- **PostgreSQL.** Back up the database with the tools for it, such as `pg_dump`, and the data directory with it. Keep the database and referenced file bytes from the same backup point.
-- **S3.** Stop the server and workers before capturing a consistent database and object backup. Include the full deployment prefix and restore it with the matching database and data directory. This includes SDK files and any sheet blocks in the bucket.
-- **The secret key**, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is backed up with them, and kept apart from the database's copies: without it the secrets kept in the database cannot be opened.
+`open-workspace backup` takes the database, the originals, the collaboration content, the configuration and, in an encrypted set, the secret key, as one consistent set while the server runs, and `open-workspace backup verify` checks a set. Restoring starts the server held until an administrator releases it, and applies again what a journal kept outside the machine (`WORKSPACE_JOURNAL`, required for an enterprise deployment) says was taken away after the backup. The steps are in [operations.md](operations.md).
+
+The secret key, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is kept apart from the backups unless they are encrypted: without it the secrets kept in the database cannot be opened.
 
 ## Copying file bytes to S3
 

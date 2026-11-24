@@ -79,6 +79,13 @@ In the workspace database, in both of its forms, every row with its workspace.
 - **Landing.** The `company` app says where a person starts (`AppManifest.landing`): `#/company` when they are in the audience, a release is published and `sites.home.landing` is on. It and the launcher ask `sites.home.check`, which answers for everyone and never refuses: a refusal is recorded in the audit log, and the launcher asks each time it opens. client-core asks when the page loads at the workspace's address without a page named, which is where signing in brings someone who asked for nothing.
 - **The audit.** Designating, the look, the navigation, the audience and the publishers are five commands, so the pipeline's record says who changed which. A publish or a restore of the company home's Site adds a record `sites.home.publish` or `sites.home.restore` with the Site as its resource, beside the pipeline's own.
 
+## Languages (G8)
+
+- **Declared with the draft.** `settings.languages` of a version: `supported` (canonical BCP 47 tags, at most 20), `default` among them and `routing`, `prefix` or `single`. It is part of the version, so a release fixes it and a restore brings it back. Without it a Site is as before: its pages say their own language.
+- **The visitor's language** (GLB-053). `POST /workspace-api/sites/frame` negotiates within `supported`, by platform/intl's `negotiate`, which never crosses a script: the language the visitor chose above the frame (`language`), else their resolved interface language, else their browser's `Accept-Language`, else `default`. A language the Site lacks is passed over for the next way of asking. The ticket keeps the language and how it was arrived at, so every file of the frame and `frame-info` answer the same. The author's own settings are never asked.
+- **Finding and marking a page** (GLB-044). With `prefix`, a path is looked for under `<tag>/` first, then as it is; with `single`, as it is. A page is served with `lang` and `dir` on its `html` element, unless it writes its own. A file of another language's folder is a file of the Site like any other: served only through a ticket, asked again of authorization at every request.
+- **Typed values** (GLB-042). `sites.binding.query` reads the workbook's settings as the visitor (`office.document.locale.get`) and works a date's serial out by its date system, 1900 or 1904; numbers stay numbers; text stays as written, never parsed by a language. The answer carries `format`. The bridge shows a number and a plain date with `Intl` in the page's `lang`, and keeps the value in the cell's `data-value`. A form takes a date as `2026-11-24` and refuses `01/12/2026`; a download is the same canonical CSV in every language.
+
 ## Interface
 
 The list of sites and the publish dialog follow Google Sites. The pages themselves are whatever the agent writes.
@@ -103,6 +110,11 @@ The rule for following a Google product, and the screens to capture, are in [doc
   - Whether a record added should take the formulas its last record computes. Built: yes, as a table's calculated column does, so that a submitted record and a tried one are the same
   - The inspection view, which shows which cells each element of a page is bound to, is not built
   - Losing access still shows on an open page by asking every four seconds; an event that reached the person losing access would replace it, and none exists
+- Languages (G8), built as said above and not settled by the documents:
+  - A date a form sends is still written into the sheet as ISO 8601 text: `office.range.append` takes text, numbers and booleans, and a serial number without the date format would show as a number. Writing a date cell needs the office module to take a number format with a value; the read side already turns a date cell into a plain date
+  - A visitor's resolved interface language counts as their settings even when it is the organization's default rather than their own choice, so it comes before their browser's: after signing in, saved settings win (GLB-014)
+  - Translating a Site's own texts, and translation caches, are not built; a Site's pages in each language are its author's
+  - Google Sites has no languages for a Site, so the Settings section and the choice above the frame follow the workspace's own dialogs and were not compared with a Google screen
 - Media kept in Drive and served as part of a release ([design](../../docs/design/sites.md#8-order-of-work))
 - The company home (S4), built as said above and not settled by the documents:
   - Whether the person who made the Site keeps anything when it is designated. Built: nothing, until an administrator names them a publisher or adds them to the shared drive (SITE-12's "keeps only the access an administrator gives")

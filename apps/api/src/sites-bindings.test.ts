@@ -106,7 +106,9 @@ test(`${database}: a list shows a sheet's bound fields to whoever may read the s
 
   // Eve reads the catalog herself, so the list shows her its two fields (SAT-15 step 1): over HTTP, over MCP and through the page's bridge.
   const expected = [{ "Device Name": "Laptop", Availability: "Free" }, { "Device Name": "Camera", Availability: "Out" }, { "Device Name": "Tripod", Availability: "Free" }];
-  const read = await ok("sites.binding.query", { site, binding: "equipment" }, eve);
+  const { format, ...read } = await ok("sites.binding.query", { site, binding: "equipment" }, eve);
+  // The values come with the workbook's own settings they were read by (G8), the same for every reader.
+  assert.equal(format.dateSystem, "1900");
   assert.deepEqual(read, { binding: bound.binding.id, fields: [{ header: "Device Name", type: "text" }, { header: "Availability", type: "text" }], records: expected, total: 3, page: 1, pageSize: 50 });
   const program = await app("Claude", eve);
   const viaMcp = await tool("sites_binding_query", { site, binding: "equipment", pageSize: 2, sort: { field: "Device Name" }, filters: [{ field: "Availability", operator: "equals", value: "free" }] }, program.headers);

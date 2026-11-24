@@ -137,6 +137,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
+    // Times in natural language read under an explicit frame (G8).
+    "copilot_time_resolve",
     // A person's choice of having answers read aloud; the reading itself needs a speech model (V5).
     "copilot_speech_get", "copilot_speech_set",
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).

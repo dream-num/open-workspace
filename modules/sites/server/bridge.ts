@@ -114,6 +114,18 @@ export const bridgeScript = String.raw`(() => {
     return element;
   };
   const shown = (value) => value === null || value === undefined ? "" : value === true ? "\u2713" : value === false ? "\u2013" : String(value);
+  // A value as the page's language writes it (G8, GLB-042): a number or a plain date by its type, the rest as text. The
+  // value itself stays on the cell, in data-value, and nothing is ever read back from what is shown.
+  const language = () => document.documentElement.lang || undefined;
+  function display(value, type) {
+    try {
+      if (type === "number" && typeof value === "number") return new Intl.NumberFormat(language()).format(value);
+      if (type === "date" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return new Intl.DateTimeFormat(language(), { dateStyle: "medium", timeZone: "UTC" }).format(new Date(value + "T00:00:00Z"));
+      }
+    } catch (error) { /* a language the browser does not know shows the value as it is */ }
+    return shown(value);
+  }
   const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, key) => key in values ? values[key] : whole);
   function message(host, text, kind) {
     host.replaceChildren(make("p", "workspace-message workspace-" + kind, text));
@@ -178,7 +190,12 @@ export const bridgeScript = String.raw`(() => {
         const body = table.createTBody();
         found.records.forEach((record) => {
           const row = body.insertRow();
-          found.fields.forEach((field) => { row.insertCell().textContent = shown(record[field.header]); });
+          found.fields.forEach((field) => {
+            const cell = row.insertCell();
+            const value = record[field.header];
+            cell.textContent = display(value, field.type);
+            if (value !== null && value !== undefined) cell.dataset.value = String(value);
+          });
         });
         const parts = [table];
         if (!found.records.length) parts.push(make("p", "workspace-message workspace-empty", texts.empty));

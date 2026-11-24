@@ -1,7 +1,8 @@
 import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
-import { addressProblem, siteFileType, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { addressProblem, directionOfTag, siteFileType, type LanguageRouting, type SiteLanguages, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { interfaceLanguages } from "@open-workspace/core/localization";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -314,10 +315,24 @@ export function NewPageDialog({ taken, onClose, onCreate }: { taken: string[]; o
 }
 
 /** Settings, as Google Sites lays them out: Navigation and Brand images here; the others are not part of a workspace Site. */
-export function SettingsDialog({ project, onClose, onSave }: { project: Project; onClose: () => void; onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null }) => Promise<void> }) {
+export function SettingsDialog({ project, onClose, onSave }: {
+  project: Project; onClose: () => void; onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null; languages: SiteLanguages | null }) => Promise<void>;
+}) {
   const t = useT();
   const title = useId();
-  const [section, setSection] = useState<"navigation" | "brand">("navigation");
+  const [section, setSection] = useState<"navigation" | "brand" | "languages">("navigation");
+  // The languages the Site's pages are written in (G8): the author's own language does not decide a visitor's.
+  const [supported, setSupported] = useState<string[]>(project.languages?.supported ?? []);
+  const [fallback, setFallback] = useState(project.languages?.default ?? "");
+  const [routing, setRouting] = useState<LanguageRouting>(project.languages?.routing ?? "prefix");
+  const offered = [...new Set([...interfaceLanguages.map((entry) => entry.tag), ...supported])];
+  const nameOf = (tag: string) => interfaceLanguages.find((entry) => entry.tag === tag)?.name ?? tag;
+  const toggle = (tag: string, on: boolean) => {
+    const next = on ? [...supported, tag] : supported.filter((other) => other !== tag);
+    setSupported(next);
+    if (!next.includes(fallback)) setFallback(next[0] ?? "");
+  };
+  const languages: SiteLanguages | null = supported.length ? { supported, default: fallback || supported[0], routing } : null;
   const [items, setItems] = useState(project.navigation);
   const [logo, setLogo] = useState(project.logo ?? "");
   const images = project.files.filter((file) => file.type.startsWith("image/")).map((file) => file.path);
@@ -328,6 +343,7 @@ export function SettingsDialog({ project, onClose, onSave }: { project: Project;
       <nav aria-label={t("sites.settings")}>
         <button type="button" aria-current={section === "navigation"} onClick={() => setSection("navigation")}>{t("sites.settingsNavigation")}</button>
         <button type="button" aria-current={section === "brand"} onClick={() => setSection("brand")}>{t("sites.settingsBrand")}</button>
+        <button type="button" aria-current={section === "languages"} onClick={() => setSection("languages")}>{t("sites.settingsLanguages")}</button>
         <button type="button" disabled title={t("sites.customDomainsUnavailable")}>{t("sites.settingsDomains")}</button>
         <button type="button" disabled title={t("sites.analyticsUnavailable")}>{t("sites.settingsAnalytics")}</button>
       </nav>
@@ -344,6 +360,25 @@ export function SettingsDialog({ project, onClose, onSave }: { project: Project;
           </li>)}
         </ul>
         <button type="button" className="ss-add" disabled={!pages.length} onClick={() => setItems([...items, { label: t("sites.newItem"), target: { page: pages[0] } }])}><Plus size={18}/>{t("sites.addItem")}</button>
+      </div> : section === "languages" ? <div>
+        <p className="ss-note">{t("sites.languagesHint")}</p>
+        <fieldset className="ss-languages">
+          <legend>{t("sites.languagesSupported")}</legend>
+          {offered.map((tag) => <label key={tag}>
+            <input type="checkbox" checked={supported.includes(tag)} onChange={(event) => toggle(tag, event.target.checked)}/>
+            <span lang={tag} dir={directionOfTag(tag)}>{nameOf(tag)}</span> <small>{tag}</small>
+          </label>)}
+        </fieldset>
+        <label className="ss-label" htmlFor={`${title}-default`}>{t("sites.languagesDefault")}</label>
+        <select id={`${title}-default`} value={fallback} disabled={!supported.length} onChange={(event) => setFallback(event.target.value)}>
+          {supported.map((tag) => <option key={tag} value={tag}>{nameOf(tag)}</option>)}
+        </select>
+        <label className="ss-label" htmlFor={`${title}-routing`}>{t("sites.languagesRouting")}</label>
+        <select id={`${title}-routing`} value={routing} disabled={!supported.length} onChange={(event) => setRouting(event.target.value as LanguageRouting)}>
+          <option value="prefix">{t("sites.routing.prefix")}</option>
+          <option value="single">{t("sites.routing.single")}</option>
+        </select>
+        {!supported.length && <p className="ss-note">{t("sites.languagesNone")}</p>}
       </div> : <div>
         <label className="ss-label" htmlFor={`${title}-logo`}>{t("sites.logo")}</label>
         <select id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
@@ -355,7 +390,7 @@ export function SettingsDialog({ project, onClose, onSave }: { project: Project;
     </div>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" onClick={() => void onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null })}>{t("sites.save")}</button>
+      <button type="button" className="primary" onClick={() => void onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null, languages })}>{t("sites.save")}</button>
     </div>
   </Modal>;
 }

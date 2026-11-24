@@ -44,6 +44,20 @@ Needs: S1, W13, W15.
 
 Proves: SAT-13, in `apps/api/src/company-home.test.ts` and `tests/company-home.spec.ts`.
 
+## G8: A Site's languages
+
+Needs: G3, G6, S2. Requirements: GLB-053, GLB-042, GLB-044, GLB-057.
+
+1. The contracts: `SiteLanguages`, a language's direction from its tag, the visitor's language in `SiteInfo`, `BoundFormat` (`contracts/index.ts`). Done.
+2. The server: languages checked and kept with the draft's version (`server/drafts.ts`), the visitor's language negotiated within the Site's and kept in the frame's ticket, a page found in its language's folder and marked with `lang` and `dir` (`server/languages.ts`, `server/origin.ts`); bound dates read by the workbook's date system, with its settings as `format` (`server/bindings.ts`); the bridge shows typed values in the page's language. Done.
+3. The page: Settings › Languages, and the visitor's choice above the frame. Done, not compared with Google Sites, which has no languages for a Site.
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| GAT-29 | A multilingual site views, edits and exports bound sheet data: the author's and visitors' languages independent, data types and ranges right, static resources never bypass permissions | `apps/api/src/sites-languages.test.ts` on both databases, `server/languages.test.ts`; `tests/sites-languages.spec.ts`, written and not run |
+
+Left: dates written into a sheet as date cells (the office module's `office.range.append` takes no number format yet, so a form's date is kept as its ISO text); translation of a Site's own texts by the workspace; G10's support matrix line for Sites.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

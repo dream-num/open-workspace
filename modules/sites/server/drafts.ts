@@ -4,10 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  addressProblem, defaultTheme, HOME_PAGE, sitePathProblem, siteFileType, siteThemes,
-  type DataBinding, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
+  addressProblem, defaultTheme, HOME_PAGE, languageRoutings, MOST_SITE_LANGUAGES, sitePathProblem, siteFileType, siteThemes,
+  type DataBinding, type SiteLanguages, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import type { Events } from "@open-workspace/server-core/events";
+import { canonicalize } from "@open-workspace/intl/negotiate";
 import type { SiteSettings, SitesRepository, StoredProject, StoredRelease, StoredVersion } from "./repository.ts";
 
 /*
@@ -29,13 +30,16 @@ export interface DraftChange {
   files?: SiteFileInput[];
   put?: SiteFileInput[];
   remove?: string[];
-  settings?: Partial<Omit<SiteSettings, "bindings">>;
+  settings?: SettingsChange;
   /**
    * The draft's bindings to sheets, all of them. Only the binding capabilities give this, after checking the person's
    * access to each workbook (bindings.ts): `settings` never carries bindings, whoever sends it.
    */
   bindings?: DataBinding[];
 }
+
+/** How a change names a Site's settings: `languages: null` takes the declaration away. */
+export type SettingsChange = Partial<Omit<SiteSettings, "bindings" | "languages">> & { languages?: SiteLanguages | null };
 
 export interface Limits { bytes: number; files: number; uploadBytes?: number }
 
@@ -85,8 +89,35 @@ export function checkedNavigation(items: unknown): SiteNavigationItem[] {
   });
 }
 
-function checkedSettings(base: SiteSettings, change: Partial<Omit<SiteSettings, "bindings">>): SiteSettings {
+/**
+ * A Site's languages as given, checked (G8, GLB-053): well-formed tags, written the canonical way, the default among
+ * them. A tag is also the folder its pages are under with `prefix`, which a canonical tag can always be.
+ */
+export function checkedLanguages(given: unknown): SiteLanguages {
+  const value = given as Partial<SiteLanguages> | null;
+  const wrong = (message: string) => new WorkspaceError("invalid_input", message, { detail: { fields: ["settings.languages"] } });
+  if (!value || typeof value !== "object" || !Array.isArray(value.supported)) throw wrong("A Site's languages are a list of supported languages, a default among them and a routing.");
+  if (!value.supported.length || value.supported.length > MOST_SITE_LANGUAGES) throw wrong(`A Site declares 1 to ${MOST_SITE_LANGUAGES} languages.`);
+  const supported: string[] = [];
+  for (const tag of value.supported) {
+    const canonical = typeof tag === "string" ? canonicalize(tag) : undefined;
+    if (!canonical) throw wrong(`"${String(tag)}" is not a language tag, such as en-US or zh-CN.`);
+    if (supported.includes(canonical)) throw wrong(`${canonical} is listed twice.`);
+    supported.push(canonical);
+  }
+  const fallback = typeof value.default === "string" ? canonicalize(value.default) : undefined;
+  if (!fallback || !supported.includes(fallback)) throw wrong("The default language is one of the supported languages.");
+  const routing = value.routing ?? "prefix";
+  if (!languageRoutings.includes(routing)) throw wrong(`Routing is one of ${languageRoutings.join(", ")}.`);
+  return { supported, default: fallback, routing };
+}
+
+function checkedSettings(base: SiteSettings, change: SettingsChange): SiteSettings {
   const next = { ...base };
+  if ("languages" in change) {
+    if (change.languages === null || change.languages === undefined) delete next.languages;
+    else next.languages = checkedLanguages(change.languages);
+  }
   if ("theme" in change) next.theme = checkedTheme(change.theme ?? null);
   if ("navigation" in change) next.navigation = checkedNavigation(change.navigation ?? []);
   if ("logo" in change) {

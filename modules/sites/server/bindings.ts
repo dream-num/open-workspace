@@ -4,7 +4,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   BINDING_NAME, bindingFieldTypes, bindingOperations, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, SUBMISSION_ID,
   type BindingAccess, type BindingField, type BindingOperation, type BindingProblem, type BindingState, type BindingTarget, type BindingView,
-  type BindingWatch, type BoundExport, type BoundFilter, type BoundQuery, type BoundRecords, type BoundSubmission, type BoundTrial, type BoundValue, type DataBinding,
+  type BindingWatch, type BoundExport, type BoundFilter, type BoundFormat, type BoundQuery, type BoundRecords, type BoundSubmission, type BoundTrial, type BoundValue, type DataBinding,
 } from "@open-workspace/sites-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -74,6 +74,7 @@ const READ = "office.range.read";
 const APPEND = "office.range.append";
 const NAME = "office.range.name";
 const TRY = "office.range.try";
+const LOCALE = "office.document.locale.get";
 
 const noAccess = "The data shown here is kept in a sheet that has not been shared with you. Ask the sheet's owner for access.";
 const noEdit = "Adding a record here needs permission to edit the sheet it is kept in, which you have not been given. Ask the sheet's owner to let you edit it. Access to this one form alone cannot be given yet.";
@@ -91,15 +92,19 @@ const needsRepair = (binding: DataBinding, problem: BindingProblem, message = re
 
 const targetInput = (target: BindingTarget) => "table" in target ? { table: target.table.id } : { name: target.name.id };
 
-/** A date as a sheet keeps it, a number of days since 1899-12-30, as the date it is. */
-const serialDate = (serial: number) => new Date(Math.round((serial - 25569) * 86_400_000)).toISOString().slice(0, 10);
+/**
+ * A date as a sheet keeps it, a serial number of days, as the date it is, by the workbook's own date system (G8,
+ * GLB-041): 25569 is 1970-01-01 in the 1900 system and 24107 in the 1904 one.
+ */
+const serialDate = (serial: number, system: BoundFormat["dateSystem"] = "1900") =>
+  new Date(Math.round((serial - (system === "1904" ? 24107 : 25569)) * 86_400_000)).toISOString().slice(0, 10);
 
-/** What a cell holds, as a field of its type shows it. */
-function shown(value: BoundValue, type: BindingField["type"]): BoundValue {
+/** What a cell holds, as a field of its type shows it: typed, never read back from what a sheet displays (GLB-042). */
+function shown(value: BoundValue, type: BindingField["type"], system?: BoundFormat["dateSystem"]): BoundValue {
   if (value === null || value === "") return null;
   if (type === "number") return value;
   if (type === "boolean") return typeof value === "boolean" ? value : /^(true|yes|1)$/i.test(String(value));
-  if (type === "date") return typeof value === "number" ? serialDate(value) : String(value);
+  if (type === "date") return typeof value === "number" ? serialDate(value, system) : String(value);
   return typeof value === "boolean" ? value : String(value);
 }
 
@@ -161,6 +166,18 @@ export function bindings(options: BindingsOptions) {
   }
 
   const bindingsOf = (version: StoredVersion): DataBinding[] => version.settings.bindings ?? [];
+
+  /**
+   * The workbook's own settings, read as the caller (G8): its date system decides what a serial is, and its locale is
+   * said with the values so that a page shows them in its visitor's format. Unknown where they cannot be read.
+   */
+  async function formatOf(context: ExecutionContext, binding: DataBinding): Promise<BoundFormat | undefined> {
+    if (!registry?.definitions().some((definition) => definition.id === LOCALE)) return undefined;
+    const { idempotencyKey: _outer, ...caller } = context;
+    const found = await registry.execute(LOCALE, { id: binding.source.id }, caller).catch(() => undefined) as
+      { dateSystem: "1900" | "1904" | null; contentLanguage: string; calculationLocale: string; calculationTimeZone: string } | undefined;
+    return found && { dateSystem: found.dateSystem ?? "1900", contentLanguage: found.contentLanguage, calculationLocale: found.calculationLocale, calculationTimeZone: found.calculationTimeZone };
+  }
 
   /**
    * The version whose bindings a call works with, once the caller may see it: the release the Site's address serves
@@ -241,13 +258,14 @@ export function bindings(options: BindingsOptions) {
     const filters = (query.filters ?? []).map((filter) => ({ filter, field: visibleFields(binding, [filter.field], "filtered by")[0] }));
     const sort = query.sort ? { field: visibleFields(binding, [query.sort.field], "sorted by")[0], descending: query.sort.direction === "descending" } : undefined;
     const range = await rangeOf(context, binding);
+    const format = await formatOf(context, binding);
     const needed = [...new Set([...fields, ...filters.map((entry) => entry.field), ...(sort ? [sort.field] : [])])];
     const at = new Map(columnsOf(binding, range.headers, needed).map(({ field, column }) => [field.header, column]));
-    const value = (row: BoundValue[], field: BindingField) => shown(row[at.get(field.header)!] ?? null, field.type);
+    const value = (row: BoundValue[], field: BindingField) => shown(row[at.get(field.header)!] ?? null, field.type, format?.dateSystem);
     let rows = range.rows.filter((row) => row.some((cell) => cell !== null && cell !== ""));
     rows = rows.filter((row) => filters.every(({ filter, field }) => passes(value(row, field), filter)));
     if (sort) rows = [...rows].sort((left, right) => compared(value(left, sort.field), value(right, sort.field)) * (sort.descending ? -1 : 1));
-    return { fields, rows: rows.map((row) => Object.fromEntries(fields.map((field) => [field.header, value(row, field)]))) };
+    return { fields, format, rows: rows.map((row) => Object.fromEntries(fields.map((field) => [field.header, value(row, field)]))) };
   }
 
   /**
@@ -492,9 +510,9 @@ export function bindings(options: BindingsOptions) {
       for (const filter of query.filters ?? []) {
         if (!(filterOperators as readonly string[]).includes(filter.operator)) throw new WorkspaceError("invalid_input", `A filter's operator is one of ${filterOperators.join(", ")}.`);
       }
-      const { fields, rows } = await records(context, binding, query);
+      const { fields, rows, format } = await records(context, binding, query);
       return {
-        binding: binding.id, fields: fields.map(({ header, type }) => ({ header, type })), records: rows.slice((page - 1) * pageSize, page * pageSize),
+        binding: binding.id, fields: fields.map(({ header, type }) => ({ header, type })), ...(format ? { format } : {}), records: rows.slice((page - 1) * pageSize, page * pageSize),
         total: rows.length, page, pageSize,
       };
     },

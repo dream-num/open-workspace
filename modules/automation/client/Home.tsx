@@ -6,6 +6,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { CircleAlert, CirclePause, Play, Plus, Users } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { scheduleLine } from "./Chart";
 
 /*
  * Discover, My flows and Activity (FLW-001), after Workspace Studio's pages: start a new flow; one's own flows and those shared, on or off, with their last runs; and the runs, newest first,
@@ -48,7 +49,8 @@ export function Discover({ compact }: { compact?: boolean }) {
 
 /** What a flow's starter is, in a few words. */
 export function starterLine(flow: FlowView, t: (id: string) => string) {
-  const schedule = flow.definition.schedule as { on?: { one?: { with?: { type?: string } } } } | undefined;
+  const schedule = flow.definition.schedule as { cron?: string; on?: { one?: { with?: { type?: string } } } } | undefined;
+  if (typeof schedule?.cron === "string") return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
 }
 

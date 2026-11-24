@@ -227,6 +227,8 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
         if (held && performance.now() - held.at >= 320) active.current?.stop("send");
       }}
       onPointerCancel={() => { if (gesture.current) cancel(); gesture.current = undefined; suppressClick.current = false; }}
+      // A finger held on the microphone speaks; it does not ask for the browser's menu, which would end the hold.
+      onContextMenu={event => { if (gesture.current) event.preventDefault(); }}
       onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } begin(); }}>
       <Mic aria-hidden="true" size={22} />
     </button>

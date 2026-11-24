@@ -7,6 +7,7 @@
   "exports": {
     "./business": "./src/business.ts",
     "./context": "./src/context.ts",
+    "./fonts": "./src/fonts.ts",
     "./format": "./src/format.ts",
     "./icalendar": "./src/icalendar.ts",
     "./messages": "./src/messages.ts",

@@ -167,7 +167,7 @@ const settingProperties: Record<string, JsonSchema> = {
 const protectedPlaceSchema: JsonSchema = {
   type: "object", required: ["type", "id", "approvers", "reverifyHours", "exportVerify", "approvalDays", "by", "at"],
   properties: {
-    ...placeSchema.properties, ...settingProperties, name: { type: "string" }, kind: { type: "string", description: "project for a Team Drive, folder, or the file's kind." },
+    type: { type: "string", description: "The resource's type, such as drive.file." }, id: { type: "string" }, ...settingProperties, name: { type: "string" }, kind: { type: "string", description: "project for a Team Drive, folder, or the file's kind." },
     driveId: { type: "string", description: "The Team Drive it is in." }, by: { type: "string", description: "Who protected it." }, at: { type: "number" },
   },
 };

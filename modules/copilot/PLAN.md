@@ -107,6 +107,21 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 
 Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
 
+## WA4: The agent and flows
+
+Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md). With `modules/automation` (its PLAN.md, WA4).
+
+1. The contracts: the step `copilot.agent.step`, the approval rule, the routine of repeated work, the outcome `decided`, an activity's sources, a flow as a source. Done: `contracts/proactive.ts`
+2. Background runs narrowed to tools, asked for an answer of a shape, with a turn and a time limit. Done: `server/runs.ts`
+3. `FLOW_AGENTS` (deciding when a flow runs), the agent step, proposing flows for repeated work, approvals by rule, `copilot.approvals.get` and `.set`. Done: `server/flows.ts`, `server/flows.test.ts`
+4. The page: decisions with their sources and the flow, work in a flow, the approval rule on the Agent page. Done, not compared with Workspace Studio (docs/ui/copilot.md)
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-14 | A flow on the agent's judgment: asked only when the contract or its thread changes; once both hold, proposed under For me; reasons and sources in the activity list | `server/flows.test.ts`, `modules/automation/server/judgment.test.ts`, `apps/api/src/agent-flows.test.ts`; `tests/agent-flows.spec.ts`, written and not run |
+| WAT-15 | A step's title and three points reach the next step; only the tools the step named | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts`; `tests/agent-flows.spec.ts` for the step in the editor |
+| WAT-16 | The same post three Fridays running: a flow proposed, saved off, nothing run | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts` |
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

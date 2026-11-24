@@ -65,6 +65,17 @@ Needs: F3, X1 (and X6 for connections).
 
 Proves: F4's scenarios, and AGT-10 and AGT-11 for a step to an outside agent, in `apps/api/src/flows-tables-agents.test.ts`, on both databases, over HTTP and MCP; AGT-10 and AGT-11 passed with X6 in `apps/api/src/connections.test.ts`.
 
+## WA4: The Workspace Agent and flows
+
+Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md). With `modules/copilot` (its PLAN.md, WA4).
+
+1. The port `FLOW_AGENTS` in the server core; the contracts in `contracts/judgment.ts`, the typed answer of the agent step, the agent on an answered decision, `schedule.on.any` in the definition's type, by addition. Done
+2. What a flow on its agent's judgment watches and decided, on both databases (migration 186, `automation_agent_watches`), with the repository's contract tests. Done
+3. The checks, the watch armed and disarmed, the question at the end of a burst, the run started, planned or left, `automation.judgment.list` and `automation.flow.judged`. Done: `server/judgment.ts`, `server/judgment.test.ts`
+4. The starter "When my agent decides" and the step "Ask my agent" in the editor, what the agent decided on the flow's page. Done; the browser test `tests/agent-flows.spec.ts` is written
+
+Proves: WAT-14 to WAT-16 and an approval by rule in `apps/api/src/agent-flows.test.ts`, on both databases, over HTTP and MCP.
+
 ## G4: Schedules in a named time zone
 
 Needs: F1, G1, G2.

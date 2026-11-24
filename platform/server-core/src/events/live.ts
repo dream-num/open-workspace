@@ -15,8 +15,10 @@ import { NO_ORGANIZATION } from "../module.ts";
  * sent, and what one that reconnects missed. The transport is someone else's: apps/api serves it as a WebSocket and
  * hands each connection over as a `LivePeer`.
  *
- * - Events come from a `LiveSource`: this process's bus, which tells of each event once its change has committed
- *   (bus.ts). Several machines feed the same interface from the bus between them later (N3).
+ * - Events come from a `LiveSource`: the events of bus.ts, which tell of each event once its change has committed, on
+ *   this machine or, through the bus between machines, on another (N3). When the bus between machines comes back after
+ *   being down, the source says since when (`missed`), and each organization with connections is read from the outbox
+ *   from a little before then: what was committed meanwhile is sent once, as if it had arrived live (CL-06).
  * - Each event is sent only to connections that subscribed to its type, in its organization, whose principal may
  *   read what it is about: the event definition's `resource`, with the event's `subject` as its id, asked of the
  *   authorization service once for each principal and every event, so access taken away stops what is sent at
@@ -28,7 +30,11 @@ import { NO_ORGANIZATION } from "../module.ts";
  */
 
 /** Where committed events come from. */
-export interface LiveSource { listen(listener: (event: EventEnvelope) => void): () => void }
+export interface LiveSource {
+  listen(listener: (event: EventEnvelope) => void): () => void;
+  /** Says since when events committed elsewhere may not have been heard (N3). */
+  missed?(listener: (since: number) => void): () => void;
+}
 
 /** What the outbox keeps, newest first: what a connection that reconnects missed. */
 export interface LiveHistory { list(filter: { workspace: string; before?: string; limit: number }): Promise<EventEnvelope[]> }
@@ -81,6 +87,11 @@ const CLOSE = { normal: 1000, goingAway: 1001, refused: 1008, behind: 1013 } as 
 const REMEMBERED = 1000;
 /** How the outbox is read when resuming. */
 const PAGE = 200;
+/**
+ * How far before the bus went down the outbox is read again after it comes back: an event's time is its publisher's
+ * clock, and one committed just before may have been relayed after. What was sent already is not sent twice.
+ */
+const CATCH_UP_MARGIN_MS = 10_000;
 
 interface Connection {
   id: string;
@@ -126,7 +137,9 @@ export function createLiveHub(options: {
   // The source is listened to while a connection is open, and not otherwise: confirming events costs a transaction.
   function listenWhileOpen() {
     if (connections.size && !stopListening) {
-      stopListening = options.source.listen(deliver);
+      const stopEvents = options.source.listen(deliver);
+      const stopMissed = options.source.missed?.((since) => void catchUp(since).catch(log));
+      stopListening = () => { stopEvents(); stopMissed?.(); };
     } else if (!connections.size && stopListening) {
       stopListening();
       stopListening = undefined;
@@ -237,6 +250,35 @@ export function createLiveHub(options: {
           for (const connection of readers) sendEvent(connection, event);
         });
       }
+    }
+  }
+
+  /**
+   * What every connection may have missed while the bus between machines was down, from the outbox, oldest first, as
+   * if it had arrived live; an organization where too much happened is told to reload instead.
+   */
+  async function catchUp(since: number) {
+    const from = since - CATCH_UP_MARGIN_MS;
+    for (const workspace of new Set([...connections].map((connection) => connection.workspace))) {
+      const missed: EventEnvelope[] = [];
+      let before: string | undefined;
+      let ended = false;
+      while (!ended && missed.length <= maxReplay) {
+        const page = await options.history.list({ workspace, ...(before ? { before } : {}), limit: PAGE });
+        for (const event of page) {
+          if (Date.parse(event.time) < from) { ended = true; break; }
+          missed.push(event);
+        }
+        if (page.length < PAGE) break;
+        before = page[page.length - 1].id;
+      }
+      if (missed.length > maxReplay) {
+        for (const connection of [...connections]) {
+          if (connection.workspace === workspace) send(connection, { type: "reset", reason: "Too much happened while the workspace's machines could not reach each other. Reload what it shows." });
+        }
+        continue;
+      }
+      for (const event of missed.reverse()) deliver(event);
     }
   }
 

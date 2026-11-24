@@ -104,6 +104,10 @@ const weekDayNames = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"
 const two = (value: number) => String(value).padStart(2, "0");
 const dayNumber = (date: string) => { const [year, month, day] = date.split("-").map(Number); return Date.UTC(year, month - 1, day) / DAY; };
 
+/** What tells one piece of repeated work from another: the event, where it was done and what, whatever its spaces and case. */
+export const repeatKey = (type: string, where: string, what: string) =>
+  createHash("sha256").update(`${type}\n${where}\n${what.replace(/\s+/g, " ").toLowerCase()}`).digest("hex").slice(0, 32);
+
 /** Whether the last times seen are the same weekday in weeks running: "three Fridays running" (WAT-16). */
 export function repeatedWeekly(seen: RepeatedWork["seen"], times = REPEATS_FOR_A_FLOW): boolean {
   if (seen.length < times) return false;
@@ -396,7 +400,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
     } catch { return; }
     if (!what) return;
     const timeZone = (await workingHours(registry, context, now())).timeZone;
-    const key = createHash("sha256").update(`${event.type}\n${where}\n${what.replace(/\s+/g, " ").toLowerCase()}`).digest("hex").slice(0, 32);
+    const key = repeatKey(event.type, where, what);
     const happened = Date.parse(event.time);
     const seen: { work?: RepeatedWork; due: boolean } = { due: false };
     await changeWork(event.workspace, person, (current) => {

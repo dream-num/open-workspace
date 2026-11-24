@@ -6,6 +6,7 @@
   "description": "Copilot on the server: context, profiles, runs, and the agent provider pi",
   "exports": {
     ".": "./index.ts",
+    "./flows": "./flows.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"

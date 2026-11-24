@@ -150,7 +150,10 @@ copilotScenario("each person is offered an agent of their own with a name from t
   // Each change is an event.
   const events = (await ok<{ type: string; data: { changed?: string[] } }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.agent."));
   assert.equal(events.filter((event) => event.type === "copilot.agent.created").length, 3);
-  assert.deepEqual(events.filter((event) => event.type === "copilot.agent.changed").map((event) => event.data.changed!.join(",")).sort(), ["face", "face", "name", "name,persona,face"]);
+  // Ada's agent was first given a name drawn at random from the list, which is Mochi one time in twelve: then naming it
+  // Mochi changes only its persona and its face.
+  const namedChange = first.name === "Mochi" ? "persona,face" : "name,persona,face";
+  assert.deepEqual(events.filter((event) => event.type === "copilot.agent.changed").map((event) => event.data.changed!.join(",")).sort(), ["face", "face", "name", namedChange].sort());
   // Administrators see every agent with its state; a member does not.
   const agents = await ok<Agent[]>("copilot.agent.list", {}, ada);
   assert.deepEqual(agents.map((agent) => agent.label).sort(), ["Mochi Two · ada's agent", `${bobs.name} · bob's agent`, "Tofu · grace's agent"].sort());

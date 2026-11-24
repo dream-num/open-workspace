@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import {
   checkIfTask, exportAs, insertTask, loopTask, moveTask, readFlow, removeTask, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
+import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, CircleAlert, CircleCheck, FlaskConical, GitBranch, History, Repeat, Search, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, CircleAlert, CircleCheck, FlaskConical, GitBranch, History, Repeat, Search, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useLoaded, usePolling } from "./api";
-import { appOfModule, Chart, STARTER, stepTitle } from "./Chart";
+import { appOfModule, Chart, STARTER, stepName, stepTitle } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { StepPanel } from "./StepPanel";
 
@@ -262,12 +263,15 @@ function AddStep({ functions, onClose, onChoose }: {
   const search = useRef<HTMLInputElement>(null);
   const words = query.trim().toLowerCase();
   const matches = (text: string) => !words || text.toLowerCase().includes(words);
-  const others = functions.filter((fn) => matches(`${fn.id} ${fn.description} ${stepTitle(fn.name)}`));
+  // The steps that ask a model have a section and names of their own. One whose feature the organization turned off is
+  // not offered at all (FLW-016); one that only lacks a model is shown with the reason.
+  const ai = functions.filter((fn) => isAiStep(fn.id) && fn.availability.state !== "not_enabled" && matches(`${stepName(fn.name, t)} ${t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`)} ${fn.id}`));
+  const others = functions.filter((fn) => !isAiStep(fn.id) && matches(`${fn.id} ${fn.description} ${stepTitle(fn.name)}`));
   const modules = [...new Set(others.map((fn) => fn.id.split(".")[0]))];
-  const option = (fn: FlowFunction, label: string) => <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
+  const option = (fn: FlowFunction, label: string, line = fn.description.split(". ")[0], icon?: ReactNode) => <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
     title={fn.availability.state !== "ready" ? fn.availability.reason : fn.description} onClick={() => onChoose({ kind: "call", fn })}>
-    <span className="fl-option-title">{label}</span>
-    <span className="fl-option-line">{fn.availability.state !== "ready" ? fn.availability.reason ?? t("flows.add.unavailable") : fn.description.split(". ")[0]}</span>
+    <span className="fl-option-title">{icon}{label}</span>
+    <span className="fl-option-line">{fn.availability.state !== "ready" ? fn.availability.reason ?? t("flows.add.unavailable") : line}</span>
   </button>;
   return <Modal className="fl-add" labelledBy="fl-add-title" onClose={onClose} focus={search}>
     <div className="fl-add-head">
@@ -280,6 +284,10 @@ function AddStep({ functions, onClose, onChoose }: {
         <h3>{t("flows.add.logic")}</h3>
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "checkIf" })}><span className="fl-option-title"><GitBranch size={18}/>{t("flows.step.checkIf")}</span><span className="fl-option-line">{t("flows.add.checkIfLine")}</span></button>
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "loop" })}><span className="fl-option-title"><Repeat size={18}/>{t("flows.step.forEach")}</span><span className="fl-option-line">{t("flows.add.loopLine")}</span></button>
+      </section>}
+      {ai.length > 0 && <section aria-label={t("flows.ai.group")}>
+        <h3>{t("flows.ai.group")}</h3>
+        {ai.map((fn) => option(fn, stepName(fn.name, t), t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`), <Sparkles size={18}/>))}
       </section>}
       {modules.map((module) => {
         const app = appOfModule(module);

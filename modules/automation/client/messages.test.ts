@@ -9,9 +9,10 @@ const chinese: Record<string, string> = catalog;
 test("The Flows app's Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));
   assert.deepEqual(await compareCatalogs(english, own), []);
-  // The others translate the names kept in English beside the code: the app, the kind of file, the Admin page.
+  // The others translate the names kept in English beside the code: the app, the kind of file, the Admin page, and
+  // the templates of Discover, whose English the server ships with them.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^flows\.(app|kind|admin)\./);
+    assert.match(id, /^flows\.(app|kind|admin|template)\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

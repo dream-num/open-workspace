@@ -34,8 +34,13 @@ Proves: AGT-10, AGT-11.
 
 Needs: F1.
 
-1. A model drafts a definition from the capabilities the person can see; the person confirms
-2. AI steps with a declared output
+1. The contracts in `contracts/ai.ts`: the AI steps with the shape each declares, the plan a model drafts a flow as, the templates. Done
+2. AI steps with a declared output, asked of the models module by the uses the manifest declares, their answers checked before a later step reads them. Done: `server/ai.ts`, `server/ai.test.ts`
+3. A model drafts a plan from the capabilities the person may use in flows; the server builds the definition, checks it and answers a proposal; the person saves it and turns it on. The templates are plans built the same way. Done: `server/draft.ts`, `server/draft.test.ts`
+4. Discover's box to describe a flow and its templates, the AI steps in the picker by name, a Decide step's answer in a run. Done; the browser test `tests/flows-ai.spec.ts` is written
+5. Running from Copilot with @: through `automation.flow.list` and `automation.flow.run`, which are tools of Copilot as of any agent. Done for the capabilities; a list of flows under @ in Copilot's composer is Copilot's to add ([DESIGN.md](DESIGN.md#open))
+
+Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts`, on both databases; FAT-10 passed with F1. FAT-14 waits for skills (WA6).
 
 ## F3: Durable
 

@@ -1,11 +1,12 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
+import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
 import { readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
 import { appName, apps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
-import { Bolt, ChevronDown, ChevronRight, CircleAlert, GitBranch, GripVertical, Info, Play, Plus, Repeat } from "@open-workspace/client-core/ui/icons";
+import { Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, GitBranch, GripVertical, Info, Play, Plus, Repeat } from "@open-workspace/client-core/ui/icons";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -47,6 +48,12 @@ export function stepTitle(fn: string) {
   const parts = id.split(".");
   const verb = parts[parts.length - 1];
   return `${verb[0].toUpperCase()}${verb.slice(1)} ${parts.slice(1, -1).join(" ")}`;
+}
+
+/** A step's words for a person: an AI step by its own name (Extract, Decide), any other by its capability's. */
+export function stepName(fn: string, t: (id: string) => string) {
+  const id = fn.split(":")[0];
+  return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
 }
 
 /** The app a module's steps are shown with: the one whose service it is. */
@@ -171,10 +178,11 @@ export function Chart(props: ChartProps) {
     const id = node.function.split(":")[0];
     const module = id.split(".")[0];
     const app = appOfModule(module);
-    const icon = app ? <ProductIcon kind={app.id} size={24}/> : <Bolt size={20}/>;
+    const ai = isAiStep(id);
+    const icon = ai ? <Sparkles size={20}/> : app ? <ProductIcon kind={app.id} size={24}/> : <Bolt size={20}/>;
     const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
     const line = Object.entries(input).slice(0, 2).map(([key, value]) => `${key}: ${valueLine(value, t)}`).join(" · ");
-    return card(node, icon, stepTitle(fn?.name ?? node.function), app ? appName(app) : module, line.slice(0, 120));
+    return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : app ? appName(app) : module, line.slice(0, 120));
   };
 
   const sequence = (list: FlowNode[], at: string): ReactNode[] => [

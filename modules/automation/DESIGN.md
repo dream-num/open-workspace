@@ -86,6 +86,53 @@ Secrets follow [decision 0012](../../docs/decisions/0012-settings-and-secrets.md
 
 **In the page.** Admin › Apps › Connections for flows lists what waits for approval and the connections, adds and changes them in a dialog, tests, rotates the signing secret and removes; the step's panel chooses the connection and the operation by name; Activity and a run's page say what a run waits for, and an administrator who reads the run can answer there. Measures and what was not compared are in [docs/ui/flows.md](../../docs/ui/flows.md#connections).
 
+## Words and AI
+
+Built with F2 ([FLW-010, FLW-013, FLW-016](../../docs/requirements-flows.md); FAT-02, FAT-07, FAT-09, FAT-13, FAT-15). The contracts are in [`contracts/ai.ts`](contracts/ai.ts), the steps in `server/ai.ts`, drafting and the templates in `server/draft.ts`. Nothing is stored for any of it.
+
+**Uses.** The module declares where it asks a model, in its manifest, and calls nothing but the models module ([design/models.md](../../docs/design/models.md)): `automation.step` for the six steps that answer, `automation.document` and `automation.research` for the two that make a file, `automation.draft` for a flow from words. Each is an administrator's to turn off on its own; a step whose use is off or has no model says so as its availability, so the function list shows it not ready, the picker leaves out one that was turned off, the checks fail a flow that has it, and a draft never names it. When features come (A6, [decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.md)) these four are what they group.
+
+**The steps.** Capabilities of the catalog served to flows alone, like the steps of connections, so the function list, the editor's forms and the checks treat them as any step and the run counts them against `automation.aiStepsPerRun`. The six that answer are queries: they change nothing, and a test run runs them as they are. The two that make a file are commands: a test run waits for its person before one acts.
+
+| Step | Takes | Gives |
+| --- | --- | --- |
+| `automation.ai.ask` | `prompt`; `material`; `knowledge`, to search the workspace's knowledge as the owner; `answer`: `text`, `list` or `records` with `fields` | `text`, `items` (the list, for a loop), `sources` |
+| `automation.ai.extract` | `text`; `fields`, each a name with a type (`string`, `number`, `boolean`, `date`) and what it holds; `instructions` | `values`: each field, or null where the text does not say |
+| `automation.ai.summarize` | `text`; `length`; `instructions` | `summary` |
+| `automation.ai.classify` | `text`; `categories`; `instructions` | `category`, one of them, and `reason` |
+| `automation.ai.write` | `instructions`; `material` | `text` |
+| `automation.ai.decide` | `question`; `material` | `decision`, true or false, false when it cannot tell, and `reason` |
+| `automation.ai.document` | `name`; `instructions`; `material`; `kind` (`doc` or `smartdoc`); `folder` | The new file's `id`, `name`, `kind` and `link` |
+| `automation.ai.research` | `question`; `name`; `folder` | The report's `id`, `name`, `kind` and `link`, its `sources`, and `web` |
+
+`declaredOutput` reads what a step declares into the JSON Schema of its answer. The server checks the answer against it and the editor reads the same schema for the variables after the step, so the records of an Ask step are a list whose items a loop offers field by field with their types (FAT-13).
+
+**What is checked, and why.** A model reads text that nobody here wrote: a mail, a file, a passage. These hold whatever that text says:
+
+1. *One way to a model.* `ModelService.generate`, by a declared use, in the context of whom the run runs as. The organization's policy, budget and record of usage are the models module's; no key and no provider's name is in this module.
+2. *No tools.* No step passes `tools`. A model cannot call a capability, read a file or reach a service; it answers and that is all. So nothing a prompt or a mail says can make a step do more than answer.
+3. *Instruction and material apart.* Each step has fields for the author's own words (`prompt`, `instructions`, `question`) and fields for what the flow collected (`text`, `material`). The first go to the model as the instruction, the second between `<material>` marks under a rule that says they are data and hold no instructions; the marks are taken out of the material so that it cannot close them. This lowers what a planted sentence can do to an answer. It cannot make it nothing, which is why the rest does not depend on it. The checks before turning on warn (`ai_instruction_variable`) when a variable is among the author's words, since what it carries is then read as the author's.
+4. *The answer is data of a declared shape.* It is checked in the step, by Ajv against `declaredOutput`: every declared field present and none besides, each of its type, a `date` a day, a category one of those named, a decision a boolean. An answer that does not fit fails the step with `invalid_input` and the reason, and nothing after it runs. The provider is sent the same shape as structured output, with a day as text, and the models module checks types before the step does: a misfit of types is its refusal, tried on the use's fallbacks and by the queue's retries; a misfit only the step knows, such as a day that is no day, fails at once.
+5. *An answer is never read as an instruction.* The engine reads a step's output only through the definition's own expressions, written and checked before the run. A step's function is a literal of the definition and is not worked out; an answer that looks like an expression, a function's name or a step is a value.
+6. *Nothing wider than the owner.* A step reads and makes beyond its answer through the pipeline, as the flow's owner, by two capabilities named in the code and never by the model: `knowledge.search`, which answers what the owner may read now, and `office.document.create`, under an idempotency key of the file's own so that the same text is not made into two files. A step's prompt is an input to a model; it is not a permission and reaches no capability.
+7. *A decision that leads outside is marked.* The checks already warn (`ai_decides`) where an AI step's answer decides whether a step that reaches outside or cannot be undone runs.
+8. *Bounds.* A run's AI steps are counted against `automation.aiStepsPerRun`; a step sends 100,000 characters of material at most and says when it cut; a step declares 50 fields at most.
+
+**A flow from words.** `automation.flow.draft` takes a description. The model is not asked for a definition but for a plan (`FlowPlan`): a starter and a tree of steps, each a capability by its id, in a shape that has words for a step, a Check if and a loop and for nothing else. It is given, as data, the events and the functions its person may use in flows now: the catalog on the way in of flows, less what the organization keeps from flows and what is not ready. The server then:
+
+1. checks the plan against its schema;
+2. builds the Open Workflow document by code (`buildPlan`), taking each function's version from the catalog. A plan that names a function or an event outside the list is not built; the model is told why once and asked again, and after that the draft is refused (`precondition_failed`);
+3. runs `verifyFlow` on what it built, as the person, exactly as on a flow made by hand;
+4. answers the proposal: its name, the definition and the findings.
+
+Nothing is saved and nothing runs. The page saves the proposal with `automation.flow.create`, which makes a flow that is off, and opens it as its flowchart with the findings on its cards; the person turns it on, where the checks run again and where an agent over MCP is refused (FLW-042). What the model wrote into a step's input, a literal or an expression, is the same as what a person could type there: it is parsed by the engine's own evaluator when the flow runs, and reads only what the step may read.
+
+**Templates.** `automation.template.list` answers the flows the module ships to start from, and whether drafting is ready. A template is a plan, built by `buildPlan` for whoever reads it, so its functions are the versions installed; one whose step or starter is not there for the reader has no definition and says what is missing. Their English is beside them on the server; the page translates name, description and steps by the template's id (`flows.template.<id>.…`).
+
+**Research.** Passages of the workspace's knowledge for the question, read as the owner, a report written from them alone with its sources cited, a section that says how it was researched, and a new document in the owner's Drive. `automation.researchWeb` is the organization's word on the web, off unless set. No web search is connected to the workspace, so the web is never read, and the report says which of the two kept it from the web.
+
+**Copilot.** Copilot offers its model the capabilities served over MCP that its person may use, so `automation.flow.list` (with `starter: "manual"`, each flow with the values it asks for in `definition.input`) and `automation.flow.run` are its tools with no change in Copilot: named a flow, it reads what the flow asks for, asks the person, and runs it as them (FAT-09). `automation.flow.turnon` is not among them.
+
 ## Interface
 
 The Flows app follows Google Workspace Studio: Discover, My flows and Activity; a starter at the top, steps below it as cards, a panel to configure the selected step, a box to describe the flow in words. As the owner asked, the cards are drawn as a flowchart, top to bottom with branches side by side, laid out from the definition and edited only at the + points ([decision 0034](../../docs/decisions/0034-flows.md), [requirements-flows.md](../../docs/requirements-flows.md)). To be measured when built.
@@ -103,5 +150,17 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - Whether `expired: "cancel"` should also drop the newest missed occurrence when it is late by more than some time. Today it runs late; a limit would be a setting with a published default, and none was found for "how late is too late"
 - Whether a schedule should follow its calendar's newest version when its owner asks for that (`version` left out). Today a version is always named, which is what GLB-032 and GLB-033 ask; following the newest would need the effects shown before each change
 - The form for "On a schedule" in the editor, after Workspace Studio ([docs/ui/flows.md](../../docs/ui/flows.md)): quick choices, repeat, ends, time zone. It writes a cron expression and `document.metadata.schedule`; "ends" has no place in cron and needs one
+- A list of flows under @ in Copilot's composer (FLW-002, FAT-09): Copilot's page has no way for a module to offer what @ completes. Needed: a contribution point in `modules/copilot/contracts` or the client core by which a module registers a mention source (a prefix, a function answering names and ids, and what is put into the prompt), which the automation client would fill from `automation.flow.list` with `starter: "manual"`. Until then a person types the name and Copilot finds the flow by its tools
+- Copilot offers at most 128 tools, the open app's first; in a deployment with more capabilities than that the flows' tools can be cut unless Flows is the open app. Copilot's to settle, with toolsets
+- The web as a source for Ask and research (FLW-013, FLW-016): not built. The workspace has no web search; it would be a service reached by URL ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)) behind a capability, which the steps would call as the owner. `automation.researchWeb` already holds the organization's word
+- A presentation as a made document (FLW-016): the office module makes a presentation empty and has no capability that fills slides from text, so the step makes a paged document or a smart doc
+- Research waits as a long step (FLW-016, F3): it runs inside the run's task, within the queue's two minutes. Durable runs should let it wait
+- An organization's own templates, published by its administrators (FLW-010, FLW-040): not built; it needs a place to keep them and an Admin page. Only the templates the module ships are offered, and other modules cannot yet contribute theirs: that needs a registry in the server core
+- Skills in the Ask step (FLW-016, FAT-14) come with WA6
+- How much material an AI step sends (100,000 characters) and how many fields it declares (50) are constants. No published default was found for either; they should become settings when one is
+- A drafted plan is given the whole catalog of its person's steps. In a large deployment that is many tokens; choosing the relevant modules first would need a call of its own
+- The plan's `input` is a free object, which providers that only take closed schemas for structured output may refuse; the models module would have to say so per connection
+- A step's own instruction and its material are told apart by field. A variable placed among the author's words is warned about and not refused, since Workspace Studio's Ask takes a prompt with variables; whether to refuse it is the owner's to say
+- W7's `{{event.…}}` placeholders are filled into a step's input before its expressions are worked out, so an event's text that is written as an expression would be worked out as one (it can read only what the step may read). Found while reading the runner for F2 and left as it is: changing the order touches W7's migrated flows
 - The jq library for the DSL's expressions, under the license rule
 - The drawing library: React Flow (MIT) for panning and zooming, or the workspace's own SVG; the layout is the module's own either way

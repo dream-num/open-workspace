@@ -46,7 +46,7 @@ Read on 2026-11-24 in the owner's Business Plus test organization ([references.m
 
 ## What is not compared
 
-- **Any listening state.** Reading one means letting a Google page use the microphone of the owner's computer. That is the owner's to allow, for one reading.
+- **Any listening state.** Reading one means letting a Google page use the microphone of the owner's computer.
 - **The Gemini web app's prompt box.** It opens only after its terms are accepted in the test account.
 
-Until then the listening states take their sizes and colors from the interface pack's tokens, and `tests/voice-composer.spec.ts` holds their behavior.
+By [decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md) the listening and transcribing states follow the design standard instead: the interface pack's tokens, Material Design 3 where the tokens say nothing, and `tests/voice-composer.spec.ts` to hold them. A later reading is recorded here.

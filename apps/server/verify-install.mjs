@@ -15,6 +15,9 @@ await new Promise(resolve => probe.close(resolve));
 const address = "http://127.0.0.1:" + port;
 
 let sessionCookie;
+/** The running server's output, shown when a check after its start fails. */
+let serverLog = "";
+const redacted = text => text.replace(/#[A-Za-z0-9_-]{43}/gu, "#[redacted]");
 
 async function start(recover = false) {
   const command = executable ? process.execPath : "npx";
@@ -25,7 +28,7 @@ async function start(recover = false) {
     detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
-  for (const pipe of [child.stdout, child.stderr]) pipe.on("data", part => { log = (log + part).slice(-16000); });
+  for (const pipe of [child.stdout, child.stderr]) pipe.on("data", part => { log = (log + part).slice(-16000); serverLog = log; });
   const ended = new Promise(resolve => child.once("exit", resolve));
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -102,6 +105,10 @@ try {
   stop = await start(true);
   assert.ok((await invoke("drive.file.list", {})).some(entry => entry.id === file.id));
   console.log("Node " + process.version + " installed server, page assets, Drive persistence and secret-key reuse passed.");
+} catch (error) {
+  // A check that fails once the server runs says no more than the request; what the server wrote says why.
+  console.error("The installed server wrote:\n" + redacted(serverLog));
+  throw error;
 } finally {
   if (stop) await stop();
   await rm(data, { recursive: true, force: true });

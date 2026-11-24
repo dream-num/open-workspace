@@ -15,6 +15,8 @@ import type { BindingInput, Bindings } from "./bindings.ts";
  * of it and fields of the binding: there is no field for a file, a worksheet or a range, and the schemas refuse
  * anything else, so a caller cannot reach past a binding by what it sends.
  *
+ * Trying a record without saving it (S3) is a query like reading: it needs to read the workbook, and keeps nothing.
+ *
  * Making, changing and removing a binding is for people, as sharing is: an agent proposes one with
  * `sites.proposal.create`, and it exists once a person who may read the workbook accepts it (SITE-13).
  */
@@ -187,6 +189,21 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
         },
       },
     }, ({ site: id, binding, version: asked, ...asking }, context) => bindings.query(context, id, binding, asking, asked)),
+    capability<{ site: string; binding: string; version?: number; values: Record<string, unknown> }>({
+      ...query, id: "sites.binding.try",
+      description: "Works out the record a Site's form would add, without adding it: the values are checked as a submission's are, though a required field may still be empty, the fields the server fills are added, and the spreadsheet's formulas are worked out over them as the last record's columns compute, in a copy that is never saved. It needs to see the Site and to read the spreadsheet, not to edit it. Answers the record's fields as they would be written; nothing is kept and nobody else sees it.",
+      input: {
+        type: "object", required: ["site", "binding", "values"], additionalProperties: false,
+        properties: { site, binding: bindingRef, version, values: { type: "object", description: "The values to try by header, for the fields a form may set: text, a number, true or false.", additionalProperties: value } },
+      },
+      output: {
+        type: "object", required: ["binding", "state", "record"],
+        properties: {
+          binding: { type: "string" }, state: { enum: ["unsaved"], description: "unsaved: worked out and not kept." },
+          record: { type: "object", description: "The record's visible and writable fields by header, with what the formulas worked out.", additionalProperties: value },
+        },
+      },
+    }, ({ site: id, binding, version: asked, values }, context) => bindings.trial(context, id, binding, values, asked)),
     capability<{ site: string; binding: string; version?: number; operation: "append"; values: Record<string, unknown>; submission: string }>({
       ...command, channels: everywhere, id: "sites.binding.mutate", idempotent: true,
       description: "Adds one record through a Site's form binding, as the caller's own change of the spreadsheet: it needs to see the Site and to edit the spreadsheet itself. Values are given by header, for the fields a form may set; required fields and types are checked; who submitted and when are written by the server and refused when sent. submission is an id made once for the record: sent again, it answers with the record already added. Answers once the spreadsheet has saved it.",

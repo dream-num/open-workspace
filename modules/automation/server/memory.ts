@@ -52,6 +52,7 @@ export function memoryAutomation(): AutomationRepository {
     },
     async documentFlow(workspace, id) { const found = state.documents.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
     async startingDocuments(workspace, event) { return (await store.documentFlows(workspace)).filter((flow) => flow.enabled && flow.starterEvent === event); },
+    async scheduledDocuments() { return [...state.documents.values()].filter((flow) => flow.enabled && flow.schedule).sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy); },
     async putDocumentFlow(flow) { state.documents.set(flow.id, copy(flow)); },
     async removeDocumentFlow(workspace, id) { if (state.documents.get(id)?.workspace === workspace) state.documents.delete(id); },
     async putRevision(revision) {

@@ -18,11 +18,13 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     startingDocuments: async (on, workspace, event) => (await on.query<DocumentFlowRow>(
       "SELECT * FROM automation_documents WHERE workspace_id = $1 AND starter_event = $2 AND enabled = 1 ORDER BY created_at, id", [workspace, event])).rows.map(documentFlowRow),
+    scheduledDocuments: async (on) => (await on.query<DocumentFlowRow>(
+      "SELECT * FROM automation_documents WHERE schedule IS NOT NULL AND enabled = 1 ORDER BY created_at, id")).rows.map(documentFlowRow),
     async putDocumentFlow(on, entry) {
-      await on.query(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      await on.query(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing, schedule)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, enabled = excluded.enabled, active_revision = excluded.active_revision,
-          enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing`, documentFlowValues(entry));
+          enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing, schedule = excluded.schedule`, documentFlowValues(entry));
     },
     async removeDocumentFlow(on, workspace, id) { await on.query("DELETE FROM automation_documents WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     async putRevision(on, entry) {

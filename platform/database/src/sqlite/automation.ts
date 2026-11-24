@@ -21,10 +21,11 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const documentFlows = sql("SELECT * FROM automation_documents WHERE workspace_id = ? ORDER BY created_at, id");
   const documentFlow = sql("SELECT * FROM automation_documents WHERE workspace_id = ? AND id = ?");
   const startingDocuments = sql("SELECT * FROM automation_documents WHERE workspace_id = ? AND starter_event = ? AND enabled = 1 ORDER BY created_at, id");
-  const putDocumentFlow = sql(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const scheduledDocuments = sql("SELECT * FROM automation_documents WHERE schedule IS NOT NULL AND enabled = 1 ORDER BY created_at, id");
+  const putDocumentFlow = sql(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing, schedule)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, enabled = excluded.enabled, active_revision = excluded.active_revision,
-      enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing`);
+      enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing, schedule = excluded.schedule`);
   const removeDocumentFlow = sql("DELETE FROM automation_documents WHERE workspace_id = ? AND id = ?");
   const putRevision = sql(`INSERT INTO automation_revisions (flow_id, workspace_id, revision, definition, saved_at, saved_by, verified) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (flow_id, revision) DO UPDATE SET definition = excluded.definition, saved_at = excluded.saved_at, saved_by = excluded.saved_by, verified = excluded.verified`);
@@ -47,6 +48,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     documentFlows: (workspace) => (documentFlows.all(workspace) as DocumentFlowRow[]).map(documentFlowRow),
     documentFlow: (workspace, id) => { const row = documentFlow.get(workspace, id) as DocumentFlowRow | undefined; return row && documentFlowRow(row); },
     startingDocuments: (workspace, event) => (startingDocuments.all(workspace, event) as DocumentFlowRow[]).map(documentFlowRow),
+    scheduledDocuments: () => (scheduledDocuments.all() as DocumentFlowRow[]).map(documentFlowRow),
     putDocumentFlow: (entry) => void putDocumentFlow.run(...documentFlowValues(entry)),
     removeDocumentFlow: (workspace, id) => void removeDocumentFlow.run(workspace, id),
     putRevision: (entry) => void putRevision.run(...revisionValues(entry)),

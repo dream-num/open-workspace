@@ -1,4 +1,4 @@
-import type { FlowDocument, FlowRunError, FlowRunState, FlowRunStep } from "@open-workspace/automation-contracts";
+import type { FlowDocument, FlowRunError, FlowRunState, FlowRunStep, FlowSchedule } from "@open-workspace/automation-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -64,6 +64,17 @@ export interface DocumentFlow {
   starterEvent?: string;
   paused?: { reason: string; at: number; by?: string };
   failing?: { since: number; runs: number; error?: FlowRunError };
+  /** For a flow on a schedule: what it runs by, fixed when its active revision was turned on, and its next planned occurrence (GLB-032). */
+  schedule?: ArmedSchedule;
+}
+
+/**
+ * A schedule as it is kept. `armedAt` is when it was turned on: it tells this arming's tasks from an earlier one's,
+ * so that a flow turned off and on again plans afresh. `task` is the task that waits for the next occurrence.
+ */
+export interface ArmedSchedule extends FlowSchedule {
+  armedAt: number;
+  task?: string;
 }
 
 /** One saved revision of a flow's definition, as automation was shown it. */
@@ -130,6 +141,8 @@ export interface AutomationRepository {
   documentFlow(workspace: string, id: string): Promise<DocumentFlow | undefined>;
   /** The enabled flows kept as files that an event of this type starts. */
   startingDocuments(workspace: string, event: string): Promise<DocumentFlow[]>;
+  /** The enabled flows on a schedule, of every organization: what the server looks over when it starts. */
+  scheduledDocuments(): Promise<DocumentFlow[]>;
   putDocumentFlow(flow: DocumentFlow): Promise<void>;
   removeDocumentFlow(workspace: string, id: string): Promise<void>;
   putRevision(revision: FlowRevisionRecord): Promise<void>;

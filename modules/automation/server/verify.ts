@@ -8,7 +8,9 @@ import {
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
+import type { ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { scheduleFindings } from "./schedule.ts";
 
 /*
  * The checks before a flow is turned on (FLW-020, decision 0034, item 3). A definition is checked first as an Open
@@ -28,6 +30,8 @@ export interface VerifyOptions {
   limits: Limits;
   /** Modules whose starters and steps the organization keeps from flows. */
   blocked?: readonly string[];
+  /** The clock and the time zones' rules, for a flow that starts on a schedule. Without them none is planned. */
+  time?: ITimeService;
 }
 
 /** A function's name parsed: `office.document.create:1@default`. */
@@ -159,8 +163,13 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   let eventData: Record<string, unknown> | undefined;
   if (schedule) {
     const type = (schedule.on as { one?: { with?: { type?: unknown } } } | undefined)?.one?.with?.type;
-    if (schedule.cron !== undefined || schedule.every !== undefined || schedule.after !== undefined) {
-      error("schedule_time", "Starting a flow on a schedule comes with durable runs and zoned schedules (F3, G4).", "Start it from an event, or run it by hand.", "/schedule");
+    if (schedule.every !== undefined || schedule.after !== undefined) {
+      error("schedule_time", "Starting a flow every so often, or some time after its last run, comes with durable runs (F3).", "Give the times as a cron expression, start it from an event, or run it by hand.", "/schedule");
+    } else if (schedule.cron !== undefined) {
+      if (schedule.on !== undefined) error("schedule_both", "The flow starts both on a schedule and on an event.", "Keep one of the two starters.", "/schedule");
+      // The times are local to a zone, with a policy for the hours daylight saving time skips or repeats (G4).
+      if (options.time) findings.push(...scheduleFindings(definition, options.time));
+      else error("schedule_time", "This server plans no schedules.", "Start it from an event, or run it by hand.", "/schedule");
     } else if (typeof type !== "string") {
       error("schedule_event", "The starter names no event.", "Choose the event that starts the flow.", "/schedule");
     } else {

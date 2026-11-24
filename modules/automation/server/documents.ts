@@ -14,9 +14,11 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { ITimeService } from "@open-workspace/intl/time";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { AutomationRepository, DocumentFlow, DocumentRun } from "./repository.ts";
 import type { startRunner } from "./runner.ts";
+import { scheduleOf, scheduleView, type startSchedules } from "./schedule.ts";
 import { verifyFlow, type Limits } from "./verify.ts";
 
 /*
@@ -44,13 +46,17 @@ export interface DocumentOptions {
   tasks: Tasks;
   runner: ReturnType<typeof startRunner>;
   settings: Settings;
+  /** Plans the flows that start on a schedule. Without it such a flow fails its checks and is never turned on. */
+  schedules?: ReturnType<typeof startSchedules>;
+  time?: ITimeService;
 }
 
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
 
 /** A few lines a file list shows of a flow: its starter and its steps' names. */
 export function summaryOf(definition: FlowDocument) {
-  const starter = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
+  const cron = scheduleOf(definition)?.cron;
+  const starter = cron ? `On a schedule (${cron})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
   return [starter, ...[...walk(readFlow(definition))].map((node) => node.name)].filter(Boolean).join(" → ").slice(0, 500);
 }
 
@@ -122,12 +128,13 @@ export function documentCapabilities(options: DocumentOptions) {
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
       canEdit, shared: flow.owner.id !== context.actor.id,
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
+      ...(flow.schedule ? { schedule: scheduleView(flow) } : {}),
     };
   }
 
   async function verify(context: ExecutionContext, definition: FlowDocument) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(options.schedules && options.time ? { time: options.time } : {}) });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
@@ -168,16 +175,20 @@ export function documentCapabilities(options: DocumentOptions) {
       throw new WorkspaceError("precondition_failed", `${file.name} stays off: ${errors.length === 1 ? "a check" : `${errors.length} checks`} failed. ${errors[0].message} ${errors[0].fix}`);
     }
     const starterEvent = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
-    const on: DocumentFlow = {
+    // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
+    const schedule = await options.schedules?.arm(definition, revision, context);
+    let on: DocumentFlow = {
       id: flow.id, workspace: flow.workspace, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: true, activeRevision: revision,
-      enabledBy: { id: context.actor.id, name: context.actor.name }, ...(starterEvent ? { starterEvent } : {}),
+      enabledBy: { id: context.actor.id, name: context.actor.name }, ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
-      await store.putDocumentFlow(on);
+      if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
       await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
     });
+    // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
+    await options.schedules?.release(flow);
     return view(context, on, file);
   }
 
@@ -185,6 +196,7 @@ export function documentCapabilities(options: DocumentOptions) {
     const flow = await repository.documentFlow(context.workspace, id);
     if (!flow) throw new WorkspaceError("not_found", "There is no such flow, or it is not shared with you.");
     const off: DocumentFlow = { ...flow, enabled: false, ...(paused ? { paused } : {}) };
+    await options.schedules?.release(flow);
     await repository.atomically(async (store) => {
       await store.putDocumentFlow(off);
       if (paused) await events.publish(context, flowEvents.paused.type, { id, owner: (flow.enabledBy ?? flow.owner).id, reason: paused.reason }, { subject: id });
@@ -232,14 +244,14 @@ export function documentCapabilities(options: DocumentOptions) {
       }));
   }
 
-  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event"): Promise<FlowView[]> {
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule"): Promise<FlowView[]> {
     const found: FlowView[] = [];
     for (const flow of await repository.documentFlows(context.workspace)) {
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
       const shown = await view(context, { ...flow, name: file.name }, file);
-      const manual = !shown.definition.schedule;
-      if (starter && (starter === "manual") !== manual) continue;
+      const kind = !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
+      if (starter && starter !== kind) continue;
       found.push(shown);
     }
     return found;

@@ -10,7 +10,8 @@
     "./apps-repository": "./apps-repository.ts",
     "./testing": "./testing.ts",
     "./own-accounts": "./own-accounts.ts",
-    "./authenticator": "./authenticator.ts"
+    "./authenticator": "./authenticator.ts",
+    "./totp": "./totp.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

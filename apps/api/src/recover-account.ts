@@ -24,13 +24,13 @@ export async function recoverAccount(config: Config, address: string, now = Date
   const email = address.trim().toLowerCase();
   const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl });
   try {
+    const account = await database.accounts.ownAccount(email);
+    // An address that is nobody's, or not an owner's or an administrator's, gets the same refusal: the machine
+    // recovers the people who run the deployment, and an administrator the rest.
+    const owner = account && (await database.accounts.isAdministrator(account.userId) || (await database.organization.membershipsOf(account.userId))
+      .some((entry) => entry.role === "owner" && entry.state === "active"));
+    if (!account || !owner) throw new Refused(`${email} is not the address of an owner or an administrator of this workspace. Others are recovered by an administrator's link in Admin.`);
     return await database.accounts.atomically(async (store) => {
-      const account = await store.ownAccount(email);
-      // An address that is nobody's, or not an owner's or an administrator's, gets the same refusal: the machine
-      // recovers the people who run the deployment, and an administrator the rest.
-      const owner = account && (await store.isAdministrator(account.userId) || (await database.organization.membershipsOf(account.userId))
-        .some((entry) => entry.role === "owner" && entry.state === "active"));
-      if (!account || !owner) throw new Refused(`${email} is not the address of an owner or an administrator of this workspace. Others are recovered by an administrator's link in Admin.`);
       const open = (await store.openAccountLinks("recovery", { userId: account.userId }, now)).filter((link) => link.issuedBy === "machine");
       if (open.length) {
         throw new Refused(`A link printed for ${email} is still unused and works until ${new Date(Math.max(...open.map((link) => link.expiresAt))).toISOString()}. Nothing was done.`);

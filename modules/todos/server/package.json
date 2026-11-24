@@ -1,0 +1,23 @@
+{
+  "name": "@open-workspace/todos-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "To-dos on the server: lists, to-dos with a due date, a planned time, a repetition, steps, related members and a source, and the busy time their planned blocks make",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "todos",
+        "order": 131
+      }
+    ]
+  }
+}

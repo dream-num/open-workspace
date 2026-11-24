@@ -144,6 +144,11 @@ export interface RegistryOptions {
    * `callback` is the address the caller gave to be told when the task ends (AGF-005), taken out of the input.
    */
   defer?(id: string, input: unknown, context: ExecutionContext, options?: { callback?: string }): Promise<unknown>;
+  /**
+   * Refuses, by throwing, a call the deployment does not take now whatever the caller may do: a restored server held
+   * until its administrators release it takes no command but the release (operations/restore.ts, EN3).
+   */
+  gate?(id: string, definition: CapabilityDefinition, context: ExecutionContext): Promise<void>;
   now?(): number;
 }
 
@@ -329,6 +334,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing }, hint: "Reconnect with the permissions required by this action." });
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+    await options.gate?.(id, definition, context);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.

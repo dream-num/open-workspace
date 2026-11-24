@@ -19,13 +19,34 @@ Chat keeps no message text in the workspace database; the index does, for the me
 What KG1 leaves, and to whom:
 
 - **The other sources.** Mail joins with E2, which also completes KAT-01 and KAT-02; calendar events and to-dos with their packages; meetings' transcripts and minutes with R6 and R7; Sites has no source yet. Each registers through `PASSAGE_SOURCES` as Chat does (`modules/chat/server/knowledge.ts`).
-- **Filters.** Search filters by module, type and place. By people and by time are not built; by entity comes with the graph (KG2).
+- **Filters.** Search filters by module, type and place, and by entity since KG2. By people and by time are not built.
 - **Opening a result in the client.** A passage carries its resource and anchor; no page of the client lists results yet, so nothing navigates to one.
 - **KNO-050**, the figure at ten million passages: the second phase, by [decision 0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md). The measurements follow.
-- The graph and the ontology are KG2 and KG3.
+- The graph and the ontology are KG2, below; knowledge drawn by a model is KG3.
 
 KNO-050 requires a separate reference-deployment load test with ten million passages and search latency below one second at the 95th percentile. On 2026-11-23 all 140 timed responses were correct on 10,000,000 passages, but the warm p95 was **78.63 seconds**, above the one-second target. The p50 was 11.57 seconds and p99 was 89.91 seconds. The common two-term search had a p95 of 89.91 seconds; the private term had a p95 of 3.23 seconds for its owner and 23.74 seconds for a caller denied access. The workload used PostgreSQL 15.20, a 2-vCPU AMD EPYC 7763 runner with 7.75 GiB RAM, a 128 MiB PostgreSQL shared buffer and 4 MiB work memory. The database was 8.12 GB, including 1.66 GB of passage indexes. See the [complete raw report](benchmarks/2026-11-23-postgres-15.json) and the [reference job](https://github.com/dream-num/open-workspace/actions/runs/45116159502/job/137499377965). Two changes to the ranking brought the same profile to 33.65 and then 29.14 seconds ([lexical ranking](benchmarks/2026-11-23-postgres-15-lexical-ranking.json), [ranking and ancestry](benchmarks/2026-11-23-postgres-15-ranking-and-ancestry.json)). KNO-050 is not met and is left to the second phase.
 
 A repeated lexical search on PostgreSQL reuses its ranking while the workspace's index version stands, and reads the passages' current contents each time. On 300,000 passages (PostgreSQL 16.15, two vCPUs, four concurrent signed-in searches, order A/B/B/A) the repeated p95 over all seven queries went from 285 and 234 ms to 57 and 61 ms, and requests per second from 49 and 59 to 121 and 108; a first search of the common two-term query took 214 and 180 ms before and 191 and 253 ms after, the same within the runs' spread. See the [raw report](benchmarks/2026-11-23-postgres-16-repeated-rankings-300k.json). This does not answer KNO-050: the reference profile below repeats seven queries after one warm-up, so since this change its warm p95 mostly measures the reuse. The gate for KNO-050 has to time first searches, or distinct ones, and the profile is to be changed to do so before its result is read as a pass.
 
 Run **Knowledge search reference load** before a release. Its reference profile seeds 10,000 Drive documents with 1,000 indexed passages each in a fresh PostgreSQL 15 database. The smoke profile uses 120 documents with 100 passages each. Both call the signed-in HTTP `knowledge.search` capability over loopback with four concurrent requests, real file ownership and the normal full-text GIN index. The corpus repeats twelve document templates; each stored paragraph has a real source and anchor. The seven queries cover frequent and selective terms, Chinese, Japanese, an owner-only passage and an absent term. The run checks the ordered contents of every response. It reports hardware, database settings and sizes, indexes, throughput, and overall and per-query latency percentiles in a JSON artifact. The smoke profile checks correctness only. The reference profile requires an overall warm p95 below 1,000 ms; it covers lexical Drive/Office search on this runner. Semantic search, more sources, and other deployments need their own measurements.
+
+# Graph and ontology acceptance
+
+KG2 is done by its scenarios, on SQLite and PostgreSQL, over HTTP and MCP.
+
+| Scenario | Held by |
+| --- | --- |
+| KAT-03 | `apps/api/src/knowledge-graph.test.ts`: a direct message between Ada and Grace speaks of a customer everybody may read. Ada and Grace find the message, who wrote it, its conversation and the relation to the customer. Bob, a member, his agent over MCP, and an owner of the organization who is in nothing find none of it: not by `knowledge.search`, `knowledge.entity.search`, `knowledge.entity.get` by id or by what it is, `knowledge.entity.related` from the customer, from the writer or to a depth of three |
+| KAT-06 | The same test: an agent with Bob's token calls `knowledge.ontology.describe`, `knowledge.search`, `knowledge.entity.search` and `knowledge.entity.related` on a project over MCP, and gets the installed types, Bob's results, and the project's people, decisions and action items Bob may see, each relation with its sources, which open with `knowledge.passage.get`. `tests/knowledge-graph.spec.ts` follows the same steps on the production build for a document and who made it |
+| KNO-031 | `apps/api/src/knowledge-answer.test.ts`: an answer from the passages the asker may read, with the model stand-in behind the use `knowledge.answer`; the model is handed nothing else; it says when it found nothing |
+
+Projects, customers, decisions and action items have no module yet. The test declares them with a module of its own, in the test file, exactly as a module would: types and facts in its manifest and its resources offered to the content index. Chat and Drive are the real modules in it.
+
+The same test holds, for facts, what KAT-04 and KAT-05 say of passages: a removed message is no source at the next query and what was taken from it leaves the store; switching Chat's indexing off removes the facts taken from its messages.
+
+What KG2 leaves, and to whom:
+
+- **Declarations of the other modules.** Chat declares a message's writer and conversation, Drive a document's maker. Mentions, members, owners, meetings and their minutes, to-dos and events are each module's own to declare ([extending](../../docs/guides/extending.md#what-a-module-knows-for-the-knowledge-graph)).
+- **What is under Open in the [design](DESIGN.md)**: facts for content that existed before, taking a fact back, properties, the two points to confirm against the requirements and decision 0031.
+- **A page of the client.** Nothing draws the graph or an answer; the client has no search page yet either.
+- **KG3**: `knowledge.extract`, topics, the organization's own types, people and what they know. The design says where it joins.

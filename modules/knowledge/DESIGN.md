@@ -8,4 +8,55 @@ The query segments words with the supplied language, fetches ranked candidates f
 
 Indexing and semantic queries call the organization's `knowledge.embedding` use through Models. The private-connections setting defaults to enabled and applies to every fallback and retry. The queue checks the connection and current source revision again before releasing text. The index stores each vector with the actual connection and model that answered. Search compares only vectors from the same connection, model and dimension, and keeps lexical results available when no permitted model answers. A change to the model, its connection or the organization's privacy setting schedules a paged backfill.
 
-[Decision 0031](../../docs/decisions/0031-knowledge.md) specifies the two database adapters, vector ranking and the future graph.
+[Decision 0031](../../docs/decisions/0031-knowledge.md) specifies the two database adapters, vector ranking and the graph.
+
+# The graph and the ontology
+
+## The ontology
+
+The core's types and relations are in [`platform/core/src/ontology.ts`](../../platform/core/src/ontology.ts), each with its meaning and the schema.org term it corresponds to where there is one (KNO-010). A module adds to it in its manifest, in the field `knowledge`: types and relations of its own, under names that start with its id, and facts. A fact declaration names one of the module's events, the resource the fact is taken from (its source) by a field of the event's data, an optional condition on one field, and relations whose two ends are whoever caused the event, a principal by the id in a field, or a resource by the id in a field. `manifestProblems` in `platform/server-core` refuses a declaration the ontology's rules break, so the server does not start with one and `pnpm check`, which starts the server to read its catalog, fails. A module uses the core's types and relations and its own, never another module's.
+
+`ontology.ts` here reads the loaded manifests once. `knowledge.ontology.describe` answers the core's types and relations and those of the modules that are on for the caller's organization, with the resource types that are entities of each type and the events that state each relation.
+
+## From an event to a fact
+
+The subscriber that follows the sources' events also reads each event against the declarations. What an event states is handed to the indexing task of the fact's source, in the task's input. The task reads the source as it is now and publishes its passages and the facts under one reservation: a fact is stored only together with a current index of its source. So a fact is never kept for a source that is gone, trashed or switched off, with no check of its own. When a later reservation wins, the task is tried again, because the later one does not carry these facts. A fact whose source no module offers to the content index is not kept, since nobody could say who may read it; the server logs which.
+
+A fact stays while its source is indexed, through edits. It leaves when the source leaves the index, by removal or by the organization's switches, in the same transaction as the passages. A relation is kept while one source states it and an entity while one relation names it.
+
+## Storage
+
+Three tables on both databases (migration 167): `knowledge_entities`, `knowledge_relations` and `knowledge_provenance`, which holds for each relation the resources it was taken from, the module that declared the fact and its origin. The origin is `module` for every fact so far. An entity is a resource or a principal as a type; its id is a hash of that, so two sources that name the same thing meet in one entity. The SQL is in `platform/database/src/knowledge-graph.ts`, shared by both databases.
+
+## What a caller sees
+
+Nothing in the store decides access. `graph.ts` cuts every answer at the time of the query, by asking the module that owns each source the question the passages are checked with (`readableRevisions`):
+
+- A source counts when the caller may read that resource now, and both the module that declared the fact and the module that owns the resource are on for the organization.
+- A relation is shown with at least one such source, and only when both its ends may be seen.
+- An entity is shown through at least one such source of a relation that names it. An entity that is itself a resource of the content index must be readable too: a reference to a file or a message grants nothing.
+- A name is the text of the entity's own passage, read under the passages' rule with its revision, or a member's name from the directory. A source the caller may not read contributes no name, no source and no count.
+- An entity that does not exist and one the caller may not see answer the same `not_found`.
+
+`knowledge.entity.related` follows relations one level at a time and cuts each level before it asks for the next. The frontier of a level holds only entities reached through relations the caller sees, so nothing is reached through a hidden relation or entity. Its cursor is a position among the caller's own results; a next page is offered only after another visible relation was found, so a cursor says nothing about what is hidden. `knowledge.entity.search` ranks the passages of resources that are entities, checks each passage as any search result, then each entity. `knowledge.search` with `entity` first refuses an entity the caller may not see.
+
+An administrator's role gives no reading of the graph, as it gives none of the index.
+
+## Answers
+
+`knowledge.answer` searches the question as the caller, hands the model the passages found, numbered, as data, and asks for an answer with the numbers it used. The call goes through the models module by the use `knowledge.answer`; the capability is offered only where a model serves the use. The answer is returned only with the passages it names. When nothing the caller may read matches, it says so without calling the model.
+
+## For KG3
+
+A model's facts enter by the same door: `ResourceIndex.facts` in the repository, with an `origin` of their own beside `module` in `knowledge_provenance` and in `KnowledgeSource`. They are drawn from a revision's text, so unlike a module's facts they have to be replaced when the source is indexed again; `replace` keeps facts today and needs that distinction by origin. Types of the organization's own join `ontologyOf` beside the manifests'.
+
+## Open
+
+- **Decision 0031 says the graph is walked with recursive queries.** It is walked one level at a time by plain indexed queries instead, each level checked for the caller before the next. A recursive query follows relations the caller may not see, and its result could only be cut afterwards, after it had already passed through them. To be confirmed, or the decision amended.
+- **KNO-021 lets a member, group or agent of the caller's own organization be seen without a source.** Built stricter: a Person is shown, like any entity, only through a source the caller may read, and takes only the name from the directory. Otherwise the existence of a Person's entity would say that some source names them. To be confirmed.
+- **Facts come from events only, so what existed before the module was installed, or before a place's indexing was switched on again, has passages and no facts.** A backfill needs a source to state its facts with its snapshot (`PassageSnapshot`), which changes each source module. Not built.
+- **A fact ends only with its source.** A relation that stops being true while its source stays, such as an owner who changed, needs a declaration that takes a fact back. Not built; the two modules that declare facts state only what does not change: who wrote a message and where, who made a file.
+- **Properties.** The ontology describes `name` and `due`. Only the name is served, read from the entity's own passage. Events refer to what changed and carry no values, so other properties need the source's snapshot too.
+- **People are not found by `knowledge.entity.search`.** Their names are the directory's, not the index's. A Person is read with `knowledge.entity.get` by type and id.
+- **Which modules an organization turned off** is read from the platform's setting `workspace.servicesOff`, as the host reads it, because no port offers it to a module.
+- **Cost on large hubs.** Reading an entity scans its relations until a readable source is found, and following relations checks every adjacent relation. Neither is bounded by a budget, since a budget would make the answer depend on what is hidden. Left with KNO-050 to the second phase.

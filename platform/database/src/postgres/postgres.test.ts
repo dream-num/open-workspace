@@ -29,6 +29,8 @@ import { automationRepositoryContract } from "@open-workspace/automation-server/
 import { calendarRepositoryContract } from "@open-workspace/calendar-server/testing";
 import { postgresAutomation } from "./automation.ts";
 import { postgresCalendar } from "./calendar.ts";
+import { regionRepositoryContract } from "@open-workspace/region-server/testing";
+import { postgresRegions } from "./region.ts";
 import { copilotRepositoryContract } from "@open-workspace/copilot-server/testing";
 import { postgresCopilot } from "./copilot.ts";
 import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/models-server/testing";
@@ -105,6 +107,11 @@ calendarRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresCalendar(database);
+});
+regionRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresRegions(database);
 });
 voiceAuditContract("postgres", async () => postgresAudit(await fresh()));
 modelsRepositoryContract("postgres", async () => {

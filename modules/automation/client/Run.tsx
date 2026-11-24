@@ -31,6 +31,12 @@ export function hintText(code: string, actor: string, t: (id: string, params?: R
   return t(`flows.hint.${known.includes(code) ? code : "other"}`, { name: actor });
 }
 
+/** A Decide step's answer, read from what it gave: yes or no, and why (FLW-013, FAT-07). */
+export function decisionOf(output: unknown): { decision: boolean; reason: string } | undefined {
+  const given = output as { decision?: unknown; reason?: unknown } | null | undefined;
+  return given && typeof given === "object" && typeof given.decision === "boolean" && typeof given.reason === "string" ? { decision: given.decision, reason: given.reason } : undefined;
+}
+
 /** The selected card of a run: its state, what went in and out, and what to do when it failed or waits. */
 export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView; pointer: string; onChanged(): void; mine: boolean }) {
   const t = useT();
@@ -70,6 +76,10 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
           <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "approve"))}><Check size={18}/>{t("flows.connections.approve")}</button>
           <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "decline"))}><X size={18}/>{t("flows.connections.decline")}</button>
         </div>}
+      </div>}
+      {mine && decisionOf(step.outputValue) && <div className="fl-decision" role="note">
+        <p className="fl-failure-message">{t(decisionOf(step.outputValue)!.decision ? "flows.run.decidedYes" : "flows.run.decidedNo")}</p>
+        <p>{decisionOf(step.outputValue)!.reason}</p>
       </div>}
       {mine && step.inputValue !== undefined && <><h3>{t("flows.run.input")}</h3><pre className="fl-json" aria-label={t("flows.run.input")}>{json(step.inputValue)}</pre></>}
       {mine && step.outputValue !== undefined && <><h3>{t("flows.run.output")}</h3><pre className="fl-json" aria-label={t("flows.run.output")}>{json(step.outputValue)}</pre></>}

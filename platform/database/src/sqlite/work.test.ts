@@ -12,6 +12,8 @@ import { automationRepositoryContract } from "@open-workspace/automation-server/
 import { sqliteAutomation } from "./automation.ts";
 import { calendarRepositoryContract } from "@open-workspace/calendar-server/testing";
 import { sqliteCalendar } from "./calendar.ts";
+import { regionRepositoryContract } from "@open-workspace/region-server/testing";
+import { sqliteRegions } from "./region.ts";
 import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/models-server/testing";
 import { sqliteModels } from "./models.ts";
 import { copilotRepositoryContract } from "@open-workspace/copilot-server/testing";
@@ -35,6 +37,7 @@ auditContract("sqlite", () => sqliteAudit(database()));
 idempotencyContract("sqlite", () => sqliteIdempotency(database()));
 automationRepositoryContract("sqlite", () => sqliteAutomation(database()));
 calendarRepositoryContract("sqlite", () => sqliteCalendar(database()));
+regionRepositoryContract("sqlite", () => sqliteRegions(database()));
 voiceAuditContract("sqlite", () => sqliteAudit(database()));
 modelsRepositoryContract("sqlite", () => sqliteModels(database()));
 copilotRepositoryContract("sqlite", () => sqliteCopilot(database()));

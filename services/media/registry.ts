@@ -1,0 +1,364 @@
+import { randomUUID } from "node:crypto";
+import { kindOfSource, trackSources, type TrackSource } from "@open-workspace/core/call";
+import {
+  MEDIA_RPC, mediaRpcMethods,
+  type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
+} from "@open-workspace/core/media-service";
+import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+
+/*
+ * The service's registry (RTC-015, RTC-019, RTC-020, RTC-024): every room, and every transport, producer and consumer
+ * in it, under the call, the endpoint and the epoch it was made for. Nothing is reached or closed except through it.
+ *
+ * - A request names its call and epoch. An older epoch than the room's is `stale_epoch`; a room that is not there, or
+ *   a newer epoch than it holds, is `not_found`.
+ * - A request that uses an object names its endpoint. A handle of another endpoint, another room or another kind is
+ *   `not_found`, exactly as one that never existed, so a handle that leaked is worth nothing.
+ * - A request that makes something runs once per `operationId`: sent again it answers the first answer, while the
+ *   first is still running it waits for it, and `operation.get` says what became of it.
+ * - Closing cascades here, not in whoever asked: a transport takes its producers and consumers, a producer its
+ *   consumers, an endpoint all of its own, a room everything. Nothing is left without an owner when a request fails
+ *   halfway, because an object enters the registry only once the engine made it, and leaves it before the engine
+ *   closes it.
+ */
+
+type Subject = NonNullable<MediaRpcErrorBody["error"]["subject"]>;
+export class MediaRpcError extends Error {
+  readonly code: MediaRpcErrorCode;
+  readonly subject?: Subject;
+  constructor(code: MediaRpcErrorCode, message: string, subject?: Subject) { super(message); this.code = code; if (subject) this.subject = subject; }
+  toBody(): MediaRpcErrorBody["error"] { return { code: this.code, message: this.message, ...(this.subject ? { subject: this.subject } : {}) }; }
+}
+const invalid = (message: string) => new MediaRpcError("invalid_request", message);
+const missing = (what: Subject) => new MediaRpcError("not_found", `There is no such ${what}.`, what);
+/** Refusals that would be the same if asked again: kept with the operation. The others may pass, so they are not. */
+const lasting: readonly MediaRpcErrorCode[] = ["invalid_request", "not_found", "stale_epoch", "conflict", "out_of_order", "unsupported_codec"];
+
+type Entry =
+  | { kind: "transport"; handle: string; endpointId: string; direction: "send" | "recv"; connected: boolean; engine: EngineTransport }
+  | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer }
+  | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer };
+interface Room { callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry> }
+interface Operation { method: MediaRpcMethod; fingerprint: string; state: "running" | "done" | "failed"; at: number; running?: Promise<unknown>; response?: unknown; error?: MediaRpcErrorBody["error"] }
+
+export interface MediaServiceOptions {
+  engine: MediaEngine;
+  /** The node's name, stable across its restarts. */
+  nodeId: string;
+  /**
+   * The most consumers one worker carries before the service takes no new room on it and no new consumer in its
+   * rooms: mediasoup's documentation puts a worker, one CPU core, at roughly 500 (RTC-032, section 9.1).
+   */
+  consumersPerWorker?: number;
+  now?: () => number;
+}
+
+const KEPT_OPERATIONS = 4096, KEPT_EVENTS = 2048, OPERATION_MS = 10 * 60_000;
+
+export function createMediaService({ engine, nodeId, consumersPerWorker = 500, now = Date.now }: MediaServiceOptions) {
+  const bootId = randomUUID();
+  const rooms = new Map<string, Room>();
+  const operations = new Map<string, Operation>();
+  const events: MediaEvent[] = [];
+  const waiting = new Set<() => void>();
+  let sequence = 0;
+  let closed = false;
+
+  const text = (value: unknown, name: string, max = 256) => {
+    if (typeof value !== "string" || !value || value.length > max) throw invalid(`${name} is a text of 1 to ${max} characters.`);
+    return value;
+  };
+  const whole = (value: unknown, name: string) => {
+    if (!Number.isSafeInteger(value) || (value as number) < 0) throw invalid(`${name} is a whole number, 0 or more.`);
+    return value as number;
+  };
+  const record = (value: unknown, name: string) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid(`${name} is an object.`);
+    return value as Record<string, unknown>;
+  };
+
+  function report(event: Record<string, unknown> & { type: MediaEvent["type"] }) {
+    events.push({ sequence: ++sequence, at: now(), ...event } as MediaEvent);
+    if (events.length > KEPT_EVENTS) events.shift();
+    for (const wake of [...waiting]) wake();
+  }
+
+  /** Takes an object and what hangs on it out of the registry, then closes it in the engine. Answers how many. */
+  function drop(room: Room, entry: Entry): number {
+    if (!room.objects.delete(entry.handle)) return 0;
+    let count = 1;
+    for (const other of [...room.objects.values()]) {
+      const hangs = entry.kind === "transport" ? other.kind !== "transport" && other.transport === entry.handle
+        : entry.kind === "producer" && other.kind === "consumer" && other.producer === entry.handle;
+      if (hangs) count += drop(room, other);
+    }
+    try { entry.engine.close(); } catch { /* It is out of the registry either way; the engine closes with its room at the latest. */ }
+    return count;
+  }
+  function dropRoom(room: Room) {
+    if (rooms.get(room.callId) === room) rooms.delete(room.callId);
+    for (const entry of [...room.objects.values()]) drop(room, entry);
+    try { room.engine.close(); } catch { /* Gone with its worker. */ }
+  }
+
+  function roomOf(request: Record<string, unknown>) {
+    const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch");
+    const room = rooms.get(callId);
+    if (!room || epoch > room.epoch) throw missing("room");
+    if (epoch < room.epoch) throw new MediaRpcError("stale_epoch", "This room was placed again under a newer epoch.");
+    return room;
+  }
+  function own<Kind extends Entry["kind"]>(room: Room, request: Record<string, unknown>, field: string, kind: Kind) {
+    const endpointId = text(request.endpointId, "endpointId"), handle = text(request[field], field);
+    const entry = room.objects.get(handle);
+    if (!entry || entry.kind !== kind || entry.endpointId !== endpointId) throw missing(kind);
+    return entry as Extract<Entry, { kind: Kind }>;
+  }
+  const consumersOn = (worker: number) => [...rooms.values()].filter((room) => room.worker === worker)
+    .reduce((sum, room) => sum + [...room.objects.values()].filter((entry) => entry.kind === "consumer").length, 0);
+  const ofEngine = async <T>(work: () => Promise<T>) => {
+    try { return await work(); } catch (error) {
+      if (error instanceof MediaRpcError) throw error;
+      if (error instanceof EngineRefusal) throw invalid(error.message);
+      throw new MediaRpcError("unavailable", "The media engine could not do this.");
+    }
+  };
+
+  /** Runs `work` once for an operation id, and answers every repetition with what the first made of it. */
+  function once<T>(operationId: string, method: MediaRpcMethod, fingerprint: string, work: () => Promise<T>): Promise<T> {
+    const known = operations.get(operationId);
+    if (known) {
+      if (known.method !== method || known.fingerprint !== fingerprint) return Promise.reject(new MediaRpcError("conflict", "This operation id belongs to another request."));
+      if (known.state === "running") return known.running as Promise<T>;
+      if (known.state === "done") return Promise.resolve(known.response as T);
+      return Promise.reject(new MediaRpcError(known.error!.code, known.error!.message, known.error!.subject));
+    }
+    const operation: Operation = { method, fingerprint, state: "running", at: now() };
+    operation.running = work().then((response) => {
+      operation.state = "done"; operation.response = response; delete operation.running;
+      return response;
+    }, (error: unknown) => {
+      const code = error instanceof MediaRpcError ? error.code : "unavailable";
+      if (lasting.includes(code)) { operation.state = "failed"; operation.error = (error as MediaRpcError).toBody(); delete operation.running; }
+      else if (operations.get(operationId) === operation) operations.delete(operationId);
+      throw error;
+    });
+    operations.set(operationId, operation);
+    for (const [id, old] of operations) {
+      if (operations.size <= KEPT_OPERATIONS && now() - old.at < OPERATION_MS) break;
+      if (old.state !== "running") operations.delete(id);
+    }
+    return operation.running as Promise<T>;
+  }
+
+  const handlers: { [Method in MediaRpcMethod]: (request: Record<string, unknown>) => Promise<MediaRpc[Method]["response"]> } = {
+    async "node.describe"() {
+      const consumers = Array.from({ length: engine.workers }, (_, worker) => consumersOn(worker)).reduce((sum, count) => sum + count, 0);
+      return { protocol: MEDIA_RPC.version, nodeId, bootId, engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
+        capacity: { workers: engine.workers, consumersPerWorker } };
+    },
+    "room.create"(request) {
+      const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch"), workspace = text(request.workspace, "workspace");
+      return once(text(request.operationId, "operationId"), "room.create", JSON.stringify([callId, epoch, workspace]), async () => {
+        const current = rooms.get(callId);
+        if (current && epoch < current.epoch) throw new MediaRpcError("stale_epoch", "This call's room is at a newer epoch.");
+        const answer = (room: Room) => ({ roomHandle: room.handle, nodeId, bootId, epoch: room.epoch, routerRtpCapabilities: room.engine.rtpCapabilities });
+        if (current && epoch === current.epoch) {
+          if (current.workspace !== workspace) throw missing("room");
+          return answer(current);
+        }
+        // The least loaded worker takes the room, unless every worker is as full as one may get.
+        const loads = Array.from({ length: engine.workers }, (_, worker) => consumersOn(worker));
+        const worker = loads.indexOf(Math.min(...loads));
+        if (worker < 0 || loads[worker] >= consumersPerWorker) throw new MediaRpcError("capacity", "Every media worker is full.");
+        const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, objects: new Map(), engine: undefined as unknown as EngineRoom };
+        room.engine = await ofEngine(() => engine.createRoom(worker, (reason) => {
+          if (rooms.get(callId) !== room) return;
+          dropRoom(room);
+          report({ type: "room.lost", workspace, callId, epoch, reason });
+        }));
+        // Another request may have placed the call while the engine worked: the newer epoch stays, and equal ones are one room.
+        const raced = rooms.get(callId);
+        if (raced && raced !== current && raced.epoch >= epoch) {
+          try { room.engine.close(); } catch { /* Never entered the registry. */ }
+          if (raced.epoch > epoch) throw new MediaRpcError("stale_epoch", "This call's room is at a newer epoch.");
+          return answer(raced);
+        }
+        if (raced) dropRoom(raced);
+        rooms.set(callId, room);
+        return answer(room);
+      });
+    },
+    "room.close"(request) {
+      const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch");
+      return once(text(request.operationId, "operationId"), "room.close", JSON.stringify([callId, epoch]), async () => {
+        const room = rooms.get(callId);
+        if (!room || room.epoch < epoch) return { closed: false };
+        if (room.epoch > epoch) throw new MediaRpcError("stale_epoch", "This call's room is at a newer epoch.");
+        dropRoom(room);
+        return { closed: true };
+      });
+    },
+    async "operation.get"(request) {
+      const operation = operations.get(text(request.operationId, "operationId"));
+      if (!operation) return { state: "unknown" };
+      // One that is still running is answered when it ends: the caller asks because its own wait ran out.
+      if (operation.state === "running") await operation.running!.catch(() => undefined);
+      if (operation.state === "done") return { state: "done", method: operation.method, response: operation.response };
+      if (operation.state === "failed") return { state: "failed", method: operation.method, error: operation.error! };
+      return { state: "unknown" };
+    },
+    "transport.create"(request) {
+      const direction = request.direction;
+      if (direction !== "send" && direction !== "recv") throw invalid("direction is send or recv.");
+      const endpointId = text(request.endpointId, "endpointId");
+      return once(text(request.operationId, "operationId"), "transport.create", JSON.stringify([request.callId, request.epoch, endpointId, direction]), async () => {
+        const room = roomOf(request);
+        const taken = () => [...room.objects.values()].some((entry) => entry.kind === "transport" && entry.endpointId === endpointId && entry.direction === direction);
+        if (taken()) throw new MediaRpcError("conflict", `This endpoint already has a ${direction === "send" ? "sending" : "receiving"} transport.`);
+        const entry: Extract<Entry, { kind: "transport" }> = { kind: "transport", handle: "", endpointId, direction, connected: false, engine: undefined as unknown as EngineTransport };
+        entry.engine = await ofEngine(() => room.engine.createTransport((reason) => {
+          if (room.objects.get(entry.handle) !== entry) return;
+          drop(room, entry);
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: "transport", handle: entry.handle, reason });
+        }));
+        entry.handle = entry.engine.id;
+        if (rooms.get(room.callId) !== room || taken()) {
+          try { entry.engine.close(); } catch { /* Never entered the registry. */ }
+          throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already has that transport.");
+        }
+        room.objects.set(entry.handle, entry);
+        return { transportHandle: entry.handle, iceParameters: entry.engine.iceParameters, iceCandidates: entry.engine.iceCandidates, dtlsParameters: entry.engine.dtlsParameters };
+      });
+    },
+    async "transport.connect"(request) {
+      const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
+      const dtlsParameters = record(request.dtlsParameters, "dtlsParameters");
+      // The engine connects a transport once. A repeated request is answered as done; it cannot change the peer.
+      if (!transport.connected) {
+        await ofEngine(() => transport.engine.connect(dtlsParameters));
+        transport.connected = true;
+      }
+      return { connected: true };
+    },
+    async "transport.restartIce"(request) {
+      const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
+      return { iceParameters: await ofEngine(() => transport.engine.restartIce()) };
+    },
+    async "transport.close"(request) { return { closed: closeOwn(request, "transportHandle", "transport") }; },
+    "producer.create"(request) {
+      const source = request.source as TrackSource;
+      if (!trackSources.includes(source)) throw invalid("source is one of " + trackSources.join(", ") + ".");
+      // A source has one kind: a screen is video and cannot be published as anything else (RTC-011).
+      const kind = kindOfSource(source);
+      if (request.kind !== kind) throw invalid(`A ${source} is ${kind}.`);
+      const rtpParameters = record(request.rtpParameters, "rtpParameters");
+      const endpointId = text(request.endpointId, "endpointId"), transportHandle = text(request.transportHandle, "transportHandle");
+      return once(text(request.operationId, "operationId"), "producer.create", JSON.stringify([request.callId, request.epoch, endpointId, transportHandle, source]), async () => {
+        const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
+        if (transport.direction !== "send") throw invalid("A producer is made on a sending transport.");
+        if (!transport.connected) throw new MediaRpcError("out_of_order", "Connect the transport before producing on it.");
+        const publishing = () => [...room.objects.values()].some((entry) => entry.kind === "producer" && entry.endpointId === endpointId && entry.source === source);
+        if (publishing()) throw new MediaRpcError("conflict", `This endpoint already publishes its ${source}.`);
+        const made = await ofEngine(() => transport.engine.produce({ kind, rtpParameters, paused: request.paused === true }));
+        if (room.objects.get(transport.handle) !== transport || publishing()) {
+          try { made.close(); } catch { /* Never entered the registry. */ }
+          throw room.objects.get(transport.handle) !== transport ? missing("transport") : new MediaRpcError("conflict", `This endpoint already publishes its ${source}.`);
+        }
+        room.objects.set(made.id, { kind: "producer", handle: made.id, endpointId, transport: transport.handle, source, engine: made });
+        return { producerHandle: made.id };
+      });
+    },
+    async "producer.pause"(request) {
+      const room = roomOf(request);
+      await ofEngine(() => own(room, request, "producerHandle", "producer").engine.pause());
+      return { paused: true };
+    },
+    async "producer.resume"(request) {
+      const room = roomOf(request);
+      await ofEngine(() => own(room, request, "producerHandle", "producer").engine.resume());
+      return { paused: false };
+    },
+    async "producer.close"(request) { return { closed: closeOwn(request, "producerHandle", "producer") }; },
+    "consumer.create"(request) {
+      const endpointId = text(request.endpointId, "endpointId"), transportHandle = text(request.transportHandle, "transportHandle");
+      const producerHandle = text(request.producerHandle, "producerHandle");
+      const rtpCapabilities = record(request.rtpCapabilities, "rtpCapabilities") as MediaRtpCapabilities;
+      return once(text(request.operationId, "operationId"), "consumer.create", JSON.stringify([request.callId, request.epoch, endpointId, transportHandle, producerHandle]), async () => {
+        const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
+        if (transport.direction !== "recv") throw invalid("A consumer is made on a receiving transport.");
+        // Only a producer of this room is found: another room's handle is as good as none (RTC-024).
+        const producer = room.objects.get(producerHandle);
+        if (!producer || producer.kind !== "producer") throw missing("producer");
+        if (producer.endpointId === endpointId) throw invalid("An endpoint does not consume its own producer.");
+        const consuming = () => [...room.objects.values()].some((entry) => entry.kind === "consumer" && entry.transport === transport.handle && entry.producer === producer.handle);
+        if (consuming()) throw new MediaRpcError("conflict", "This endpoint already consumes that producer.");
+        if (consumersOn(room.worker) >= consumersPerWorker) throw new MediaRpcError("capacity", "This room's media worker is full.");
+        if (!await ofEngine(async () => room.engine.canConsume(producer.engine, rtpCapabilities))) {
+          throw new MediaRpcError("unsupported_codec", "The receiver has none of the codecs this producer sends, and nothing transcodes.");
+        }
+        const made = await ofEngine(() => transport.engine.consume({ producer: producer.engine, rtpCapabilities }));
+        if (room.objects.get(transport.handle) !== transport || room.objects.get(producer.handle) !== producer || consuming()) {
+          try { made.close(); } catch { /* Never entered the registry. */ }
+          throw missing(room.objects.get(producer.handle) !== producer ? "producer" : "transport");
+        }
+        room.objects.set(made.id, { kind: "consumer", handle: made.id, endpointId, transport: transport.handle, producer: producer.handle, engine: made });
+        return { consumerHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true };
+      });
+    },
+    async "consumer.resume"(request) {
+      const room = roomOf(request), consumer = own(room, request, "consumerHandle", "consumer");
+      const transport = room.objects.get(consumer.transport);
+      // Forwarding starts only once the receiver's transport is connected, so that its first frames are not lost (RTC-030).
+      if (transport?.kind !== "transport" || !transport.connected) throw new MediaRpcError("out_of_order", "Connect the receiving transport before resuming a consumer.");
+      await ofEngine(() => consumer.engine.resume());
+      return { paused: false };
+    },
+    async "consumer.close"(request) { return { closed: closeOwn(request, "consumerHandle", "consumer") }; },
+    async "endpoint.close"(request) {
+      const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
+      let count = 0;
+      for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) count += drop(room, entry);
+      return { closed: count };
+    },
+    async "events.read"(request) {
+      const after = request.bootId !== undefined && request.bootId !== bootId ? 0 : Math.min(whole(request.after, "after"), sequence);
+      const wait = Math.min(request.waitMs === undefined ? 0 : whole(request.waitMs, "waitMs"), MEDIA_RPC.waitMs);
+      if (wait && !closed && !events.some((event) => event.sequence > after)) {
+        await new Promise<void>((resolve) => {
+          const wake = () => { clearTimeout(timer); waiting.delete(wake); resolve(); };
+          const timer = setTimeout(wake, wait);
+          waiting.add(wake);
+        });
+      }
+      return { bootId, events: events.filter((event) => event.sequence > after) };
+    },
+  };
+
+  /** Closes an endpoint's own object. One that is gone, or another's, is answered the same: nothing closed. */
+  function closeOwn(request: Record<string, unknown>, field: string, kind: Entry["kind"]) {
+    const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
+    const entry = room.objects.get(text(request[field], field));
+    return !!entry && entry.kind === kind && entry.endpointId === endpointId && drop(room, entry) > 0;
+  }
+
+  return {
+    nodeId, bootId,
+    isMethod: (method: string): method is MediaRpcMethod => (mediaRpcMethods as readonly string[]).includes(method),
+    /** Answers one request, already authenticated. Refusals are `MediaRpcError`s. */
+    async handle<Method extends MediaRpcMethod>(method: Method, request: unknown): Promise<MediaRpc[Method]["response"]> {
+      if (closed) throw new MediaRpcError("unavailable", "The media service is stopping.");
+      return handlers[method](record(request, "The request"));
+    },
+    /** What the registry holds, for the service's own tests and its status: nothing leaves the process through it. */
+    inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker,
+      objects: [...room.objects.values()].map(({ kind, handle, endpointId }) => ({ kind, handle, endpointId })) })),
+    async close() {
+      closed = true;
+      for (const wake of [...waiting]) wake();
+      for (const room of [...rooms.values()]) dropRoom(room);
+      await engine.close();
+    },
+  };
+}
+export type MediaService = ReturnType<typeof createMediaService>;

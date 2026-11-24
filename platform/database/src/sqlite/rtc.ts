@@ -2,7 +2,8 @@ import type { RtcRepository } from "@open-workspace/rtc-server/repository";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
-  type CallRow, type EndpointRow, type InvitationRow, type ParticipantRow,
+  bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
+  type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
 } from "../schema/rtc.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -28,7 +29,26 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const endpoints = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? ORDER BY created_at, id");
   const endpoint = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND id = ?");
   const putEndpoint = sql(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`);
+  const binding = sql("SELECT * FROM rtc_room_bindings WHERE workspace_id = ? AND call_id = ?");
+  const putBinding = sql(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`);
+  const mediaObject = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND id = ?");
+  const openMediaObjects = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND state <> 'closed' ORDER BY created_at, id");
+  const mediaObjectsSince = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND version > ? ORDER BY version, created_at, id");
+  const mediaObjectByOperation = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND endpoint_id = ? AND operation_id = ?");
+  const mediaObjectByHandle = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND handle = ?");
+  const putMediaObject = sql(`INSERT INTO rtc_media_objects (${mediaObjectColumns}) VALUES (${marks(21)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${mediaObjectUpdate}`);
+  const one = <Row, Out>(row: unknown, read: (row: Row) => Out) => row === undefined ? undefined : read(row as Row);
   return repositoryOf<RtcRepository>(database, {
+    binding: (workspace, id) => one(binding.get(workspace, id), bindingRow),
+    putBinding: (entry) => void putBinding.run(...bindingValues(entry)),
+    bindings: (states, limit) => (database.prepare(`SELECT * FROM rtc_room_bindings WHERE state IN (${marks(states.length)}) ORDER BY updated_at, workspace_id, call_id LIMIT ?`)
+      .all(...states, limit) as BindingRow[]).map(bindingRow),
+    mediaObject: (workspace, id) => one(mediaObject.get(workspace, id), mediaObjectRow),
+    openMediaObjects: (workspace, id) => (openMediaObjects.all(workspace, id) as MediaObjectRow[]).map(mediaObjectRow),
+    mediaObjectsSince: (workspace, id, version) => (mediaObjectsSince.all(workspace, id, version) as MediaObjectRow[]).map(mediaObjectRow),
+    mediaObjectByOperation: (workspace, id, endpointId, operationId) => one(mediaObjectByOperation.get(workspace, id, endpointId, operationId), mediaObjectRow),
+    mediaObjectByHandle: (workspace, id, handle) => one(mediaObjectByHandle.get(workspace, id, handle), mediaObjectRow),
+    putMediaObject: (entry) => void putMediaObject.run(...mediaObjectValues(entry)),
     call: (workspace, id) => { const row = call.get(workspace, id) as CallRow | undefined; return row && callRow(row); },
     putCall: (entry) => void putCall.run(...callValues(entry)),
     callByOperation: (workspace, operationId) => { const row = byOperation.get(workspace, operationId) as CallRow | undefined; return row && callRow(row); },

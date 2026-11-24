@@ -13,12 +13,15 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
+import { startDrafts } from "./draft.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
 import { EXECUTE, matchesFilter, startRunner } from "./runner.ts";
@@ -64,6 +67,8 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Longest wait for a callback", description: "The most seconds a flow's step waits for an outside service to call back before it takes its timeout branch. 86,400 is the 24 hours the requirements give (AGF-014); a step may ask for less." },
   { key: "automation.connectionsPrivateOnly", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Flows call only the company's own services", description: "Keeps flows to outside connections marked as running on the company's own machines, so that what a flow sends does not leave the company. A step through any other connection stops and names this setting." },
+  { key: "automation.researchWeb", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+    label: "Research in flows may search the web", description: "Whether a flow's research step may search the web as well as the workspace's knowledge. Off, a report is written from the workspace's knowledge only and says so. No web search is connected to the workspace yet, so today a report says which of the two kept it from the web." },
 ];
 
 export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
@@ -105,7 +110,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
       ...query, id: ops.list.id, input: ops.list.input, output: ops.list.output,
-      description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs.",
+      description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
@@ -183,8 +188,10 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.3.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents)], configuration: automationSettings,
+    // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
+    models: automationModelUses,
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
@@ -222,9 +229,14 @@ export const automation: ServerModule = {
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
       on: (workspace) => context.isOn(workspace),
     }) : undefined;
+    // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
+    const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
+    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace) });
     const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, ...(connections ? { steps: connections.steps } : {}) });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, ...(connections ? { stepVerifiers: Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) } : {}) });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}) } });
+    // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
+    const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 
     // Where an outside service calls a waiting step back (AGF-014). No session and no token can be asked of it: who
     // calls is asked by the address, which only the service was given, and by the connection's signature over the
@@ -297,6 +309,7 @@ export const automation: ServerModule = {
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
+        ...(documents ? [...ai.capabilities, ...drafts.capabilities] : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
         }, (input, context) => schedules.preview(input, context)),

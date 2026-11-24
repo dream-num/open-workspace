@@ -30,9 +30,21 @@ Needs: W8 of `modules/office`.
 
 ## W11: Bytes behind an interface
 
-1. Use `BlobStorage` from `connectors/storage`
+1. Use `BlobStorage` from `connectors/storage`. Done by N1.
 
 Proves: AT-14.
+
+## W11: Mounted sources
+
+Needs: W5.
+
+1. `DriveProvider` in `contracts/`, with the place connectors register one and the tests every provider runs. Done.
+2. One file mounted as a catalog entry that names its source (`files.source_json`, migration 171) and opened read-only: `drive.source.list`, `.browse`, `.mount`, `.unmount`, the content route and `drive.file.read`. Done.
+3. The line around a mounted file in `access.ts`: its mounter's alone, reading only, no grant. Done.
+
+Proves: AT-15, with `connectors/nextcloud`.
+
+Leaves for P1: mounting a folder as a place of its own, export where the source allows it, writing back.
 
 ## W15: Team Drives
 

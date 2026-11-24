@@ -633,6 +633,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/connector-nextcloud':
+        specifier: workspace:*
+        version: link:../../connectors/nextcloud
       '@open-workspace/connector-storage':
         specifier: workspace:*
         version: link:../../connectors/storage
@@ -781,6 +784,18 @@ importers:
       '@open-workspace/sites-client':
         specifier: workspace:*
         version: link:../../modules/sites/client
+
+  connectors/nextcloud:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/drive-contracts':
+        specifier: workspace:*
+        version: link:../../modules/drive/contracts
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   connectors/storage:
     dependencies:
@@ -994,11 +1009,20 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
+  modules/drive/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/drive/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/drive-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl

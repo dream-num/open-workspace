@@ -1,4 +1,4 @@
-import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
 import type { StoredContent } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -151,7 +151,12 @@ export const filesMigrations: Migration[] = [{
     ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
     CREATE INDEX file_contents_blob ON file_contents (blob_key);
   `,
-}, { id: 83, name: "Drive file revisions retained by a resource", sqlite: retainedFiles, postgres: retainedFiles }];
+}, { id: 83, name: "Drive file revisions retained by a resource", sqlite: retainedFiles, postgres: retainedFiles }, {
+  // W11: an entry mounted from an outside source names the connector and the file there. Written once, when the
+  // file is mounted; no later change of the entry touches it.
+  id: 171, name: "the outside source of a mounted file",
+  sqlite: "ALTER TABLE files ADD COLUMN source_json TEXT;", postgres: "ALTER TABLE files ADD COLUMN source_json TEXT;",
+}];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -169,6 +174,16 @@ export interface FileRow {
   workspace_id: string; id: string; owner: string; kind: string; name: string; parent_id: string | null; created_at: number; modified_at: number;
   opened_at: number | null; trashed_at: number | null; saved_at: number | null; starred: number; template_id: string | null;
   watermark: string | null; import_name: string | null; preview: string | null; media_type: string | null; size: number | null;
+  source_json: string | null;
+}
+
+/** The source a row names, or none when the text is not one: a row says where its bytes are only when it says so plainly. */
+function sourceOf(text: string | null): FileSource | undefined {
+  if (!text) return undefined;
+  try {
+    const { provider, id, path } = JSON.parse(text) as Partial<FileSource>;
+    return typeof provider === "string" && typeof id === "string" ? { provider, id, ...(typeof path === "string" ? { path } : {}) } : undefined;
+  } catch { return undefined; }
 }
 
 // An absent field is absent in the entry, as the page stores it, rather than null.
@@ -178,16 +193,19 @@ export const fileEntry = (row: FileRow): WorkspaceFile => ({
   openedAt: optional(row.opened_at), trashedAt: optional(row.trashed_at), savedAt: optional(row.saved_at),
   starred: row.starred ? true : undefined, templateId: optional(row.template_id), watermark: optional(row.watermark),
   importName: optional(row.import_name), preview: optional(row.preview), mediaType: optional(row.media_type), size: optional(row.size),
+  ...(sourceOf(row.source_json) ? { source: sourceOf(row.source_json) } : {}),
 });
 
 /** The columns of an entry, in the order of `fileColumns`. */
 export const fileColumns = ["workspace_id", "id", "owner", "kind", "name", "parent_id", "created_at", "modified_at", "opened_at", "trashed_at", "saved_at",
-  "starred", "template_id", "watermark", "import_name", "preview", "media_type", "size"] as const;
+  "starred", "template_id", "watermark", "import_name", "preview", "media_type", "size", "source_json"] as const;
 // A star and an opening are each person's own (file_marks), so the entry keeps none.
 export const fileValues = (workspace: string, owner: string, file: WorkspaceFile) => [
   workspace, file.id, owner, file.kind, file.name, file.parentId, file.createdAt, file.modifiedAt, null, file.trashedAt ?? null,
   file.savedAt ?? null, 0, file.templateId ?? null, file.watermark ?? null, file.importName ?? null,
   file.preview ?? null, file.mediaType ?? null, file.size ?? null,
+  // Kept by the insert alone: the statement that replaces an entry leaves the column as it is.
+  file.source ? JSON.stringify(file.source) : null,
 ];
 /** An entry of the catalog with its owner and the owner's name, from `catalogQuery`. */
 export const ownedEntry = (row: FileRow & { owner_name: string | null }) => ({ ...fileEntry(row), owner: row.owner, ...(row.owner_name ? { ownerName: row.owner_name } : {}) });

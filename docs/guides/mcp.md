@@ -47,6 +47,10 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `drive.file.update` | `drive_file_update` | Renames, moves or stars; changes only what is given |
 | `drive.file.trash`, `drive.file.restore` | `drive_file_trash`, `drive_file_restore` | Moves to Trash with everything inside; brings back |
 | `drive.file.copy` | `drive_file_copy` | Copies a file with its content |
+| `drive.source.list` | `drive_source_list` | The outside sources of files this workspace mounts from, such as Nextcloud: what each connector supports, and whether the caller's own account there is connected |
+| `drive.source.browse` | `drive_source_browse` | What a folder at a source holds, as the caller's own account there sees it, with what the source lets them do with each file. Nothing is copied |
+| `drive.source.mount`, `drive.source.unmount` | `drive_source_mount`, `drive_source_unmount` | Mounts one file kept at a source in the caller's Drive without copying it, and takes it off again. A mounted file only reads: it opens with `drive.file.read`, asked of the source as the caller each time, and every change, copy and share of it is refused |
+| `nextcloud.account.get` | `nextcloud_account_get` | Whether the organization has a Nextcloud address and the caller's own account there is connected. Connecting and disconnecting (`nextcloud.account.connect`, `.disconnect`) take a person's app password and are served over HTTP and the command line only |
 | `drive.drive.create`, `.list`, `.get`, `.update`, `.delete` | `drive_drive_create`, `drive_drive_list`, `drive_drive_get`, `drive_drive_update`, `drive_drive_delete` | Create, list, read, configure and archive Team Drives. File entries carry the optional `driveId`. |
 | `drive.drive.member.add`, `.update`, `.remove` | `drive_drive_member_add`, `drive_drive_member_update`, `drive_drive_member_remove` | Manage Team Drive members and their roles. |
 | `drive.access.get` | `drive_access_get` | Who has access to a file or folder: its owner, each grant with its role and the folder it comes from, the settings in effect with what limits them. Needs the right to see who has access |

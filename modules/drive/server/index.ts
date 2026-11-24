@@ -1,7 +1,7 @@
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { drivePassages } from "./knowledge.ts";
 import { createHash, randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { Action } from "@open-workspace/core/access";
@@ -22,6 +22,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
 import { adminFileCapabilities } from "./admin.ts";
@@ -29,6 +30,7 @@ import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, U
 import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
+import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
@@ -84,7 +86,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES],
     configuration: settings, events: fileEvents,
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -115,7 +117,12 @@ export const files: ServerModule = {
     };
     const authorization = services.find(AUTHORIZATION);
     const memberships = services.find(MEMBERSHIPS);
-    const access = filesAccess(repository, authorization, memberships);
+    // The outside sources connectors register while they start, after this module (sources.ts).
+    const sources = driveSources();
+    services.provide(DRIVE_SOURCES, sources);
+    const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)));
+    /** The most bytes of a mounted file that are read from its source: the largest file the organization takes. */
+    const largest = async ({ workspace, user }: Caller) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024;
     const passages = services.find(PASSAGE_SOURCES);
     if (passages) passages.register("drive.file", drivePassages(repository, access, passages));
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
@@ -375,9 +382,18 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const file = await allowed(caller, request.params.id, "read");
+        reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
+        // A mounted file's bytes are its source's, asked for there as the caller at this request and kept nowhere here.
+        if (isMounted(file)) {
+          const abort = new AbortController();
+          // A reader who goes away before the end stops the transfer from the source too.
+          reply.raw.once("close", () => { if (!reply.raw.writableFinished) abort.abort(); });
+          const opened = await sources.open(caller, file, await largest(caller), abort.signal);
+          reply.header(CONTENT_KIND, "bytes").type(opened.entry.mediaType || file.mediaType || "application/octet-stream");
+          return reply.send(Readable.from(opened.bytes));
+        }
         const stored = await repository.content(caller.workspace, file.id);
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
-        reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
         if (!stored) return reply.code(204).send();
         if (file.driveId) await access.check(caller, file.id, "download");
         reply.header(CONTENT_KIND, stored.kind);
@@ -460,7 +476,8 @@ export const files: ServerModule = {
           for (const id of await store.taken([...imported])) ids.set(id, randomUUID());
           for (const file of request.body.files) {
             const id = ids.get(file.id) ?? file.id;
-            await putNewFile(store, caller, { ...file, id, parentId: file.parentId ? ids.get(file.parentId) ?? file.parentId : null });
+            // A browser's catalog holds files of its own only: an entry that names an outside source is stored without it.
+            await putNewFile(store, caller, { ...file, id, parentId: file.parentId ? ids.get(file.parentId) ?? file.parentId : null, source: undefined });
             if (file.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
             // The browser kept the stars and the openings with the files; here they are the person's marks.
             if (file.starred || file.openedAt) await store.putMark(workspace, user, id, { ...(file.starred ? { starred: true } : {}), ...(file.openedAt ? { openedAt: file.openedAt } : {}) });
@@ -519,13 +536,16 @@ export const files: ServerModule = {
           type: "array",
           items: {
             type: "object", required: ["id", "name", "kind", "parentId", "modifiedAt", "mine", "role"],
-            properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] } },
+            properties: {
+              id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] },
+              source: fileEntrySchema.properties.source,
+            },
           },
         },
       }, async (_input, context) => {
         const { views } = await access.visible(callerOf(context));
         return views.filter((file) => !isTrashed(views, file))
-          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role }));
+          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role, ...(source ? { source } : {}) }));
       }),
       capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
         // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).
@@ -539,6 +559,14 @@ export const files: ServerModule = {
         output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },
       }, async ({ id }, context) => {
         const file = await allowed(callerOf(context), id, "read");
+        if (isMounted(file)) {
+          // The source is asked as the caller, now. Text is read up to what a tool takes; of anything else it says what it is.
+          const caller = callerOf(context);
+          const entry = await sources.stat(caller, file);
+          const type = entry.mediaType ?? file.mediaType ?? "";
+          if (READABLE.test(type) && (entry.size ?? Infinity) <= READABLE_SIZE) return textOf((await sources.open(caller, file, READABLE_SIZE)).bytes);
+          return `${file.name} is a ${type || "binary"} file of ${entry.size ?? "unknown"} bytes kept in ${sources.nameOf(file.source.provider)}. Its content is not text.`;
+        }
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (file.driveId) await access.check(callerOf(context), file.id, "download");
@@ -623,6 +651,7 @@ export const files: ServerModule = {
         return described((await access.view(caller, made.id))!);
       }),
     ];
+    capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
         repository, authorization, announce,

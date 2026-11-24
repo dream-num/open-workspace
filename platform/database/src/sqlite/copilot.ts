@@ -1,6 +1,10 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import { agentColumns, agentRow, agentValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, type AgentRow, type NoteRow, type RunRow, type SessionRow } from "../schema/copilot.ts";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "@open-workspace/copilot-server/repository";
+import {
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, workValues,
+  type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow,
+} from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
@@ -29,6 +33,28 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     ON CONFLICT (workspace_id, id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at WHERE copilot_agent_notes.person_id = excluded.person_id`);
   const removeNote = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ? AND id = ?");
   const removeNotes = sql("DELETE FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ?");
+  const work = sql("SELECT body FROM copilot_agent_work WHERE workspace_id = ? AND person_id = ?");
+  const addWork = sql("INSERT INTO copilot_agent_work (workspace_id, person_id, next_wake, version, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const changeWork = sql("UPDATE copilot_agent_work SET next_wake = ?, version = ?, body = ? WHERE workspace_id = ? AND person_id = ? AND version = ?");
+  const unplanned = sql(`SELECT a.workspace_id, a.person_id FROM copilot_agents a LEFT JOIN copilot_agent_work w ON w.workspace_id = a.workspace_id AND w.person_id = a.person_id
+    WHERE w.next_wake IS NULL OR w.next_wake < ? ORDER BY a.created_at, a.id LIMIT ?`);
+  const addInbox = sql("INSERT INTO copilot_agent_inbox (workspace_id, person_id, id, at, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const inbox = sql("SELECT body FROM copilot_agent_inbox WHERE workspace_id = ? AND person_id = ? ORDER BY at, id LIMIT ?");
+  const takeInbox = sql("DELETE FROM copilot_agent_inbox WHERE workspace_id = ? AND person_id = ? AND id = ?");
+  const addProposal = sql("INSERT INTO copilot_proposals (workspace_id, id, person_id, state, created_at, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const changeProposal = sql("UPDATE copilot_proposals SET state = ?, body = ? WHERE workspace_id = ? AND id = ? AND person_id = ? AND state = ?");
+  const proposal = sql("SELECT body FROM copilot_proposals WHERE workspace_id = ? AND id = ?");
+  const proposals = sql("SELECT body FROM copilot_proposals WHERE workspace_id = ? AND person_id = ? AND (? IS NULL OR state = ?) ORDER BY created_at DESC, id DESC LIMIT ?");
+  const addActivity = sql("INSERT INTO copilot_activity (workspace_id, id, person_id, at, undone_at, body) VALUES (?, ?, ?, ?, ?, ?)");
+  const activity = sql("SELECT body FROM copilot_activity WHERE workspace_id = ? AND id = ?");
+  const activities = sql("SELECT body FROM copilot_activity WHERE workspace_id = ? AND person_id = ? AND (? IS NULL OR at < ?) ORDER BY at DESC, id DESC LIMIT ?");
+  const undone = sql("UPDATE copilot_activity SET undone_at = ?, body = ? WHERE workspace_id = ? AND id = ? AND person_id = ? AND undone_at IS NULL");
+  const failure = sql("SELECT body FROM copilot_failures WHERE workspace_id = ? AND person_id = ? AND key = ?");
+  const putFailure = sql(`INSERT INTO copilot_failures (workspace_id, person_id, key, last_at, resolved_at, body) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, person_id, key) DO UPDATE SET last_at = excluded.last_at, resolved_at = excluded.resolved_at, body = excluded.body`);
+  const failures = sql("SELECT body FROM copilot_failures WHERE workspace_id = ? AND person_id = ? AND resolved_at IS NULL ORDER BY last_at DESC, key DESC");
+  const one = <T>(row: unknown) => row ? bodyOf<T>(row as BodyRow) : undefined;
+  const all = <T>(rows: unknown[]) => (rows as BodyRow[]).map((row) => bodyOf<T>(row));
   return repositoryOf<CopilotRepository>(database, {
     putSession(entry) {
       if (!putSession.run(...sessionValues(entry)).changes) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
@@ -52,5 +78,29 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     notes: (workspace, person) => (notes.all(workspace, person) as NoteRow[]).map(noteRow),
     putNote: (entry) => putNote.run(entry.workspace, entry.id, entry.person, entry.text, entry.createdAt, entry.updatedAt).changes > 0,
     removeNotes: (workspace, person, id) => Number((id === undefined ? removeNotes.run(workspace, person) : removeNote.run(workspace, person, id)).changes),
+    work: (workspace, person) => one<StoredWork>(work.get(workspace, person)),
+    putWork: (entry, expectedVersion) => expectedVersion === 0
+      ? addWork.run(...workValues(entry)).changes > 0
+      : changeWork.run(entry.nextWake ?? null, entry.version, JSON.stringify(entry), entry.workspace, entry.person, expectedVersion).changes > 0,
+    unplanned: (before, limit) => (unplanned.all(before, limit) as { workspace_id: string; person_id: string }[]).map((row) => ({ workspace: row.workspace_id, person: row.person_id })),
+    addInbox: (entry) => addInbox.run(...inboxValues(entry)).changes > 0,
+    inbox: (workspace, person, limit) => all<StoredInboxItem>(inbox.all(workspace, person, limit)),
+    takeInbox: (workspace, person, ids) => ids.reduce((taken, id) => taken + Number(takeInbox.run(workspace, person, id).changes), 0),
+    putProposal: (entry, expectedState) => expectedState === undefined
+      ? addProposal.run(...proposalValues(entry)).changes > 0
+      : changeProposal.run(entry.state, JSON.stringify(entry), entry.workspace, entry.id, entry.person, expectedState).changes > 0,
+    proposal: (workspace, id) => one<StoredProposal>(proposal.get(workspace, id)),
+    proposals: (workspace, person, filter) => all<StoredProposal>(proposals.all(workspace, person, filter.state ?? null, filter.state ?? null, filter.limit)),
+    addActivity(entry) { addActivity.run(...activityValues(entry)); },
+    activity: (workspace, id) => one<StoredActivity>(activity.get(workspace, id)),
+    activities: (workspace, person, filter) => all<StoredActivity>(activities.all(workspace, person, filter.before ?? null, filter.before ?? null, filter.limit)),
+    markUndone(workspace, person, id, at, by) {
+      const found = one<StoredActivity>(activity.get(workspace, id));
+      if (!found || found.person !== person) return false;
+      return undone.run(at, JSON.stringify({ ...found, undoneAt: at, undoneBy: by }), workspace, id, person).changes > 0;
+    },
+    failure: (workspace, person, key) => one<StoredFailure>(failure.get(workspace, person, key)),
+    putFailure(entry) { putFailure.run(...failureValues(entry)); },
+    failures: (workspace, person) => all<StoredFailure>(failures.all(workspace, person)),
   });
 }

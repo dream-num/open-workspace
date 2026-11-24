@@ -1,4 +1,4 @@
-import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -6,6 +6,7 @@ export function memoryAutomation(): AutomationRepository {
     adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
     connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
+    watches: new Map<string, TableWatch>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
@@ -144,6 +145,18 @@ export function memoryAutomation(): AutomationRepository {
       return true;
     },
 
+    async tableWatch(workspace, flow) { const found = state.watches.get(`${workspace}:${flow}`); return found && copy(found); },
+    async tableWatches(workspace, file) {
+      return [...state.watches.values()].filter((watch) => watch.workspace === workspace && watch.file === file).sort((left, right) => left.armedAt - right.armedAt || left.flow.localeCompare(right.flow)).map(copy);
+    },
+    async putTableWatch(watch) { state.watches.set(`${watch.workspace}:${watch.flow}`, copy(watch)); },
+    async advanceTableWatch(workspace, flow, version, change) {
+      const found = state.watches.get(`${workspace}:${flow}`);
+      if (!found || found.version !== version) return false;
+      state.watches.set(`${workspace}:${flow}`, { ...found, ...change, version: version + 1 });
+      return true;
+    },
+    async removeTableWatch(workspace, flow) { state.watches.delete(`${workspace}:${flow}`); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

@@ -4,6 +4,7 @@ import type {
 } from "@open-workspace/automation-contracts/connections";
 import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import type { TableTarget } from "@open-workspace/automation-contracts/tables";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -264,6 +265,30 @@ export interface CallbackWait {
   body?: unknown;
 }
 
+/*
+ * A flow that starts on a table (F4): what it has seen of the table, so that each record added after it was turned on
+ * starts one run. A sheet gives its records no ids, so a record is new by its place among the table's records that
+ * hold something: those after the ones seen. `added` only grows, and names each run's event, so that two reads at
+ * once start one run per record.
+ */
+export interface TableWatch {
+  workspace: string;
+  flow: string;
+  /** The revision that was turned on with it. */
+  revision: number;
+  /** The spreadsheet, the worksheet and the table or named range. */
+  file: string;
+  target: TableTarget;
+  /** How many records the table held when it was last read. */
+  seen: number;
+  /** How many records were taken as added since it was turned on. */
+  added: number;
+  armedAt: number;
+  checkedAt: number;
+  /** Raised by each change, which names the version it read. */
+  version: number;
+}
+
 export interface RunFilter { flow?: string; state?: FlowRunState; after?: number; before?: number; actor?: string; limit: number }
 
 export interface AutomationRepository {
@@ -327,6 +352,19 @@ export interface AutomationRepository {
   waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; limit: number }): Promise<RunWait[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
   settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string }): Promise<boolean>;
+
+  /** What a flow that starts on a table has seen of it (F4). */
+  tableWatch(workspace: string, flow: string): Promise<TableWatch | undefined>;
+  /** The flows that watch a spreadsheet, by its file id. */
+  tableWatches(workspace: string, file: string): Promise<TableWatch[]>;
+  /** Keeps a watch as given, over the flow's one before. */
+  putTableWatch(watch: TableWatch): Promise<void>;
+  /**
+   * Moves a watch on from the version it was read at: answers whether this call moved it. Two reads of the same
+   * change at once move it once.
+   */
+  advanceTableWatch(workspace: string, flow: string, version: number, change: { seen: number; added: number; checkedAt: number }): Promise<boolean>;
+  removeTableWatch(workspace: string, flow: string): Promise<void>;
 
   /** Install a W7 row as a Drive file and initial document revision in the same transaction as its creation. */
   adoptFlow(workspace: string, id: string): Promise<void>;

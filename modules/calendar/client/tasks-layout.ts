@@ -1,0 +1,90 @@
+import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import { addDays, addLocal, dateOf, icalendarDstPolicy, localMilliseconds, type ITimeService } from "@open-workspace/intl/time";
+import type { Todo } from "./todos";
+
+/*
+ * Where to-dos go in the calendar's grid, and what dragging them changes, worked out apart from drawing them so that
+ * it can be tested without a browser (CAL-020 to CAL-022). A due date without a time is a mark in that day's all-day
+ * row, on that date whatever the viewer's zone; a due time is a mark at its instant on the viewer's wall clock, with
+ * no height; a planned block is a block from its start to its end. Moving a block never touches the due date, and
+ * moving a due mark never touches the block.
+ */
+
+const DAY = 86_400_000;
+
+/** `#/calendar/tasks` and `#/calendar/tasks/item/<id>`: the Tasks view and a to-do opened in it. */
+export function tasksPlace(route: string): { item?: string } | undefined {
+  const parts = route.split("?")[0].split("/");
+  if (parts[2] !== "tasks") return undefined;
+  return parts[3] === "item" && parts[4] ? { item: decodeURIComponent(parts[4]) } : {};
+}
+
+export interface DueMarks {
+  /** Due dates without a time: the column of the day among those shown. */
+  dates: { todo: Todo; column: number }[];
+  /** Due times: the day and the minutes from that day's midnight on the viewer's wall clock. */
+  times: { todo: Todo; day: PlainDate; minutes: number }[];
+}
+
+/** The due marks of the days shown. */
+export function dueMarks(todos: Todo[], days: PlainDate[], toLocal: (at: Instant) => LocalDateTime): DueMarks {
+  const marks: DueMarks = { dates: [], times: [] };
+  const index = new Map(days.map((day, at) => [day, at]));
+  for (const todo of todos) {
+    if (!todo.due) continue;
+    if (!todo.due.at) {
+      const column = index.get(todo.due.date);
+      if (column !== undefined) marks.dates.push({ todo, column });
+      continue;
+    }
+    const local = toLocal(todo.due.at);
+    const day = dateOf(local);
+    if (!index.has(day)) continue;
+    marks.times.push({ todo, day, minutes: (localMilliseconds(local) - localMilliseconds(`${day}T00:00:00`)) / 60_000 });
+  }
+  return marks;
+}
+
+/** A planned block as the grid lays out timed things: its instants. */
+export const placedBlock = (todo: Todo) => ({ id: `todo:${todo.id}`, start: todo.planned!.startAt, end: todo.planned!.endAt, time: { kind: "instant" as const, start: todo.planned!.startAt, end: todo.planned!.endAt }, todo });
+
+/** A local time in a zone as an instant, the way the server reads a planned block (a skipped time shifted forward). */
+const instantOf = (time: ITimeService, local: LocalDateTime, zone: TimeZoneId) => time.toInstant(local, zone, icalendarDstPolicy).instant!;
+const pad = (value: number) => String(value).padStart(2, "0");
+/** An instant on a zone's wall clock to the minute, as a form and the server take it. */
+const minuteOf = (time: ITimeService, at: Instant, zone: TimeZoneId) => time.toLocal(at, zone).slice(0, 16);
+
+/**
+ * A planned block moved on the viewer's wall clock by days and minutes, or only its end moved (stretched), and given
+ * back in the block's own zone: what `todos.item.schedule` takes.
+ */
+export function movedBlock(time: ITimeService, planned: NonNullable<Todo["planned"]>, viewerZone: TimeZoneId, change: { days?: number; minutes?: number; endMinutes?: number }) {
+  const shift = (change.days ?? 0) * DAY + (change.minutes ?? 0) * 60_000;
+  const viewerStart = addLocal(time.toLocal(planned.startAt, viewerZone), shift);
+  const viewerEnd = addLocal(time.toLocal(planned.endAt, viewerZone), shift + (change.endMinutes ?? 0) * 60_000);
+  // A block is at least a quarter of an hour.
+  const end = localMilliseconds(viewerEnd) - localMilliseconds(viewerStart) < 15 * 60_000 ? addLocal(viewerStart, 15 * 60_000) : viewerEnd;
+  return {
+    start: minuteOf(time, instantOf(time, viewerStart, viewerZone), planned.timeZone),
+    end: minuteOf(time, instantOf(time, end, viewerZone), planned.timeZone),
+    timeZone: planned.timeZone,
+  };
+}
+
+/** A due mark moved by days and, for a due time, minutes on the viewer's wall clock: what `todos.item.update` takes. */
+export function movedDue(time: ITimeService, due: NonNullable<Todo["due"]>, viewerZone: TimeZoneId, change: { days?: number; minutes?: number }): { due: string; dueTimeZone?: TimeZoneId } {
+  if (!due.at || !due.timeZone) return { due: addDays(due.date, change.days ?? 0) };
+  const viewer = addLocal(time.toLocal(due.at, viewerZone), (change.days ?? 0) * DAY + (change.minutes ?? 0) * 60_000);
+  return { due: minuteOf(time, instantOf(time, viewer, viewerZone), due.timeZone), dueTimeZone: due.timeZone };
+}
+
+/** Minutes snapped to the quarter hour, as Google Calendar's grid drags by. */
+export const snapped = (minutes: number) => Math.round(minutes / 15) * 15;
+
+/** A to-do's place among others when it is dropped between two of them: halfway, or one past an end. */
+export function positionBetween(before: number | undefined, after: number | undefined): number {
+  if (before === undefined && after === undefined) return 0;
+  if (before === undefined) return after! - 1;
+  if (after === undefined) return before + 1;
+  return (before + after) / 2;
+}

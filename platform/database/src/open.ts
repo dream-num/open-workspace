@@ -10,6 +10,7 @@ import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
+import type { TodoRepository } from "@open-workspace/todos-server/repository";
 import type { RegionRepository } from "@open-workspace/region-server/repository";
 import type { ChatRepository } from "@open-workspace/chat-server/repository";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
@@ -20,6 +21,7 @@ import type { OrganizationRepository } from "@open-workspace/organization-server
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
+import type { TranslationRepository } from "@open-workspace/translation-server/repository";
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
 import type { EmbedRepository } from "@open-workspace/server-core/embedding";
@@ -40,6 +42,7 @@ import { postgresConfig } from "./postgres/config.ts";
 import { postgresCopilot } from "./postgres/copilot.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresCalendar } from "./postgres/calendar.ts";
+import { postgresTodos } from "./postgres/todos.ts";
 import { postgresRegions } from "./postgres/region.ts";
 import { postgresGlossaries } from "./postgres/glossaries.ts";
 import { postgresEmbedding } from "./postgres/embedding.ts";
@@ -50,6 +53,7 @@ import { postgresOrganization } from "./postgres/organization.ts";
 import { postgresSites } from "./postgres/sites.ts";
 import { postgresOffice } from "./postgres/office.ts";
 import { postgresSubscriptions } from "./postgres/subscriptions.ts";
+import { postgresTranslations } from "./postgres/translation.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
 import type { CollaborationObjects } from "./objects.ts";
 import { workspaceMigrations } from "./schema/index.ts";
@@ -63,6 +67,7 @@ import { sqliteConfig } from "./sqlite/config.ts";
 import { sqliteCopilot } from "./sqlite/copilot.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteCalendar } from "./sqlite/calendar.ts";
+import { sqliteTodos } from "./sqlite/todos.ts";
 import { sqliteRegions } from "./sqlite/region.ts";
 import { sqliteGlossaries } from "./sqlite/glossaries.ts";
 import { sqliteEmbedding } from "./sqlite/embedding.ts";
@@ -73,6 +78,7 @@ import { sqliteOrganization } from "./sqlite/organization.ts";
 import { sqliteSites } from "./sqlite/sites.ts";
 import { sqliteOffice } from "./sqlite/office.ts";
 import { sqliteSubscriptions } from "./sqlite/subscriptions.ts";
+import { sqliteTranslations } from "./sqlite/translation.ts";
 import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
 
 /*
@@ -98,6 +104,8 @@ export interface WorkspaceDatabase {
   automation: AutomationRepository;
   /** Business calendars and their versions (G4). */
   calendar: CalendarRepository;
+  /** Lists and to-dos (L2). */
+  todos: TodoRepository;
   /** The regions the operator registered, each organization's region and the moves between regions (G9). */
   region: RegionRepository;
   /** Who has been given what on each file, the files' settings, and each person's marks are the files' (W5). */
@@ -108,6 +116,8 @@ export interface WorkspaceDatabase {
   chat: ChatRepository;
   /** The Sites' drafts, versions, releases and proposals (S1). */
   sites: SitesRepository;
+  /** Translations of Chat messages kept for the next reader of the same language (A5). */
+  translations: TranslationRepository;
   /** A document's own locale and the context of each export (G6). */
   office: OfficeRepository;
   rtc: RtcRepository;
@@ -149,7 +159,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), region: postgresRegions(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), todos: postgresTodos(database), region: postgresRegions(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -167,7 +177,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

@@ -353,3 +353,35 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-conversation-head[data-kind="space"] .ch-conversation-title { flex-basis: 12ch; }
   .ch-conversation-head[data-kind="space"] .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
 }
+
+/* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */
+.ch .ch-translation-toggle { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-top: 3px; padding: 0 16px 0 12px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--ow-color-primary); font-family: inherit; font-size: 11px; font-weight: var(--ow-font-weight-medium); line-height: 20px; cursor: pointer; }
+.ch .ch-translation-toggle:hover { background: var(--ow-color-primary-hover); }
+.ch-translation-toggle svg { width: 14px; height: 14px; }
+
+/* Chat settings (docs/ui/chat.md, the row "Settings"): 800×600 on the tonal surface, sections as pills, cards on the right. */
+.app-dialog.app-dialog.ch-settings { display: flex; flex-direction: column; width: min(800px, calc(100vw - 32px)); height: min(600px, calc(100vh - 32px)); padding: 0; border-radius: 28px; background: var(--ow-color-surface-container); overflow: hidden; }
+.ch-settings-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px 24px; }
+.app-dialog.ch-settings .ch-settings-head h2 { margin: 0; font-size: 22px; font-weight: var(--ow-font-weight-regular); line-height: 28px; }
+.ch-settings-body { display: flex; gap: 12px; padding: 0 12px 24px; min-height: 0; overflow: auto; }
+.ch-settings-sections { display: flex; flex-direction: column; flex: 0 0 213px; }
+.ch-settings-sections a { display: flex; align-items: center; gap: 12px; width: 213px; height: 56px; padding: 0 16px; border-radius: 9999px; box-sizing: border-box;
+  color: var(--ow-color-on-surface-variant); font-size: 14px; font-weight: var(--ow-font-weight-medium); line-height: 20px; text-decoration: none; }
+.ch-settings-sections a[aria-current="page"] { background: var(--ow-color-secondary-container); }
+.ch-settings-card { flex: 0 1 527px; align-self: flex-start; padding: 12px 24px; border-radius: 28px; background: var(--ow-color-surface); box-sizing: border-box; }
+.ch-settings-card h3 { margin: 0 0 4px; font-size: 16px; font-weight: var(--ow-font-weight-medium); line-height: 24px; }
+.ch-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 54px; }
+.ch-settings-row > div { display: flex; flex-direction: column; }
+.ch-settings-row span { font-size: 14px; line-height: 20px; }
+.ch-settings-row small { font-size: 12px; font-weight: var(--ow-font-weight-medium); line-height: 20px; color: var(--ow-color-on-surface-variant); }
+.ch-setting-switch { position: relative; flex: 0 0 auto; width: 39px; height: 24px; padding: 0; border: 2px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface-container); box-sizing: border-box; cursor: pointer; }
+.ch-setting-switch span { position: absolute; top: 4px; left: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--ow-color-outline); transition: left .1s, width .1s, height .1s; }
+.ch-setting-switch.on { border-color: var(--ow-color-primary); background: var(--ow-color-primary); }
+.ch-setting-switch.on span { top: 1px; left: 16px; width: 18px; height: 18px; background: var(--ow-color-on-primary); }
+.ch-setting-switch:disabled { opacity: .38; cursor: default; }
+@media (max-width: 599px) {
+  .ch-settings-body { flex-direction: column; }
+  .ch-settings-sections { flex: 0 0 auto; }
+  .ch-settings-sections a { width: auto; }
+}

@@ -24,6 +24,8 @@ export interface SessionHolder {
   emailVerified: boolean;
   /** The organization the session chose, when it chose one. */
   workspace?: string;
+  /** When the session started, which is when its person signed in: an ID token's `auth_time` (K8). */
+  signedInAt?: number;
 }
 
 /** A sign-in that has left for the provider and not come back yet. */

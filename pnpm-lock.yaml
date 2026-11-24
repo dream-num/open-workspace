@@ -690,6 +690,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/protocol-a2a':
+        specifier: workspace:*
+        version: link:../../protocols/a2a
       '@open-workspace/protocol-ag-ui':
         specifier: workspace:*
         version: link:../../protocols/ag-ui
@@ -714,6 +717,9 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/todos-server':
+        specifier: workspace:*
+        version: link:../../modules/todos/server
       '@open-workspace/transcription-server':
         specifier: workspace:*
         version: link:../../modules/transcription/server
@@ -1303,6 +1309,18 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  modules/todos/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/transcription/server:
     dependencies:
       '@open-workspace/core':
@@ -1402,6 +1420,12 @@ importers:
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/todos-server':
+        specifier: workspace:*
+        version: link:../../modules/todos/server
+      '@open-workspace/translation-server':
+        specifier: workspace:*
+        version: link:../../modules/translation/server
 
   platform/intl:
     dependencies:
@@ -1417,6 +1441,18 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../intl
+
+  protocols/a2a:
+    dependencies:
+      '@open-workspace/automation-contracts':
+        specifier: workspace:*
+        version: link:../../modules/automation/contracts
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   protocols/ag-ui:
     dependencies:

@@ -130,3 +130,28 @@ test("GAT-13: instants, dates and local times go through the command line as the
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("LAT-11: a to-do is made from the terminal as Grace with todos item create --title --due, and the audit names the command line", async () => {
+  test.setTimeout(90_000);
+  const [hedy, page] = accounts;
+  const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
+  try {
+    installCli(home);
+    await signInCli(home, page);
+    const title = `Send the contract ${Date.now()}`;
+    const made = cli(home, "todos", "item", "create", "--title", title, "--due", "2026-11-25");
+    expect(await made.ended, made.errors()).toBe(0);
+    const todo = JSON.parse(made.output()) as { id: string; title: string; state: string; due: { date: string }; owner: { id: string }; createdBy: { kind: string; name: string } };
+    expect(todo).toMatchObject({ title, state: "open", due: { date: "2026-11-25" }, createdBy: { kind: "app", name: "Open Workspace CLI" } });
+    // It is in her list, read back over the same command line.
+    const listed = cli(home, "todos", "item", "list", "--view", "open");
+    expect(await listed.ended, listed.errors()).toBe(0);
+    expect(listed.output()).toContain(todo.id);
+    await visit(hedy, "#/admin/p/console.audit");
+    await expect(hedy.getByRole("row", { name: /todos\.item\.create/ }).first()).toContainText("Grace Hopper through Open Workspace CLI");
+    const removed = cli(home, "todos", "item", "delete", todo.id);
+    expect(await removed.ended, removed.errors()).toBe(0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

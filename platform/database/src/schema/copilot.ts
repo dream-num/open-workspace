@@ -1,7 +1,7 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { RunState, RunStep, RunTarget, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
-import type { StoredAgent, StoredNote, StoredRun, StoredSession } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
@@ -77,13 +77,80 @@ const agents = (big: string) => `${agentAccountsTable(big)}
   CREATE INDEX copilot_agent_notes_person ON copilot_agent_notes (workspace_id, person_id, updated_at);
 `;
 
+/*
+ * The agents at work on their own (WA2, decision 0032): each agent's work state, what changed for it since it last
+ * looked, its proposals, its activity and its failures. Each row is its person's; the whole of it is JSON, beside the
+ * columns that are searched or changed on a condition.
+ */
+const work = (big: string) => `
+  CREATE TABLE copilot_agent_work (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    next_wake ${big},
+    version INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, person_id)
+  );
+  CREATE TABLE copilot_agent_inbox (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, person_id, id)
+  );
+  CREATE INDEX copilot_agent_inbox_at ON copilot_agent_inbox (workspace_id, person_id, at);
+  CREATE TABLE copilot_proposals (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_proposals_person ON copilot_proposals (workspace_id, person_id, created_at);
+  CREATE TABLE copilot_activity (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    at ${big} NOT NULL,
+    undone_at ${big},
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_activity_person ON copilot_activity (workspace_id, person_id, at);
+  CREATE TABLE copilot_failures (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    last_at ${big} NOT NULL,
+    resolved_at ${big},
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, person_id, key)
+  );
+`;
+
+/** The agents' work tables, in the order a move copies them (schema/index.ts). */
+export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_proposals", "copilot_activity", "copilot_failures"] as const;
+
 export const copilotMigrations: Migration[] = [
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // How a run's prompt was given (V2, VOI-020): `voice` for one the person said, nothing for a typed one, which is
   // what every run kept before this step is.
   { id: 41, name: "whether a Copilot prompt was spoken", sqlite: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;" },
   { id: 179, name: "people's Workspace Agents: their accounts, names, personas, faces and memory", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
+  { id: 184, name: "the Workspace Agents at work on their own: work, what changed, proposals, activity and failures", sqlite: work("INTEGER"), postgres: work("BIGINT") },
 ];
+
+/** A row whose whole is its JSON body. */
+export interface BodyRow { body: string }
+export const bodyOf = <T>(row: BodyRow): T => JSON.parse(row.body) as T;
+export const workValues = (entry: StoredWork) => [entry.workspace, entry.person, entry.nextWake ?? null, entry.version, JSON.stringify(entry)];
+export const inboxValues = (entry: StoredInboxItem) => [entry.workspace, entry.person, entry.id, entry.at, JSON.stringify(entry)];
+export const proposalValues = (entry: StoredProposal) => [entry.workspace, entry.id, entry.person, entry.state, entry.createdAt, JSON.stringify(entry)];
+export const activityValues = (entry: StoredActivity) => [entry.workspace, entry.id, entry.person, entry.at, entry.undoneAt ?? null, JSON.stringify(entry)];
+export const failureValues = (entry: StoredFailure) => [entry.workspace, entry.person, entry.key, entry.lastAt, entry.resolvedAt ?? null, JSON.stringify(entry)];
 
 export interface AgentRow { workspace_id: string; person_id: string; id: string; name: string; persona: string; face: string; version: number | string; created_at: number | string; updated_at: number | string }
 export const agentColumns = "workspace_id, person_id, id, name, persona, face, version, created_at, updated_at";

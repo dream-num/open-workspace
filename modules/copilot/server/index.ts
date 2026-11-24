@@ -1,7 +1,7 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
-import { agentRuleKeys } from "@open-workspace/copilot-contracts";
+import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -13,6 +13,8 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
@@ -24,6 +26,9 @@ import { POLICY, createProfiles, profileSettings } from "./profile.ts";
 import { piProvider } from "./providers/pi.ts";
 import { CHAT_USE, createRuns } from "./runs.ts";
 import { COPILOT_REPOSITORY } from "./repository.ts";
+import { notificationTexts } from "./notification-texts.ts";
+import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
+import { createWork, workSettings } from "./work.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -85,13 +90,15 @@ const settings: ServerConfigDefinition[] = [
     description: "How long a conversation with Copilot is kept after its last turn. 548 days by default, the 18 months Google keeps Gemini Apps activity unless a person chooses otherwise.",
   },
   readAloudSetting,
+  // The agent at work on its own (WA2). Each number is a published default an organization changes (AGENTS.md).
+  ...workSettings,
 ];
 
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG], provides: [COPILOT_RUNS],
-    configuration: settings, events: [...copilotEvents, ...agentEvents],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, AUDIT_LOG, TASKS, NOTIFICATIONS], provides: [COPILOT_RUNS],
+    configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -106,6 +113,14 @@ export const copilot: ServerModule = {
       // An answer may repeat what Copilot read for the person, so it is held to the policy as all of that.
       id: COPILOT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Copilot answers read aloud", sends: ["typed", "documents", "messages"],
       description: "Reads an answer of Copilot aloud when its person asks for that. It is sent the answer's text, without the calls Copilot made or what they gave back; the audio is not kept. Without a model here, the device's own voice reads where the organization allows engines on the device.",
+    }, {
+      // The agent on its own (WA2, decision 0032): asked only when something new needs judgment, after rules and the
+      // fast use, at batch priority so that conversations go first, within each agent's daily budget.
+      id: AUTONOMOUS_USE, kind: "chat", needs: ["tools"], priority: "batch", label: "Workspace Agent on its own", sends: ["typed", "documents", "messages"],
+      description: "Acts for a person as their Workspace Agent on its own, on a schedule within their working hours and when something concerns them, through the workspace's capabilities and within the agent's rules.",
+    }, {
+      id: TRIAGE_USE, kind: "fast", needs: ["structured-output"], priority: "batch", label: "Workspace Agent sorting what changed", sends: ["documents", "messages"],
+      description: "Sorts what changed for a person since their agent last looked, and says whether any of it needs the agent to act, so that the main model is asked only when it does.",
     }],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
     // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
@@ -118,6 +133,9 @@ export const copilot: ServerModule = {
     }, {
       id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked",
       description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
+    }, {
+      id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself",
+      description: "Each person's agent works on its own, on a schedule within working hours and when something concerns its person, sending what changed and what the workspace's tools give back for them.",
     }],
   },
   async start({ app, allow, config, isOn }, services) {
@@ -127,8 +145,23 @@ export const copilot: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const events = services.find(EVENTS);
     const authorization = services.find(AUTHORIZATION);
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("copilot", notificationTexts);
 
     // A conversation is its person's alone: the live channel and subscriptions hear of it only for them.
+    // An agent's work, its proposals and its activity are its person's alone, as its events are (WA2).
+    authorization?.register({
+      type: AGENT_RESOURCE,
+      async resolve(workspace, ids) {
+        const found = new Map();
+        const agents = await repository.agents(workspace);
+        for (const id of ids) {
+          const agent = agents.find((entry) => entry.id === id);
+          if (agent) found.set(id, { owner: agent.person, parents: [] });
+        }
+        return found;
+      },
+    });
     authorization?.register({
       type: SESSION,
       async resolve(workspace, ids) {
@@ -165,8 +198,12 @@ export const copilot: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
+    const tasks = services.find(TASKS);
+    // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
+    const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, notifications, memberships });
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents, policy, audit: services.find(AUDIT_LOG),
+      work, backgroundProvider: piProvider(work.budgeted),
     async settings(context) {
         const at = placesOf(context.workspace, context.actor.id);
         return {
@@ -176,12 +213,24 @@ export const copilot: ServerModule = {
       },
     });
     services.provide(COPILOT_RUNS, runs);
+    work.attach(runs);
+    work.define();
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       if (event.type !== "organization.member.changed") return;
       const data = event.data as { userId?: string; removed?: boolean; state?: string };
-      if (data.userId && (data.removed || data.state === "suspended")) runs.lapse(event.workspace, data.userId);
+      if (data.userId && (data.removed || data.state === "suspended")) {
+        runs.lapse(event.workspace, data.userId);
+        void work.lapseAll(event.workspace, data.userId, "Its person is no longer an active member of the organization.").catch(() => undefined);
+      }
     });
+    // Every agent has a wake planned: at the start, and every quarter of an hour for agents made since (WSA-057).
+    let sweeping: NodeJS.Timeout | undefined;
+    if (config.worker !== "off" && tasks) {
+      void work.sweep().catch(() => undefined);
+      sweeping = setInterval(() => void work.sweep().catch(() => undefined), 15 * 60_000);
+      sweeping.unref?.();
+    }
     // Runs live in the process that started them: what a stopped process left running has ended.
     if (config.worker !== "only") await runs.recover();
 
@@ -222,9 +271,9 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy })],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
-      close: () => runs.close(),
+      close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };
   },
 };

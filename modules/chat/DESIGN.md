@@ -112,7 +112,13 @@ Search uses the same view for the global entry and the current conversation acti
 
 ### Translation for a reader
 
-When the signed-in reader can use `translation.message.translate`, a message with readable text offers **Translate message**. It sends the conversation ID, message ID and the reader’s interface language through the capability pipeline. The translation appears below the original in this browser. Editing or removing the original, switching languages or leaving the conversation discards the displayed result. A provider refusal appears on the message and the reader can retry.
+Chat asks `translation.status.get` once for the signed-in reader. Where `message` is not ready, because no translator serves `translation.message` or Translation in Chat is off, nothing about translation is drawn: no **Translate message**, no gear and no Chat settings (CAT-46). An end-to-end encrypted conversation offers neither.
+
+With automatic translation on (CHAT-016), the conversation names the messages it draws to `translation.message.translate` in batches of up to 50, each version of a message once, in the reader's interface language. A message the server answers as translated shows the translation in place of its text, with its mentions where the server placed them, and a text button under it, "View original (French)", which swaps to the original and reads "Show translation". The reader's own messages and those in their language show as written. A refusal of the whole request, by a policy or a budget, is said once in a banner of the conversation, and the messages show as written. Turning the setting off takes the automatic translations away and leaves those asked for by hand.
+
+A message that is not shown translated keeps **Translate message** among its actions, with the setting on or off. Its result shows the same way, with the same button. Editing or removing the original makes the row again, without its translation. A failed request appears on the message and the reader can retry.
+
+The gear in the bar opens **Chat settings**, laid out as Google Chat's: the sections as pills on the left, of which only Message & Media exists here, and a card holding the switch "Automatic translation" with where its value comes from. Under a lock the switch is disabled and the reason shown (CAT-45). The switch calls `translation.automatic.set`.
 
 ### From a message to a workbook and back
 

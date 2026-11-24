@@ -13,6 +13,7 @@ import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolutio
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TIME } from "@open-workspace/server-core/time";
@@ -332,7 +333,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS], provides: [BUSY_TIME],
     events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
   },
   start(_context, services) {
@@ -342,10 +343,13 @@ export const calendar: ServerModule = {
     // Without the organization module there is one person, who is who they say.
     const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
+    // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
+    const busySources: BusySource[] = [];
+    services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
     return {
       capabilities: [
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(memberships ? { memberships } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}) }),
       ],
     };
   },

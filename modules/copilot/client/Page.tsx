@@ -4,6 +4,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Plus } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
+import { BackgroundWork } from "./BackgroundWork";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
@@ -32,6 +33,7 @@ export default function Page({ app }: AppPageProps) {
       </aside>
       <main className="cp-main" aria-label={t("copilot.pageTitle")}>
         <h1 className="cp-page-title">{t("copilot.pageTitle")}</h1>
+        <BackgroundWork/>
         <Conversation wide onAgent={() => setTab("agent")}/>
       </main>
     </div>

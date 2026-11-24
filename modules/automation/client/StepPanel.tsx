@@ -6,6 +6,7 @@ import {
 } from "@open-workspace/automation-contracts/tree";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { durationParts } from "@open-workspace/automation-contracts/durable";
+import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
@@ -285,6 +286,75 @@ function ConditionEditor({ when, variables, onChange, label }: { when: string; v
   </div>;
 }
 
+
+type TableValue = { file?: string; sheet?: string; table?: string; name?: string };
+
+/** A spreadsheet's id from what a person pastes: the id itself, or a link whose last part it is. */
+const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean).pop() ?? "";
+
+/**
+ * The spreadsheet and its table or named range (F4), chosen by name from what office.range.list answers as the person
+ * choosing: a table is kept by the ids that stay through renames, never by its cells' addresses.
+ */
+function TableChoice({ value, onChange, problem }: { value: TableValue; onChange(next: TableValue): void; problem?: FlowFinding }) {
+  const t = useT();
+  const id = useId();
+  const [file, setFile] = useState(value.file ?? "");
+  const ranges = useLoaded(() => value.file ? api.tables(value.file) : Promise.resolve(undefined), [value.file]);
+  const sheetName = (sheet: string | null) => ranges.value?.sheets.find((entry) => entry.id === sheet)?.name ?? "";
+  const choices = [
+    ...(ranges.value?.tables ?? []).map((entry) => ({ key: `table:${entry.id}`, label: `${entry.name} · ${sheetName(entry.sheet)} ${entry.range}`, next: { sheet: entry.sheet, table: entry.id } })),
+    ...(ranges.value?.names ?? []).filter((entry) => entry.sheet).map((entry) => ({ key: `name:${entry.id}`, label: `${entry.name} · ${sheetName(entry.sheet)} ${entry.range ?? ""}`, next: { sheet: entry.sheet!, name: entry.id } })),
+  ];
+  const chosen = value.table ? `table:${value.table}` : value.name ? `name:${value.name}` : "";
+  return <>
+    <div className="fl-field">
+      <label htmlFor={`${id}-file`}>{t("flows.table.file")} *</label>
+      <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
+      <div className="fl-pair">
+        <input id={`${id}-file`} value={file} onChange={(event) => setFile(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onChange({ file: fileIdOf(file) || undefined }); } }}/>
+        <button type="button" className="fl-text-button" onClick={() => onChange({ file: fileIdOf(file) || undefined })}>{t("flows.table.open")}</button>
+      </div>
+    </div>
+    <div className={`fl-field ${problem ? "invalid" : ""}`}>
+      <label htmlFor={`${id}-table`}>{t("flows.table.table")} *</label>
+      <select id={`${id}-table`} value={chosen} disabled={!value.file || !ranges.value} onChange={(event) => {
+        const found = choices.find((choice) => choice.key === event.target.value);
+        onChange(found ? { file: value.file, ...found.next } : { file: value.file });
+      }}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {chosen && !choices.some((choice) => choice.key === chosen) && <option value={chosen}>{value.table ?? value.name}</option>}
+        {choices.map((choice) => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
+      </select>
+      {Boolean(ranges.error) && <p className="fl-field-problem" role="note">{t("flows.table.unreadable")}</p>}
+      {ranges.value && !choices.length && <p className="fl-field-hint">{t("flows.table.none")}</p>}
+      {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
+    </div>
+  </>;
+}
+
+/** Whether other agents may start a manual flow over A2A, and what they are told it does (F4). */
+function AgentOffer({ definition, onChange }: { definition: FlowDocument; onChange(definition: FlowDocument): void }) {
+  const t = useT();
+  const id = useId();
+  const metadata = definition.document.metadata ?? {};
+  const offer = (metadata.agent ?? {}) as { offered?: boolean; description?: string };
+  const write = (next: { offered: boolean; description?: string }) => {
+    const { agent: _agent, ...rest } = metadata;
+    const agent = next.offered || next.description ? { offered: next.offered, ...(next.description ? { description: next.description } : {}) } : undefined;
+    onChange({ ...definition, document: { ...definition.document, metadata: { ...rest, ...(agent ? { agent } : {}) } } });
+  };
+  return <div className="fl-object">
+    <label className="fl-check"><input type="checkbox" checked={offer.offered === true} onChange={(event) => write({ offered: event.target.checked, ...(offer.description ? { description: offer.description } : {}) })}/>{t("flows.agent.offer")}</label>
+    <p className="fl-field-hint">{t("flows.agent.offerHint")}</p>
+    {offer.offered && <div className="fl-field">
+      <label htmlFor={`${id}-agent`}>{t("flows.agent.description")}</label>
+      <textarea id={`${id}-agent`} rows={3} maxLength={1000} value={offer.description ?? ""} onChange={(event) => write({ offered: true, description: event.target.value })}/>
+    </div>}
+  </div>;
+}
+
 export interface PanelProps {
   definition: FlowDocument;
   node?: FlowNode;
@@ -360,6 +430,7 @@ export function StepPanel(props: PanelProps) {
     const properties = ((fn?.input.properties ?? {}) as Record<string, Schema>);
     const required = (fn?.input.required ?? []) as string[];
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
+    const finds = node.function.split(":")[0] === tableSteps.find.id;
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
@@ -368,7 +439,11 @@ export function StepPanel(props: PanelProps) {
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.inputs")}</legend>
         {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
-        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {finds && <TableChoice value={input as TableValue} problem={problemAt(`${node.pointer}/with/file`)} onChange={(next) => {
+          const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
+          change({ ...rest, ...next });
+        }}/>}
+        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {outside && properties.schema && <JsonField name="schema" hint={typeof properties.schema.description === "string" ? properties.schema.description : undefined} value={input.schema}
@@ -524,7 +599,14 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         {timed && <p className="fl-field-hint">{t("flows.starter.scheduleHint")}</p>}
         {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
       </div>
-      {starter && <div className="fl-object">
+      {type === TABLE_RECORD_ADDED && <div className="fl-object">
+        <p className="fl-field-hint">{t("flows.table.starterLead")}</p>
+        <TableChoice value={(filter?.data ?? {}) as TableValue} onChange={(next) => {
+          const data = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
+          onChange({ ...definition, schedule: { on: { one: { with: { type: TABLE_RECORD_ADDED, ...(Object.keys(data).length ? { data } : {}) } } } } });
+        }}/>
+      </div>}
+      {starter && type !== TABLE_RECORD_ADDED && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;
@@ -552,6 +634,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         </div>)}
         <button type="button" className="fl-text-button" onClick={() => setInput([...fields, [`value${fields.length + 1}`, { type: "string" }]], required)}><Plus size={16}/>{t("flows.panel.addValue")}</button>
       </div>}
+      {!type && <AgentOffer definition={definition} onChange={onChange}/>}
     </fieldset>
   </div>;
 }

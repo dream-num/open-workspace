@@ -5,6 +5,7 @@ import {
   checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
   type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
+import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { readFlow, stepCount, walk } from "@open-workspace/automation-contracts/tree";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -20,6 +21,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor } from "./repository.ts";
 import type { startRunner } from "./runner.ts";
 import { scheduleOf, scheduleView, type startSchedules } from "./schedule.ts";
+import type { Tables } from "./tables.ts";
 import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
 
 /*
@@ -56,6 +58,8 @@ export interface DocumentOptions {
   serviceAccounts?: ServiceAccounts;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
+  /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
+  tables?: Pick<Tables, "verify" | "baseline">;
 }
 
 /** Whom a run runs as, as a reader is shown it: a name and an id. */
@@ -147,7 +151,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}) });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), ...(options.tables ? { starter: options.tables.verify } : {}) });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
@@ -207,6 +211,8 @@ export function documentCapabilities(options: DocumentOptions) {
     const starterEvent = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
     // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
     const schedule = await options.schedules?.arm(definition, revision, context);
+    // A flow on a table counts the table's records now, as whom it will run as: only records added after this start runs (F4).
+    const watch = await options.tables?.baseline(definition, id, revision, runAs.asked);
     let on: DocumentFlow = {
       id: flow.id, workspace: flow.workspace, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: true, activeRevision: revision,
       enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
@@ -215,6 +221,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
+      if (watch) await store.putTableWatch(watch); else await store.removeTableWatch(context.workspace, id);
       await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
     });
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
@@ -229,6 +236,7 @@ export function documentCapabilities(options: DocumentOptions) {
     await options.schedules?.release(flow);
     await repository.atomically(async (store) => {
       await store.putDocumentFlow(off);
+      await store.removeTableWatch(flow.workspace, id);
       if (paused) await events.publish(context, flowEvents.paused.type, { id, owner: (flow.enabledBy ?? flow.owner).id, reason: paused.reason }, { subject: id });
       await events.publish(context, flowEvents.disabled.type, { id, revision: flow.activeRevision ?? 0 }, { subject: id });
     });
@@ -250,7 +258,9 @@ export function documentCapabilities(options: DocumentOptions) {
         ...(step.error ? { error: step.error } : {}),
       };
     });
-    return { ...summary(run), steps };
+    // What a run answered is its last step's output, for whom it ran as once it is done: what an agent that started it reads (F4).
+    const last = mine && run.state === "done" ? [...steps].reverse().find((step) => step.state === "done" && step.outputValue !== undefined && step.path === undefined) : undefined;
+    return { ...summary(run), steps, ...(last ? { answer: last.outputValue } : {}) };
   }
   const summary = (run: DocumentRun, name?: string): FlowRunSummary => ({
     id: run.id, flow: run.flow, ...(name ? { name } : {}), actor: shownActor(run.actor), revision: run.revision, mode: run.mode, state: run.state, at: run.at,
@@ -463,7 +473,8 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       description: "The events a flow may start on, for the caller: each kind of event an installed module publishes, with what it means and the JSON Schema of its data, whose fields a starter filters on and the steps after it read. The organization's blocked modules are left out.",
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
-      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && !event.type.startsWith("automation.") && !blocked.has(event.type.split(".")[0]))
+      // Automation's own events are of flows, not starters, apart from a record added to a table (F4).
+      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
     capability<Record<string, never>>({

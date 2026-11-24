@@ -28,6 +28,7 @@
     "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/protocol-a2a": "workspace:*",
     "@open-workspace/protocol-ag-ui": "workspace:*",
     "@open-workspace/protocol-http": "workspace:*",
     "@open-workspace/protocol-mcp": "workspace:*",
@@ -36,6 +37,7 @@
     "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "@open-workspace/sites-server": "workspace:*",
+    "@open-workspace/todos-server": "workspace:*",
     "@open-workspace/transcription-server": "workspace:*",
     "@open-workspace/translation-server": "workspace:*"
   }

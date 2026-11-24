@@ -1,9 +1,14 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredAgent, StoredNote, StoredRun, StoredSession } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
-  let state = { sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>() };
+  let state = {
+    sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
+    work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(), proposals: new Map<string, StoredProposal>(),
+    activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
+  };
+  const mine = <T extends { workspace: string; person: string }>(entry: T, workspace: string, person: string) => entry.workspace === workspace && entry.person === person;
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   let queue = Promise.resolve();
@@ -67,6 +72,59 @@ export function memoryCopilot(): CopilotRepository {
         if (note.workspace === workspace && note.person === person && (id === undefined || note.id === id)) { state.notes.delete(at); removed++; }
       }
       return removed;
+    },
+    async work(workspace, person) { const found = state.work.get(key(workspace, person)); return found && copy(found); },
+    async putWork(work, expectedVersion) {
+      if ((state.work.get(key(work.workspace, work.person))?.version ?? 0) !== expectedVersion) return false;
+      state.work.set(key(work.workspace, work.person), copy(work));
+      return true;
+    },
+    async unplanned(before, limit) {
+      return [...state.agents.values()].filter((agent) => (state.work.get(key(agent.workspace, agent.person))?.nextWake ?? -Infinity) < before)
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).slice(0, limit).map(({ workspace, person }) => ({ workspace, person }));
+    },
+    async addInbox(item) {
+      const at = `${key(item.workspace, item.person)}\n${item.id}`;
+      if (state.inbox.has(at)) return false;
+      state.inbox.set(at, copy(item));
+      return true;
+    },
+    async inbox(workspace, person, limit) {
+      return [...state.inbox.values()].filter((item) => mine(item, workspace, person)).sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(0, limit).map(copy);
+    },
+    async takeInbox(workspace, person, ids) {
+      let taken = 0;
+      for (const id of ids) if (state.inbox.delete(`${key(workspace, person)}\n${id}`)) taken++;
+      return taken;
+    },
+    async putProposal(proposal, expectedState) {
+      const previous = state.proposals.get(key(proposal.workspace, proposal.id));
+      if (expectedState === undefined ? previous !== undefined : previous?.state !== expectedState || previous.person !== proposal.person) return false;
+      state.proposals.set(key(proposal.workspace, proposal.id), copy(proposal));
+      return true;
+    },
+    async proposal(workspace, id) { const found = state.proposals.get(key(workspace, id)); return found && copy(found); },
+    async proposals(workspace, person, { state: wanted, limit }) {
+      return [...state.proposals.values()].filter((entry) => mine(entry, workspace, person) && (!wanted || entry.state === wanted))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    },
+    async addActivity(entry) { state.activity.set(key(entry.workspace, entry.id), copy(entry)); },
+    async activity(workspace, id) { const found = state.activity.get(key(workspace, id)); return found && copy(found); },
+    async activities(workspace, person, { before, limit }) {
+      return [...state.activity.values()].filter((entry) => mine(entry, workspace, person) && (before === undefined || entry.at < before))
+        .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    },
+    async markUndone(workspace, person, id, at, by) {
+      const found = state.activity.get(key(workspace, id));
+      if (!found || found.person !== person || found.undoneAt !== undefined) return false;
+      state.activity.set(key(workspace, id), { ...found, undoneAt: at, undoneBy: by });
+      return true;
+    },
+    async failure(workspace, person, failureKey) { const found = state.failures.get(`${key(workspace, person)}\n${failureKey}`); return found && copy(found); },
+    async putFailure(failure) { state.failures.set(`${key(failure.workspace, failure.person)}\n${failure.key}`, copy(failure)); },
+    async failures(workspace, person) {
+      return [...state.failures.values()].filter((entry) => mine(entry, workspace, person) && entry.resolvedAt === undefined)
+        .sort((left, right) => right.lastAt - left.lastAt || right.key.localeCompare(left.key)).map(copy);
     },
     async atomically(change) {
       const previous = queue;

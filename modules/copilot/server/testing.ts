@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CopilotRepository, StoredAgent, StoredNote, StoredRun, StoredSession } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "./repository.ts";
 
 /* What every store of Copilot's conversations does, run against each (memory here, both databases in platform/database). */
 
@@ -21,7 +21,94 @@ const agent = (person: string, change: Partial<StoredAgent> = {}): StoredAgent =
 });
 const note = (id: string, change: Partial<StoredNote> = {}): StoredNote => ({ workspace: "default", person: "ada", id, text: "Reports go to Grace on Fridays.", createdAt: 100, updatedAt: 100, ...change });
 
+const work = (change: Partial<StoredWork> = {}): StoredWork => ({ workspace: "default", person: "ada", day: "2026-11-24", calls: 0, version: 1, ...change });
+const item = (id: string, at: number, change: Partial<StoredInboxItem> = {}): StoredInboxItem =>
+  ({ workspace: "default", person: "ada", id, at, source: { kind: "event", name: "calendar.event.created", id }, text: `Event ${id}`, ...change });
+const proposal = (id: string, change: Partial<StoredProposal> = {}): StoredProposal => ({
+  workspace: "default", person: "ada", id, agent: "agent-ada", state: "waiting", capability: "chat.message.send", input: { space: "s1", text: "Done." },
+  title: "Sends a message.", effect: "write", to: ["s1"], why: "Speaking in Chat asks first.", source: { kind: "schedule" }, createdAt: 100, expiresAt: 1000, ...change,
+});
+const entry = (id: string, at: number, change: Partial<StoredActivity> = {}): StoredActivity => ({
+  workspace: "default", person: "ada", id, agent: "agent-ada", at, capability: "calendar.event.create", title: "Creates an event.", effect: "write", outcome: "done",
+  source: { kind: "schedule" }, undo: { available: true }, inverse: { capability: "calendar.event.delete", input: { event: "e1" } }, ...change,
+});
+const failure = (key: string, change: Partial<StoredFailure> = {}): StoredFailure => ({
+  workspace: "default", person: "ada", key, id: `f-${key}`, kind: "modelUnavailable", code: "unavailable", message: "The model is out of reach.", paused: false, count: 1, firstAt: 100, lastAt: 100, ...change,
+});
+
 export function copilotRepositoryContract(name: string, make: () => CopilotRepository | Promise<CopilotRepository>) {
+  test(`${name}: an agent's work is changed at the version read, and agents with no wake planned are found (WA2)`, async () => {
+    const store = await make();
+    await store.putAgent(agent("ada"), 0);
+    await store.putAgent(agent("bob", { createdAt: 150 }), 0);
+    assert.equal(await store.work("default", "ada"), undefined);
+    assert.deepEqual(await store.unplanned(500, 10), [{ workspace: "default", person: "ada" }, { workspace: "default", person: "bob" }]);
+    assert.equal(await store.putWork(work({ nextWake: 900 }), 0), true);
+    assert.equal(await store.putWork(work(), 0), false, "made once");
+    assert.equal(await store.putWork(work({ version: 2, calls: 3 }), 2), false, "a change read at another version is refused");
+    const stopped = work({ version: 2, nextWake: 900, stoppedAt: 400, stoppedBy: "ada", calls: 3 });
+    assert.equal(await store.putWork(stopped, 1), true);
+    assert.deepEqual(await store.work("default", "ada"), stopped);
+    assert.deepEqual(await store.unplanned(500, 10), [{ workspace: "default", person: "bob" }]);
+    assert.deepEqual(await store.unplanned(1000, 1), [{ workspace: "default", person: "ada" }]);
+  });
+
+  test(`${name}: what changed waits once per item, the oldest first, until a wake takes it (WA2)`, async () => {
+    const store = await make();
+    assert.equal(await store.addInbox(item("e2", 200)), true);
+    assert.equal(await store.addInbox(item("e1", 100)), true);
+    assert.equal(await store.addInbox(item("e1", 100, { text: "Again" })), false, "an event is kept once");
+    assert.equal(await store.addInbox(item("e1", 100, { person: "bob" })), true);
+    assert.deepEqual(await store.inbox("default", "ada", 10), [item("e1", 100), item("e2", 200)]);
+    assert.deepEqual((await store.inbox("default", "ada", 1)).map((each) => each.id), ["e1"]);
+    assert.equal(await store.takeInbox("default", "ada", ["e1", "missing"]), 1);
+    assert.deepEqual((await store.inbox("default", "ada", 10)).map((each) => each.id), ["e2"]);
+    assert.equal((await store.inbox("default", "bob", 10)).length, 1);
+  });
+
+  test(`${name}: a proposal is answered once, from the state it was read in, and only its person's (WA2)`, async () => {
+    const store = await make();
+    assert.equal(await store.putProposal(proposal("p1")), true);
+    assert.equal(await store.putProposal(proposal("p1")), false, "made once");
+    assert.equal(await store.putProposal(proposal("p2", { createdAt: 200 })), true);
+    assert.equal(await store.putProposal(proposal("p3", { person: "bob" })), true);
+    const accepted = proposal("p1", { state: "accepted", answeredAt: 300, answeredBy: "ada" });
+    assert.equal(await store.putProposal({ ...accepted, person: "bob" }, "waiting"), false, "another person's is not answered");
+    assert.equal(await store.putProposal(accepted, "waiting"), true);
+    assert.equal(await store.putProposal(proposal("p1", { state: "declined" }), "waiting"), false, "an answered one is answered once");
+    assert.deepEqual(await store.proposal("default", "p1"), accepted);
+    assert.deepEqual((await store.proposals("default", "ada", { limit: 10 })).map((each) => each.id), ["p2", "p1"]);
+    assert.deepEqual((await store.proposals("default", "ada", { state: "waiting", limit: 10 })).map((each) => each.id), ["p2"]);
+    assert.equal(await store.proposal("other", "p1"), undefined);
+  });
+
+  test(`${name}: activity is listed the latest first, in pages, and undone once (WA2)`, async () => {
+    const store = await make();
+    await store.addActivity(entry("a1", 100));
+    await store.addActivity(entry("a2", 200, { outcome: "refused", rule: { key: "copilot.agentAppDrive", level: "organization" }, undo: { available: false, reason: "Nothing was done." } }));
+    await store.addActivity(entry("a3", 300, { person: "bob" }));
+    assert.deepEqual(await store.activity("default", "a1"), entry("a1", 100));
+    assert.deepEqual((await store.activities("default", "ada", { limit: 10 })).map((each) => each.id), ["a2", "a1"]);
+    assert.deepEqual((await store.activities("default", "ada", { before: 200, limit: 10 })).map((each) => each.id), ["a1"]);
+    assert.equal(await store.markUndone("default", "bob", "a1", 400, "bob"), false, "another person's is not touched");
+    assert.equal(await store.markUndone("default", "ada", "a1", 400, "ada"), true);
+    assert.equal(await store.markUndone("default", "ada", "a1", 500, "ada"), false, "undone once");
+    assert.deepEqual(await store.activity("default", "a1"), { ...entry("a1", 100), undoneAt: 400, undoneBy: "ada" });
+  });
+
+  test(`${name}: a failure is one entry under its key, and leaves the list once resolved (WA2)`, async () => {
+    const store = await make();
+    await store.putFailure(failure("model"));
+    await store.putFailure(failure("model", { count: 2, lastAt: 300 }));
+    await store.putFailure(failure("routine:weekly", { kind: "noAccess", code: "forbidden", lastAt: 200, routine: "weekly" }));
+    assert.deepEqual(await store.failure("default", "ada", "model"), failure("model", { count: 2, lastAt: 300 }));
+    assert.deepEqual((await store.failures("default", "ada")).map((each) => [each.key, each.count]), [["model", 2], ["routine:weekly", 1]]);
+    await store.putFailure(failure("model", { count: 2, lastAt: 300, resolvedAt: 400 }));
+    assert.deepEqual((await store.failures("default", "ada")).map((each) => each.key), ["routine:weekly"]);
+    assert.equal((await store.failure("default", "ada", "model"))?.resolvedAt, 400);
+    assert.deepEqual(await store.failures("default", "bob"), []);
+  });
+
   test(`${name}: one agent per person and organization, changed only at the version it was read (WA1)`, async () => {
     const store = await make();
     assert.equal(await store.agent("default", "ada"), undefined);

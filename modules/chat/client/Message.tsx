@@ -1,4 +1,5 @@
 import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import type { Mention } from "@open-workspace/chat-contracts/text";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -174,8 +175,14 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
 }
 export { describeHistory };
 
+/** A message as its reader reads it in their language: the text, the language it was written in, its mentions there. */
+export interface Translation { text: string; from?: string; mentions: Mention[] }
+
 export interface MessageActions {
-  translate?(conversation: string, message: string, to: string): Promise<{ text: string }>;
+  /** Translates the message by hand for its reader, where a translator is offered (CHAT-016). */
+  translate?(message: ChatMessage): Promise<Translation>;
+  /** Its translation for a reader who turned automatic translation on; nothing when it reads as written. */
+  automatic?(message: ChatMessage): Promise<Translation | undefined>;
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -197,19 +204,53 @@ export function MessageView(props: MessageProps) {
   return <MessageRow key={version} {...props} locale={locale}/>;
 }
 
+/** The language's name in the reader's language, or nothing where the page cannot name it. */
+function languageName(tag: string | undefined, locale: string) {
+  if (!tag) return undefined;
+  try { return new Intl.DisplayNames([locale], { type: "language" }).of(tag); } catch { return undefined; }
+}
+
+/**
+ * The text button under a translated message, as Google Chat's: it shows the original and names its language, then
+ * the translation again. The reader's alone; nothing about it reaches the server.
+ */
+export function TranslationToggle({ from, original, onToggle }: { from?: string; original: boolean; onToggle(): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const language = languageName(from, locale);
+  const label = original ? t("chat.showTranslation") : language ? t("chat.viewOriginalIn", { language }) : t("chat.viewOriginal");
+  return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
+}
+
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
-  const [translation, setTranslation] = useState<{ text: string } | { error: string } | "loading">();
+  // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
+  // control under it that shows the original and the translation again (docs/ui/chat.md, "Translate").
+  const [translation, setTranslation] = useState<Translation & { automatic?: true }>();
+  const [asking, setAsking] = useState<"loading" | { error: string }>();
+  const [original, setOriginal] = useState(false);
   // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
-  const canTranslate = Boolean(actions.translate && message.text && !message.voice && !message.unavailable && !message.removed);
-  const hasTranslation = !!translation && translation !== "loading" && "text" in translation;
-  const translationLabel = t(hasTranslation ? "chat.hideTranslation" : translation === "loading" ? "chat.translating" : "chat.translateMessage");
+  const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
+  const canTranslate = Boolean(actions.translate && readable && !translation);
+  const automatic = actions.automatic;
+  useEffect(() => {
+    if (!automatic || !readable || message.sender.id === me) {
+      // Turned off: what it translated goes, and what the reader asked for by hand stays.
+      setTranslation((shown) => shown?.automatic ? undefined : shown);
+      return;
+    }
+    let live = true;
+    // A refusal is told once for the conversation, not under each message (design/models.md, section 8).
+    void automatic(message).then((found) => { if (live && found) setTranslation((shown) => shown ?? { ...found, automatic: true }); }, () => {});
+    return () => { live = false; };
+  // The row is made again when the message's text changes (MessageView's key), so this runs once for each version.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [automatic, readable]);
   async function translate() {
-    if (hasTranslation) { setTranslation(undefined); return; }
-    if (!actions.translate || translation === "loading") return;
-    setTranslation("loading");
-    try { setTranslation(await actions.translate(message.conversation, message.id, locale)); }
-    catch (failure) { setTranslation({ error: errorText(failure) }); }
+    if (!actions.translate || asking === "loading") return;
+    setAsking("loading");
+    try { setTranslation(await actions.translate(message)); setOriginal(false); setAsking(undefined); }
+    catch (failure) { setAsking({ error: errorText(failure) }); }
   }
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
@@ -221,7 +262,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
   return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={canTranslate ? 0 : undefined} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+    tabIndex={actions.translate && readable ? 0 : undefined} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -232,10 +273,11 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
         {message.voice ? <VoiceMessage message={message}/>
           : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+          : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
-        {canTranslate && translation && <div className="ch-translation">
-          {translation === "loading" ? <p role="status">{translationLabel}</p>
-            : "text" in translation ? <p lang={locale} dir="auto" role="status">{translation.text}</p> : <p role="alert">{translation.error}</p>}
+        {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
+        {asking && !translation && <div className="ch-translation">
+          {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
         </div>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
@@ -250,8 +292,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     </div>
     {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
       <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
-      {canTranslate && <button type="button" disabled={translation === "loading"} aria-label={translationLabel} title={translationLabel}
-        aria-expanded={hasTranslation} onClick={() => void translate()}><Globe size={18}/></button>}
+      {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
+        onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}

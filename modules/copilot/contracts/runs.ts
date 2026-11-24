@@ -59,8 +59,8 @@ export const endedStates: readonly RunState[] = ["done", "failed", "cancelled"];
  */
 export interface RunTarget { resource: ResourceRef; name?: string; revision?: number }
 
-export const stepOutcomes = ["running", "waiting", "done", "failed", "refused", "declined", "conflict"] as const;
-/** How a tool call ended: `refused` by the gate, `declined` by the person, `conflict` when the target moved on. */
+export const stepOutcomes = ["running", "waiting", "done", "failed", "refused", "declined", "conflict", "proposed"] as const;
+/** How a tool call ended: `refused` by the gate, `declined` by the person, `conflict` when the target moved on, `proposed` to the person by a run of the agent on its own (WA2). */
 export type StepOutcome = (typeof stepOutcomes)[number];
 
 /** One capability Copilot called during a run, as the conversation shows it. */

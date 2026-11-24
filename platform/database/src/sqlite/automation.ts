@@ -2,8 +2,8 @@ import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues,
-  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues,
+  type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow,
 } from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -67,7 +67,18 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const waitOf = sql("SELECT * FROM automation_waits WHERE run_id = ? AND step_key = ?");
   const waitById = sql("SELECT * FROM automation_waits WHERE workspace_id = ? AND id = ?");
   const settleWait = sql("UPDATE automation_waits SET state = ?, settled_at = ?, body = ?, settled_by = ? WHERE id = ? AND state = 'pending'");
+  const tableWatch = sql("SELECT * FROM automation_table_watches WHERE workspace_id = ? AND flow_id = ?");
+  const tableWatches = sql("SELECT * FROM automation_table_watches WHERE workspace_id = ? AND file_id = ? ORDER BY armed_at, flow_id");
+  const putTableWatch = sql(`INSERT INTO automation_table_watches (${watchColumns}) VALUES (${places(watchColumns)})
+    ON CONFLICT (workspace_id, flow_id) DO UPDATE SET ${updates(watchColumns, ["workspace_id", "flow_id"])}`);
+  const advanceTableWatch = sql("UPDATE automation_table_watches SET seen = ?, added = ?, checked_at = ?, version = version + 1 WHERE workspace_id = ? AND flow_id = ? AND version = ?");
+  const removeTableWatch = sql("DELETE FROM automation_table_watches WHERE workspace_id = ? AND flow_id = ?");
   return repositoryOf<AutomationRepository>(database, {
+    tableWatch: (workspace, flowId) => { const row = tableWatch.get(workspace, flowId) as WatchRow | undefined; return row && watchRow(row); },
+    tableWatches: (workspace, file) => (tableWatches.all(workspace, file) as WatchRow[]).map(watchRow),
+    putTableWatch: (watch) => void putTableWatch.run(...watchValues(watch) as never[]),
+    advanceTableWatch: (workspace, flowId, version, { seen, added, checkedAt }) => advanceTableWatch.run(seen, added, checkedAt, workspace, flowId, version).changes > 0,
+    removeTableWatch: (workspace, flowId) => void removeTableWatch.run(workspace, flowId),
     connections: (workspace) => (connections.all(workspace) as ConnectionRow[]).map(connectionRow),
     connection: (workspace, id) => { const row = connection.get(workspace, id) as ConnectionRow | undefined; return row && connectionRow(row); },
     putConnection: (entry) => void putConnection.run(...connectionValues(entry)),

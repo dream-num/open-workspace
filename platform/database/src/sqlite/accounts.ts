@@ -32,7 +32,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
   const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)");
   const session = database.prepare(`
-    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id FROM sessions
+    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at FROM sessions
     JOIN users ON users.id = sessions.user_id WHERE sessions.id = ? AND sessions.expires_at > ?
   `);
   const setSessionWorkspace = database.prepare("UPDATE sessions SET workspace_id = ? WHERE id = ?");
@@ -156,8 +156,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
     putSession: (id, userId, now, expiresAt) => void putSession.run(id, userId, now, expiresAt),
     session(id, now): SessionHolder | undefined {
-      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null }) | undefined;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}) };
+      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number }) | undefined;
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at) };
     },
     setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),

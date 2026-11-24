@@ -1,5 +1,6 @@
 import type { FlowDocument, FlowTask, FlowTasks } from "@open-workspace/automation-contracts";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
+import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { expressionBody, isExpression, parse, references } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { parseFunction } from "./verify.ts";
@@ -39,7 +40,8 @@ export function dataKinds(definition: FlowDocument, pointer: string, value: unkn
 
   const schedule = definition.schedule as { on?: { one?: { with?: { type?: unknown } } } } | undefined;
   const starterType = schedule?.on?.one?.with?.type;
-  const starter = typeof starterType === "string" ? starterType.split(".")[0] : definition.schedule ? "workspace" : "input";
+  // A table's records are a spreadsheet's data, whichever module reads them for the flow (F4).
+  const starter = starterType === TABLE_RECORD_ADDED ? "office" : typeof starterType === "string" ? starterType.split(".")[0] : definition.schedule ? "workspace" : "input";
   const found = new Set<string>();
 
   const ofExpression = (source: string, loops: Loop[], depth: number) => {
@@ -58,7 +60,7 @@ export function dataKinds(definition: FlowDocument, pointer: string, value: unkn
         if (!task) { found.add("workspace"); continue; }
         if ("call" in task) {
           const parsed = parseFunction((task as { call: string }).call);
-          found.add(!parsed ? "workspace" : connectionStepIds.includes(parsed.id) ? "outside" : parsed.id.split(".")[0]);
+          found.add(!parsed ? "workspace" : connectionStepIds.includes(parsed.id) ? "outside" : parsed.id === tableSteps.find.id ? "office" : parsed.id.split(".")[0]);
         } else if ("set" in task && depth < DEPTH) ofValue((task as { set: unknown }).set, [], depth + 1);
         else found.add("workspace");
         continue;

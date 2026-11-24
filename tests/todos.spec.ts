@@ -1,0 +1,261 @@
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * To-dos in Open Calendar (L2; CAL-001 to CAL-007, CAL-020 to CAL-032), after Google Calendar's tasks and Google Tasks
+ * as Calendar shows them (docs/ui/calendar.md): the Calendar and Tasks switch, the Tasks view with its measures, a
+ * to-do confirmed, planned in the grid, finished there and seen done in Tasks (LAT-01 with a to-do made by hand), the
+ * block dragged and stretched without its due date (LAT-03), the due date moved apart from the block (LAT-04),
+ * "Remove from calendar" (LAT-05), done on one page seen on another (LAT-06), a due time as a mark (LAT-14), steps
+ * (LAT-16), and with accounts, a to-do shared with @ and assigned (LAT-17) and a planned block as busy (LAT-12).
+ * The week shown is November 22 to 28, 2026, in UTC: Wednesday the 25th, Thursday the 26th, Friday the 27th.
+ */
+
+test.use({ timezoneId: "UTC", locale: "en-US" });
+
+interface Todo { id: string; title: string; state: string; version: number; due?: { date: string; time?: string }; planned?: { start: string; end: string; afterDue: boolean }; parent?: string; steps: { total: number; done: number } }
+const capability = async <T,>(request: APIRequestContext, id: string, input: object): Promise<T> => {
+  const response = await request.post(`/workspace-api/capabilities/${id}`, { data: input });
+  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
+  return response.json() as Promise<T>;
+};
+/** Deletes every to-do the person has, so that a case starts with none. */
+async function clear(request: APIRequestContext) {
+  const { items } = await capability<{ items: Todo[] }>(request, "todos.item.list", { timeZone: "UTC" });
+  for (const item of items.filter((todo) => !todo.parent)) await capability(request, "todos.item.delete", { item: item.id });
+}
+const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
+const snackbar = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
+const block = (page: Page, title: string) => page.getByRole("button", { name: new RegExp(`^${title}, (completed, )?planned `) });
+const dueMark = (page: Page, title: string) => page.getByRole("button", { name: new RegExp(`^Due: ${title}, `) });
+const WEEK = "/#/calendar/week/2026-11-26";
+
+test.beforeEach(async ({ request }) => { await clear(request); });
+
+test("Calendar and Tasks switch at the top, remembered, and Tasks follows Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(WEEK);
+  const switcher = page.getByRole("group", { name: "Calendar or Tasks" });
+  await expect(switcher).toHaveCSS("height", "40px");
+  await expect(switcher.getByRole("link", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
+  await switcher.getByRole("link", { name: "Tasks" }).click();
+  await expect(page).toHaveURL(/#\/calendar\/tasks$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
+  const side = page.getByRole("complementary", { name: "Tasks" });
+  const create = side.getByRole("button", { name: "Create", exact: true });
+  await expect(create).toHaveCSS("width", "116px");
+  await expect(create).toHaveCSS("height", "56px");
+  const all = side.getByRole("button", { name: "All tasks" });
+  await expect(all).toHaveAttribute("aria-current", "page");
+  await expect(all).toHaveCSS("background-color", "rgb(194, 231, 255)");
+  await expect(all).toHaveCSS("height", "32px");
+  for (const filter of ["To confirm", "Overdue", "Today", "Upcoming", "No date", "Assigned to me", "Shared with me", "Completed"]) {
+    await expect(side.getByRole("button", { name: filter, exact: true })).toBeVisible();
+  }
+  const card = page.getByRole("region", { name: "My Tasks" });
+  await expect(card).toHaveCSS("width", "680px");
+  await expect(card).toHaveCSS("border-top-left-radius", "16px");
+  // Added from the card, it is there with its ring.
+  await card.getByRole("button", { name: "Add a task" }).click();
+  await card.getByLabel("Title").fill("Water the plants");
+  await card.getByLabel("Title").press("Enter");
+  await expect(card.getByRole("button", { name: "Water the plants", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Mark completed: Water the plants" })).toHaveCSS("width", "18px");
+  // Opened without a page, Open Calendar opens where the person was last.
+  await page.goto("/#/calendar");
+  await expect(page).toHaveURL(/#\/calendar\/tasks$/);
+  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
+  await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+});
+
+test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const minutes = await capability<{ id: string }>(request, "drive.folder.create", { name: `Weekly sync minutes ${Date.now()}` });
+  await capability(request, "todos.item.create", { title: "Finish the weekly report", due: "2026-11-27", proposed: true, source: { type: "drive.file", id: minutes.id, anchor: { kind: "action", id: "a1" } } });
+  await page.goto("/#/calendar/tasks");
+  // Pending: at the top with its count, and nowhere in the calendar until confirmed (CAL-010).
+  const pending = page.getByRole("region", { name: "1 task to confirm" });
+  await expect(pending).toBeVisible();
+  await pending.getByRole("button", { name: "Confirm" }).click();
+  await expect(snackbar(page, "Task confirmed")).toBeVisible();
+
+  await page.goto(WEEK);
+  await expect(dueMark(page, "Finish the weekly report")).toBeVisible();
+  await dueMark(page, "Finish the weekly report").click();
+  const panel = dialog(page, "Task");
+  await expect(panel).toHaveCSS("width", "496px");
+  await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveAttribute("href", `#/file/${minutes.id}`);
+  await panel.getByLabel("Planned date").fill("2026-11-26");
+  await panel.getByLabel("Planned start").fill("14:00");
+  await panel.getByLabel("Planned end").fill("15:00");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(block(page, "Finish the weekly report")).toHaveAccessibleName("Finish the weekly report, planned 2:00 PM – 3:00 PM");
+  // Friday shows the Due mark, Thursday the block: two things, one to-do.
+  await expect(dueMark(page, "Finish the weekly report")).toBeVisible();
+
+  // Finished from the block's ring, as Google Calendar's task chip is.
+  await page.getByRole("button", { name: "Mark completed: Finish the weekly report" }).click();
+  await expect(snackbar(page, "Task completed")).toBeVisible();
+  await expect(block(page, "Finish the weekly report")).toHaveAccessibleName(/completed, planned/);
+  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Tasks" }).click();
+  await page.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Completed" }).getByRole("button", { name: "Finish the weekly report", exact: true })).toBeVisible();
+  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
+});
+
+test("LAT-03 to LAT-05: the block is dragged and stretched, the due date moved in the panel, and the block removed, each without the other", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const made = await capability<Todo>(request, "todos.item.create", { title: "Prepare the slides", due: "2026-11-27", planned: { start: "2026-11-26T14:00", end: "2026-11-26T15:00", timeZone: "UTC" } });
+  await page.goto(WEEK);
+  const chip = block(page, "Prepare the slides");
+  await expect(chip).toBeVisible();
+  // LAT-03: dragged a day back and four hours up, to Wednesday 10:00.
+  const box = (await page.locator(".cal-task-block").boundingBox())!;
+  const column = (await page.locator(".cal-columns").boundingBox())!.width / 7;
+  const scheduled = page.waitForResponse((response) => response.url().includes("/todos.item.schedule"));
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - column / 2, box.y + 10 - 96, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2 - column, box.y + 10 - 192, { steps: 5 });
+  await page.mouse.up();
+  await scheduled;
+  await expect(chip).toHaveAccessibleName("Prepare the slides, planned 10:00 AM – 11:00 AM");
+  // Stretched to two hours from the keyboard, a quarter of an hour at a time.
+  for (let quarter = 0; quarter < 4; quarter++) {
+    const stretched = page.waitForResponse((response) => response.url().includes("/todos.item.schedule"));
+    await chip.focus();
+    await chip.press("Shift+ArrowDown");
+    await stretched;
+    await expect(chip).toHaveAccessibleName(`Prepare the slides, planned 10:00 AM – ${["11:15 AM", "11:30 AM", "11:45 AM", "12:00 PM"][quarter]}`);
+  }
+  let now = await capability<Todo>(request, "todos.item.get", { item: made.id });
+  expect([now.planned?.start, now.planned?.end, now.due]).toEqual(["2026-11-25T10:00:00", "2026-11-25T12:00:00", { date: "2026-11-27" }]);
+
+  // LAT-04: back to Thursday; the due date moved to Wednesday in the panel; the block stays, marked as after it.
+  await capability(request, "todos.item.schedule", { item: made.id, start: "2026-11-26T14:00", end: "2026-11-26T15:00", timeZone: "UTC" });
+  await page.reload();
+  await chip.click();
+  const panel = dialog(page, "Task");
+  await panel.getByLabel("Due date", { exact: true }).fill("2026-11-25");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Task saved")).toBeVisible();
+  await expect(chip).toHaveAccessibleName("Prepare the slides, planned 2:00 PM – 3:00 PM, After the due date");
+  await expect(page.locator(".cal-allday-days .cal-due")).toHaveCSS("grid-column-start", "4");
+
+  // LAT-05: "Remove from calendar" takes the block; the to-do stays with its due date.
+  await chip.click();
+  await dialog(page, "Task").getByRole("button", { name: "Remove from calendar" }).click();
+  await expect(snackbar(page, "Removed from calendar")).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await expect(dueMark(page, "Prepare the slides")).toBeVisible();
+  now = await capability<Todo>(request, "todos.item.get", { item: made.id });
+  expect([now.planned, now.due, now.state]).toEqual([undefined, { date: "2026-11-25" }, "open"]);
+});
+
+test("LAT-06: finishing in Tasks shows done on the calendar open in another window within two seconds, and undoing it opens it there again", async ({ page, request, context }) => {
+  await capability(request, "todos.item.create", { title: "Send the agenda", due: "2026-11-26", planned: { start: "2026-11-26T09:00", end: "2026-11-26T10:00", timeZone: "UTC" } });
+  await page.goto(WEEK);
+  await expect(block(page, "Send the agenda")).toHaveAccessibleName("Send the agenda, planned 9:00 AM – 10:00 AM");
+  const other = await context.newPage();
+  try {
+    await other.goto("/#/calendar/tasks");
+    await other.getByRole("button", { name: "Mark completed: Send the agenda" }).click();
+    await expect(block(page, "Send the agenda")).toHaveAccessibleName(/^Send the agenda, completed, planned/, { timeout: 2_000 });
+    await other.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
+    await other.getByRole("button", { name: "Mark uncompleted: Send the agenda" }).click();
+    await expect(block(page, "Send the agenda")).toHaveAccessibleName("Send the agenda, planned 9:00 AM – 10:00 AM", { timeout: 2_000 });
+  } finally {
+    await other.close();
+  }
+});
+
+test("LAT-14 and LAT-16: a due time is a mark at its time that takes none; steps are counted and finishing asks about the open one", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capability(request, "todos.item.create", { title: "Submit expenses", due: "2026-11-27T17:00", dueTimeZone: "UTC" });
+  const offsite = await capability<Todo>(request, "todos.item.create", { title: "Plan the offsite" });
+  for (const [index, title] of ["Pick a date", "Book rooms", "Send invitations"].entries()) {
+    await capability(request, "todos.item.create", { title, parent: offsite.id, ...(index === 2 ? { due: "2026-11-25" } : {}) });
+  }
+  await page.goto(WEEK);
+  const mark = dueMark(page, "Submit expenses");
+  await expect(mark).toHaveAccessibleName("Due: Submit expenses, 5:00 PM");
+  // At 17:00 on a 48px hour, as a line, not a block.
+  await expect(page.locator(".cal-due-line")).toHaveCSS("top", `${17 * 48}px`);
+  await expect(page.locator(".cal-task-block")).toHaveCount(0);
+  // The step due on Wednesday has its own mark.
+  await expect(dueMark(page, "Send invitations")).toBeVisible();
+
+  await page.goto("/#/calendar/tasks");
+  const card = page.getByRole("region", { name: "My Tasks" });
+  await card.getByRole("button", { name: "Mark completed: Pick a date" }).click();
+  await expect(snackbar(page, "Task completed")).toBeVisible();
+  await card.getByRole("button", { name: "Mark completed: Book rooms" }).click();
+  await expect(card.getByLabel("2 of 3")).toBeVisible();
+  // Finishing it with a step open asks first.
+  await card.getByRole("button", { name: "Plan the offsite", exact: true }).click();
+  const panel = dialog(page, "Task");
+  await expect(panel.getByRole("region", { name: "Steps" })).toContainText("2 of 3");
+  await panel.getByRole("button", { name: "Mark completed", exact: true }).click();
+  const asked = panel.getByRole("alertdialog", { name: "This task has 1 open step. Complete it too?" });
+  await expect(asked).toBeVisible();
+  await asked.getByRole("button", { name: "Complete all" }).click();
+  await expect(snackbar(page, "Task completed")).toBeVisible();
+  const done = await capability<Todo>(request, "todos.item.get", { item: offsite.id });
+  expect([done.state, done.steps]).toEqual(["done", { total: 3, done: 3 }]);
+});
+
+test("on a phone Tasks keeps its filters and its cards, and the switch stays in the bar", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/calendar/tasks");
+  await expect(page.getByRole("group", { name: "Calendar or Tasks" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "All tasks" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "My Tasks" })).toBeVisible();
+  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
+  await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+});
+
+test.describe("with accounts", () => {
+  test("LAT-17 and LAT-12: a to-do shared with @ and assigned reaches Grace without its source; its planned block is busy, never its title", async ({ browser }) => {
+    const pages = await prepareAccounts(browser, "Grace Hopper");
+    const [hedy, grace] = pages;
+    try {
+      const stamp = Date.now().toString(36);
+      const [hers] = await call<{ owner: { id: string } }[]>(grace, "calendar.calendar.list");
+      const minutes = await call<{ id: string }>(hedy, "drive.folder.create", { name: `Board minutes ${stamp}` });
+      const title = `Draft the press release ${stamp}`;
+      const made = await call<Todo>(hedy, "todos.item.create", { title, due: "2027-03-05", source: { type: "drive.file", id: minutes.id }, related: [hers.owner.id] });
+      const planned = await call<Todo>(hedy, "todos.item.create", { title: `Quiet work ${stamp}`, planned: { start: "2027-03-03T12:00", end: "2027-03-03T13:00", timeZone: "UTC" } });
+      try {
+        // Grace finds it under "Shared with me", without its source.
+        await visit(grace, "#/calendar/tasks");
+        await grace.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Shared with me", exact: true }).click();
+        await grace.getByRole("button", { name: title, exact: true }).click();
+        const panel = dialog(grace, "Task");
+        await expect(panel.getByText("Where it came from cannot be opened", { exact: true })).toBeVisible();
+        await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveCount(0);
+        await panel.getByRole("button", { name: "Close" }).click();
+
+        // Hedy gives it to her: it waits in her pending, and is hers once she confirms.
+        await call(hedy, "todos.item.assign", { item: made.id, to: hers.owner.id });
+        await visit(grace, "#/calendar/tasks");
+        const pending = grace.getByRole("region", { name: /to confirm$/ });
+        await expect(pending).toContainText(title);
+        await pending.getByRole("button", { name: "Confirm" }).click();
+        await expect(grace.getByRole("region", { name: "My Tasks" }).getByRole("button", { name: title, exact: true })).toBeVisible();
+
+        // LAT-12: Grace looks at Hedy's free and busy: the planned block is busy, with no title.
+        await visit(grace, "#/calendar/week/2027-03-03");
+        await grace.getByLabel("Search for people").fill("Hedy Lamarr");
+        await grace.getByLabel("Search for people").press("Enter");
+        await expect(grace.getByLabel("Hedy Lamarr is busy")).toBeVisible();
+        await expect(grace.locator("body")).not.toContainText(`Quiet work ${stamp}`);
+      } finally {
+        for (const [page, item] of [[grace, made.id], [hedy, planned.id]] as const) {
+          await call(page, "todos.item.delete", { item });
+        }
+      }
+    } finally {
+      await closeAccounts(pages);
+    }
+  });
+});

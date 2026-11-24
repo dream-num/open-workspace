@@ -201,3 +201,16 @@ Built with F3 on 2026-11-24: what a run waits for, the decisions waiting for the
 
 What differs from Studio and why: Studio waits are steps of its own catalog; here they are the Open Workflow tasks `wait`, `listen` and `try` (decision 0036), so a failure path is drawn as a frame around the steps it guards. There is no control on the page to turn a flow on as a service account yet; programs and the command line do it.
 
+
+## Tables and agents
+
+Built with F4 on 2026-11-25: the starter "A record was added to a table" with its spreadsheet and table, the step Find records, the steps Add a record and Send to an agent named on their cards, and the choice to offer a manual flow to other agents. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's starters from Sheets ("When a row is added") and from outside apps were not captured: the agent that built this had no browser access to Google's products, and the page's browser test (`tests/flows-tables-agents.spec.ts`) was written and not run by it. What is built takes the measures already recorded here; the comparison at 1440 px and 390 px is left to whoever reviews it with access.
+
+| Part | Built as | From |
+| --- | --- | --- |
+| The table starter | In the starter's panel, under "Starts": a line of what the starter does, "Spreadsheet" as a 48 px field with Open beside it, then "Table or named range" as a select of the spreadsheet's tables and named ranges by name, with the worksheet and the cells they cover now | The step panel's fields above; Sites' binding of a sheet, which chooses the same things |
+| Find records | The step's panel with the same two fields in place of the ids, then the conditions and the limit as the form made from its schema | The step panel above |
+| Add a record, Send to an agent | Cards as every step's, named by these words; Send to an agent chooses its connection and operation as any step through a connection does | The step cards and the connections' step panel above |
+| Offered to agents | Under a manual flow's values, a checkbox "Other agents may start this flow over A2A", a line that says it runs as its owner and only they start it, and once checked a 3-line text area for what it does | The step panel's fields above |
+
+What differs from Studio and why: Studio's Sheets starter watches a whole sheet; here a table or a named range is chosen, because only those keep their place when rows are inserted (S2). The spreadsheet is given by its link or id, not chosen in a Drive picker, which the client core does not offer to apps yet. Studio has no counterpart for offering a flow to other agents.

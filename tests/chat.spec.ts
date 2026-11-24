@@ -785,40 +785,39 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   expect(notifications.filter((entry) => entry.message === mineId)).toHaveLength(1);
 });
 
-test("A3: a reader requests a private translation and a message edit invalidates it", async () => {
+/**
+ * Translation offered as the server would offer it once a translator serves Chat (A5): the real status of the person's
+ * automatic translation, with `message` ready. The running workspace has no translator of its own, so these cases stand
+ * one in at the page's two calls; settings, members and edits are the real ones.
+ */
+async function offerTranslation(page: Page, change: (status: Record<string, unknown>) => Record<string, unknown> = (status) => status) {
+  await page.route(api("capabilities/translation.status.get"), async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({ response, json: change({ ...status, message: { state: "ready" } }) });
+  });
+}
+const withdrawTranslation = (page: Page) => Promise.all([page.unroute(api("capabilities/translation.status.get")), page.unroute(api("capabilities/translation.message.translate"))]);
+
+test("A3 and CAT-44: a reader translates one message by hand, sees its original again, and an edit clears it", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create",
     { kind: "space", name: "Translation " + Date.now(), people: [ids.grace] });
   const original = "Les cellules sont prêtes.";
   const posted = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: original });
-  const catalog = api("capabilities");
-  const endpoint = api("capabilities/translation.message.translate");
-  const messageGet = api("capabilities/chat.message.get");
-  const editTime = Date.now();
-  // Deliver two genuine edits to the browser with the same provider timestamp.
-  await grace.route(messageGet, async route => {
-    const response = await route.fetch();
-    const fresh = await response.json();
-    await route.fulfill({ response, json: fresh.id === posted.id && fresh.edited ? { ...fresh, edited: editTime } : fresh });
-  });
   let requests = 0;
-  // Isolate the optional translator. The chat, its members, live edits and browser sessions use the running workspace.
-  await grace.route(catalog, async route => {
-    const response = await route.fetch();
-    const entries = await response.json();
-    await route.fulfill({ response, json: [...entries.filter((entry: { id: string }) => entry.id !== "translation.message.translate"),
-      { id: "translation.message.translate", availability: { state: "ready" } }] });
-  });
-  await grace.route(endpoint, async route => {
+  await offerTranslation(grace);
+  await grace.route(api("capabilities/translation.message.translate"), async (route) => {
     requests++;
     expect(route.request().postDataJSON()).toEqual({ conversation: room.id, message: posted.id, to: "en-US" });
     if (requests === 1) await route.fulfill({ status: 503, json: { code: "unavailable", message: "Translator unavailable" } });
-    else await route.fulfill({ json: { conversation: room.id, message: posted.id, to: "en-US", text: "The cells are ready." } });
+    else await route.fulfill({ json: { conversation: room.id, message: posted.id, to: "en-US", text: "The cells are ready.", from: "fr" } });
   });
   try {
     await openConversation(grace, room.id);
     await openConversation(ada, room.id);
-    const item = message(timeline(grace), original);
+    const item = grace.locator(`#message-${posted.id}`);
+    await expect(item).toContainText(original);
     await item.focus();
     const translate = item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "Translate message" });
     await expect(translate).toBeVisible();
@@ -826,27 +825,131 @@ test("A3: a reader requests a private translation and a message edit invalidates
     await translate.click();
     await expect(item.getByRole("alert")).toHaveText("Translator unavailable");
     await translate.click();
-    await expect(item.getByRole("status")).toHaveText("The cells are ready.");
+    // The translation shows in place of the text, with the control that names the original's language.
+    await expect(item).toContainText("The cells are ready.");
+    await expect(item).not.toContainText(original);
+    const toggle = item.getByRole("button", { name: "View original (French)" });
+    await expect(toggle).toHaveCSS("height", "24px");
+    await expect(toggle).toHaveCSS("font-size", "11px");
+    await expect(toggle).toHaveCSS("border-radius", "4px");
+    await expect(item.getByRole("button", { name: "Translate message" })).toHaveCount(0);
     await expect(message(timeline(ada), original)).not.toContainText("The cells are ready.");
-    await item.getByRole("button", { name: "Hide translation" }).click();
-    await expect(item.getByRole("status")).toHaveCount(0);
-    await translate.click();
-    await expect(item.getByRole("status")).toBeVisible();
+    await toggle.click();
+    await expect(item).toContainText(original);
+    await item.getByRole("button", { name: "Show translation" }).click();
+    await expect(item).toContainText("The cells are ready.");
     await call(ada, "chat.message.edit", { conversation: room.id, message: posted.id, text: "Le tableau est prêt." });
-    const edited = message(timeline(grace), "Le tableau est prêt.");
-    await expect(edited).toBeVisible();
-    await expect(edited.getByRole("status")).toHaveCount(0);
-    await edited.focus();
-    await edited.getByRole("button", { name: "Translate message" }).click();
-    await expect(edited.getByRole("status")).toBeVisible();
-    await call(ada, "chat.message.edit", { conversation: room.id, message: posted.id, text: "Les calculs sont prêts." });
-    const lastEdit = message(timeline(grace), "Les calculs sont prêts.");
-    await expect(lastEdit).toBeVisible();
-    await expect(lastEdit.getByRole("status")).toHaveCount(0);
-    expect(requests).toBe(4);
+    await expect(item).toContainText("Le tableau est prêt.");
+    await expect(item.getByRole("button", { name: /View original/ })).toHaveCount(0);
+    await item.focus();
+    await expect(item.getByRole("button", { name: "Translate message" })).toBeVisible();
+    expect(requests).toBe(2);
   } finally {
-    await grace.unroute(messageGet);
-    await grace.unroute(endpoint);
-    await grace.unroute(catalog);
+    await withdrawTranslation(grace);
+  }
+});
+
+test("CAT-44 and CAT-45: with automatic translation on, another's message shows in the reader's language; a reader who left it off, the list and the sender see it as written", async () => {
+  const [hedy, ada, grace] = accounts;
+  const name = "Automatic " + Date.now();
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace, ids.hedy] });
+  const original = "Les cellules sont prêtes pour la démonstration.";
+  const posted = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: original });
+  const english = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "The demo starts at noon." });
+  const translations: Record<string, string> = { [original]: "The cells are ready for the demo.", "Le tableau est prêt pour la réunion.": "The board is ready for the meeting." };
+  const asked: string[][] = [];
+  await offerTranslation(grace);
+  await offerTranslation(hedy);
+  await grace.route(api("capabilities/translation.message.translate"), async (route) => {
+    const input = route.request().postDataJSON() as { conversation: string; messages: string[]; to: string };
+    asked.push(input.messages);
+    const answers = await Promise.all(input.messages.map(async (id) => {
+      const found = await call<Message>(grace, "chat.message.get", { conversation: input.conversation, message: id });
+      return translations[found.text] ? { message: id, state: "translated", from: "fr", text: translations[found.text], mentions: [] }
+        : { message: id, state: "original", from: "en", why: "same_language" };
+    }));
+    await route.fulfill({ json: { conversation: input.conversation, to: input.to, messages: answers } });
+  });
+  const automatic = async (value: boolean | null) => {
+    const { automatic: state } = await call<{ automatic: { version: number } }>(grace, "translation.status.get");
+    await call(grace, "translation.automatic.set", { value, expectedVersion: state.version });
+  };
+  try {
+    await automatic(null);
+    await openConversation(grace, room.id);
+    // Off until the person turns it on, in Chat settings › Message & Media (docs/ui/chat.md, "Settings").
+    await expect(grace.locator(`#message-${posted.id}`)).toContainText(original);
+    await grace.getByRole("button", { name: "Chat settings" }).click();
+    const settings = grace.getByRole("dialog", { name: "Chat settings" });
+    await expect(settings).toHaveCSS("border-radius", "28px");
+    await expect(settings.getByRole("link", { name: "Message & Media" })).toHaveCSS("height", "56px");
+    const toggle = settings.getByRole("switch", { name: "Automatic translation" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveCSS("width", "39px");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(settings).toContainText("Set by you.");
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const item = grace.locator(`#message-${posted.id}`);
+    await expect(item).toContainText("The cells are ready for the demo.");
+    await expect(item.getByRole("button", { name: "View original (French)" })).toBeVisible();
+    await expect(grace.locator(`#message-${english.id}`)).toContainText("The demo starts at noon.");
+    await expect(grace.locator(`#message-${english.id}`).getByRole("button", { name: /View original/ })).toHaveCount(0);
+    expect(asked.flat()).toEqual(expect.arrayContaining([posted.id, english.id]));
+    await item.getByRole("button", { name: "View original (French)" }).click();
+    await expect(item).toContainText(original);
+    await item.getByRole("button", { name: "Show translation" }).click();
+    await expect(item).toContainText("The cells are ready for the demo.");
+
+    // Hedy left it off: she reads the message as written, and the sender reads it as written.
+    await openConversation(hedy, room.id);
+    await expect(hedy.locator(`#message-${posted.id}`)).toContainText(original);
+    await expect(hedy.locator(`#message-${posted.id}`).getByRole("button", { name: /View original/ })).toHaveCount(0);
+    await openConversation(ada, room.id);
+    await expect(ada.locator(`#message-${posted.id}`)).toContainText(original);
+
+    // An edit replaces the translation.
+    await call(ada, "chat.message.edit", { conversation: room.id, message: posted.id, text: "Le tableau est prêt pour la réunion." });
+    await expect(item).toContainText("The board is ready for the meeting.");
+
+    // The preview in the list stays as written.
+    await visit(grace, "#/chat");
+    await expect(grace.locator("a.ch-row").filter({ hasText: name })).toContainText("The demo starts at noon.");
+  } finally {
+    await automatic(null).catch(() => {});
+    await withdrawTranslation(grace);
+    await withdrawTranslation(hedy);
+  }
+});
+
+test("CAT-45: a switch an organization locked is disabled with the reason", async () => {
+  const [, , grace] = accounts;
+  await offerTranslation(grace, (status) => ({ ...status, automatic: { value: false, level: "organization", locked: { level: "organization", reason: "Not for client conversations" }, version: 0 } }));
+  try {
+    await visit(grace, "#/chat");
+    await grace.getByRole("button", { name: "Chat settings" }).click();
+    const settings = grace.getByRole("dialog", { name: "Chat settings" });
+    await expect(settings.getByRole("switch", { name: "Automatic translation" })).toBeDisabled();
+    await expect(settings).toContainText("Locked by your organization: Not for client conversations");
+  } finally {
+    await withdrawTranslation(grace);
+  }
+});
+
+test("CAT-46: without a translator no message offers Translate message and Chat has no automatic translation", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "No translator " + Date.now(), people: [ids.grace] });
+  const posted = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Les cellules sont prêtes." });
+  await offerTranslation(grace, (status) => ({ ...status, message: { state: "not_configured", reason: "No translator is configured." } }));
+  try {
+    await openConversation(grace, room.id);
+    const item = grace.locator(`#message-${posted.id}`);
+    await item.hover();
+    await expect(item.getByRole("toolbar", { name: "Message actions" })).toBeVisible();
+    await expect(item.getByRole("button", { name: "Translate message" })).toHaveCount(0);
+    await expect(grace.getByRole("button", { name: "Chat settings" })).toHaveCount(0);
+  } finally {
+    await withdrawTranslation(grace);
   }
 });

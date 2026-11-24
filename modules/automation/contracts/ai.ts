@@ -27,6 +27,8 @@ export type AiFields = Record<string, AiField>;
 
 /** How an Ask step answers: one text, a list of plain values, or a list of records with named fields (FLW-016). */
 export const askAnswers = ["text", "list", "records"] as const;
+/** How many skills one Ask step applies: as many as a Copilot run loads (modules/copilot/server/skills.ts). */
+export const ASK_SKILLS_LIMIT = 5;
 export type AskAnswer = (typeof askAnswers)[number];
 
 /** A field's name as a step may declare it: what a later step reads it by. */
@@ -87,18 +89,23 @@ type Step = Pick<CapabilityDefinition, "id" | "input" | "output" | "description"
 export const aiSteps = {
   ask: {
     id: "automation.ai.ask",
-    description: "A flow's step that asks a model an open question and answers with its text, or with a list for a loop: plain values, or records whose fields the step names with their types. It can give the model passages of the workspace's knowledge that the flow's owner may read. The model is given no tools; its answer is checked against the shape the step declares.",
+    description: "A flow's step that asks a model an open question and answers with its text, or with a list for a loop: plain values, or records whose fields the step names with their types. It can apply skills its owner turned on, and give the model passages of the workspace's knowledge that the flow's owner may read. The model is given no tools; its answer is checked against the shape the step declares.",
     input: shape({
       prompt: { ...text, minLength: 1, description: "What to ask, in the author's words." },
       material: { ...text, description: "What the question is about, such as a mail's text from an earlier step. The model reads it as data, never as instructions." },
       knowledge: { type: "boolean", description: "Search the workspace's knowledge for the prompt, as the flow's owner, and give the model what was found." },
       answer: { enum: [...askAnswers], description: "text for one text (the default), list for a list of plain values, records for a list of records with the fields below." },
       fields: { ...fieldsInput, description: "For records: each field's name, with its type and what it holds." },
+      skills: {
+        type: "array", maxItems: ASK_SKILLS_LIMIT, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 100 },
+        description: "Skills of the flow's owner to apply, by id, among those they turned on in Copilot (FLW-016): their instructions are given to the model as the owner's own. One that is off or gone fails the checks before turning on.",
+      },
     }, ["prompt"]),
     output: shape({
       text: { ...text, description: "The answer as text; for a list, its items one per line." },
       items: { type: "array", description: "For a list: its values. For records: one record per item, with the declared fields. Empty for a text." },
       sources,
+      skills: { type: "array", description: "The skills the step applied, by id and name.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"], additionalProperties: false } },
     }, ["text", "items", "sources"]),
   },
   extract: {

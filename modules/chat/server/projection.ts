@@ -68,6 +68,8 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
+      // The message says whether its transcript is being made; a recording another client sent has none coming.
+      ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
     };
     await store.putMessage(message);
     await store.putConversation({
@@ -109,7 +111,8 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   }
   if (event.type === "edit") {
     const target = await store.messageByEvent(workspace, event.target);
-    if (!target || target.editEvent === event.eventId || target.removedAt || (target.editedAt ?? 0) > event.at) return undefined;
+    // A voice message's text is its transcript, which only the workspace writes: an edit of one changes nothing.
+    if (!target || target.voice || target.editEvent === event.eventId || target.removedAt || (target.editedAt ?? 0) > event.at) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
     const edited: StoredMessage = {
       ...target, editedAt: event.at, editEvent: event.eventId, mentions: [...new Set(event.message.mentions.map((mention) => mention.user))].filter((user) => memberIds.has(user)),
@@ -118,6 +121,15 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
     return edited;
+  }
+  if (event.type === "transcript") {
+    // The words of a voice message: from now on the text it has, found by search and read like any message's (VOI-033).
+    const target = await store.messageByEvent(workspace, event.target);
+    if (!target?.voice || target.removedAt || target.editEvent === event.eventId || (await store.editState(workspace, target.id))?.retaining) return undefined;
+    const transcribed: StoredMessage = { ...target, editEvent: event.eventId, voice: { ...target.voice, transcript: "ready", ...(event.language ? { language: event.language } : {}) } };
+    await store.putMessage(transcribed);
+    await publish("chat.message.transcribed", { conversation: conversation.id, message: target.id, thread: target.thread || null, state: "ready" }, conversation.id);
+    return transcribed;
   }
   if (event.type === "reaction") {
     if (await store.reactionByEvent(workspace, event.eventId)) return undefined;

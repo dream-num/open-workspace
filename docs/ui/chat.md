@@ -111,6 +111,26 @@ Where no administrator configured a translation service or a model, neither the 
 
 **Today.** A3 built the action, with **Hide translation** to dismiss its result. The switch, the shared control and hiding both without a translator are A5.
 
+## Voice messages
+
+Built by V3 for VOI-030 to VOI-034. What Google Chat shows for speaking was read for the shared voice input and is recorded in [voice-input.md](voice-input.md#the-recording-menu-in-google-chat): the composer's last icon, "Open recording menu", 32×32 with radius 12px in `#444746`, opens a menu 155×80 with radius 16px that offers "Voice message" and "Video message". Its recording state and its voice message in the timeline were not read: they need a Google page to use a microphone, which no reading had, and this package had no access to Google's products at all. So this section says what is built and from which measures, and nothing here is a side-by-side comparison.
+
+| Part | The workspace | From |
+| --- | --- | --- |
+| The microphone in the composer | The shared voice input's button in the row of tools, after Add from Drive and before Send, 36×36 and round like the row's other buttons, the icon 22px in the on-surface-variant color; pressed, the primary color on the primary container. A gear beside it, 32×32, opens its menu above the row | The row's own buttons (36px, measured for M1). Google Chat's recording button is 32×32 with radius 12px in a row of 32px buttons; this row is 36px and round throughout |
+| What it does | Dictation: what is said is sent as a text message (VOI-030). The menu's "The microphone sends" chooses "What I say, as text" or "A voice message", remembered on the device (VOI-034) | The requirements, which choose dictation first; Google Chat's microphone only records, behind a menu of "Voice message" and "Video message" |
+| Listening | The row becomes the voice input's: the words above it, a level meter, the time in 14px/20px, then Cancel, Stop and Send, Send filled with the primary color. The composer's own tools and Send give way | [Decision 0063](../decisions/0063-voice-listening-states-follow-the-design-standard.md): the design standard, not a capture |
+| Disabled | The microphone stays, disabled, with the reason as its tooltip; the reason is not repeated under every composer, and stays in the status line for a screen reader | VOI-010 |
+| On a phone | While the composer is empty the microphone stands at the end of the row where Send is, 48×48, and Send is not drawn; once there is text, Send is back and the microphone is not. While it listens it keeps its place under the finger. Hold and release sends, a slide left cancels, a slide up locks (VOI-012, VOI-031) | [Decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md): touch targets of 48px. Google Chat has no page for a phone browser |
+| Recording a voice message | The same button, named "Record a voice message". Recording: the meter, the time, Delete recording, Stop and listen, and Send filled. Recorded: Listen, the waveform as bars, the length, Record again, Delete, Send. A status line under the row says where it stands, and at the longest recording it stops and waits | Google Chat's published description: a waveform and a timer, heard, recorded again or deleted before sending ([Chat Help](https://support.google.com/chat/answer/14763931)). The controls take the row's 36px buttons and the pack's tokens |
+| A voice message in the timeline | A pill 48px high with radius 24px on the tonal surface, at most 320px wide: Play or Pause, 40×40 in the primary color, the waveform as up to 64 bars 24px high in the outline color that turn primary as it plays, and the length in 12px/16px. Under it "View transcript", a text button 24px high with radius 4px in the primary color, 500 12px/16px, which opens the transcript in 14px/20px and becomes "Hide transcript"; while the transcript is made, "Writing the transcript…" | The translate button under a bubble, measured above (24px high, radius 4px, 500 12px/16px in the link color), for the transcript's button; the tokens for the rest. Google Chat shows "View transcript" under a voice message ([Workspace Updates](https://workspaceupdates.googleblog.com/2024/09/voice-message-transcriptions-google-chat.html)) |
+| A voice message on a phone | The pill is 56px high and Play 48×48 | Decision 0062 |
+| In lists | A conversation whose latest message is a voice message shows its transcript, or "Voice message" until there is one; search finds it by its transcript and shows that | CHAT-070 |
+
+`tests/chat-voice.spec.ts` holds the sizes named here at 1440×900 and at 390×844.
+
+**Not compared.** Google Chat's recording state, its voice message bubble with its waveform and its transcript, and the Android and iOS apps' hold, slide and lock, on any screen. A later reading is recorded here, and the parts follow it where it agrees with the standard.
+
 ## Notifications
 
 The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md), which sets them beside Chat's Settings › Notifications measured above and Gmail's Desktop notifications.

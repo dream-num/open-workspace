@@ -40,6 +40,7 @@
     "./uploads": "./src/uploads.ts",
     "./thumbnails": "./src/thumbnails.ts",
     "./voice": "./src/voice/VoiceInput.tsx",
+    "./voice/capture": "./src/voice/capture.ts",
     "./workspace": "./src/workspace.tsx",
     "./panels": "./src/panels.tsx"
   },

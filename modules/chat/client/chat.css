@@ -196,6 +196,60 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-format button:hover, .ch-tools > button:hover:not(:disabled), .ch-tools > button.on { background: var(--ow-color-state-hover-variant); }
 .ch-grow { flex: 1; }
 .ch-tools .ch-send { color: var(--ow-color-primary); }
+/* The microphone (V3, docs/ui/chat.md "Voice messages"): the shared voice input, or the recorder of voice messages, laid out as
+   the row's own buttons. While it listens or records, the row is its own: the meter, the time, then its ways out. */
+.ch-tools { flex-wrap: wrap; }
+.ch-tools .ow-voice, .ch-tools .ch-rec { display: contents; }
+.ch-tools .ow-voice button, .ch-rec button { display: grid; place-items: center; flex: none; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-tools .ow-voice button:hover:not(:disabled, [aria-disabled="true"]), .ch-rec button:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+.ch-rec button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ch-rec button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ch-rec .ch-rec-mic, .ch-tools .ow-voice-mic { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.ch-tools .ow-voice .ow-voice-mic[aria-pressed="true"], .ch-rec .ch-rec-mic[aria-pressed="true"], .ch-rec button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
+.ch-tools .ow-voice .ow-voice-send, .ch-rec .ch-rec-send { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-tools:has(.ow-voice-mic[aria-pressed="true"]) > :not(.ow-voice), .ch-tools:has(.ch-rec:not([data-phase="idle"])) > :not(.ch-rec) { display: none; }
+.ch-tools .ow-voice-words { order: -1; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 4px; color: var(--ow-color-on-surface-variant); }
+.ch-tools .ow-voice-words:empty { display: none; }
+.ch-tools .ow-voice-meter, .ch-rec-meter { display: flex; align-items: center; height: 22px; margin-inline: 8px 4px; }
+.ch-rec-meter i { display: block; width: 5px; height: 100%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); }
+.ch-tools .ow-voice-time, .ch-rec-time { margin-inline-end: auto; padding-inline: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); font-variant-numeric: tabular-nums; }
+.ch-tools .ow-voice-status, .ch-rec-status { order: 9; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 2px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-rec-status:empty { display: none; }
+/* A microphone that cannot listen says why as its tooltip; the same words under every composer would shout. They stay for a screen reader. */
+.ch-tools .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ch-rec-settings { position: relative; }
+.ch-rec-settings summary { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none; }
+.ch-rec-settings summary::-webkit-details-marker { display: none; }
+.ch-tools .ow-voice-settings > div, .ch-rec-settings > div { position: absolute; z-index: 30; bottom: calc(100% + 8px); inset-inline-start: 0; display: grid; gap: 8px; width: max-content; max-width: 280px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ch-mic-choice { display: grid; gap: 3px; }
+.ch-mic-choice small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+/* On a phone the microphone stands where Send is while the composer is empty, a target for a finger (VOI-031, decision 0062). */
+:root[data-form-factor="mobile"] .ch-tools > .ch-grow { order: 1; }
+:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-settings, .ch-rec-settings) { order: 2; }
+:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-mic, .ch-rec-mic) { order: 3; width: 48px; height: var(--ow-control-height-48); }
+:root[data-form-factor="mobile"] .ch-tools > .ch-send { order: 4; }
+:root[data-form-factor="mobile"] .ch-tools[data-empty="true"]:has(.ow-voice-mic, .ch-rec-mic) > .ch-send { display: none; }
+:root[data-form-factor="mobile"] .ch-tools[data-empty="false"] :is(.ow-voice-mic[aria-pressed="false"], .ch-rec-mic[aria-pressed="false"], .ow-voice-settings, .ch-rec-settings) { display: none; }
+:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-settings, .ch-rec-settings) > div { inset-inline: auto 0; }
+/* A voice message in the timeline: play, its waveform, how long it is, and its transcript under a text button. */
+.ch-voice { display: grid; gap: 4px; max-width: 320px; margin-top: 4px; }
+.ch-voice-row { display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-48); padding: 0 12px 0 4px; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); }
+.ch-voice-play { display: grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-primary); cursor: pointer; }
+.ch-voice-play:hover:not(:disabled) { background: var(--ow-color-state-hover); }
+.ch-voice-play:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ch-voice-bars { display: flex; align-items: center; flex: 1; gap: 2px; min-width: 48px; height: 24px; overflow: hidden; }
+.ch-voice-bars i { flex: 1; min-width: 1px; max-width: 3px; border-radius: var(--ow-radius-4); background: var(--ow-color-outline); }
+.ch-voice-bars i.played { background: var(--ow-color-primary); }
+.ch-voice-time { color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); font-variant-numeric: tabular-nums; }
+.ch-voice-toggle { justify-self: start; height: var(--ow-control-height-24); padding: 0 8px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); cursor: pointer; }
+.ch-voice-toggle:hover { background: var(--ow-color-state-hover); }
+.ch-voice-note, .ch-voice-transcript { margin: 0; padding: 0 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-voice-transcript { color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); overflow-wrap: anywhere; }
+/* On a phone, play is a target for a finger (decision 0062). */
+:root[data-form-factor="mobile"] .ch-voice-row { height: var(--ow-control-height-56); }
+:root[data-form-factor="mobile"] .ch-voice-play { width: 48px; height: var(--ow-control-height-48); }
+.ch-rec .ch-voice-bars { flex: 1; margin-inline: 4px; }
+.ch-rec:has(.ch-voice-bars) .ch-rec-time { margin-inline-end: 0; }
 .ch-attached { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; }
 .ch-emoji-holder { position: relative; }
 .ch-emoji { position: absolute; z-index: 30; bottom: 44px; right: 0; display: grid; grid-template-columns: repeat(8, 36px); gap: 2px; padding: 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }

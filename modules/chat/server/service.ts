@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
+  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
   type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
@@ -13,11 +13,13 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage } from "./provider.ts";
+import type { ModelService } from "@open-workspace/server-core/models";
+import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
+import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
 
 /*
  * The Chat service: one implementation for the page and for programs (AGENTS.md). Every call names who is asking in
@@ -37,6 +39,10 @@ export interface ChatDeps {
   events?: Events;
   /** Whether calls are installed, so that a conversation says whether one can be started from it. */
   calls?: boolean;
+  /** The models, where they are installed: what makes a voice message's transcript (VOI-033). Without them there is none. */
+  models?: ModelService;
+  /** Told when work that goes on after an answer fails, a transcript among it. */
+  log?(error: unknown): void;
   now?: () => number;
 }
 
@@ -44,12 +50,18 @@ const notFound = () => new WorkspaceError("not_found", "There is no such convers
 const messageNotFound = () => new WorkspaceError("not_found", "There is no such message, or it is not one you may read.");
 const PAGE = 50;
 const MAX_PEOPLE = 50;
+/** The most a transcript keeps: what one event of the provider holds beside its own fields (Matrix: 65 536 bytes). */
+const TRANSCRIPT_LIMIT = 16_000;
+/** How many of a conversation's people are named to the speech model as words likely to be said. */
+const HINTS = 50;
 
 export type Chat = ReturnType<typeof createChat>;
 
 export function createChat(deps: ChatDeps) {
-  const { repository, provider, settings, memberships, documents, authorization, events } = deps;
+  const { repository, provider, settings, memberships, documents, authorization, events, models } = deps;
   const now = deps.now ?? Date.now;
+  /** Transcripts being made: work that goes on after the message was sent, and that closing waits for. */
+  const transcribing = new Set<Promise<void>>();
   /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
   const recent = new Map<string, number[]>();
 
@@ -107,7 +119,7 @@ export function createChat(deps: ChatDeps) {
     if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);
   }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
-    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), Boolean(deps.calls));
+    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), Boolean(deps.calls), (await settings.voice(context.workspace)).messages);
   }
   const room = (conversation: StoredConversation) => {
     if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
@@ -140,7 +152,7 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
-    const [unread, guests, history] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace)]);
+    const [unread, guests, history, voice] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace), settings.voice(workspace)]);
     const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
     const everyone = new Set(memberLists.flat());
     const roles = await rolesOf(workspace, [...everyone]);
@@ -162,7 +174,7 @@ export function createChat(deps: ChatDeps) {
       let lastView: ConversationView["last"];
       if (last) {
         const text = last.removedAt ? "" : await textOf(conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: personOf(people, last.sender), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text) };
+        lastView = { id: last.id, sender: personOf(people, last.sender), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       views.push({
@@ -172,17 +184,20 @@ export function createChat(deps: ChatDeps) {
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, Boolean(deps.calls)), history,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, Boolean(deps.calls), voice.messages), history,
+        voiceMessageSeconds: voice.maxSeconds,
       });
     }
     return views;
   }
 
-  /** The text a message has now: the edit in effect, or what was first written. */
+  /** What a provider's event holds of a message's content: the message, an edit of it, or a voice message's transcript. */
+  const contentOf = (event: ProviderEvent | undefined) => event && (event.type === "message" || event.type === "edit" || event.type === "transcript") ? event.message : undefined;
+
+  /** The text a message has now: the edit in effect, a voice message's transcript, or what was first written. */
   async function textOf(conversation: StoredConversation, message: StoredMessage) {
     const event = message.editEvent ?? message.eventId;
-    const read = (await provider.read(conversation.workspace, room(conversation), [event])).get(event);
-    return read && (read.type === "message" || read.type === "edit") ? read.message.text : "";
+    return contentOf((await provider.read(conversation.workspace, room(conversation), [event])).get(event))?.text ?? "";
   }
 
   /** Drive's answer for one reader (CHAT-040, AUTH-13): a file they may open, one they may not, one in Trash or gone. */
@@ -224,8 +239,7 @@ export function createChat(deps: ChatDeps) {
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
     return stored.map((message): ChatMessage => {
-      const content = contents.get(message.editEvent ?? message.eventId);
-      const record = content && (content.type === "message" || content.type === "edit") ? content.message : undefined;
+      const record = contentOf(contents.get(message.editEvent ?? message.eventId));
       const thread = threads.find((entry) => entry.root === message.id);
       const own = unread.find((entry) => entry.root === message.id);
       const following = follows.find((entry) => entry.thread === message.id);
@@ -245,6 +259,8 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
+        // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
+        ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
         ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
         ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
       };
@@ -426,6 +442,50 @@ export function createChat(deps: ChatDeps) {
     }
     if (draft.meeting?.link && !/^(https:\/\/|#\/)/.test(draft.meeting.link)) throw new WorkspaceError("invalid_input", "A meeting's link is an https address or one of the workspace's.");
     return { text, mentions, everyone: Boolean(draft.everyone), files, ...(draft.meeting ? { meeting: draft.meeting } : {}) };
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Voice messages (V3; VOI-033). The recording is kept by the provider with its message; the transcript is made after
+  // the message was sent, as the sender, through the models module, and written beside the message by the provider.
+
+  /** Where a transcript ends when there is none to read: the index says so, and the pages hear of it. */
+  async function settleTranscript(context: ExecutionContext, conversation: StoredConversation, id: string, state: "none" | "failed") {
+    await repository.atomically(async (store) => {
+      const fresh = await store.message(conversation.workspace, id);
+      if (!fresh?.voice || fresh.removedAt || fresh.voice.transcript !== "pending") return;
+      await store.putMessage({ ...fresh, voice: { ...fresh.voice, transcript: state } });
+      await publish(context, "chat.message.transcribed", { conversation: conversation.id, message: id, thread: fresh.thread || null, state }, conversation.id);
+    });
+  }
+
+  async function transcribe(context: ExecutionContext, conversation: StoredConversation, id: string, recording: Recording) {
+    try {
+      const names = [...(await peopleOf(conversation.workspace, (await repository.activeMemberIds(conversation.workspace, conversation.id)).slice(0, HINTS))).values()].map((person) => person.name.slice(0, 100));
+      const heard = await models!.transcribe({
+        use: CHAT_VOICE_MESSAGE_USE, audio: { bytes: recording.bytes, mediaType: recording.mediaType }, priority: "batch",
+        ...(recording.language ? { language: recording.language } : {}), ...(names.length ? { hints: names } : {}),
+      }, context);
+      const text = heard.text.trim().slice(0, TRANSCRIPT_LIMIT);
+      if (!text) return await settleTranscript(context, conversation, id, "none");
+      const stored = await repository.message(conversation.workspace, id);
+      // Removed while it was being heard: nothing of it is written anywhere.
+      if (!stored?.voice || stored.removedAt) return;
+      const language = recording.language ?? heard.language;
+      const written = await provider.transcript(conversation.workspace, room(conversation), stored.eventId, { id, text, ...(language ? { language } : {}) }, `transcript-${id}`);
+      const projected = await projectSent(context, conversation, {
+        room: room(conversation), eventId: written.eventId, at: written.at, type: "transcript", target: stored.eventId, ...(language ? { language } : {}),
+        message: { id, text, mentions: [], everyone: false, files: [] },
+      });
+      // Removed between the two: the words do not stay with the provider either.
+      if (!projected && (await repository.message(conversation.workspace, id))?.editEvent !== written.eventId) {
+        await provider.redact(conversation.workspace, room(conversation), written.eventId, "The voice message was removed.");
+      }
+    } catch (error) {
+      // A recording the speech model cannot read has no transcript; anything else failed and says so.
+      const unreadable = error instanceof WorkspaceError && (error.code === "invalid_input" || error.code === "unsupported");
+      if (!unreadable) deps.log?.(error);
+      await settleTranscript(context, conversation, id, unreadable ? "none" : "failed").catch((failure: unknown) => deps.log?.(failure));
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -809,11 +869,68 @@ export function createChat(deps: ChatDeps) {
       return service.message(context, { conversation: conversation.id, message: id });
     },
 
+    /**
+     * Sends a voice message (VOI-033): the recording goes to the provider's media store, the message to the timeline
+     * or a thread like any other, and its transcript follows in the background where a speech model serves the use.
+     */
+    async sendVoice(context: ExecutionContext, input: RecordingInput & { conversation: string; thread?: string; id?: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
+      const existing = await repository.message(context.workspace, id);
+      if (existing) {
+        if (existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        return service.message(context, { conversation: conversation.id, message: id });
+      }
+      must((await permissions(context, conversation, member)).voiceMessage);
+      limitRate(context, await settings.perMinute(context.workspace));
+      const recording = readRecording(input, (await settings.voice(context.workspace)).maxSeconds);
+      let root: StoredMessage | undefined;
+      if (input.thread) {
+        root = await oneMessage(context, conversation, member, input.thread);
+        if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
+      }
+      // Asked before anything is kept, so that the message says from the start whether a transcript is coming.
+      const heard = models ? (await models.available(CHAT_VOICE_MESSAGE_USE, context).catch(() => undefined))?.state === "ready" : false;
+      const media = await provider.putMedia(context.workspace, context.actor.id, { bytes: recording.bytes, mediaType: recording.mediaType, name: recordingName(recording.mediaType) });
+      const voice: ProviderVoice = {
+        media, mediaType: recording.mediaType, size: recording.bytes.byteLength, seconds: recording.seconds, waveform: recording.waveform,
+        ...(recording.language ? { language: recording.language } : {}), transcript: heard ? "pending" : "none",
+      };
+      const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(root ? { root: root.eventId } : {}) };
+      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
+      await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "message", message });
+      if (heard) {
+        const work = transcribe(context, conversation, id, recording);
+        transcribing.add(work);
+        void work.finally(() => transcribing.delete(work));
+      }
+      return service.message(context, { conversation: conversation.id, message: id });
+    },
+
+    /** A voice message's recording, for someone who reads the message: the bytes the provider keeps (VOI-033). */
+    async voice(context: ExecutionContext, input: { conversation: string; message: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (!stored.voice || stored.removedAt) throw new WorkspaceError("not_found", "There is no such voice message, or it was removed.");
+      const kept = await provider.media(context.workspace, stored.voice.media);
+      if (!kept) throw new WorkspaceError("not_found", "The recording of this voice message is no longer kept.");
+      return {
+        conversation: conversation.id, message: stored.id, mediaType: stored.voice.mediaType, size: kept.bytes.byteLength, seconds: stored.voice.seconds,
+        audio: Buffer.from(kept.bytes.buffer, kept.bytes.byteOffset, kept.bytes.byteLength).toString("base64"),
+      };
+    },
+
+    /** Waits for the transcripts being made: what closing the server, and a test, asks. */
+    async settled() {
+      while (transcribing.size) await Promise.allSettled([...transcribing]);
+    },
+
     async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
+      if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
       const draft = await checkDraft(context, conversation, member, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
       const message: ProviderMessage = { id: stored.id, ...draft };
       const transaction = `edit-${randomUUID()}`;
@@ -859,6 +976,8 @@ export function createChat(deps: ChatDeps) {
       if (stored.notice) throw new WorkspaceError("invalid_input", "A notice of the conversation is not a message.");
       if (stored.removedAt) return { conversation: conversation.id, message: stored.id, removed: true };
       await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
+      // A voice message's transcript is an event of its own: what was said goes with the message.
+      if (stored.voice && stored.editEvent) await provider.redact(context.workspace, room(conversation), stored.editEvent, "The voice message was removed.");
       await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by);
       return { conversation: conversation.id, message: stored.id, removed: true };
     },

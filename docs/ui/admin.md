@@ -54,7 +54,7 @@ Admin › Security › Developer tools uses the existing Admin navigation and ta
 
 The event catalog opens each registered JSON schema in its row. Under Apps and grants, an app link opens its grants, each with the person, scopes and dates. The confirmation names the app and person before revoking access. Chromium at 1440×900 and 390×844 exercised the existing Admin layout. At 390px wide, the grant confirmation fits without expanding the document beyond the viewport. The mobile journey also opens the event and app lists in Simplified Chinese. The design uses the existing Google Admin console reference for API controls. That page was read on 2026-11-23: the API controls rows under "Security, Rules and Storage" below.
 
-Issue #68 also names the Google Cloud console’s API Library for the catalog layout. It was read signed in on 2026-11-24, in the light theme at a viewport of 2012×1081:
+Issue #68 also names the Google Cloud console’s API Library for the catalog layout. It was read on 2026-11-24, in the light theme at a viewport of 2012×1081, in the personal Google account signed in to the owner's Chrome that day; the Cloud console is not part of Workspace and is the same for any account:
 
 | Part | Google Cloud console › APIs & Services › API Library |
 | --- | --- |

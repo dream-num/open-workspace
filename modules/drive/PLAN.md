@@ -57,6 +57,15 @@ Needs: W5 and W13.
 
 Proves: DRV-02, including immediate revocation and retaining files when a member leaves, and ADM-03, including manager recovery without reading the files.
 
+## G5: Finding and ordering
+
+Needs: G1; `platform/intl`'s text step.
+
+1. `drive.file.search`: the caller's view of the catalog, sorted by a stated collation or by date, paged with cursors bound to that order, searched per content language with aliases. Done in `server/search.ts`
+2. The page: names ordered by the interface language's collation and found by the same search rules, isolated where they are drawn, shortcuts that wait for a composition, logical sides in the stylesheets. Done in `client/`
+
+Proves: GAT-25 and GAT-26, in `server/search.test.ts` and, through HTTP and MCP on both databases, in `apps/api/src/drive-search.test.ts`; on the page in `tests/text.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

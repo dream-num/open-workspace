@@ -6,7 +6,8 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
-import type { CandidateCursor, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
+import { RetryLater } from "@open-workspace/server-core/tasks";
+import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
 
 export function indexWords(text: string, language: string) {
   let segmenter: Intl.Segmenter;
@@ -23,8 +24,17 @@ const keyOf = (value: unknown) => createHash("sha256").update(JSON.stringify(val
 const identityOf = (ref: ResourceRef) => [ref.workspace, ref.type, ref.id, ref.source?.connection, ref.source?.id];
 const notFound = () => new WorkspaceError("not_found", "This passage is unavailable.");
 
-export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMap<string, IndexedSource>, secret: () => Buffer, models?: ModelService) {
-  async function index(resource: ResourceRef, context: ExecutionContext, signal?: AbortSignal) {
+/**
+ * `entityVisible` refuses, for a search limited to an entity of the graph, an entity the caller may not see (graph.ts).
+ */
+export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMap<string, IndexedSource>, secret: () => Buffer, models?: ModelService,
+  entityVisible?: (id: string, context: ExecutionContext) => Promise<void>) {
+  /**
+   * Indexes a resource as it is now. `facts` are what an event stated with this resource as their source (KG2): they
+   * are kept only together with a current index of the resource, so a fact is never held for a source that is gone,
+   * trashed or switched off, and they stay when the resource is indexed again.
+   */
+  async function index(resource: ResourceRef, context: ExecutionContext, signal?: AbortSignal, facts: GraphFact[] = []) {
     const source = sources.get(resource.type);
     if (!source) return;
     const generation = await store.begin(resource);
@@ -32,6 +42,9 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!snapshot || !await store.enabled(resource.workspace, source.module, snapshot.places)) {
       await store.replace(resource, generation);
       return;
+    }
+    if (facts.some(fact => [fact.from, fact.to].some(end => end.resource && end.resource.workspace !== resource.workspace))) {
+      throw new Error("A fact named a resource outside its source's organization.");
     }
     if (keyOf(identityOf(snapshot.resource)) !== keyOf(identityOf(resource)) || snapshot.places.some(p => p.workspace !== resource.workspace)) {
       throw new Error("A knowledge source returned passages for a different resource or organization.");
@@ -57,12 +70,20 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         vectors.forEach((vector, i) => { batch[i].vector = vector; });
       }
       if (!await isCurrent()) {
-        await store.replace(resource, generation);
+        // The source changed while its text was with the model. Its text is withdrawn until the newer change is
+        // indexed; the facts it is the source of stay while it is still there to be read.
+        const latest = await source.read(resource);
+        const kept = latest && await store.enabled(resource.workspace, source.module, latest.places)
+          ? await store.replace(resource, generation, { module: source.module, resource, places: latest.places, passages: [], facts })
+          : await store.replace(resource, generation);
+        if (!kept && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
         return;
       }
     }
     signal?.throwIfAborted();
-    await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages });
+    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts });
+    // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
+    if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
   }
 
   async function visible(context: ExecutionContext, candidates: KnowledgePassage[]) {
@@ -103,15 +124,20 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!words.length) return { passages: [] };
     const limit = input.limit ?? 20;
     const queryKey = keyOf([context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant, input.query, words,
-      input.module, input.type, input.place && identityOf(input.place)]);
+      input.module, input.type, input.place && identityOf(input.place), ...(input.entity === undefined ? [] : [input.entity])]);
     const position = input.cursor ? resume(queryKey, input.cursor) : undefined;
+    // An entity the caller may not see is refused before anything is looked for, as one that does not exist is.
+    if (input.entity !== undefined) {
+      if (!entityVisible) throw new WorkspaceError("not_found", "This entity is unavailable.");
+      await entityVisible(input.entity, context);
+    }
     const [vector] = await passageVectors(models, [input.query], context);
     const model = keyOf([vector?.connection, vector?.model, vector?.values.length]);
     if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The semantic search model has changed since this page.");
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     for (;;) {
-      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, after, limit: 100 });
+      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, after, limit: 100 });
       const allowed = await visible(context, batch.map(c => c.passage));
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
@@ -130,5 +156,5 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!passage || !(await visible(context, [passage])).has(id)) throw notFound();
     return passage;
   }
-  return { index, search, get };
+  return { index, search, get, visible };
 }

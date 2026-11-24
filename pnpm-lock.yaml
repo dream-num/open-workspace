@@ -1023,6 +1023,9 @@ importers:
       '@open-workspace/drive-contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

@@ -1,12 +1,12 @@
 # Knowledge
 
-Search the organization's indexed passages. Every result identifies its source, the saved revision and a location inside that revision.
+Search the organization's indexed passages, and explore the graph of what its modules know for certain. Every result identifies its source, the saved revision and a location inside that revision, and is cut to what the caller may read at that moment.
 
 | | |
 | --- | --- |
-| Work package | KG1 ([#86](https://github.com/dream-num/open-workspace/issues/86)) |
+| Work packages | KG1 ([#86](https://github.com/dream-num/open-workspace/issues/86)), KG2 ([#87](https://github.com/dream-num/open-workspace/issues/87)); KG3 ([#88](https://github.com/dream-num/open-workspace/issues/88)) is not built |
 | Depends on | W5 authorization, W7 events, W14 tasks and A1 models |
-| Today | Three sources: Drive names, saved Office paragraphs, sheet cells and slide text, and Chat's messages, each found at its conversation and thread. The module queues changes and checks the source again when serving a result: a message is returned only to someone who reads it in Chat at that moment. KG1 is done by its scenarios; the [plan](PLAN.md) says what it leaves and to whom. |
+| Today | **The content index** (KG1). Three sources: Drive names, saved Office paragraphs, sheet cells and slide text, and Chat's messages, each found at its conversation and thread. The module queues changes and checks the source again when serving a result: a message is returned only to someone who reads it in Chat at that moment. **The graph and the ontology** (KG2). The core ontology is in [`platform/core`](../../platform/core/src/ontology.ts); a module adds types and relations and says which of its events state which facts in its manifest, checked when the server starts. Entities and relations are kept with the sources each relation was taken from, on both databases. `knowledge.ontology.describe`, `knowledge.entity.get`, `knowledge.entity.search` and `knowledge.entity.related` serve them on every channel, each relation only with a source the caller may read and two ends the caller may see; `knowledge.search` can be limited to an entity; `knowledge.answer` answers from the caller's passages through the models module's use `knowledge.answer` and names the passages it used. Chat states who wrote a message and in which conversation, Drive who made a file. The [plan](PLAN.md) says what each package leaves and to whom. |
 
 Organization administrators can open **Admin › Apps › Knowledge** to switch indexing off for Drive, a folder or a shared drive, and for Chat or one of its spaces. They can also choose whether embeddings must use private connections. Turning a place back on schedules indexing of the current source revisions.
 

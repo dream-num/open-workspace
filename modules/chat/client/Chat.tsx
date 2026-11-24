@@ -94,7 +94,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const view = (conversations ?? []).find((entry) => entry.id === data.conversation) ?? await chatApi.conversation(data.conversation).catch(() => undefined);
     if (!message || !view) return;
     const shown = new Notification(view.kind === "space" ? `${message.sender.name} · ${nameOf(view, me, t)}` : message.sender.name, {
-      body: snippet(message.text) || t("chat.attachment"), tag: event.id,
+      body: snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment")), tag: event.id,
     });
     shown.onclick = () => {
       window.focus();

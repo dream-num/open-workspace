@@ -14,6 +14,8 @@ export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean;
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
+/** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
+export interface VoiceDraft { audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
 export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
 
 export const chatApi = {
@@ -51,6 +53,8 @@ export const chatApi = {
     callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
   send: (conversation: string, draft: Draft, expectedWorkspace: string, expectedUser: string) =>
     callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),
+  sendVoice: (conversation: string, clip: VoiceDraft & { thread?: string; id: string }) => callCapability<ChatMessage>("chat.voice.send", { conversation, ...clip }),
+  voice: (conversation: string, message: string) => callCapability<{ audio: string; mediaType: string; size: number; seconds: number }>("chat.voice.get", { conversation, message }),
   edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean) =>
     callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone }),
   removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
+import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
 import { workspaceMigrations } from "./schema/index.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
@@ -53,7 +53,88 @@ async function publish(repository: KnowledgeRepository, entry: ResourceIndex) {
   assert.equal(await repository.replace(entry.resource, await repository.begin(entry.resource), entry), true);
 }
 
+const person = (id: string): GraphEntity => ({ id: "person-" + id, type: "Person", principal: id });
+const thing = (type: string, resource: ResourceRef): GraphEntity => ({ id: type.toLowerCase() + "-" + resource.id, type, resource });
+const fact = (type: string, from: GraphEntity, to: GraphEntity, module = "drive"): GraphFact => ({ id: [type, from.id, to.id].join(":"), type, from, to, module, origin: "module" });
+
 for (const kind of ["sqlite", "postgres"] as const) {
+  test(kind + ": the graph keeps a relation while a source states it and an entity while a relation names it", async context => {
+    const repository = await store(context, kind);
+    const report = { ...file, id: "report" }, memo = { ...file, id: "memo" };
+    const ada = person("ada"), reportEntity = thing("Document", report), memoEntity = thing("Document", memo), project = thing("Project", { workspace: "default", type: "projects.project", id: "apollo" });
+    const wrote = fact("authorOf", ada, reportEntity), about = fact("about", reportEntity, project), also = fact("about", memoEntity, project, "chat");
+    await publish(repository, { ...index(report, "report-name", "quarterly report"), facts: [wrote, about] });
+    // The same relation from a second source, and the same fact stated twice, are each kept once.
+    await publish(repository, { ...index(memo, "memo-name", "memo"), facts: [also, { ...about, module: "chat" }, also] });
+    const sorted = (entities: GraphEntity[]) => [...entities].sort((left, right) => left.id.localeCompare(right.id));
+    assert.deepEqual(sorted(await repository.entities("default", [ada.id, project.id, "nobody", ada.id])), sorted([ada, project]));
+    assert.deepEqual(await repository.entities("other", [ada.id]), []);
+    assert.deepEqual(await repository.entitiesOf("default", [report, { ...report, workspace: "other" }, folder]), [reportEntity]);
+    const ofProject = await repository.relationsOf("default", [project.id], { limit: 10 });
+    assert.deepEqual(ofProject.map(relation => [relation.id, relation.type, relation.from, relation.to]), [also, about].sort((a, b) => a.id.localeCompare(b.id)).map(f => [f.id, f.type, f.from.id, f.to.id]));
+    assert.deepEqual(ofProject.find(relation => relation.id === about.id)?.sources, [
+      { resource: memo, module: "chat", origin: "module" }, { resource: report, module: "drive", origin: "module" }]);
+    // By id, a page at a time, for several ends at once, of chosen types only, and never across organizations.
+    const [first] = await repository.relationsOf("default", [project.id, ada.id], { limit: 1 });
+    const rest = await repository.relationsOf("default", [project.id, ada.id], { limit: 10, after: first.id });
+    assert.deepEqual([first, ...rest].map(relation => relation.id), [also.id, about.id, wrote.id].sort());
+    assert.deepEqual((await repository.relationsOf("default", [project.id, ada.id], { limit: 10, types: ["authorOf"] })).map(relation => relation.id), [wrote.id]);
+    assert.deepEqual(await repository.relationsOf("default", [project.id], { limit: 10, types: [] }), []);
+    assert.deepEqual(await repository.relationsOf("other", [project.id], { limit: 10 }), []);
+    assert.deepEqual(await repository.relationsOf("default", [], { limit: 10 }), []);
+
+    // The passage that is a resource as a whole names it; search can be limited to entities' passages, and to one entity's.
+    assert.deepEqual((await repository.titles("default", [report, memo, folder])).map(passage => passage.id), ["memo-name", "report-name"]);
+    const cell: ResourceIndex = { ...index(folder, "cell", "quarterly numbers"), places: [] };
+    cell.passages[0].passage.anchor = { kind: "cell", sheetId: "s", row: 0, column: 0 };
+    await publish(repository, cell);
+    assert.deepEqual(await repository.titles("default", [folder]), []);
+    const ids = async (query: object) => (await repository.search({ workspace: "default", words: ["quarterly", "memo"], limit: 10, ...query })).map(hit => hit.passage.id).sort();
+    assert.deepEqual(await ids({}), ["cell", "memo-name", "report-name"]);
+    assert.deepEqual(await ids({ entities: {} }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ entities: { type: "Project" } }), []);
+    assert.deepEqual(await ids({ words: [], vector: vector([1, 0]), entities: { type: "Document" } }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ about: reportEntity.id }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ about: project.id }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ about: ada.id }), ["report-name"]);
+    assert.deepEqual(await ids({ about: "nobody" }), []);
+
+    // Indexed again, a resource keeps its facts; a stale reservation adds none.
+    const stale = await repository.begin(report);
+    await publish(repository, index(report, "report-name", "quarterly report, revised"));
+    assert.equal(await repository.replace(report, stale, { ...index(report, "report-name", "old"), facts: [fact("owns", ada, reportEntity)] }), false);
+    assert.deepEqual((await repository.relationsOf("default", [ada.id], { limit: 10 })).map(relation => relation.id), [wrote.id]);
+    // The report leaves: what only it stated goes, with the person nothing names any more. What the memo also states
+    // stays, with the entities it names, the report's among them.
+    assert.equal(await repository.replace(report, await repository.begin(report)), true);
+    assert.deepEqual(await repository.entities("default", [ada.id, reportEntity.id]), [reportEntity]);
+    const left = await repository.relationsOf("default", [project.id], { limit: 10 });
+    assert.deepEqual(left.map(relation => [relation.id, relation.sources.map(source => source.resource.id)]), [[also.id, ["memo"]], [about.id, ["memo"]]]);
+    assert.equal(await repository.replace(memo, await repository.begin(memo)), true);
+    assert.deepEqual(await repository.entities("default", [project.id, memoEntity.id, reportEntity.id]), []);
+    assert.deepEqual(await repository.relationsOf("default", [project.id], { limit: 10 }), []);
+  });
+  test(kind + ": switching a module or a place off removes the facts taken from its resources, and none are added while it is off", async context => {
+    const repository = await store(context, kind);
+    const inside = { ...file, id: "inside" }, outside = { ...file, id: "outside" }, message: ResourceRef = { workspace: "default", type: "chat.message", id: "m" };
+    const ada = person("ada");
+    const facts = (resource: ResourceRef) => [fact("authorOf", ada, thing("Document", resource))];
+    await publish(repository, { ...index(inside, "inside", "inside"), facts: facts(inside) });
+    await publish(repository, { ...index(outside, "outside", "outside", [1, 0], []), facts: facts(outside) });
+    await publish(repository, { ...index(message, "message", "hello", [1, 0], []), module: "chat", facts: [fact("authorOf", ada, thing("Message", message), "chat")] });
+    const stated = async () => (await repository.relationsOf("default", [ada.id], { limit: 10 })).map(relation => relation.sources[0].resource.id).sort();
+    assert.deepEqual(await stated(), ["inside", "m", "outside"]);
+    await repository.setEnabled({ workspace: "default", module: "drive", place: folder }, false);
+    assert.deepEqual(await stated(), ["m", "outside"]);
+    assert.deepEqual(await repository.entities("default", [thing("Document", inside).id]), []);
+    assert.equal(await repository.replace(inside, await repository.begin(inside), { ...index(inside, "inside", "inside"), facts: facts(inside) }), false);
+    await repository.setEnabled({ workspace: "default", module: "drive" }, false);
+    assert.deepEqual(await stated(), ["m"]);
+    await repository.setEnabled({ workspace: "default", module: "chat" }, false);
+    assert.deepEqual(await stated(), []);
+    assert.deepEqual(await repository.entities("default", [ada.id]), []);
+    assert.deepEqual(await repository.search({ workspace: "default", words: [], vector: vector([1, 0]), limit: 5 }), []);
+  });
   test(kind + ": lexical pages filter places, types and modules before limiting tied scores", async context => {
     const repository = await store(context, kind);
     for (const [id, module, type, places] of [

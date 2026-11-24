@@ -70,6 +70,22 @@ Set these variables on the deployment before it starts. Admin › Account › La
 
 English and Simplified Chinese have usable interface packs. The organization can narrow the deployment's choices. Format locales and time zones use their own validation. An empty list, an invalid zone or an unavailable default or fallback stops startup with the variable name.
 
+## Fonts for other scripts
+
+The page ships the fonts of its interface, which hold Latin. Chinese, Japanese, Korean and Arabic text is drawn with the fonts of each reader's own system until the deployment brings its own, which it does without the Internet and without a public font service:
+
+1. Put the font files and a `manifest.json` in a directory the page is served from, such as `fonts/` under `WORKSPACE_WEB_ROOT`.
+2. Name the manifest in the page's `index.html`: `<meta name="workspace-fonts" content="fonts/manifest.json">`.
+
+```json
+{ "version": 1, "sets": [
+  { "family": "Example Sans SC", "scripts": ["Hans"], "version": "1.000", "license": "OFL-1.1", "source": "where the files came from",
+    "faces": [{ "src": "sc/ExampleSansSC.woff2", "format": "woff2", "weight": "100 900" }] }
+] }
+```
+
+A set names its family, the scripts it covers by their ISO 15924 codes (`Hans`, `Hant`, `Jpan`, `Kore`, `Arab`), its version, the SPDX id of its license and its files, whose paths are relative to the manifest. A manifest or a file on another origin is not used. The page fetches the manifest once and a font file only when a character of its script is on screen. Keep each font's license with the deployment, as [licenses.md](../licenses.md) does for what the project ships.
+
 ## Running it in a container
 
 File cards show their product icon by default. To add a renderer on the private compose network, set `WORKSPACE_COVERS_URL=http://covers:3020` and enable `--profile covers`. Its Chromium and render page are installed in the optional service image. See the [cover service setup](../../services/covers/README.md).

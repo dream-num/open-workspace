@@ -225,7 +225,7 @@ export default function TeamDriveDialog({ id, name, onClose }: { id: string; nam
   const [settings, setSettings] = useState(false);
   return <Dialog title={settings ? t("drive.teamDrives.driveSettings") : t("drive.teamDrives.manageNamed", { name })} className="td-dialog" onClose={onClose}>
     <button className="td-switch-page" type="button" aria-label={t(settings ? "drive.teamDrives.backToMembers" : "drive.teamDrives.driveSettings")}
-      onClick={() => setSettings(current => !current)}>{settings ? <ArrowLeft size={20}/> : <Settings size={20}/>}</button>
+      onClick={() => setSettings(current => !current)}>{settings ? <ArrowLeft size={20} className="ow-mirror"/> : <Settings size={20}/>}</button>
     <TeamDrivePanel id={id} showSettings={settings} onClose={onClose}/>
     <div className="dialog-actions"><button className="td-done" type="button" onClick={onClose}>{t("drive.teamDrives.done")}</button></div>
   </Dialog>;

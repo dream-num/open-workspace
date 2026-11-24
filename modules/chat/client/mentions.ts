@@ -19,6 +19,19 @@ export function replaceText(draft: ComposerDraft, start: number, end: number, va
   return { text, picked };
 }
 
+/**
+ * The text after speech was put into it by the voice input, as a draft: the stretch that changed replaces what was
+ * there, so that the mentions chosen before and after it keep pointing at their names (CHAT-011, VOI-002).
+ */
+export function spokenInto(draft: ComposerDraft, next: string): ComposerDraft {
+  const { text } = draft;
+  let head = 0;
+  while (head < text.length && head < next.length && text[head] === next[head]) head++;
+  let tail = 0;
+  while (tail < text.length - head && tail < next.length - head && text[text.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  return replaceText(draft, head, text.length - tail, next.slice(head, next.length - tail));
+}
+
 /** beforeinput gives the range before a paste, selection replacement or IME edit. Deletion may expand a collapsed range. */
 export function applyInput(draft: ComposerDraft, value: string, caret: number, before?: TextSelection): ComposerDraft {
   if (before && !before.type.startsWith("history")) {

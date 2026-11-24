@@ -1,6 +1,10 @@
 import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { indexingTargetProperties, knowledgeCapabilities, knowledgeEmbeddingUse, type KnowledgeSearchInput } from "@open-workspace/core/knowledge";
+import { isWorkspaceError } from "@open-workspace/core/errors";
+import {
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeGraphCapabilities,
+  type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
+} from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -10,9 +14,12 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { INDEXING_CONTROLS, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { TASKS } from "@open-workspace/server-core/tasks";
-import { KNOWLEDGE_REPOSITORY } from "./repository.ts";
+import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
+import { knowledgeAnswers } from "./answer.ts";
+import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
+import { knowledgeGraph } from "./graph.ts";
+import { ontologyOf } from "./ontology.ts";
 import { knowledgeService } from "./service.ts";
 import { passageSources } from "./sources.ts";
 
@@ -25,19 +32,41 @@ export const knowledge: ServerModule = {
     } }],
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
-    models: [{ privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" }],
+    models: [
+      { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch" },
+      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on." },
+    ],
   },
   start(host, services) {
     const { port, types } = passageSources();
     services.provide(PASSAGE_SOURCES, port);
     const store = services.get(KNOWLEDGE_REPOSITORY);
-    const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS));
+    // The ontology: the core's and what the loaded modules declare in their manifests, checked before anything started.
+    const manifests = host.modules ?? [];
+    const ontology = ontologyOf(manifests);
+    // The modules an organization turned off (EXT-11) add nothing to what its people see of the graph. The ones
+    // everything stands on cannot be turned off, whatever the setting holds, as the host reads it.
+    const essential = new Set(manifests.filter(manifest => manifest.essential).map(manifest => manifest.id));
+    const off = async (workspace: string): Promise<ReadonlySet<string>> =>
+      new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
+    const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
+      (id, context) => graph.require(id, context));
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off });
+    const answers = knowledgeAnswers(index.search, services.find(MODELS));
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
-      async run(resource: ResourceRef, { context, signal }) {
+      // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
+      async run({ facts = [], ...resource }: ResourceRef & { facts?: GraphFact[] }, { context, signal }) {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
-        await index.index(resource, context, signal);
+        try {
+          await index.index(resource, context, signal, facts);
+        } catch (error) {
+          // A source that changed under the indexing ends this attempt for good where only text is at stake, since the
+          // newer change brings its own task. That task does not carry these facts, so they are handed over again.
+          if (facts.length && isWorkspaceError(error) && error.code === "precondition_failed") throw new RetryLater(error.message, 250);
+          throw error;
+        }
       },
     });
     const backfill = (workspace: string, type: string, version: string, after?: string) => {
@@ -72,6 +101,8 @@ export const knowledge: ServerModule = {
       for (const type of types.keys()) await backfill(at.organization, type, "privacy:" + privacy.state.version);
     });
     host.app.addHook("onReady", async () => {
+      const unchecked = ontology.sourceTypes().filter(type => !types.has(type));
+      if (unchecked.length) host.app.log.warn(`Facts taken from ${unchecked.join(", ")} are not kept: no module offers these resources to the content index, so nobody could be told whether they may read them.`);
       for (const workspace of await store.workspaceIds()) {
         for (const [type, source] of types) {
           if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install");
@@ -97,16 +128,26 @@ export const knowledge: ServerModule = {
     });
     services.get(EVENTS).subscribe({
       name: "knowledge.index", types: ["*"],
-      wants: event => [...types.values()].some(source => source.events.includes(event.type)),
+      wants: event => ontology.feeds(event.type) || [...types.values()].some(source => source.events.includes(event.type)),
       async handle(event) {
         const context: ExecutionContext = {
           workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation",
           requestId: event.requestid, correlationId: event.correlationid, causationId: event.id,
         };
+        // The facts the event states, by their source. One nobody offers to the index cannot be checked for a reader,
+        // so its facts are not kept.
+        const stated = ontology.facts(event).filter(entry => types.has(entry.resource.type));
+        const withFacts = new Set<string>();
+        for (const { resource, facts } of stated) {
+          withFacts.add(JSON.stringify(resource));
+          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]) });
+        }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
           for (const ref of await source.affected(event)) {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
+            // The task that carries a resource's facts indexes it too.
+            if (withFacts.has(JSON.stringify(ref))) continue;
             await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]) });
           }
         }
@@ -114,6 +155,14 @@ export const knowledge: ServerModule = {
     });
     const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: index.search };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => index.get(id, context) };
-    return { capabilities: [search as Capability, get as Capability] };
+    const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => graph.describe(context) };
+    const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: graph.get };
+    const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: graph.search };
+    const related: Capability<EntityRelatedInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.related, run: graph.related };
+    // Offered only where a model serves the use: an organization that chose none, or turned it off, is not shown it (AI-03).
+    const answer: Capability<KnowledgeAnswerInput & Record<string, unknown>> = {
+      definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
+    };
+    return { capabilities: [search, get, describe, entity, entities, related, answer] as Capability[] };
   },
 };

@@ -1,4 +1,4 @@
-import type { ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings } from "@open-workspace/chat-contracts";
+import type { ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -51,6 +51,15 @@ export interface StoredMember {
   changedAt: number;
 }
 
+/**
+ * A voice message's recording as the index keeps it (VOI-033): what a reader is shown, and where the provider keeps
+ * the bytes. The transcript's text is the provider's, like every message's: `editEvent` names the event that holds it.
+ */
+export interface StoredVoice extends VoiceClip {
+  /** The recording in the provider's media store, as the provider names it. */
+  media: string;
+}
+
 /** Pending Matrix transactions contain only ids. Retention seals the row before looking up remote edits. */
 export interface EditState { retaining: boolean; pending: string[] }
 
@@ -66,7 +75,7 @@ export interface StoredMessage {
   sender: string;
   sentAt: number;
   editedAt?: number;
-  /** The provider's event that holds the text in effect after an edit. */
+  /** The provider's event that holds the text in effect: after an edit, or a voice message's transcript. */
   editEvent?: string;
   removedAt?: number;
   removedBy?: "author" | "manager" | "administrator" | "retention";
@@ -75,6 +84,8 @@ export interface StoredMessage {
   files: string[];
   meeting?: MeetingCard;
   notice?: Notice;
+  /** A voice message's recording. */
+  voice?: StoredVoice;
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }

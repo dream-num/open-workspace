@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
 import { CAPABILITY_ID, toolName } from "./capability.ts";
-import { knowledgeCapabilities, knowledgePassageSchema, type KnowledgePassage, type PassageAnchor } from "./knowledge.ts";
+import { knowledgeAnswerUse, knowledgeCapabilities, knowledgeEntitySchema, knowledgeGraphCapabilities, knowledgePassageSchema, knowledgeRelationSchema, type KnowledgeEntity, type KnowledgePassage, type KnowledgeRelation, type PassageAnchor } from "./knowledge.ts";
 
 const ajv = new Ajv();
 const accepts = ajv.compile(knowledgePassageSchema);
@@ -35,11 +35,47 @@ test("the published knowledge queries have stable MCP names, read scope and clos
   }
   for (const other of ["knowledge.other", "drive.read", "knowledge.searching"]) assert.equal(CAPABILITY_ID.test(other), false);
   const request = ajv.compile(search.input);
-  assert.ok(request({ query: "契約", limit: 100, place: sample.resource }));
+  assert.ok(request({ query: "契約", limit: 100, place: sample.resource, entity: "e1" }));
   assert.ok(!request({ query: "", limit: 0 }));
   assert.ok(!request({ query: "terms", workspace: "other" }));
   assert.ok(!ajv.compile(get.input)({ id: "p1", as: "indexer" }));
   const page = ajv.compile(search.output);
   assert.ok(page({ passages: [sample], nextCursor: "opaque" }));
   assert.ok(!page({ passages: [sample], totalUnfiltered: 20 }));
+});
+
+test("the graph's queries read only, on every channel, with closed schemas and no choice of shapes at the top of an input", () => {
+  const { describe, entity, search, related, answer } = knowledgeGraphCapabilities;
+  assert.deepEqual([describe, entity, search, related, answer].map(query => toolName(query.id)),
+    ["knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related", "knowledge_answer"]);
+  for (const query of [describe, entity, search, related, answer]) {
+    assert.ok(CAPABILITY_ID.test(query.id), query.id);
+    assert.deepEqual([query.kind, query.effect, query.idempotent], ["query", "none", true]);
+    assert.deepEqual(query.channels, ["http", "mcp", "cli", "automation"]);
+    assert.deepEqual(query.requires.scopes, ["read"]);
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) assert.equal(keyword in query.input, false, query.id);
+    assert.equal(ajv.compile(query.input)({ workspace: "other" }), false, query.id);
+  }
+  // Only the answer leaves the workspace, for the model the organization chose.
+  assert.deepEqual([describe, entity, search, related, answer].map(query => query.openWorld), [false, false, false, false, true]);
+  assert.equal(knowledgeAnswerUse, "knowledge.answer");
+  assert.equal(CAPABILITY_ID.test("knowledge.answers"), false);
+
+  const source = { resource: sample.resource, origin: "module" as const, passage: { id: "p1", anchor: { kind: "file" as const } } };
+  const document: KnowledgeEntity = { id: "e1", type: "Document", name: "Contract", resource: sample.resource, sources: [source] };
+  const person: KnowledgeEntity = { id: "e2", type: "Person", principal: "ada", sources: [{ resource: sample.resource, origin: "module" }] };
+  const wrote: KnowledgeRelation = { id: "r1", type: "authorOf", from: "e2", to: "e1", sources: [source] };
+  const isEntity = ajv.compile(knowledgeEntitySchema), isRelation = ajv.compile(knowledgeRelationSchema);
+  assert.ok(isEntity(document) && isEntity(person) && isRelation(wrote));
+  assert.equal(isEntity({ ...document, hiddenSources: 3 }), false);
+  assert.equal(isRelation({ ...wrote, sources: [{ ...source, origin: "guess" }] }), false);
+  const reference = ajv.compile(related.input);
+  assert.ok(reference({ id: "e1", depth: 3, relations: ["authorOf"], limit: 200 }));
+  assert.ok(reference({ type: "Person", principal: "ada" }));
+  assert.equal(reference({ id: "e1", depth: 4 }), false);
+  assert.ok(ajv.compile(related.output)({ entity: document, relations: [wrote], entities: [person] }));
+  assert.equal(ajv.compile(related.output)({ entity: document, relations: [wrote], entities: [person], total: 9 }), false);
+  assert.ok(ajv.compile(answer.output)({ found: false, sources: [] }));
+  assert.ok(ajv.compile(answer.output)({ found: true, answer: "Yes.", sources: [sample] }));
+  assert.equal(ajv.compile(answer.input)({ question: "" }), false);
 });

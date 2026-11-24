@@ -18,10 +18,11 @@ export interface Actor {
   id: string;
   name: string;
   /**
-   * A person signs in; an agent is a program acting with an account of its own; `system` is the workspace doing
-   * its own work, such as delivering an event, for nobody in particular.
+   * A person signs in; an agent is a program acting with an account of its own; a service is a service account of
+   * the organization, which works for no person (decision 0056); `system` is the workspace doing its own work, such
+   * as delivering an event, for nobody in particular.
    */
-  kind: "person" | "agent" | "system";
+  kind: "person" | "agent" | "service" | "system";
 }
 
 /** The workspace itself, as the actor of work nobody asked for in person. */

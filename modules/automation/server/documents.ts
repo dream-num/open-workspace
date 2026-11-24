@@ -258,7 +258,9 @@ export function documentCapabilities(options: DocumentOptions) {
         ...(step.error ? { error: step.error } : {}),
       };
     });
-    return { ...summary(run), steps };
+    // What a run answered is its last step's output, for whom it ran as once it is done: what an agent that started it reads (F4).
+    const last = mine && run.state === "done" ? [...steps].reverse().find((step) => step.state === "done" && step.outputValue !== undefined && step.path === undefined) : undefined;
+    return { ...summary(run), steps, ...(last ? { answer: last.outputValue } : {}) };
   }
   const summary = (run: DocumentRun, name?: string): FlowRunSummary => ({
     id: run.id, flow: run.flow, ...(name ? { name } : {}), actor: shownActor(run.actor), revision: run.revision, mode: run.mode, state: run.state, at: run.at,

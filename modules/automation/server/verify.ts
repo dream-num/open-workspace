@@ -197,6 +197,19 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     }
   }
 
+  // A flow offered to other agents over A2A (F4) is one a person starts: an agent's message is what starts it.
+  const offer = definition.document?.metadata?.agent as { offered?: unknown; description?: unknown; examples?: unknown } | undefined;
+  if (offer !== undefined) {
+    if (typeof offer !== "object" || offer === null || typeof offer.offered !== "boolean") error("agent_offer", "document.metadata.agent does not say whether the flow is offered to agents.", "Give offered: true or false.", "/document/metadata/agent");
+    else if (offer.offered && schedule) error("agent_starter", "Only a flow a person starts can be offered to other agents: an agent's message is what starts it.", "Make it start by a person, or stop offering it to agents.", "/document/metadata/agent");
+    if (offer && typeof offer === "object" && offer.description !== undefined && (typeof offer.description !== "string" || offer.description.length > 1000)) {
+      error("agent_description", "What the flow does for agents is text of at most 1,000 characters.", "Shorten the description.", "/document/metadata/agent/description");
+    }
+    if (offer && typeof offer === "object" && offer.examples !== undefined && (!Array.isArray(offer.examples) || offer.examples.length > 10 || offer.examples.some((example) => typeof example !== "string" || example.length > 500))) {
+      error("agent_examples", "Examples for agents are at most 10 texts of at most 500 characters.", "Remove or shorten examples.", "/document/metadata/agent/examples");
+    }
+  }
+
   // 4. Every step against the registry, its inputs, and the variables on every path to it.
   const nodes = readFlow(definition);
   const count = stepCount(definition);

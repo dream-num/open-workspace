@@ -30,6 +30,7 @@ import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
 import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.ts";
 import { startSchedules } from "./schedule.ts";
+import { agentCapabilities } from "./agents.ts";
 import { startTables } from "./tables.ts";
 
 /*
@@ -331,7 +332,7 @@ export const automation: ServerModule = {
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
-        ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities] : []),
+        ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,

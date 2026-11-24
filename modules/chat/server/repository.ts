@@ -183,6 +183,11 @@ export interface ChatRepository {
   /** Claims the mapping during Drive folder creation if it still points to the previously observed folder. */
   claimUploadFolder(workspace: string, user: string, conversation: string, folder: string, previous: string | undefined): Promise<boolean>;
 
+  /**
+   * Messages in the organization's order after a position, of every conversation or of one: what the content index
+   * reads when it starts and when a conversation goes. Removed messages and notices are included; the reader decides.
+   */
+  messagesAfter(workspace: string, position: number, limit: number, conversation?: string): Promise<StoredMessage[]>;
   /** Messages of direct and group conversations, or of spaces, written before a time: what retention removes. */
   expired(workspace: string, kinds: ConversationKind[], before: number, limit: number): Promise<StoredMessage[]>;
   stats(workspace: string): Promise<{ conversations: number; messages: number }>;

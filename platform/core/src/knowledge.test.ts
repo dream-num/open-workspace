@@ -11,12 +11,13 @@ const sample: KnowledgePassage = {
   revision: "rev-3", anchor: { kind: "file" }, updatedAt: 123, language: "ja", text: "契約更新",
 };
 
-test("a passage identifies its source and exact revision and can point at each first-party Office location", () => {
+test("a passage identifies its source and exact revision and can point at each Office location and at a message", () => {
   const anchors: PassageAnchor[] = [{ kind: "file" }, { kind: "paragraph", start: 0, segmentId: "body" },
-    { kind: "cell", sheetId: "sheet-2", row: 0, column: 7 }, { kind: "slide", slideId: "p1", elementId: "box" }];
+    { kind: "cell", sheetId: "sheet-2", row: 0, column: 7 }, { kind: "slide", slideId: "p1", elementId: "box" },
+    { kind: "message", conversation: "c1" }, { kind: "message", conversation: "c1", thread: "m1" }];
   for (const anchor of anchors) assert.ok(accepts({ ...sample, anchor }));
   for (const anchor of [{ kind: "paragraph", start: -1 }, { kind: "cell", sheetId: "x", row: 1.5, column: 0 },
-    { kind: "slide" }, { kind: "file", href: "https://example.com" }]) assert.equal(accepts({ ...sample, anchor }), false);
+    { kind: "slide" }, { kind: "message" }, { kind: "message", conversation: "c1", text: "hello" }, { kind: "file", href: "https://example.com" }]) assert.equal(accepts({ ...sample, anchor }), false);
   for (const omitted of ["resource", "revision", "anchor", "language", "text", "updatedAt"]) {
     assert.equal(accepts(Object.fromEntries(Object.entries(sample).filter(([key]) => key !== omitted))), false, omitted);
   }

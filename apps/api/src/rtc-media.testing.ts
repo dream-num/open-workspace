@@ -10,7 +10,7 @@ import {
 } from "@open-workspace/core/call-signaling";
 import {
   MEDIA_RPC, mediaRpcSigningText, mediaRpcStatus,
-  type MediaEvent, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities, type MediaRtpCodec, type MediaRtpParameters,
+  type MediaEvent, type MediaNodeNetwork, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities, type MediaRtpCodec, type MediaRtpParameters,
 } from "@open-workspace/core/media-service";
 
 /*
@@ -47,7 +47,7 @@ class Refusal extends Error {
 const missing = (subject: NonNullable<MediaRpcErrorBody["error"]["subject"]>) => new Refusal("not_found", `There is no such ${subject}.`, subject);
 
 interface Entry { kind: "transport" | "producer" | "consumer"; handle: string; endpointId: string; direction?: "send" | "recv"; connected?: boolean; transport?: string; producer?: string; source?: TrackSource; sent?: MediaRtpParameters; paused?: boolean }
-interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry> }
+interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry>; leaseMs?: number; leases: Map<string, number> }
 /**
  * `slow-answer`: done, and answered after the workspace's time limit of the tests. `lose-answer`: done, and the
  * connection cut instead of an answer. `lose-request`: never done. Each applies to the next request of its method.
@@ -55,7 +55,8 @@ interface Room { callId: string; workspace: string; epoch: number; handle: strin
 type Fault = "slow-answer" | "lose-answer" | "lose-request";
 const SLOW_MS = 1600;
 
-export async function mediaStandIn(context: TestContext, secret: string) {
+/** `network`: what the stand-in says of its media ports and of leases, as services/media does; without it, it says neither. */
+export async function mediaStandIn(context: TestContext, secret: string, network?: MediaNodeNetwork) {
   let bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const operations = new Map<string, { method: string; answer?: unknown; error?: MediaRpcErrorBody["error"] }>();
@@ -115,11 +116,13 @@ export async function mediaStandIn(context: TestContext, secret: string) {
   };
 
   const methods: Record<MediaRpcMethod, (request: Record<string, unknown>) => unknown> = {
-    "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 } }),
+    "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 },
+      ...(network !== undefined ? { leases: true, network } : {}) }),
     "room.create": (request) => once(request, "room.create", () => {
       const callId = String(request.callId), epoch = Number(request.epoch), current = rooms.get(callId);
       if (current && epoch < current.epoch) throw new Refusal("stale_epoch", "This call's room is at a newer epoch.");
-      const room = current && current.epoch === epoch ? current : { callId, workspace: String(request.workspace), epoch, handle: randomUUID(), objects: new Map<string, Entry>() };
+      const room = current && current.epoch === epoch ? current : { callId, workspace: String(request.workspace), epoch, handle: randomUUID(), objects: new Map<string, Entry>(),
+        leases: new Map<string, number>(), ...(request.leaseSeconds ? { leaseMs: Number(request.leaseSeconds) * 1000 } : {}) };
       rooms.set(callId, room);
       return { roomHandle: room.handle, nodeId: "stand-in", bootId, epoch, routerRtpCapabilities: device(opus, vp8, h264) };
     }),
@@ -140,6 +143,7 @@ export async function mediaStandIn(context: TestContext, secret: string) {
       if ([...room.objects.values()].some((entry) => entry.kind === "transport" && entry.endpointId === request.endpointId && entry.direction === request.direction)) throw new Refusal("conflict", "This endpoint already has that transport.");
       const entry: Entry = { kind: "transport", handle: "t-" + randomUUID(), endpointId: String(request.endpointId), direction: request.direction as "send" | "recv", connected: false };
       room.objects.set(entry.handle, entry);
+      if (room.leaseMs && !room.leases.has(entry.endpointId)) room.leases.set(entry.endpointId, Date.now() + room.leaseMs);
       return { transportHandle: entry.handle, iceParameters: { usernameFragment: entry.handle, password: "ice" }, iceCandidates: [{ ip: "127.0.0.1", port: 44000, protocol: "udp" }], dtlsParameters: { role: "auto", fingerprints: dtls.fingerprints } };
     }),
     "transport.connect": (request) => {
@@ -189,6 +193,17 @@ export async function mediaStandIn(context: TestContext, secret: string) {
       let closed = 0;
       for (const entry of [...room.objects.values()]) if (entry.endpointId === request.endpointId) closed += drop(room, entry);
       return { closed };
+    },
+    "lease.renew": (request) => {
+      const missingRooms: { callId: string; epoch: number }[] = [];
+      let renewed = 0;
+      for (const lease of request.rooms as { callId: string; epoch: number; endpoints: string[] }[]) {
+        const room = rooms.get(lease.callId);
+        if (!room || room.epoch !== lease.epoch) { missingRooms.push({ callId: lease.callId, epoch: lease.epoch }); continue; }
+        if (!room.leaseMs) continue;
+        for (const endpoint of lease.endpoints) { room.leases.set(endpoint, Date.now() + Number(request.seconds) * 1000); renewed++; }
+      }
+      return { renewed, missing: missingRooms };
     },
     "events.read": async (request) => {
       const after = repeat || (request.bootId !== undefined && request.bootId !== bootId) ? 0 : Number(request.after);
@@ -259,6 +274,22 @@ export async function mediaStandIn(context: TestContext, secret: string) {
       const room = rooms.get(callId)!, entry = room.objects.get(transportHandle)!;
       drop(room, entry);
       report({ type: "object.closed", workspace: room.workspace, callId, epoch: room.epoch, endpointId: entry.endpointId, kind: "transport", handle: transportHandle, reason });
+    },
+    /** What the service holds of a room's leases: by endpoint, until when. */
+    leases: (callId: string) => Object.fromEntries(rooms.get(callId)?.leases ?? []),
+    /** Ends, as services/media does every second, the media of every endpoint whose lease ran out, and says so. */
+    expire() {
+      let ended = 0;
+      for (const room of rooms.values()) for (const [endpointId, until] of [...room.leases]) {
+        if (until > Date.now()) continue;
+        room.leases.delete(endpointId);
+        ended++;
+        for (const entry of [...room.objects.values()].filter((other) => other.endpointId === endpointId && other.kind === "transport")) {
+          drop(room, entry);
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: "transport", handle: entry.handle, reason: "lease_expired" });
+        }
+      }
+      return ended;
     },
     /** The service starts again: it holds nothing, and says so to nobody. */
     restart() { bootId = randomUUID(); rooms.clear(); operations.clear(); events = []; sequence = 0; for (const wake of waiting.splice(0)) wake(); },

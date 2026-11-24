@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { evaluate, expressionBody, isExpression, parse, type Scope } from "@open-workspace/automation-contracts/expression";
 import type { AutomationRepository, Flow } from "./repository.ts";
 
 /*
@@ -33,6 +34,19 @@ export function filled(input: unknown, event: EventEnvelope): unknown {
   }
   if (Array.isArray(input)) return input.map((entry) => filled(entry, event));
   if (input && typeof input === "object") return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, filled(value, event)]));
+  return input;
+}
+
+/**
+ * A step's input from what its author wrote: an expression is worked out, and in any other text W7's placeholders
+ * are filled from the event. Each is read in the author's own text only, in one pass, so what an event or an
+ * earlier step brings is a value and is never read as an expression or a placeholder itself.
+ */
+export function stepInput(input: unknown, event: EventEnvelope | undefined, scope: Scope): unknown {
+  if (isExpression(input)) return evaluate(parse(expressionBody(input)), scope);
+  if (typeof input === "string") return event ? filled(input, event) : input;
+  if (Array.isArray(input)) return input.map((entry) => stepInput(entry, event, scope));
+  if (input && typeof input === "object") return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, stepInput(value, event, scope)]));
   return input;
 }
 

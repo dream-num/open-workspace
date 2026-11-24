@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CALL_DEFAULTS, actionsOf, callOver, defaultCallPolicy, hosts,
+  CALL_DEFAULTS, actionsOf, callAllows, callOver, defaultCallPolicy, hosts,
   type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
 } from "@open-workspace/core/call";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
@@ -47,11 +47,19 @@ export interface RtcCallService extends Calls {
   remove(ctx: ExecutionContext, id: string, participant: string): Promise<ParticipantView>;
   restrict(ctx: ExecutionContext, id: string, participant: string, stop: ("audio" | "video" | "screen")[]): Promise<ParticipantView>;
   update(ctx: ExecutionContext, id: string, policy: { locked?: boolean; endsWithStarter?: boolean; publish?: Partial<CallPolicy["publish"]> }): Promise<CallView>;
+  /**
+   * Clears what a host stopped for the caller, as the caller's own act (RTC-012): only where the call's rules let
+   * their role publish that kind. Nothing to clear is nothing done. Not a capability: it is part of publishing a
+   * track from the person's own device, on the signaling channel, and nobody does it for them.
+   */
+  unstop(ctx: ExecutionContext, id: string, kind: "audio" | "video" | "screen"): Promise<void>;
   sweep(): Promise<void>;
 }
+/** What a join answers once its media is ready: the grant and the way to signaling (media.ts). */
+export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise<JoinAnswer>;
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
-  events: Pick<Events, "publish">, now = Date.now): RtcCallService {
+  events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
@@ -276,6 +284,22 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return participantView(next, await store.endpoints(ctx.workspace, id));
     });
   }
+  const answerInvitation = (ctx: ExecutionContext, id: string, accept: boolean, options: JoinCall) => repository.atomically(async store => {
+    const c = await readCall(store, ctx, id);
+    if (accept) return enter(store, ctx, c, options, true);
+    if (!await visibleParticipant(store, ctx, c)) throw hidden();
+    const invite = (await store.invitations(ctx.workspace, id)).find(i => i.invitee === ctx.actor.id);
+    if (!invite) throw hidden();
+    if (invite.state === "declined") return { declined: true as const, call: callView(c) };
+    if (callOver(c.state) || invite.state !== "offered" || invite.expiresAt <= now()) throw conflict("This invitation is no longer open.");
+    await closeInvitation(store, ctx, invite, "declined");
+    const p = await store.participantOf(ctx.workspace, id, ctx.actor.id);
+    if (p?.admission === "invited") await store.putParticipant({ ...p, admission: "left", leftAt: now(), revision: p.revision + 1 });
+    if (c.mode === "direct") return { declined: true as const, call: callView(await finish(store, ctx, c, "declined")) };
+    const changed = { ...c, revision: c.revision + 1 };
+    await store.putCall(changed);
+    return { declined: true as const, call: callView(changed) };
+  });
   const service: RtcCallService = {
     origin(source) {
       if (rules.has(source.type)) throw new Error(`Call admission rules already exist for ${source.type}.`);
@@ -294,22 +318,22 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       await emit(ctx, "rtc.call.changed", id, { policyRevision: changed.policyRevision });
       return callView(changed);
     }),
-    join: (ctx, id, options = {}) => repository.atomically(async store => enter(store, ctx, await readCall(store, ctx, id), options, false)),
-    answer: (ctx, id, accept, options = {}) => repository.atomically(async store => {
-      const c = await readCall(store, ctx, id);
-      if (accept) return enter(store, ctx, c, options, true);
-      if (!await visibleParticipant(store, ctx, c)) throw hidden();
-      const invite = (await store.invitations(ctx.workspace, id)).find(i => i.invitee === ctx.actor.id);
-      if (!invite) throw hidden();
-      if (invite.state === "declined") return { declined: true as const, call: callView(c) };
-      if (callOver(c.state) || invite.state !== "offered" || invite.expiresAt <= now()) throw conflict("This invitation is no longer open.");
-      await closeInvitation(store, ctx, invite, "declined");
-      const p = await store.participantOf(ctx.workspace, id, ctx.actor.id);
-      if (p?.admission === "invited") await store.putParticipant({ ...p, admission: "left", leftAt: now(), revision: p.revision + 1 });
-      if (c.mode === "direct") return { declined: true as const, call: callView(await finish(store, ctx, c, "declined")) };
-      const changed = { ...c, revision: c.revision + 1 };
+    // The room is placed and the grant made after the join is committed: no request to the media service holds the database.
+    join: async (ctx, id, options = {}) => attach(ctx, await repository.atomically(async store => enter(store, ctx, await readCall(store, ctx, id), options, false))),
+    answer: async (ctx, id, accept, options = {}) => {
+      const answer = await answerInvitation(ctx, id, accept, options);
+      return "declined" in answer ? answer : attach(ctx, answer);
+    },
+    unstop: (ctx, id, kind) => repository.atomically(async store => {
+      const { c, p } = await current(store, ctx, id);
+      if (callOver(c.state) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "Join the call first.");
+      if (!p.stopped[kind]) return;
+      const action = kind === "audio" ? "media.publishAudio" : kind === "video" ? "media.publishVideo" : "media.publishScreen";
+      if (!callAllows(p.role, action, c.policy)) throw new WorkspaceError("forbidden", "A host stopped this, and the call's rules do not let you turn it on again.");
+      await store.putParticipant({ ...p, stopped: { ...p.stopped, [kind]: false }, revision: p.revision + 1 });
+      const changed = { ...c, policyRevision: c.policyRevision + 1, revision: c.revision + 1 };
       await store.putCall(changed);
-      return { declined: true as const, call: callView(changed) };
+      await emit(ctx, "rtc.call.changed", id, { policyRevision: changed.policyRevision });
     }),
     hand: (ctx, id, raised) => repository.atomically(async store => {
       const { c, p } = await current(store, ctx, id);

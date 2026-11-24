@@ -1,0 +1,23 @@
+{
+  "name": "@open-workspace/media-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types main.ts",
+    "test": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test"
+  },
+  "dependencies": {
+    "@open-workspace/core": "link:../../platform/core",
+    "mediasoup": "3.32.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "mediasoup"
+    ]
+  }
+}

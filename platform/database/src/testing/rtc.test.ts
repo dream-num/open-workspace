@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultCallPolicy } from "@open-workspace/core/call";
-import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord, RtcRepository } from "@open-workspace/rtc-server/repository";
+import type { CallRecord, EndpointRecord, InvitationRecord, MediaObjectRecord, ParticipantRecord, RoomBindingRecord, RtcRepository } from "@open-workspace/rtc-server/repository";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresRtc } from "../postgres/rtc.ts";
 import { workspaceMigrations } from "../schema/index.ts";
@@ -110,5 +110,82 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const current = await openPostgres(url, workspaceMigrations);
       try { await check(postgresRtc(current)); } finally { await current.close(); }
     }
+  });
+}
+
+// R3: a call's binding and its media objects, the same on both databases (RTC-015, RTC-018, RTC-019, RTC-024).
+for (const backend of ["sqlite", "postgres"] as const) {
+  test(`${backend}: a call's media binding and objects keep their epoch, their owner and one object per operation`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "r3-rtc-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const store = await (async () => {
+      if (backend === "sqlite") {
+        const db = openDatabase(dir, workspaceMigrations);
+        t.after(() => db.close());
+        return sqliteRtc(db);
+      }
+      const pg = await startTestPostgres();
+      const db = await openPostgres(await pg.database(), workspaceMigrations);
+      t.after(async () => { await db.close(); await pg.stop(); });
+      return postgresRtc(db);
+    })();
+    await store.atomically(async tx => {
+      for (const id of ["call", "other"]) await tx.putCall({ ...call, id, state: "active" });
+    });
+    const binding: RoomBindingRecord = { workspace: "default", call: "call", provider: "mediasoup", mediaEpoch: 1, state: "placing", operationId: "place-1", version: 1, leaseExpiresAt: 0, updatedAt: 10 };
+    await store.putBinding(binding);
+    assert.deepEqual(await store.binding("default", "call"), binding);
+    assert.equal(await store.binding("another", "call"), undefined);
+    const ready: RoomBindingRecord = { ...binding, state: "ready", node: "node-a", boot: "boot-1", roomHandle: "room-1", capabilities: { codecs: [{ mimeType: "audio/opus", clockRate: 48000 }] }, leaseExpiresAt: 5000, updatedAt: 20 };
+    await store.putBinding(ready);
+    await store.putBinding({ ...binding, call: "other", state: "closing", operationId: "close-1", updatedAt: 5 });
+    assert.deepEqual(await store.binding("default", "call"), ready);
+    assert.deepEqual((await store.bindings(["ready", "closing"], 10)).map(entry => entry.call), ["other", "call"], "the longest untouched first");
+    assert.deepEqual((await store.bindings(["placing"], 10)), []);
+    assert.deepEqual((await store.bindings(["ready", "closing"], 1)).map(entry => entry.call), ["other"]);
+
+    const transport: MediaObjectRecord = { workspace: "default", id: "t1", call: "call", endpoint: "desktop", participant: "p", mediaEpoch: 1, connectionEpoch: 2, kind: "transport",
+      direction: "recv", state: "pending", connected: false, operationId: "op-1", capabilities: { codecs: [{ mimeType: "video/VP8" }] }, version: 1, createdAt: 100 };
+    const producer: MediaObjectRecord = { workspace: "default", id: "p1", call: "call", endpoint: "phone", participant: "p", mediaEpoch: 1, connectionEpoch: 1, kind: "producer",
+      source: "camera", transport: "t0", handle: "handle-p1", state: "active", connected: false, operationId: "op-1", version: 2, createdAt: 110 };
+    const consumer: MediaObjectRecord = { workspace: "default", id: "c1", call: "call", endpoint: "desktop", participant: "p", mediaEpoch: 1, connectionEpoch: 2, kind: "consumer",
+      transport: "t1", producer: "p1", handle: "handle-c1", state: "paused", connected: false, operationId: "op-2", version: 3, createdAt: 120 };
+    await store.atomically(async tx => { for (const object of [transport, producer, consumer]) await tx.putMediaObject(object); });
+    assert.deepEqual(await store.mediaObject("default", "t1"), transport);
+    assert.deepEqual(await store.mediaObject("default", "c1"), consumer);
+    assert.equal(await store.mediaObject("another", "p1"), undefined, "an object is its organization's");
+    assert.deepEqual((await store.openMediaObjects("default", "call")).map(object => object.id), ["t1", "p1", "c1"]);
+    assert.deepEqual(await store.openMediaObjects("default", "other"), []);
+    // An operation is an endpoint's: the same key on another endpoint is another act, and on the same one it is refused.
+    assert.deepEqual(await store.mediaObjectByOperation("default", "call", "desktop", "op-1"), transport);
+    assert.deepEqual(await store.mediaObjectByOperation("default", "call", "phone", "op-1"), producer);
+    assert.equal(await store.mediaObjectByOperation("default", "other", "desktop", "op-1"), undefined);
+    await assert.rejects(store.putMediaObject({ ...transport, id: "t2" }));
+    // A handle names one object of a call, and none of another call.
+    assert.deepEqual(await store.mediaObjectByHandle("default", "call", "handle-p1"), producer);
+    assert.equal(await store.mediaObjectByHandle("default", "other", "handle-p1"), undefined);
+    await assert.rejects(store.putMediaObject({ ...consumer, id: "c2", operationId: "op-3", handle: "handle-p1" }));
+    await store.putMediaObject({ ...consumer, id: "c3", call: "other", operationId: "op-3", handle: "handle-p1" });
+
+    // Changes are read in the order of the call's media version, the closed ones too.
+    const confirmed: MediaObjectRecord = { ...transport, handle: "handle-t1", state: "active", connected: true };
+    const closed: MediaObjectRecord = { ...producer, state: "closed", closeReason: "stopped", version: 4, closedAt: 130 };
+    await store.atomically(async tx => {
+      await tx.putMediaObject(confirmed);
+      await tx.putMediaObject(closed);
+      await tx.putMediaObject({ ...consumer, state: "closing", closeReason: "stopped", version: 4, closedAt: 130 });
+    });
+    assert.deepEqual(await store.mediaObject("default", "t1"), confirmed);
+    assert.deepEqual((await store.mediaObjectsSince("default", "call", 1)).map(object => [object.id, object.state, object.version]), [["p1", "closed", 4], ["c1", "closing", 4]]);
+    assert.deepEqual(await store.mediaObjectsSince("default", "call", 4), []);
+    assert.deepEqual((await store.openMediaObjects("default", "call")).map(object => [object.id, object.state]), [["t1", "active"], ["c1", "closing"]]);
+    assert.deepEqual(await store.mediaObject("default", "p1"), closed);
+    // What a transaction wrote and did not commit is not there.
+    await assert.rejects(store.atomically(async tx => {
+      await tx.putBinding({ ...ready, mediaEpoch: 2, version: 9 });
+      await tx.putMediaObject({ ...confirmed, state: "closed" });
+      throw new Error("Roll back the new epoch");
+    }));
+    assert.deepEqual([(await store.binding("default", "call"))?.mediaEpoch, (await store.mediaObject("default", "t1"))?.state], [1, "active"]);
   });
 }

@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { FlowDocument } from "@open-workspace/automation-contracts";
+import { aiSteps, aiUses, type FlowPlan } from "@open-workspace/automation-contracts/ai";
+import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
+import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { EventDefinition } from "@open-workspace/core/event";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { GenerateInput, ModelService } from "@open-workspace/server-core/models";
+import { buildPlan, flowTemplates, startDrafts, type PlanCatalog } from "./draft.ts";
+import { workflowSchemaError } from "./schema.ts";
+
+/*
+ * A flow drafted from words beside its code (F2; FLW-010): the plan a model answers with becomes a definition only
+ * from what its person may use, and is a proposal that nothing saves or runs.
+ */
+
+const ada: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r1" };
+const entry = (id: string, more: Partial<CatalogEntry> = {}): CatalogEntry => ({
+  id, version: 1, module: id.split(".")[0], kind: "command", description: `Does ${id}. And more.`, input: { type: "object", properties: { text: { type: "string", description: "What to send." } }, required: ["text"] },
+  output: { type: "object", properties: { id: { type: "string" } } }, channels: ["http", "automation"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false,
+  availability: { state: "ready" }, ...more,
+});
+const entries = [
+  entry(aiSteps.extract.id), entry("sheets.row.add", { version: 2 }), entry("chat.message.send", { effect: "external" }),
+  entry("mail.message.delete", { channels: ["http"] }), entry("secret.vault.read", { module: "secret" }), entry(aiSteps.research.id, { availability: { state: "not_enabled", reason: "Research in flows is turned off for your organization." } }),
+];
+const events = [{ type: "mail.message.received", version: 1, description: "A mail arrived. More.", data: { type: "object", properties: { id: { type: "string" } } } }, { type: "secret.vault.opened", version: 1, description: "Opened.", data: { type: "object", properties: {} } }] as EventDefinition[];
+const catalog: PlanCatalog = { functions: new Map([aiSteps.extract.id, "sheets.row.add", "chat.message.send"].map((id) => [id, entries.find((each) => each.id === id)!])), events: new Map([["mail.message.received", events[0]]]), steps: 500 };
+
+/** "When a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000." */
+const invoices: FlowPlan = {
+  name: "Invoices over 1,000",
+  starter: { kind: "event", event: "mail.message.received" },
+  steps: [
+    { kind: "step", name: "extract", function: aiSteps.extract.id, input: { text: "${ $workflow.input[0].data.text }", fields: { amount: { type: "number" }, due: { type: "date" } } } },
+    { kind: "step", name: "add row", function: "sheets.row.add", input: { row: { Amount: "${ $context.extract.values.amount }" } } },
+    { kind: "checkIf", when: "$context.extract.values.amount > 1000", yes: { label: "Over 1,000", steps: [{ kind: "step", name: "tell", function: "chat.message.send", input: { text: "An invoice over 1,000 arrived." } }] }, otherwise: { steps: [] } },
+  ],
+};
+
+test("a plan becomes an Open Workflow document: the starter, the steps by their versioned functions, a Check if with two paths (FAT-02)", () => {
+  const { definition, problems } = buildPlan(invoices, catalog, "default");
+  assert.deepEqual(problems, []);
+  assert.ok(definition);
+  assert.equal(workflowSchemaError(definition), undefined, "what is built is a document of the pinned schema");
+  assert.deepEqual(definition.schedule, { on: { one: { with: { type: "mail.message.received" } } } });
+  assert.deepEqual([definition.document.title, definition.document.name, definition.document.namespace], ["Invoices over 1,000", "invoices-over-1-000", "default"]);
+  const [extract, add, check] = readFlow(definition);
+  assert.deepEqual([extract.kind, extract.name, extract.kind === "call" && extract.function], ["call", "extract", `${aiSteps.extract.id}:1@default`]);
+  assert.deepEqual([add.kind, add.name, add.kind === "call" && add.function], ["call", "addRow", "sheets.row.add:2@default"]);
+  assert.equal(check.kind, "branch");
+  if (check.kind !== "branch") return;
+  assert.deepEqual(check.paths.map((path) => [path.label, path.when, path.steps.map((step) => step.name)]), [["Over 1,000", "${ $context.extract.values.amount > 1000 }", ["tell"]], ["Otherwise", undefined, []]]);
+  // Each step hands its output on by its name, as a step added in the editor does.
+  assert.deepEqual((extract.task.export as { as: string }).as, "${ $context + { extract: . } }");
+});
+
+test("a plan that names a function or an event its person may not use is not built", () => {
+  const withDelete: FlowPlan = { ...invoices, steps: [...invoices.steps, { kind: "step", name: "remove", function: "mail.message.delete", input: {} }] };
+  assert.deepEqual(buildPlan(withDelete, catalog, "default"), { problems: ["mail.message.delete is not a function of the list: use only the ids given."] });
+  const hidden: FlowPlan = { ...invoices, steps: [{ kind: "checkIf", when: "${ true }", yes: { steps: [{ kind: "forEach", in: "${ [1] }", steps: [{ kind: "step", name: "peek", function: "secret.vault.read:1@default" }] }] }, otherwise: { steps: [] } }] };
+  assert.match(buildPlan(hidden, catalog, "default").problems[0], /secret\.vault\.read:1@default is not a function of the list/);
+  assert.equal(buildPlan(hidden, catalog, "default").definition, undefined);
+  assert.match(buildPlan({ ...invoices, starter: { kind: "event", event: "secret.vault.opened" } }, catalog, "default").problems[0], /secret\.vault\.opened is not an event of the list/);
+  assert.match(buildPlan({ ...invoices, steps: [] }, catalog, "default").problems[0], /no steps/);
+  assert.match(buildPlan(invoices, { ...catalog, steps: 2 }, "default").problems[0], /has 4 steps; a flow here has 2 at most/);
+});
+
+test("a manual plan asks for its values, a schedule keeps its zone, and two steps never share a name", () => {
+  const manual = buildPlan({ name: " ", starter: { kind: "manual", values: [{ name: "topic", required: true }, { name: "count", type: "number", description: "How many" }, { name: "not a name" }] }, steps: [
+    { kind: "step", name: "tell", function: "chat.message.send" }, { kind: "step", name: "tell", function: "chat.message.send" }, { kind: "forEach", in: "$workflow.input.list", steps: [] },
+  ] }, catalog, "acme").definition!;
+  assert.equal(manual.schedule, undefined);
+  assert.deepEqual(manual.input?.schema?.document, { type: "object", properties: { topic: { type: "string" }, count: { type: "number", description: "How many" } }, required: ["topic"] });
+  assert.deepEqual([...walk(readFlow(manual))].map((node) => node.name), ["tell", "tell2", "forEach"]);
+  assert.equal(manual.document.title, "Untitled flow");
+  const timed = buildPlan({ name: "Weekly", starter: { kind: "schedule", cron: "0 9 * * 1", timeZone: "Europe/Berlin" }, steps: invoices.steps.slice(2) }, catalog, "acme").definition!;
+  assert.deepEqual([timed.schedule, timed.document.metadata], [{ cron: "0 9 * * 1" }, { schedule: { timeZone: "Europe/Berlin" } }]);
+});
+
+function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[] } = {}) {
+  const asked: GenerateInput[] = [];
+  const verified: FlowDocument[] = [];
+  const models = {
+    async generate(input: GenerateInput) { asked.push(input); return { text: "", output: answers.shift(), toolCalls: [], finish: "stop" as const, usage: {} }; },
+    available: async () => ({ state: "ready" as const }),
+  } as unknown as ModelService;
+  const registry = { catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return entries; } } as unknown as CapabilityRegistry;
+  const made = startDrafts({
+    models, registry, events: () => events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
+    verify: async (_context, definition) => { verified.push(definition); return { findings: [{ severity: "error", code: "input_missing", message: "Add row needs table.", fix: "Fill in table.", pointer: "/do/1/addRow/with/table" }] }; },
+  });
+  return { ...made, asked, verified };
+}
+
+test("a draft is a proposal: built from what the person may use in flows, checked as any flow, and neither saved nor run", async () => {
+  const { draft, asked, verified, capabilities } = drafts([invoices]);
+  const proposal = await draft("when a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000", ada);
+  assert.equal(proposal.name, "Invoices over 1,000");
+  assert.deepEqual(proposal.findings.map((finding) => finding.pointer), ["/do/1/addRow/with/table"]);
+  assert.deepEqual(verified, [proposal.definition], "the checks of every flow saw exactly what is proposed");
+  const [call] = asked;
+  assert.equal(call.use, aiUses.draft);
+  assert.equal(call.tools, undefined, "the model drafts and is given nothing to act with");
+  const system = String(call.messages[0].content);
+  const listed = JSON.parse(/<catalog>\n(.*)\n<\/catalog>/s.exec(system)![1]) as { events: { type: string }[]; functions: { id: string; does: string; input: Record<string, string>; reachesOutside?: boolean }[] };
+  // Not offered to flows, kept from them by the organization, or turned off: none of these is in the list.
+  assert.deepEqual(listed.functions.map((fn) => fn.id), [aiSteps.extract.id, "sheets.row.add", "chat.message.send"]);
+  assert.deepEqual(listed.events.map((event) => event.type), ["mail.message.received"]);
+  assert.deepEqual(listed.functions[2], { id: "chat.message.send", does: "Does chat.message.send.", input: { text: "string, required: What to send." }, output: { id: "string" }, reachesOutside: true });
+  assert.match(String(call.messages[1].content), /<description>\nwhen a mail with an invoice arrives/);
+  // Offered to people and programs, never as a step; it is a query: it changes nothing.
+  const definition = capabilities[0].definition;
+  assert.deepEqual([definition.id, definition.kind, definition.effect, definition.channels], ["automation.flow.draft", "query", "none", ["http", "mcp", "cli"]]);
+});
+
+test("a plan that cannot be built is handed back to the model once with the reasons, and then refused", async () => {
+  const bad: FlowPlan = { ...invoices, steps: [{ kind: "step", name: "remove", function: "mail.message.delete" }] };
+  const retried = drafts([bad, invoices]);
+  assert.equal((await retried.draft("delete my mail", ada)).name, "Invoices over 1,000");
+  assert.equal(retried.asked.length, 2);
+  assert.match(String(retried.asked[1].messages[1].content), /Your last plan could not be built:\n- mail\.message\.delete is not a function of the list/);
+  const refused = drafts([bad, { name: "x", starter: { kind: "manual" }, steps: [{ kind: "run", script: "rm -rf /" }] }]);
+  await assert.rejects(refused.draft("delete my mail", ada), (problem: unknown) => {
+    assert.ok(problem instanceof WorkspaceError);
+    assert.equal(problem.code, "precondition_failed");
+    assert.match(problem.message, /No flow could be drafted from this description\. The plan does not fit its schema/);
+    return true;
+  });
+  assert.equal(refused.verified.length, 0, "what could not be built was never checked, let alone kept");
+  await assert.rejects(drafts([invoices], { allowed: false }).draft("anything", ada), /does not let people make flows/);
+});
+
+test("the templates are plans built for their reader: offered where every step is there, and saying what is missing where not", async () => {
+  const { discover } = drafts([], { blocked: [] });
+  const shown = await discover(ada);
+  assert.deepEqual(shown.drafting, { state: "ready" });
+  assert.deepEqual(shown.templates.map((template) => [template.id, template.category, Boolean(template.definition)]), [["summarize", "ai", false], ["brief", "ai", false], ["research", "ai", false], ["new-file", "files", false]]);
+  assert.deepEqual(shown.templates.find((template) => template.id === "research")!.missing, ["Research in flows is turned off for your organization."]);
+  assert.deepEqual(shown.templates.find((template) => template.id === "brief")!.missing, [`${aiSteps.document.id} is not installed or not offered to flows here.`]);
+  // Every template is a plan of the schema a drafted one is held to, and builds where its steps exist.
+  const everything: PlanCatalog = { functions: new Map([...Object.values(aiSteps).map((step) => step.id), "office.document.create", "chat.message.send"].map((id) => [id, { id, version: 1 }])), events: new Map([["files.file.created", { type: "files.file.created" }]]), steps: 500 };
+  for (const template of flowTemplates) {
+    const built = buildPlan(template.plan, everything, "default");
+    assert.deepEqual(built.problems, [], template.id);
+    assert.equal(workflowSchemaError(built.definition!), undefined, template.id);
+  }
+});

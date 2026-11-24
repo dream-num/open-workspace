@@ -17,6 +17,16 @@ The phone lobby reports paused or ended preview tracks. Each device is opened in
 
 The home and phone layout, device-free admission, raising a hand and leaving use the installed Meet and RTC services. Access loss clears the displayed roster. Reusing a meeting code starts the next session with its own endpoint. Participants can share a meeting link or choose invitees before starting a group call; adding someone to a running call remains unavailable. Real-media calling and live lobby/control measurements remain open for RAT-07, RAT-33 and RAT-34. The two-account Meet browser scenarios exercise the host stopping a member’s microphone and removing them, the member leaving while the meeting continues, and a co-host ending it for everyone. Both sides see the audio restriction in People. Hosts and co-hosts do not see moderation actions against one another. The RTC service tests separately exercise the corresponding publishing permission and grant revocation. RAT-05 exercises three calls for one recurring meeting on SQLite and PostgreSQL. A guest who follows its link waits again for each occurrence, sees that call's in-call messages and cannot read the earlier call, meeting history or the contents of a linked Drive file. With M1 Chat installed, run `node --experimental-strip-types --test tests/verification/meet/recurring-chat.mts` on the two databases. The test uses the actual Matrix adapter and its loopback test server. A conversation member can read the team history and its file, while meeting admission grants the guest access to neither. This joint qualification passed on the combined R2 and M1 source. It can run on main once M1 Chat lands.
 
+## R3: The page's media
+
+Needs: R3's signaling in `modules/rtc`.
+
+1. `client/call/signaling.ts`, the client of the signaling protocol, and `client/call/session.ts`, which negotiates a device's media in the order it needs, both tested without a browser ([session.test.ts](client/call/session.test.ts), [signaling.test.ts](client/call/signaling.test.ts))
+2. The room opens the session with the join's grant, says what the media is doing, and has the microphone and camera controls of the call
+3. `client/call/device.ts`, the media device on mediasoup-client: not built, because the dependency is not installed. Until it is, the controls are disabled with the reason and no tile shows video
+
+`meet.session.join` answers a one-use join grant and keeps no copy of it. What remains for RAT-07, RAT-33 and RAT-34 is everything a browser's media shows: a host's stop seen and heard, the running call beside Google Meet, and the cameras and background of a phone.
+
 ## R5 to R7: A meeting's records
 
 Needs: the recording, transcription and minutes modules.

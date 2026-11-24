@@ -12,7 +12,8 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  * scenarios of Flows are about a mail arriving, a row added to a sheet with named columns and a message sent in Chat
  * (FAT-02 to FAT-11), and those modules are built beside this one. This fixture stands in for them with the same
  * shapes: an event when a mail arrives, a table whose columns are named and whose editors are listed, whose "add row"
- * previews and checks its columns, and a message that reaches outside. What the real modules offer replaces it.
+ * previews and checks its columns, a message that reaches outside, and a to-do with an owner and a due day (FAT-13).
+ * What the real modules offer replaces it.
  */
 
 const mailReceived: EventDefinition = {
@@ -22,7 +23,8 @@ const mailReceived: EventDefinition = {
 };
 
 interface Table { id: string; name: string; columns: string[]; rows: Record<string, unknown>[]; owner: string; editors: Set<string> }
-interface Place { mails: Map<string, { id: string; from: string; subject: string; text: string }>; tables: Map<string, Table>; messages: { id: string; space: string; text: string; by: string }[] }
+interface Todo { id: string; title: string; owner: string | null; due: string | null; by: string }
+interface Place { mails: Map<string, { id: string; from: string; subject: string; text: string }>; tables: Map<string, Table>; messages: { id: string; space: string; text: string; by: string }[]; todos: Todo[] }
 
 const shape = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema & { type: "object" } => ({ type: "object", properties, required, additionalProperties: false });
 const definition = (id: string, kind: "query" | "command", description: string, input: JsonSchema & { type: "object" }, output: JsonSchema, more: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
@@ -38,7 +40,7 @@ export const flowsFixture: ServerModule = {
     const places = new Map<string, Place>();
     const place = (context: ExecutionContext) => {
       let found = places.get(context.workspace);
-      if (!found) { found = { mails: new Map(), tables: new Map(), messages: [] }; places.set(context.workspace, found); }
+      if (!found) { found = { mails: new Map(), tables: new Map(), messages: [], todos: [] }; places.set(context.workspace, found); }
       return found;
     };
     const table = (context: ExecutionContext, id: string) => {
@@ -147,6 +149,25 @@ export const flowsFixture: ServerModule = {
         definition: definition("flowsfixture.chat.message.list", "query", "Lists the messages of a space of the test chat, oldest first, each with its text and who sent it. A stand-in for reading a space in Chat.",
           shape({ space: { type: "string" } }, ["space"]), { type: "array", items: shape({ id: { type: "string" }, space: { type: "string" }, text: { type: "string" }, by: { type: "string" } }, ["id", "space", "text", "by"]) }),
         run: (input, context) => place(context).messages.filter((message) => message.space === (input as { space: string }).space),
+      },
+      {
+        // To-dos come with the calendar's own package; until then a loop over an AI step's list makes these (FAT-13).
+        definition: definition("flowsfixture.todo.create", "command", "Makes a to-do in the test list, a stand-in for the to-dos of Calendar: a title, who does it, the day it is due and how urgent it is. Answers with the to-do's id.",
+          shape({
+            title: { type: "string", minLength: 1 }, owner: { type: ["string", "null"], description: "Who does it." }, due: { type: ["string", "null"], description: "The day it is due, as 2026-11-24." },
+            priority: { type: "integer", minimum: 1, maximum: 3, description: "1 for urgent, 3 for whenever." },
+          }, ["title"]), shape({ id: { type: "string" } }, ["id"])),
+        run(input, context) {
+          const { title, owner, due } = input as { title: string; owner?: string | null; due?: string | null };
+          const todo: Todo = { id: randomUUID(), title, owner: owner ?? null, due: due ?? null, by: context.actor.id };
+          place(context).todos.push(todo);
+          return { id: todo.id };
+        },
+      },
+      {
+        definition: definition("flowsfixture.todo.list", "query", "Lists the to-dos of the test list, oldest first, each with its title, who does it, the day it is due and who made it. A stand-in for reading Calendar's to-dos.",
+          shape({}, []), { type: "array", items: shape({ id: { type: "string" }, title: { type: "string" }, owner: { type: ["string", "null"] }, due: { type: ["string", "null"] }, by: { type: "string" } }, ["id", "title", "owner", "due", "by"]) }),
+        run: (_input, context) => place(context).todos,
       },
     ];
     return { capabilities };

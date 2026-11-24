@@ -105,7 +105,7 @@ The Docs and Smart Docs Tools menu opens **Translate document**. The spreadsheet
 
 On 2026-11-23, Chromium on the production build measured a 405×434 px dialog at 1440×900 and a 358×434 px dialog at 390×844, leaving 16 px on either side on the phone. Both had 24 px padding, 28 px corners, 56 px fields and a 24 px title on a 32 px line. The computed colors were `#ffffff` and `#1f1f1f`; the font stack began with Google Sans Variable and Roboto Variable. The [two-database browser qualification](https://github.com/dream-num/open-workspace/actions/runs/45086926196) retains its screenshots and measured styles. These measurements come from Open Workspace.
 
-The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu inspection](menus/docs.md). Its dialog was read signed in on 2026-11-24, in the light theme at a viewport of 2012×1081, opened and closed without translating:
+The Google Docs Tools menu contained Translate document in the 2026-11-19 [menu inspection](menus/docs.md). Its dialog was read on 2026-11-24, in the light theme at a viewport of 2012×1081, opened and closed without translating. The account was the personal Google account signed in to the owner's Chrome that day, not the Business Plus test organization; the dialog is part of Docs in every edition:
 
 | Part | Google Docs › Tools › Translate document |
 | --- | --- |

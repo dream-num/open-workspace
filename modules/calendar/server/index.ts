@@ -329,9 +329,6 @@ export const calendar: ServerModule = {
   manifest: { id: "calendar", version: "0.1.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME], events: [businessCalendarUpdated] },
   start(_context, services) {
     const time = services.find(TIME) ?? createTimeService();
-    return {
-      capabilities: calendarCapabilities(services.get(CALENDAR_REPOSITORY), services.get(EVENTS), time),
-      status: () => ({ tzdb: time.databaseVersion(), authoritative: time.runtime().authoritative }),
-    };
+    return { capabilities: calendarCapabilities(services.get(CALENDAR_REPOSITORY), services.get(EVENTS), time) };
   },
 };

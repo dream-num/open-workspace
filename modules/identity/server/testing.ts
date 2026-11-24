@@ -162,4 +162,109 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     await apps.setPolicy("default", "app-2", undefined, ada.id, 4);
     assert.equal(await apps.policy("default", "app-2"), undefined);
   });
+
+  test(`${name}: a service account is a user by name, a client and a grant of its own, kept apart from people's apps (K6)`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    await apps.putGrant({ id: "g-ada", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 2 });
+    const account = {
+      id: "sa-1", workspace: "default", name: "Invoices import", purpose: "Brings invoices in", responsible: ada.id, scopes: ["read", "write"], grantId: "g-sa",
+      state: "active" as const, version: 1, createdBy: ada.id, createdAt: 3,
+    };
+    await apps.atomically((store) => store.createServiceAccount(account));
+    const kept = await apps.serviceAccount("sa-1");
+    assert.deepEqual(plain(kept), { ...account, workspaceName: kept!.workspaceName, responsibleName: "Ada" });
+    assert.ok(kept!.workspaceName, "its organization's name is read with it");
+    assert.equal(await apps.serviceAccount("nobody"), undefined);
+    assert.deepEqual((await apps.serviceAccountsIn("default")).map((entry) => entry.id), ["sa-1"]);
+    assert.deepEqual(await apps.serviceAccountsIn("elsewhere"), []);
+    assert.equal(await accounts.hasUser("sa-1"), true);
+    assert.equal(await accounts.countSignedIn(), 0, "it is nobody who signed in");
+    // Its client and its grant are not among the apps people use, nor among a person's grants.
+    assert.deepEqual((await apps.clientsIn("default")).map((entry) => entry.client.name), ["Notes app"]);
+    assert.deepEqual(await apps.grantsOf("sa-1"), []);
+    assert.deepEqual(await apps.grantsIn("default", "sa-1", "", 10), []);
+    assert.deepEqual((await apps.grantsOf(ada.id)).map((entry) => [entry.grant.id, Boolean(entry.workspaceName)]), [["g-ada", true]]);
+    assert.deepEqual(plain(await apps.grant("g-sa")), { id: "g-sa", workspace: "default", userId: "sa-1", clientId: "sa-1", scopes: ["read", "write"], createdAt: 3 });
+
+    // A change is stored against the version it was read at, and the name and the scopes follow.
+    assert.equal(await apps.updateServiceAccount({ ...account, name: "Invoices", scopes: ["read"], state: "disabled" }, 2), false);
+    assert.equal(await apps.updateServiceAccount({ ...account, name: "Invoices", scopes: ["read"], state: "disabled" }, 1), true);
+    const changed = await apps.serviceAccount("sa-1");
+    assert.deepEqual([changed!.name, changed!.scopes, changed!.state, changed!.version], ["Invoices", ["read"], "disabled", 2]);
+    assert.deepEqual((await apps.grant("g-sa"))!.scopes, ["read"]);
+    assert.equal((await apps.client("sa-1"))!.name, "Invoices");
+
+    // A token says that it is a service account's, with the account's state, and ends with all of the grant's.
+    await apps.putToken("t-sa", "g-sa", "access", 4, 100, "cr-1");
+    assert.deepEqual(plain((await apps.token("t-sa"))!.service), { state: "disabled", workspaceName: kept!.workspaceName });
+    await apps.putToken("t-ada", "g-ada", "access", 4, 100);
+    assert.equal((await apps.token("t-ada"))!.service, undefined);
+    await apps.touchGrant("g-sa", 5);
+    assert.equal((await apps.serviceAccount("sa-1"))!.usedAt, 5);
+    await apps.revokeTokensOf("g-sa", 6);
+    assert.equal((await apps.token("t-sa"))!.revokedAt, 6);
+    assert.equal((await apps.grant("g-sa"))!.revokedAt, undefined, "the grant itself stands");
+  });
+
+  test(`${name}: a credential is kept without its secret, ends with its overlap, and takes its tokens with it when revoked (K6)`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.createServiceAccount({
+      id: "sa-2", workspace: "default", name: "Build", purpose: "Builds", responsible: ada.id, scopes: ["read"], grantId: "g-sa2", state: "active", version: 1, createdBy: ada.id, createdAt: 1,
+    });
+    const first = { id: "cr-1", accountId: "sa-2", kind: "secret" as const, secretHash: "aa".repeat(32), createdBy: ada.id, createdAt: 10 };
+    const key = { id: "cr-2", accountId: "sa-2", kind: "key" as const, publicKey: "{\"kty\":\"OKP\"}", algorithm: "EdDSA", createdBy: ada.id, createdAt: 20 };
+    await apps.putServiceCredential(first);
+    await apps.putServiceCredential(key);
+    assert.deepEqual(plain(await apps.serviceCredentials("sa-2")), [key, first]);
+    await apps.touchServiceCredential("cr-1", 30);
+    assert.equal((await apps.serviceCredentials("sa-2"))[1].usedAt, 30);
+
+    // Rotation: every credential but the new one gets an end, and so do the tokens made with them.
+    await apps.putToken("t-old", "g-sa2", "access", 30, 5000, "cr-1");
+    await apps.putToken("t-short", "g-sa2", "access", 30, 900, "cr-1");
+    await apps.putToken("t-new", "g-sa2", "access", 30, 5000, "cr-2");
+    await apps.expireServiceCredentials("sa-2", "cr-2", 1000);
+    assert.deepEqual((await apps.serviceCredentials("sa-2")).map((entry) => [entry.id, entry.expiresAt ?? null]), [["cr-2", null], ["cr-1", 1000]]);
+    assert.deepEqual([(await apps.token("t-old"))!.expiresAt, (await apps.token("t-short"))!.expiresAt, (await apps.token("t-new"))!.expiresAt], [1000, 900, 5000]);
+    // An end that is sooner already is kept.
+    await apps.expireServiceCredentials("sa-2", "cr-2", 2000);
+    assert.equal((await apps.serviceCredentials("sa-2"))[1].expiresAt, 1000);
+
+    // Revoking one credential ends its tokens and no other's; revoking all ends the rest.
+    assert.deepEqual(await apps.revokeServiceCredentials("sa-2", "cr-1", 40), ["cr-1"]);
+    assert.deepEqual(await apps.revokeServiceCredentials("sa-2", "cr-1", 41), []);
+    assert.equal((await apps.token("t-old"))!.revokedAt, 40);
+    assert.equal((await apps.token("t-new"))!.revokedAt, undefined);
+    assert.deepEqual((await apps.serviceCredentials("sa-2")).map((entry) => entry.id), ["cr-2"]);
+    assert.deepEqual(await apps.revokeServiceCredentials("sa-2", undefined, 50), ["cr-2"]);
+    assert.equal((await apps.token("t-new"))!.revokedAt, 50);
+    assert.deepEqual(await apps.serviceCredentials("sa-2"), []);
+  });
+
+  test(`${name}: failed attempts are counted under a key until they are cleared or grow old, and an assertion is taken once (K6)`, async () => {
+    const { apps } = await make();
+    assert.equal(await apps.credentialAttempts("account:a"), undefined);
+    assert.equal(await apps.failCredentialAttempt("account:a", 100, 0), 1);
+    assert.equal(await apps.failCredentialAttempt("account:a", 200, 0), 2);
+    assert.equal(await apps.failCredentialAttempt("address:b", 200, 0), 1);
+    await apps.blockCredentialAttempts("account:a", 900);
+    assert.deepEqual(plain(await apps.credentialAttempts("account:a")), { failures: 2, lastAt: 200, blockedUntil: 900 });
+    // A failure long after the last starts the count again.
+    assert.equal(await apps.failCredentialAttempt("account:a", 5000, 4000), 1);
+    await apps.clearCredentialAttempts("account:a");
+    assert.equal(await apps.credentialAttempts("account:a"), undefined);
+    assert.equal((await apps.credentialAttempts("address:b"))!.failures, 1);
+
+    assert.equal(await apps.useAssertion("j-1", 1000), true);
+    assert.equal(await apps.useAssertion("j-1", 1000), false);
+    assert.equal(await apps.useAssertion("j-2", 1000), true);
+    // What ran out is swept, and a count a day past its last failure with it.
+    await apps.sweep(1001);
+    assert.equal(await apps.useAssertion("j-1", 2000), true);
+    await apps.sweep(200 + 24 * 60 * 60 * 1000);
+    assert.equal(await apps.credentialAttempts("address:b"), undefined);
+  });
 }

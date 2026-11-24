@@ -46,6 +46,11 @@ export interface AuditRecord {
     handover?: { from: string; to: string };
     /** For a call a person's agent was refused or asked about: the rule of the agent's that decided, and who set it (decision 0042). */
     rule?: { key: string; level: string; decision: "forbidden" | "ask" };
+    /**
+     * For a machine joining, leaving or removed from the cluster (N2): which machine, what it asked to run, where it
+     * called from, and for a refused join, why (`JoinRefusal` in platform/core/src/cluster.ts).
+     */
+    cluster?: { node?: string; name?: string; roles?: string[]; from?: string; refusal?: string; token?: string };
   };
 }
 

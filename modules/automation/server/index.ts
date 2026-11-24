@@ -15,6 +15,7 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -199,7 +200,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -243,7 +244,7 @@ export const automation: ServerModule = {
     }) : undefined;
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
-    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace) });
+    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);

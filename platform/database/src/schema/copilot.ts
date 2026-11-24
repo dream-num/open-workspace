@@ -1,7 +1,8 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { RunState, RunStep, RunTarget, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
-import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { UsedSkill } from "@open-workspace/core/skills";
+import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
@@ -131,6 +132,38 @@ const work = (big: string) => `
   );
 `;
 
+/*
+ * The skills people write (WA6): a person's skill is a Drive file and only who owns it and where it came from is kept
+ * here; an organization's is kept whole. Each person's state of a skill is a row of its own. A run keeps the skills it
+ * was given beside its steps.
+ */
+const skills = (big: string) => `
+  CREATE TABLE copilot_skills (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_skills_scope ON copilot_skills (workspace_id, scope, created_at);
+  CREATE TABLE copilot_skill_states (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    skill_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, person_id, skill_id)
+  );
+  CREATE INDEX copilot_skill_states_skill ON copilot_skill_states (workspace_id, skill_id);
+  ALTER TABLE copilot_runs ADD COLUMN skills TEXT;
+`;
+
+/** The skills' tables, in the order a move copies them (schema/index.ts). */
+export const copilotSkillTables = ["copilot_skills", "copilot_skill_states"] as const;
+
 /** The agents' work tables, in the order a move copies them (schema/index.ts). */
 export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_proposals", "copilot_activity", "copilot_failures"] as const;
 
@@ -141,6 +174,7 @@ export const copilotMigrations: Migration[] = [
   { id: 41, name: "whether a Copilot prompt was spoken", sqlite: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN input TEXT;" },
   { id: 179, name: "people's Workspace Agents: their accounts, names, personas, faces and memory", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
   { id: 184, name: "the Workspace Agents at work on their own: work, what changed, proposals, activity and failures", sqlite: work("INTEGER"), postgres: work("BIGINT") },
+  { id: 192, name: "the skills people write for their Workspace Agents, who turned them on, and the skills a run used", sqlite: skills("INTEGER"), postgres: skills("BIGINT") },
 ];
 
 /** A row whose whole is its JSON body. */
@@ -150,6 +184,9 @@ export const workValues = (entry: StoredWork) => [entry.workspace, entry.person,
 export const inboxValues = (entry: StoredInboxItem) => [entry.workspace, entry.person, entry.id, entry.at, JSON.stringify(entry)];
 export const proposalValues = (entry: StoredProposal) => [entry.workspace, entry.id, entry.person, entry.state, entry.createdAt, JSON.stringify(entry)];
 export const activityValues = (entry: StoredActivity) => [entry.workspace, entry.id, entry.person, entry.at, entry.undoneAt ?? null, JSON.stringify(entry)];
+export const skillValues = (entry: StoredSkill) => [entry.workspace, entry.id, entry.scope, entry.owner.id, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
+export interface SkillStateRow { workspace_id: string; person_id: string; skill_id: string; state: string; at: number | string }
+export const skillStateRow = (row: SkillStateRow): StoredSkillState => ({ workspace: row.workspace_id, person: row.person_id, skill: row.skill_id, state: row.state as StoredSkillState["state"], at: Number(row.at) });
 export const failureValues = (entry: StoredFailure) => [entry.workspace, entry.person, entry.key, entry.lastAt, entry.resolvedAt ?? null, JSON.stringify(entry)];
 
 export interface AgentRow { workspace_id: string; person_id: string; id: string; name: string; persona: string; face: string; version: number | string; created_at: number | string; updated_at: number | string }
@@ -175,12 +212,12 @@ export const sessionRow = (row: SessionRow): StoredSession => ({
 export interface RunRow {
   workspace_id: string; id: string; session_id: string; user_id: string; state: string; prompt: string; answer: string; target: string | null;
   context: string | null; profile_version: string; provider: string; use_id: string; started_at: number | string; ended_at: number | string | null;
-  error: string | null; steps: string; artifacts: string; input: string | null;
+  error: string | null; steps: string; artifacts: string; input: string | null; skills: string | null;
 }
-export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input";
+export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input, skills";
 export const runValues = (entry: StoredRun) => [
   entry.workspace, entry.id, entry.session, entry.user, entry.state, entry.prompt, entry.answer, json(entry.target), json(entry.context), entry.profileVersion,
-  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null,
+  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null, json(entry.skills),
 ];
 export const runRow = (row: RunRow): StoredRun => ({
   id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt,
@@ -189,4 +226,5 @@ export const runRow = (row: RunRow): StoredRun => ({
   profileVersion: row.profile_version, provider: row.provider, use: row.use_id, startedAt: Number(row.started_at),
   ...(row.ended_at !== null ? { endedAt: Number(row.ended_at) } : {}), ...(row.error !== null ? { error: row.error } : {}),
   steps: JSON.parse(row.steps) as RunStep[], artifacts: JSON.parse(row.artifacts) as ResourceRef[],
+  ...(row.skills !== null && row.skills !== undefined ? { skills: JSON.parse(row.skills) as UsedSkill[] } : {}),
 });

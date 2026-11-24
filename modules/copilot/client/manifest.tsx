@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { Assistant } from "@open-workspace/client-core/ui/icons";
+import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
 import { AgentLauncherMark } from "./agent-mark";
 import { agentOffered, launcherAgent } from "./work-store";
 
@@ -19,6 +19,11 @@ export const copilot: AppManifest = {
   Page: lazy(() => import("./Page")),
   sidePanel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
+  // A person's skill is a Drive file of its own kind (WA6): opened from Drive, it is Copilot's skill editor.
+  kinds: [{
+    id: "skill", label: "Skill", plural: "Skills", title: "Untitled skill", color: "#0b57d0", icon: BookOpen, creatable: false,
+    View: lazy(() => import("./SkillFile")),
+  }],
 };
 
 /**

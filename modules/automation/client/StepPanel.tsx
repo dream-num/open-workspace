@@ -12,6 +12,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { SkillChoice } from "./SkillChoice";
 import { chipLabel, durationText, isTimed, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
 
 /*
@@ -434,6 +435,8 @@ export function StepPanel(props: PanelProps) {
     const finds = node.function.split(":")[0] === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
     const asks = node.function.split(":")[0] === AGENT_STEP;
+    // The Ask step's skills are chosen by name among the owner's, not typed (FLW-016).
+    const skilled = node.function.split(":")[0] === "automation.ai.ask";
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
@@ -446,11 +449,13 @@ export function StepPanel(props: PanelProps) {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
         }}/>}
-        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.output; else next.output = value; change(next); }}/>}
+        {skilled && <SkillChoice value={input.skills} problem={problemAt(`${node.pointer}/with/skills`)}
+          onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.skills; else next.skills = value; change(next); }}/>}
         {outside && properties.schema && <JsonField name="schema" hint={typeof properties.schema.description === "string" ? properties.schema.description : undefined} value={input.schema}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.schema; else next.schema = value; change(next); }}/>}
       </fieldset>

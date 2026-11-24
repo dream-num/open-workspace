@@ -122,6 +122,24 @@ Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md
 | WAT-15 | A step's title and three points reach the next step; only the tools the step named | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts`; `tests/agent-flows.spec.ts` for the step in the editor |
 | WAT-16 | The same post three Fridays running: a flow proposed, saved off, nothing run | `server/flows.test.ts`, `apps/api/src/agent-flows.test.ts` |
 
+## WA6: Skills a person writes
+
+Needs: WA1, F2. Requirements: WSA-006; FLW-016 where it names skills; AGF-018 for the form.
+
+1. The contracts: the skill, its SKILL.md form, the capabilities' and events' names, how a prompt names a skill with @ (`platform/core/src/skills.ts`); the port a flow's step applies skills by (`SKILLS`, `platform/server-core/src/skills.ts`). Done.
+2. The design: where a skill is kept, how a run chooses skills and how many. Done: DESIGN.md, "Skills" and Open.
+3. The store: skills, each person's state, a run's skills; migration 192 on both databases, held by the repository contract. Done.
+4. The server: `server/skills.ts`, `server/skill-templates.ts`, `server/skill-capabilities.ts`; skills loaded in a conversation's run (`server/runs.ts`, `server/prompt.ts`); the Ask step in `modules/automation/server/ai.ts`. Done.
+5. The page: the Skills tab, @ in the composer, the skills under an answer, a skill opened from Drive, Admin › Apps › Skills, and the skills of an Ask step in the Flows editor. Done, not compared with Workspace Studio (docs/ui/copilot.md, "Skills").
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| WAT-29 | A skill described to the agent, drafted, named and made off; turned on, @ and its name applies it and the answer names it; turned off, @ no longer offers it | `apps/api/src/skills.test.ts` over HTTP and MCP on both databases; `tests/skills.spec.ts`, written and not run |
+| WAT-30 | Shared with Bob, who has a copy that is off; "Brand voice" published and offered to everyone; a skill that says to send outside the company: the agent's rules hold as without it and the refusal names the rule; people's own skills switched off | `apps/api/src/skills.test.ts`; `tests/skills.spec.ts` for publishing and unpublishing, written and not run. Mail is not built: the rule is held on the fixture's capability that leaves the workspace (`copilot.agentExternalActions`), and `copilot.policy.explain` for `mail.message.send` |
+| FAT-14 | A skill chosen in an Ask step; the run's answer follows it and names it; off, the checks before turning on name the step | `apps/api/src/skills.test.ts`, `modules/automation/server/ai.test.ts`; `tests/skills.spec.ts`, written and not run |
+
+Left: skills in the agent's work on its own (WA2's background runs); a fast model choosing which skills fit; an administrator switching off one person's skill. All under Open in the design.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

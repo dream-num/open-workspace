@@ -17,8 +17,9 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from 
 import type { Contexts } from "./context.ts";
 import { levelWords, type Policy } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
-import { instructions, situation } from "./prompt.ts";
+import { instructions, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+import type { Skills } from "./skills.ts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -119,6 +120,8 @@ export interface RunsOptions {
   work?: Pick<Work, "halted" | "propose" | "record">;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
   backgroundProvider?: AgentProvider;
+  /** The person's skills, chosen for each run of a conversation (WA6). */
+  skills?: Pick<Skills, "forRun">;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
   now?: () => number;
@@ -476,9 +479,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
+      // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
+      const chosen = await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      const used = chosen?.used.length ? { skills: chosen.used } : {};
       const record: StoredRun = {
         id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
-        ...(target ? { target } : {}),
+        ...(target ? { target } : {}), ...used,
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
@@ -491,7 +497,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
-        await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
+        await events?.publish(context, "copilot.run.started", {
+          run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}),
+          ...(chosen?.used.length ? { skills: chosen.used.map(({ id, name }) => ({ id, name })) } : {}),
+        }, { subject: session.id });
         return turns.filter((turn) => turn.answer);
       });
       const live: Live = {
@@ -501,12 +510,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const self = await options.agents?.acting(context).catch(() => undefined);
       if (self) live.self = self;
       lives.set(record.id, live);
-      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}) });
+      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: await options.agents.remembered(context) } : undefined;
-        const system = `${instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes })}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        const system = [
+          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }),
+          situation(resolved, target, new Date(at), context.localization?.timeZone),
+          skillsBlock(chosen?.applied ?? [], context.actor.name),
+        ].filter(Boolean).join("\n\n");
         if (live.stopping || !(await repository.run(record.workspace, record.id))) {
           await finish(live, { answer: "", state: "cancelled" });
           return view(record, live);

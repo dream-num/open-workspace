@@ -1,0 +1,153 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { turnOff, turnOnWithDefaults } from "./support/features";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * Skills a person writes, in the page (WA6; WSA-006, FLW-016): a skill described to the agent, read as a draft, named
+ * and turned on in Copilot's Skills tab, then offered by @ in the composer and named under the answer, and no longer
+ * offered once off (WAT-29); a template customized, a skill published for the organization and unpublished in Admin
+ * (WAT-30); a skill chosen in a flow's Ask step, named by the checks once it is off (FAT-14). The server side of the
+ * same scenarios is apps/api/src/skills.test.ts. The model is the stand-in of support/model-stub.mjs.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+let connection: string;
+const script = (responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+async function capability<T = unknown>(request: APIRequestContext, id: string, input: object = {}): Promise<T> {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
+  return response.json() as Promise<T>;
+}
+interface Skill { id: string; name: string; scope: string; state: string }
+/** Every skill this test run left, taken away: the organization's unpublished, the person's turned off and renamed apart. */
+async function clearSkills(request: APIRequestContext) {
+  for (const skill of await capability<Skill[]>(request, "copilot.skill.list")) {
+    if (skill.scope === "organization") await capability(request, "copilot.skill.unpublish", { id: skill.id });
+    else if (skill.state === "on") await capability(request, "copilot.skill.turnoff", { id: skill.id });
+  }
+}
+const FEATURES = ["copilot.assistant", "automation.aiSteps"];
+const WEEKLY = "---\nname: Weekly status in three bullets\ndescription: When asked to summarize a weekly status update.\n---\n\nSummarize the update in exactly three bullets: done, next, blocked.";
+
+test.beforeAll(async ({ request }) => {
+  stub = await startModelStub();
+  const made = await capability<{ id: string }>(request, "models.connection.create", { preset: "openai-compatible", name: "Skills stand-in", address: stub.url, key: STUB_KEY });
+  connection = made.id;
+  await capability(request, "models.connection.test", { id: connection });
+  await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1" } });
+  // A default is only proposed (decision 0054): Copilot and the flows' AI steps are turned on with it.
+  await turnOnWithDefaults((id, input) => capability(request, id, input), FEATURES);
+});
+test.afterAll(async ({ request }) => {
+  await clearSkills(request);
+  await turnOff((id, input) => capability(request, id, input), FEATURES);
+  await capability(request, "models.connection.remove", { id: connection });
+  await stub.close();
+});
+test.beforeEach(async ({ request }) => {
+  await startEmpty({ request });
+  await clearSkills(request);
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+});
+
+async function openSkills(page: Page) {
+  await page.goto("/#/copilot");
+  await page.getByRole("tab", { name: "Skills" }).click();
+}
+
+test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; @ offers it and the answer names it; off, @ no longer offers it", async ({ page }) => {
+  const name = `Weekly status ${Date.now()}`;
+  await openSkills(page);
+  await page.getByRole("button", { name: "Describe it to your agent" }).click();
+  await page.getByRole("textbox", { name: "What should the skill do?" }).fill("Summarize a weekly status update in three bullets.");
+  await script([{ text: WEEKLY }]);
+  await page.getByRole("button", { name: "Draft" }).click();
+
+  // The draft is there to read and change: a name, a line and instructions; nothing is kept until Create.
+  const draft = page.getByRole("form", { name: "New skill" });
+  await expect(draft.getByRole("textbox", { name: "Name" })).toHaveValue("Weekly status in three bullets");
+  await expect(draft.getByRole("textbox", { name: "When it applies" })).toHaveValue("When asked to summarize a weekly status update.");
+  await expect(draft.getByRole("textbox", { name: "Instructions" })).toHaveValue(/exactly three bullets/);
+  await expect(draft.getByText("A new skill is off until you turn it on.")).toBeVisible();
+  await draft.getByRole("textbox", { name: "Name" }).fill(name);
+  await draft.getByRole("button", { name: "Create" }).click();
+
+  // Made, it is off; she turns it on.
+  const skill = page.getByRole("region", { name });
+  const toggle = skill.getByRole("switch", { name: `Turn on ${name}` });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(skill.getByRole("status")).toHaveText("Turned on.");
+  await expect(skill.getByText(`In Copilot, type @${name} or ask for this kind of work.`)).toBeVisible();
+
+  // In Copilot, @ offers it; chosen, its name goes into the prompt, and the answer names the skill.
+  await page.getByRole("tab", { name: "Conversations" }).click();
+  const composer = page.getByRole("textbox", { name: "Ask Copilot" });
+  await composer.fill("@Weekly");
+  const offered = page.getByRole("listbox", { name: "Skills" });
+  await expect(offered.getByRole("option", { name: new RegExp(name) })).toBeVisible();
+  await composer.press("Enter");
+  await expect(composer).toHaveValue(`@${name} `);
+  await composer.pressSequentially("we shipped the importer and wait on legal.");
+  await script([{ text: "- Done: the importer\n- Next: launch\n- Blocked: legal" }]);
+  await composer.press("Enter");
+  await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
+
+  // Turned off, @ no longer offers it.
+  await page.getByRole("tab", { name: "Skills" }).click();
+  await page.getByRole("switch", { name: `Turn on ${name}` }).uncheck();
+  await page.getByRole("tab", { name: "Conversations" }).click();
+  await composer.fill("@Weekly");
+  await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);
+});
+
+test("WAT-30: a template is customized into Ada's own skill; she publishes it for the organization and Admin › Apps › Skills unpublishes it", async ({ page, request }) => {
+  await openSkills(page);
+  await page.getByRole("button", { name: "From a template" }).click();
+  const templates = page.getByRole("region", { name: "Templates" });
+  for (const template of ["Quick overview", "Shorten text", "Team celebration", "Project summary"]) await expect(templates.getByText(template, { exact: true })).toBeVisible();
+  await templates.getByRole("button", { name: "Customize Shorten text" }).click();
+  const draft = page.getByRole("form", { name: "New skill" });
+  const name = `Brand voice ${Date.now()}`;
+  await draft.getByRole("textbox", { name: "Name" }).fill(name);
+  await draft.getByRole("textbox", { name: "Instructions" }).fill("Write plainly and warmly. Never use exclamation marks.");
+  await draft.getByRole("button", { name: "Create" }).click();
+
+  // The local person administers the workspace: she publishes it for everyone.
+  const skill = page.getByRole("region", { name });
+  await skill.getByRole("button", { name: "Publish to the organization" }).click();
+  await expect(skill.getByRole("status")).toHaveText("Published for everyone in the organization.");
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("region", { name: "Your organization's skills" }).getByText(name, { exact: true })).toBeVisible();
+
+  await page.goto("/#/admin/p/copilot.skills");
+  await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  const table = page.getByRole("table", { name: "Skills" });
+  await expect(table.getByRole("cell", { name, exact: true })).toBeVisible();
+  await table.getByRole("button", { name: `Unpublish ${name}` }).click();
+  await expect(table).toHaveCount(0);
+  expect((await capability<Skill[]>(request, "copilot.skill.list")).some((entry) => entry.scope === "organization")).toBe(false);
+});
+
+test("FAT-14: Ada chooses her skill in a flow's Ask step; turned off, the checks name the step", async ({ page, request }) => {
+  const skill = await capability<Skill>(request, "copilot.skill.create", { markdown: WEEKLY.replace("Weekly status in three bullets", `Weekly status ${Date.now()}`) });
+  await capability(request, "copilot.skill.turnon", { id: skill.id });
+  const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+    document: { dsl: "1.0.0", namespace: "default", name: "weekly", version: "1.0.0", title: "Weekly status" },
+    do: [{ summarize: { call: "automation.ai.ask:1@default", with: { prompt: "Summarize the update." }, export: { as: "${ $context + { summarize: . } }" } } }],
+  } });
+  await page.goto(`/#/flows/f/${flow.id}`);
+  await page.getByRole("list", { name: "Steps" }).locator('[data-pointer="/do/0/summarize"]').click();
+  const panel = page.getByRole("complementary", { name: "Step" });
+  const skills = panel.getByRole("group", { name: "Skills" });
+  await skills.getByRole("checkbox", { name: skill.name }).check();
+  await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+
+  await capability(request, "copilot.skill.turnoff", { id: skill.id });
+  await page.reload();
+  await page.getByRole("list", { name: "Steps" }).locator('[data-pointer="/do/0/summarize"]').click();
+  await expect(panel.getByText(`The step summarize applies the skill ${skill.name}, which cannot be used`)).toBeVisible();
+  await expect(panel.getByRole("checkbox", { name: `${skill.name} (off or unavailable)` })).toBeChecked();
+});

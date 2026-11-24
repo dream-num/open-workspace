@@ -8,6 +8,7 @@ import { BackgroundWork } from "./BackgroundWork";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
+import { Skills } from "./Skills";
 import { startOver } from "./store";
 import "./copilot.css";
 
@@ -18,7 +19,7 @@ import "./copilot.css";
  */
 export default function Page({ app }: AppPageProps) {
   const t = useT();
-  const [tab, setTab] = useState<"history" | "profile" | "agent">("history");
+  const [tab, setTab] = useState<"history" | "profile" | "agent" | "skills">("history");
   return <div className="cp-page">
     <ProductBar app={app}/>
     <div className="cp-page-body">
@@ -28,8 +29,9 @@ export default function Page({ app }: AppPageProps) {
           <button type="button" role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>{t("copilot.conversations")}</button>
           <button type="button" role="tab" aria-selected={tab === "profile"} onClick={() => setTab("profile")}>{t("copilot.profile.title")}</button>
           <button type="button" role="tab" aria-selected={tab === "agent"} onClick={() => setTab("agent")}>{t("copilot.agent.title")}</button>
+          <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => setTab("skills")}>{t("copilot.skills.title")}</button>
         </div>
-        <div className="cp-sources-body" role="tabpanel">{tab === "history" ? <History/> : tab === "profile" ? <Profile/> : <AgentSettings/>}</div>
+        <div className="cp-sources-body" role="tabpanel">{tab === "history" ? <History/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills/> : <AgentSettings/>}</div>
       </aside>
       <main className="cp-main" aria-label={t("copilot.pageTitle")}>
         <h1 className="cp-page-title">{t("copilot.pageTitle")}</h1>

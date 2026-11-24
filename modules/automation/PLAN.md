@@ -40,7 +40,7 @@ Needs: F1.
 4. Discover's box to describe a flow and its templates, the AI steps in the picker by name, a Decide step's answer in a run. Done; the browser test `tests/flows-ai.spec.ts` is written
 5. Running from Copilot with @: through `automation.flow.list` and `automation.flow.run`, which are tools of Copilot as of any agent. Done for the capabilities; a list of flows under @ in Copilot's composer is Copilot's to add ([DESIGN.md](DESIGN.md#open))
 
-Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts`, on both databases; FAT-10 passed with F1. FAT-14 waits for skills (WA6).
+Proves: FAT-02, FAT-07, FAT-09, FAT-13, FAT-15 in `apps/api/src/flows-ai.test.ts`, on both databases; FAT-10 passed with F1. FAT-14 came with skills (WA6): `apps/api/src/skills.test.ts` on both databases, `server/ai.test.ts`, and `tests/skills.spec.ts`, written and not run.
 
 ## F3: Durable
 

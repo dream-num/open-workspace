@@ -9,6 +9,7 @@ import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
+import { turnOnWithDefaults } from "./testing.ts";
 
 /*
  * Tidying what was said, through the server's ways in (V5; VOI-013, VOI-040): the organization's switch, the state a
@@ -85,16 +86,19 @@ async function localServer(context: TestContext, database: Record<string, string
     for (const [kind, model] of [["fast", "gpt-4.1-mini"], ["transcription", "whisper-1"]]) {
       assert.equal((await capability("models.default.set", { kind, model: { connection: made.body.id, model } })).status, 200);
     }
+    // Defaults are proposals (decision 0054): the microphone's feature is turned on with them, and tidying too, which
+    // still tidies nothing until the organization names a voice use.
+    assert.deepEqual(await turnOnWithDefaults(capability), ["models.tidying", "modelsfixture.dictation"]);
   };
   return { call, capability, mcp, tools, offered, setting, connect };
 }
 
 scenario("V5-01: tidying is off until an administrator names the voice use; the use's own switch and an encrypted conversation keep it off (VOI-013, VOI-040)", async (_context, server) => {
   const { capability, tools, offered, setting, connect } = server;
-  // No fast model yet: nothing tidies, and the capability says what is missing.
-  assert.equal((await offered("models.voice.tidy")).state, "not_configured");
+  // Tidying not turned on yet: nothing tidies, and the capability says why.
+  assert.equal((await offered("models.voice.tidy")).state, "not_enabled");
   await connect();
-  // A model alone turns nothing on (decision 0054): the microphone works, and what is said is not tidied.
+  // A model, even turned on for tidying, tidies nothing by itself: the microphone works, and what is said is not tidied.
   const state = (await capability("models.voice.get", { use: VOICE })).body;
   assert.deepEqual([state.state, state.tidy], ["ready", undefined]);
   const off = await offered("models.voice.tidy");

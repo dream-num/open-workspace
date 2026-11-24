@@ -13,7 +13,7 @@ import { VOICE_PROTOCOL, VOICE_ROUTE, VOICE_SESSIONS_ROUTE, VOICE_TRANSCRIPTIONS
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, PAGE, type Headers, turnOnWithDefaults } from "./testing.ts";
 
 /*
  * Voice input through the server's ways in (V1, V4): the session's start over HTTP, the audio over the WebSocket, a
@@ -70,6 +70,8 @@ async function localServer(context: TestContext, kind: "sqlite" | "postgres" = "
     assert.equal(made.status, 200, JSON.stringify(made.body));
     assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
     assert.equal((await capability("models.default.set", { kind: "transcription", model: { connection: made.body.id, model } })).status, 200);
+    // A default is only proposed (decision 0054): the voice input it can serve is turned on with it.
+    await turnOnWithDefaults(capability);
     return made.body.id as string;
   }
   const setting = async (key: string, value: unknown) => {
@@ -108,14 +110,14 @@ async function localServer(context: TestContext, kind: "sqlite" | "postgres" = "
   return { server, port, call, capability, mcp, connect, setting, start, audit, usage, listen, seen };
 }
 
-test("without a speech model the microphone says why; an administrator adds one and the next try works, with no restart (VAT-05)", async (context) => {
+test("until voice input is turned on with a speech model the microphone says why; an administrator does that and the next try works, with no restart (VAT-05)", async (context) => {
   const { capability, start, connect, listen } = await localServer(context);
   const before = (await capability("models.voice.get", { use: USE })).body;
-  assert.deepEqual([before.state, before.refusal], ["unavailable", "no_engine"]);
-  assert.match(before.reason, /No model is chosen for Test voice input.*An administrator chooses one in Admin › Apps › AI models/);
+  assert.deepEqual([before.state, before.refusal], ["unavailable", "off"]);
+  assert.match(before.reason, /Test voice input is turned off for your organization.*An administrator can turn it on in Admin › Apps › AI models › Features/);
   assert.deepEqual([before.engines, before.ending, before.silenceSeconds, before.maxSeconds], [["server", "device"], "send", 0, 120]);
   const refused = await start();
-  assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [503, "not_configured", { voice: "no_engine" }]);
+  assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off" }]);
 
   await connect("openai-compatible", "whisper-1");
   assert.deepEqual([(await capability("models.voice.get", { use: USE })).body.state, (await capability("models.voice.get", { use: USE })).body.engine], ["ready", "server"]);
@@ -290,7 +292,8 @@ test("an engine that fails in the middle ends the session with the reason, and w
 test("a whole recording is turned into text under the same checks, by the route for clients without a WebSocket", async (context) => {
   const { call, connect, usage, audit } = await localServer(context);
   const route = `${VOICE_TRANSCRIPTIONS_ROUTE}?use=${USE}&language=en-US&hints=Ada,Grace`;
-  assert.equal((await call("POST", route, audio(1), { "content-type": "audio/L16;rate=16000" })).status, 503);
+  // Not turned on yet: refused as a feature that is off.
+  assert.equal((await call("POST", route, audio(1), { "content-type": "audio/L16;rate=16000" })).status, 403);
   await connect("openai-compatible", "whisper-1");
   const answer = await call("POST", route, audio(3), { "content-type": "audio/L16;rate=16000" });
   assert.deepEqual([answer.status, answer.body], [200, { text: "Remind the team about the review on Friday.", seconds: 3, language: "en-US" }]);
@@ -498,6 +501,7 @@ test("voice sessions require a person with write access and bind tickets to the 
   assert.equal(created.status, 200, JSON.stringify(created.body));
   await capability("models.connection.test", { id: created.body.id }, ada);
   await capability("models.default.set", { kind: "transcription", model: { connection: created.body.id, model: "whisper-1" } }, ada);
+  await turnOnWithDefaults((id, input) => capability(id, input, ada));
   const begun = await start(ada);
   assert.equal(begun.status, 200, JSON.stringify(begun.body));
   await server.app.listen({ port: 0, host: "127.0.0.1" });

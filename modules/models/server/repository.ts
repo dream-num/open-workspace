@@ -74,7 +74,33 @@ export interface ModelEntry {
 /** The deployment's model for a kind of use: what a use that is not assigned takes. */
 export interface KindDefault { kind: ModelKind; model: ModelRef; changedAt: number; changedBy: string }
 
-/** An organization's choices for one use. A use with no row is on, and takes its kind's default. */
+/**
+ * An organization's switch of one AI feature (decision 0054). A feature with no row is off: nothing is on until an
+ * administrator turns it on and confirms its models, which are kept on its uses.
+ */
+export interface FeatureSetting {
+  workspace: string;
+  feature: string;
+  enabled: boolean;
+  /** The organization's administrators were told of it, or turned it on or off: it is no longer marked new. */
+  noticed: boolean;
+  /** Raised by each change, which names the version it was read at; 0 before the first. */
+  version: number;
+  changedAt: number;
+  /** Who changed it last; `upgrade` for the step that kept on what an organization used (decision 0054, point 6). */
+  changedBy: string;
+}
+
+/**
+ * When the deployment first had a feature. Those it had when features were introduced are not news; one that came
+ * later, with a module installed or an upgrade, is `announced` to every organization's administrators until noticed.
+ */
+export interface FeatureArrival { feature: string; arrivedAt: number; announced: boolean }
+
+/**
+ * An organization's choices for one use. A use with no row is on within its feature and holds no model: its feature
+ * is turned on with the model to confirm.
+ */
 export interface UseSetting {
   workspace: string;
   use: string;
@@ -155,6 +181,22 @@ export interface ModelsRepository {
   usage(workspace: string, filter: UsageFilter): Promise<UsageRecord[]>;
   /** The seconds of audio an organization had turned into text since a time: what its speech budget is held against. */
   audioSeconds(workspace: string, since: number): Promise<number>;
+  /** How many calls of each use an organization made since a time, attempts that answered or not. */
+  calls(workspace: string, since: number): Promise<Record<string, number>>;
+  /** An organization's switches of its features, by feature id. */
+  features(workspace: string): Promise<FeatureSetting[]>;
+  feature(workspace: string, feature: string): Promise<FeatureSetting | undefined>;
+  putFeature(setting: FeatureSetting): Promise<void>;
+  /** The features the deployment has had, with when each came. */
+  arrivals(): Promise<FeatureArrival[]>;
+  putArrival(arrival: FeatureArrival): Promise<void>;
+  /**
+   * The organizations whose features were not introduced yet: those that existed when the step that brings features
+   * was installed, as its migration wrote them down (decision 0054, point 6). An organization made later has none.
+   */
+  pendingMoves(): Promise<string[]>;
+  /** The organization's features were introduced; it is no longer pending. */
+  moved(workspace: string): Promise<void>;
   /**
    * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
    * when `actor` names them: what its budgets are held against (A2).

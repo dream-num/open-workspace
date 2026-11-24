@@ -9,6 +9,7 @@ import { after, before, beforeEach, type TestContext } from "node:test";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
+import { turnOnWithDefaults } from "./testing.ts";
 
 /*
  * Copilot's answers read aloud, through the server's ways in (V5; VOI-022, VOI-007, VOI-040): what would read for a
@@ -70,6 +71,8 @@ async function localServer(context: TestContext, database: Record<string, string
     assert.equal(made.status, 200, JSON.stringify(made.body));
     assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
     for (const [kind, model] of kinds) assert.equal((await capability("models.default.set", { kind, model: { connection: made.body.id, model } })).status, 200);
+    // Defaults are proposals (decision 0054): the features they can serve are turned on with them.
+    await turnOnWithDefaults(capability);
     return made.body.id as string;
   };
   const state = async (input: object = {}) => (await capability("models.speech.get", { use: SPEECH, ...input })).body as { state: string; engine?: string; engines: string[]; reason?: string; maxCharacters: number };
@@ -93,8 +96,8 @@ copilotScenario("V5-05: a speech model reads where one is configured, else the d
   // Nothing is configured: no model reads, and a device without a voice of its own has nothing to read with.
   const nothing = await state();
   assert.deepEqual([nothing.state, nothing.engine, nothing.engines, nothing.maxCharacters], ["unavailable", undefined, ["server", "device"], 4096]);
-  assert.match(nothing.reason!, /No model is chosen for Copilot answers read aloud.*An administrator chooses one in Admin › Apps › AI models\. This device has no voice of its own/);
-  assert.equal(await offered("copilot.run.speak"), "not_configured");
+  assert.match(nothing.reason!, /Copilot answers read aloud is turned off for your organization\. An administrator can turn it on in Admin › Apps › AI models › Features\. This device has no voice of its own/);
+  assert.equal(await offered("copilot.run.speak"), "not_enabled");
   assert.ok(!(await tools()).includes("copilot_run_speak"));
   // The device's own voice reads without any model, since the organization allows engines on the device unless it turns them off.
   assert.deepEqual([(await state({ voices: ["device"] })).state, (await state({ voices: ["device"] })).engine], ["ready", "device"]);

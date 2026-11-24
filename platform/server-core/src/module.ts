@@ -11,7 +11,7 @@ import type { ServerConfigDefinition } from "./config/values.ts";
 import type { Identity } from "./identity.ts";
 import type { LocalizationResolver } from "./localization.ts";
 import type { Capability } from "./capabilities.ts";
-import type { ModelUseDeclaration } from "./models.ts";
+import type { ModelFeatureDeclaration, ModelUseDeclaration } from "./models.ts";
 
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
@@ -143,6 +143,13 @@ export interface ModuleManifest {
    * module's calls by them (models.ts).
    */
   models?: ModelUseDeclaration[];
+  /**
+   * Its AI features (decision 0054): each use above belongs to exactly one, which says when it runs; what it sends is
+   * what its uses send.
+   * A feature is off for an organization until an administrator turns it on in Admin › Apps › AI models › Features.
+   * Checked when the server starts with the uses.
+   */
+  aiFeatures?: ModelFeatureDeclaration[];
   /**
    * What it adds to the organization's knowledge (KNO-011): types and relations of its own, each under a name that
    * starts with its id, and the facts its events state, each taken from a resource. Checked when the server starts;

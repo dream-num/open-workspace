@@ -24,6 +24,7 @@ import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { TranslationRepository } from "@open-workspace/translation-server/repository";
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
+import type { LanguagePackRepository } from "@open-workspace/server-core/language-packs";
 import type { EmbedRepository } from "@open-workspace/server-core/embedding";
 import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -46,6 +47,7 @@ import { postgresCalendar } from "./postgres/calendar.ts";
 import { postgresTodos } from "./postgres/todos.ts";
 import { postgresRegions } from "./postgres/region.ts";
 import { postgresGlossaries } from "./postgres/glossaries.ts";
+import { postgresLanguagePacks } from "./postgres/language-packs.ts";
 import { postgresEmbedding } from "./postgres/embedding.ts";
 import { postgresFiles } from "./postgres/files.ts";
 import { postgresModels } from "./postgres/models.ts";
@@ -72,6 +74,7 @@ import { sqliteCalendar } from "./sqlite/calendar.ts";
 import { sqliteTodos } from "./sqlite/todos.ts";
 import { sqliteRegions } from "./sqlite/region.ts";
 import { sqliteGlossaries } from "./sqlite/glossaries.ts";
+import { sqliteLanguagePacks } from "./sqlite/language-packs.ts";
 import { sqliteEmbedding } from "./sqlite/embedding.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteModels } from "./sqlite/models.ts";
@@ -101,6 +104,8 @@ export interface WorkspaceDatabase {
   files: FilesRepository;
   embedding: EmbedRepository;
   glossaries: GlossaryRepository;
+  /** The organizations' published language packs (G3.2). */
+  languagePacks: LanguagePackRepository;
   knowledge: KnowledgeRepository;
   meet: MeetRepository;
   accounts: AccountsRepository;
@@ -166,7 +171,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), calendar: postgresCalendar(database), todos: postgresTodos(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -185,7 +190,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

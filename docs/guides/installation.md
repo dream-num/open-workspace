@@ -66,7 +66,7 @@ Set these variables on the deployment before it starts. Admin › Account › La
 | `WORKSPACE_TIME_DEFAULT_ZONE` | An IANA time zone, such as `Asia/Tokyo`. It defaults to `UTC`. |
 | `WORKSPACE_I18N_SUPPORTED_UI_LOCALES` | A comma-separated list of interface languages the deployment offers, such as `en-US,zh-CN`. At least one needs a usable pack. |
 | `WORKSPACE_I18N_FALLBACK_UI_LOCALE` | A fallback language with a complete pack. It defaults to `en-US`. |
-| `WORKSPACE_I18N_CATALOG_MODE` | `bundled` selects the language packs shipped with the release. |
+| `WORKSPACE_I18N_CATALOG_MODE` | `bundled` selects the language packs shipped with the release; organizations may override the texts of the languages it translates. `managed` also lets organizations publish packs for the languages the release does not translate yet (Admin › Account › Language packs). |
 
 English and Simplified Chinese have usable interface packs. The organization can narrow the deployment's choices. Format locales and time zones use their own validation. An empty list, an invalid zone or an unavailable default or fallback stops startup with the variable name.
 

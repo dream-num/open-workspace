@@ -3,12 +3,30 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The personal language and region settings page",
-  "exports": { ".": "./manifest.tsx" },
+  "description": "The personal language and region settings page, and the organization's language packs in Admin",
+  "exports": {
+    ".": "./manifest.tsx",
+    "./admin": "./admin.ts"
+  },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/intl": "workspace:*"
   },
-  "openWorkspace": { "client": [{ "export": "localizationSettings", "order": 115 }] }
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "localizationSettings",
+        "order": 115
+      }
+    ],
+    "admin": [
+      {
+        "export": "localizationPages",
+        "from": "./admin",
+        "many": true,
+        "order": 20
+      }
+    ]
+  }
 }

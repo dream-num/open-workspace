@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ConfigLayer, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import { BUNDLED_CATALOG, packRevision, type LanguagePackVersion } from "@open-workspace/core/language-packs";
 import type { ResolutionTrace } from "@open-workspace/core/localization";
 import { localizationSettingKeys as keys, type LocalizationPreferencesView, type LocalizationResolution } from "@open-workspace/core/localization-settings";
 import { deriveContext } from "@open-workspace/intl/context";
@@ -69,7 +70,10 @@ function preference<T>(setting: EffectiveSetting, own: StoredSettingState, value
   return { value, source, version: own.version, ...(own.value !== undefined ? { own: own.value as T } : {}), ...(setting.locked ? { locked: setting.locked } : {}) };
 }
 
-export function createPreferences(configuration: ConfigurationService) {
+/** The organization's current pack of a language, which the context's catalogRevision names. */
+export type CurrentPack = (workspace: string, locale: string) => Promise<Pick<LanguagePackVersion, "locale" | "version" | "hash"> | undefined>;
+
+export function createPreferences(configuration: ConfigurationService, currentPack: CurrentPack = async () => undefined) {
   // Reuse runtime-derived fields by their effective values. Each call still reads the policies and their revisions.
   const contexts = new Map<string, ReturnType<typeof deriveContext>>();
   function derive(uiLocale: string, formatLocale: string, timeZone: string) {
@@ -97,7 +101,10 @@ export function createPreferences(configuration: ConfigurationService) {
     const revision = createHash("sha256").update(JSON.stringify([policy, language, region, zone, follow, fallback, selected.value,
       organizationVersions, ownLanguage.version, ownRegion.version, ownZone.version, ownFollow.version])).digest("hex");
     const derived = derive(String(selected.value), String(region.value), deviceZone ?? String(zone.value));
-    const context = Object.freeze({ ...derived.context, configRevision: revision });
+    // The texts are those of the organization's current pack of the language when it has one: the page loads that
+    // version, and caches by it, so an older load never replaces a newer one (GLB-022, GAT-08).
+    const pack = await currentPack(subject.workspace, String(selected.value));
+    const context = Object.freeze({ ...derived.context, configRevision: revision, catalogRevision: pack ? packRevision(pack) : BUNDLED_CATALOG });
     return {
       workspace: subject.workspace, context, allowedUiLocales,
       preferences: {

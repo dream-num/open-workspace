@@ -24,6 +24,7 @@
     "./glossaries": "./src/glossaries.ts",
     "./group-administration": "./src/group-administration.ts",
     "./knowledge": "./src/knowledge.ts",
+    "./language-packs": "./src/language-packs.ts",
     "./media-service": "./src/media-service.ts",
     "./meeting-code": "./src/meeting-code.ts",
     "./mention": "./src/mention.ts",

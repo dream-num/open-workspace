@@ -5,10 +5,11 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
-import { hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type TrackSource } from "@open-workspace/core/call";
+import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
-import { audioConstraints, capture, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
+import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
+import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaState } from "./call/local";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
@@ -111,39 +112,28 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     return again.grant ? { grant: again.grant, mediaEpoch: again.call.mediaEpoch } : undefined;
   }, [call, endpointId, kind, id, phone]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh);
-  const tracks = useRef(new Map<TrackSource, MediaStreamTrack>());
-  const [own, setOwn] = useState<{ camera?: MediaStreamTrack }>({});
-  const release = useCallback((source: TrackSource) => {
-    tracks.current.get(source)?.stop();
-    tracks.current.delete(source);
-    if (source === "camera") setOwn({});
-  }, []);
-  // A track that stopped without this person's asking, as when a host stops it, is no longer captured either (RTC-012).
-  const stoppedSources = Object.keys(media.state?.stopped ?? {}).join();
-  useEffect(() => { for (const source of stoppedSources.split(",").filter(Boolean)) release(source as TrackSource); }, [stoppedSources, release]);
-  // Leaving the call, or the page, ends capture.
+  // What this device captures for the call (call/local.ts): opened by this person's own act, and closed with the call.
+  const onPhone = useRef(phone);
+  onPhone.current = phone;
+  // The call's rules as the call itself answers them, which every change of the call brings up to date.
+  const rules = useRef<CallAction[] | undefined>(undefined);
+  rules.current = snapshot?.you.actions;
+  const [local] = useState(() => createLocalMedia({
+    capture: (source, choice) => captureSource(source, choice, onPhone.current),
+    allowed: (source) => rules.current?.includes(actionOfSource(source)),
+  }));
+  const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
+  useEffect(() => { local.attach(media.session); }, [local, media.session]);
+  useEffect(() => { if (ended) local.stop(); }, [local, ended]);
+  // Leaving the page ends capture: the room's own leaving, and the tab's.
   useEffect(() => {
-    const captured = tracks.current;
-    const stop = () => { for (const track of captured.values()) track.stop(); captured.clear(); };
-    if (ended) { stop(); setOwn({}); }
-    return () => { if (!valid.current) stop(); };
-  }, [ended]);
-  /** Turns the microphone or the camera on or off: capture is this person's own act, and publishing is asked of the call. */
-  const toggle = async (source: "microphone" | "camera") => {
-    setProblem(undefined);
-    if (!media.session) return;
-    if (tracks.current.has(source)) {
-      release(source);
-      await media.session.unpublish(source).catch((error) => setProblem(errorText(error)));
-      return;
-    }
-    const captured = await capture(source === "microphone" ? { audio: audioConstraints() } : { video: videoConstraints(undefined, phone ? "user" : undefined) });
-    const track = source === "microphone" ? captured.stream?.getAudioTracks()[0] : captured.stream?.getVideoTracks()[0];
-    if (!track) return setProblem(t(`meet.device.${captured.problem ?? "failed"}`));
-    tracks.current.set(source, track);
-    if (source === "camera") setOwn({ camera: track });
-    try { await media.session.publish(source, track); } catch (error) { release(source); setProblem(errorText(error)); }
-  };
+    const stop = () => local.stop();
+    window.addEventListener("pagehide", stop);
+    return () => { window.removeEventListener("pagehide", stop); if (!valid.current) stop(); };
+  }, [local]);
+  // A browser that will not play sound before the person acted on the page says so, and one press turns it on.
+  const [silenced, setSilenced] = useState(false);
+  const [heard, setHeard] = useState(0);
 
   const leave = async (everyone = false) => {
     try {
@@ -157,7 +147,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   if (problem && !joined) return <Ended title={t("meet.ended.failed")} text={problem}/>;
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
-    return <GreenRoom meeting={meeting} phone={phone} onJoin={() => void enter()}/>;
+    // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
+    return <GreenRoom meeting={meeting} phone={phone} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -174,36 +165,64 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const notice = joined.media.state === "not_configured" ? "meet.call.mediaUnavailable" : joined.media.state === "unavailable" ? "meet.call.mediaUnreachable"
     : !state || state.phase === "connecting" ? "meet.call.mediaConnecting" : state.phase === "live" ? undefined : `meet.call.media.${state.phase}`;
   const stoppedByHost = state && Object.values(state.stopped).some((reason) => reason === "stopped" || reason === "policy");
+  /**
+   * Why a control cannot be used now: the call's media is not live, or its rules do not let this person publish that.
+   * The rules are the call's own answer, kept up to date. What a host stopped is not among them: turning it on again
+   * is this person's to try, and the server's to allow (RTC-012).
+   */
+  const whyNot = (action: CallAction) => notice ? t(notice) : !may(action) ? t("meet.call.publishNotAllowed") : undefined;
   const control = (source: "microphone" | "camera") => {
-    const action = source === "microphone" ? "media.publishAudio" : "media.publishVideo";
-    const on = !!state?.local[source];
-    const why = notice ? t(notice) : !state?.actions.includes(action) ? t("meet.call.publishNotAllowed") : undefined;
+    const on = own[source] === "on";
+    const why = whyNot(source === "microphone" ? "media.publishAudio" : "media.publishVideo");
     const label = t(source === "microphone" ? (on ? "meet.control.micOff" : "meet.control.micOn") : (on ? "meet.control.cameraOff" : "meet.control.cameraOn"));
-    return <button type="button" className={`mc-button ${on ? "" : "off"}`} aria-label={label} aria-pressed={!on} disabled={!!why} title={why ?? label} onClick={() => void toggle(source)}>
+    return <button type="button" className={`mc-button ${on ? "" : "off"}`} aria-label={label} aria-pressed={!on} disabled={!!why || own.busy.includes(source)} title={why ?? label} onClick={() => void local.toggle(source)}>
       {source === "microphone" ? (on ? <Mic size={22}/> : <MicOff size={22}/>) : (on ? <Video size={22}/> : <VideoOff size={22}/>)}
     </button>;
   };
+  const sharing = own.screen === "on";
+  const whyNoScreen = whyNot("media.publishScreen") ?? (canShareScreen() ? undefined : t("meet.call.screenUnsupported"));
+  const presentLabel = t(sharing ? "meet.control.stopPresenting" : "meet.control.present");
   const cameraOf = (participant: string) => state?.remote.find((entry) => entry.producer.participant === participant && entry.producer.source === "camera");
   const speaks = (participant: string) => !!state?.producers.some((entry) => entry.participant === participant && entry.source === "microphone" && !entry.paused);
   const known = !!state && state.phase !== "connecting" && state.phase !== "ended";
+  const nameOf = (participant: string) => people.find((person) => person.id === participant)?.user.name ?? "";
+  // Shared screens take the stage, one's own first, and the people stand beside them (docs/ui/meet.md, Presenting).
+  const screens: { key: string; name: string; track?: MediaStreamTrack; problem?: string }[] = [
+    ...(own.tracks.screen ? [{ key: "own", name: self?.user.name ?? "", track: own.tracks.screen }] : []),
+    ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
+  ];
+  const tiles = people.map((person) => {
+    const mine = person.id === snapshot.you.participant;
+    const camera = mine ? undefined : cameraOf(person.id);
+    // A camera that is paused sends nothing: the person's picture stands for it, not its last frame.
+    const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
+    return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile">
+      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
+      {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
+      {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16}/></span>}
+      <span className="mc-name">{person.user.name}{mine ? ` · ${t("meet.call.you")}` : ""}</span>
+      {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20}/></span>}
+    </div>;
+  });
   return <div className="mc">
-    {notice && <div className="mc-media-notice" role="status">{t(notice)}</div>}
-    {stoppedByHost && <p role="status">{t("meet.call.stoppedByHost")}</p>}
-    {problem && <p role="alert">{problem}</p>}
-    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!}/>)}
-    <div className="mc-body"><div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>
-      {people.map((person) => {
-        const mine = person.id === snapshot.you.participant;
-        const camera = mine ? undefined : cameraOf(person.id);
-        const shown = mine ? own.camera : camera?.track;
-        return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile">
-        {shown ? <Track kind="video" track={shown} mirror={mine}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
-        {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
-        {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16}/></span>}
-        <span className="mc-name">{person.user.name}{mine ? ` · ${t("meet.call.you")}` : ""}</span>
-        {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20}/></span>}
-      </div>; })}
-    </div>
+    {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
+    {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}
+    {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
+    {own.problem && <p className="mc-banner mc-banner-warn" role="alert">{own.problem.id ? t(own.problem.id) : own.problem.text}</p>}
+    {problem && <p className="mc-banner mc-banner-warn" role="alert">{problem}</p>}
+    {silenced && <div className="mc-banner" role="status">{t("meet.call.soundBlocked")}
+      <button type="button" className="mc-sound" onClick={() => { setSilenced(false); setHeard((count) => count + 1); }}>{t("meet.call.soundOn")}</button></div>}
+    {sharing && <div className="mc-sharing" role="status">{t("meet.call.presenting")}
+      <button type="button" onClick={() => void local.share()}>{t("meet.control.stopPresenting")}</button></div>}
+    {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} onBlocked={() => setSilenced(true)}/>)}
+    <div className="mc-body">{screens.length ? <div className="mc-presenting">
+      {screens.map((screen) => <div key={screen.key} className="mc-tile mc-screen" data-participant={screen.name} data-testid="screen">
+        {screen.track && <Track kind="video" track={screen.track}/>}
+        {screen.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
+        <span className="mc-name">{t("meet.call.screenOf", { name: screen.name })}</span>
+      </div>)}
+      <div className="mc-strip">{tiles}</div>
+    </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
       {panel === "people" && <People snapshot={snapshot} host={host} may={may}/>}
@@ -218,9 +237,13 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <div className="mc-controls">
         {control("microphone")}
         {control("camera")}
+        {phone && own.camera === "on" && <button type="button" className="mc-round" aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}
+          disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}
+        {!phone && <button type="button" className={`mc-button ${sharing ? "on" : ""}`} aria-label={presentLabel} aria-pressed={sharing} disabled={!!whyNoScreen || own.busy.includes("screen")}
+          title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={22}/></button>}
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
-        <button type="button" className="mc-button leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
+        <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
@@ -236,16 +259,22 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
   const latest = useRef({ rejoin, onCallChanged });
   latest.current = { rejoin, onCallChanged };
   const call = joined?.call.id, endpoint = joined?.endpoint, grant = joined?.media.state === "ready" ? joined.grant : undefined, mediaEpoch = joined?.call.mediaEpoch;
+  const iceServers = useRef(joined?.iceServers);
+  iceServers.current = joined?.iceServers;
   useEffect(() => {
     if (!call || !endpoint || !grant || mediaEpoch === undefined) return;
     let active = true;
     let started: CallMedia | undefined;
-    void loadMediaDevice().then((device) => {
+    // The media engine is fetched here, when a call with media starts, and not with the page (call/device.ts).
+    void loadMediaDevice({ iceServers: iceServers.current }).then((device) => {
       if (!active) return;
       started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged() });
       setSession(started);
     });
-    return () => { active = false; setSession(undefined); void started?.leave(); };
+    // A tab that is closed tells the call so, so that the others do not look at a picture that stopped.
+    const gone = () => { void started?.leave(); };
+    window.addEventListener("pagehide", gone);
+    return () => { active = false; window.removeEventListener("pagehide", gone); setSession(undefined); void started?.leave(); };
     // A grant opens one session: a new join, with its new grant, opens the next.
   }, [call, endpoint, grant, mediaEpoch]);
   const subscribe = useCallback((changed: () => void) => session?.subscribe(changed) ?? (() => {}), [session]);
@@ -254,14 +283,21 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
 }
 
 /** A track on the page: a video in its tile, or audio that is only heard. */
-function Track({ track, kind, mirror }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean }) {
+function Track({ track, kind, mirror, attempt, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; onBlocked?(): void }) {
   const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const blocked = useRef(onBlocked);
+  blocked.current = onBlocked;
   useEffect(() => {
     const current = element.current;
     if (!current) return;
     current.srcObject = new MediaStream([track]);
     return () => { current.srcObject = null; };
   }, [track]);
+  // Sound needs the person to have acted on the page first; a call opened by reloading its page has not had that yet.
+  useEffect(() => {
+    if (kind !== "audio") return;
+    void element.current?.play()?.catch((error: unknown) => { if ((error as Error)?.name === "NotAllowedError") blocked.current?.(); });
+  }, [kind, track, attempt]);
   return kind === "video" ? <video ref={element} autoPlay playsInline muted className={mirror ? "mirror" : undefined}/> : <audio ref={element} autoPlay/>;
 }
 
@@ -308,7 +344,8 @@ function useTrackState(track?: MediaStreamTrack) {
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
 function GreenRoom({ meeting, phone, onJoin }: {
   meeting?: MeetingView; phone: boolean;
-  onJoin(): void;
+  /** What is turned on at the moment of joining, and the devices chosen. */
+  onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
 }) {
   const t = useT();
   const principal = useSession()?.principal;
@@ -336,7 +373,12 @@ function GreenRoom({ meeting, phone, onJoin }: {
   }, [micPreview.stream, cameraPreview.stream]);
   useEffect(() => { if (view.current) view.current.srcObject = cameraPreview.stream ?? null; }, [cameraPreview.stream, cameraState]);
 
-  const join = (event: FormEvent) => { event.preventDefault(); onJoin(); };
+  // What is on and working in the preview is on in the call; a device that could not be opened here is not asked for again.
+  const join = (event: FormEvent) => {
+    event.preventDefault();
+    onJoin({ microphone: audio && !!micPreview.stream, camera: video && !!cameraPreview.stream },
+      { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}), ...(phone ? { facing } : {}) });
+  };
   // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.
   const guest = principal?.workspace?.role === "guest";
   const asks = meeting && meeting.you === "none" && (meeting.access === "restricted" || guest);

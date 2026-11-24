@@ -207,9 +207,9 @@
     "idb": "8.0.3",
     "intl-messageformat": "12.2.0",
     "libsql": "0.5.29",
-    "sqlite-vec": "0.1.9",
     "lucide-react": "0.577.0",
     "matrix-js-sdk": "45.1.0",
+    "mediasoup-client": "3.26.0",
     "openid-client": "6.9.0",
     "pg": "8.23.1",
     "react": "19.2.4",
@@ -217,6 +217,7 @@
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "rxjs": "7.8.2",
+    "sqlite-vec": "0.1.9",
     "zod": "4.6.7"
   },
   "devDependencies": {

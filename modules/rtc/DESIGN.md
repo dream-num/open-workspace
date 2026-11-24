@@ -88,14 +88,15 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 
 ### Left for the packages that follow
 
-- R4: the media authorization lease enforced by the service when the workspace is gone, TURN credentials in the join answer (`iceServers` is empty today), ICE restarts as recovery, an endpoint's `reconnecting` state and grace.
+- R4: the media authorization lease enforced by the service when the workspace is gone, TURN credentials in the join answer (`iceServers` is empty today; the page hands what it gets to both of its transports), ICE restarts as recovery (today a device whose connection failed joins again and sets everything up anew, in `modules/meet/client/call/session.ts`), an endpoint's `reconnecting` state and grace.
 - R5: the controlled exit of tracks to a recorder.
 - R9: capacity measured on the target hardware, simulcast, active speakers.
 - R10: the protocol's conformance kit for the native apps.
 
 ## Open
 
-- **The page's media device.** The client needs mediasoup-client (ISC) in the root `package.json`. Its place is `modules/meet/client/call/device.ts`. Until it is installed the default client carries no audio or video.
+- **A session's actions leave out what a host stopped.** `session.open` answers `you.actions` without the publishing action of a source a host stopped, though the participant may turn it on again by their own `producer.create` where the rules allow. The page therefore takes the rules from `rtc.call.get`, which answers them by role and policy alone. Whether the session's answer should say the same is to be decided with the protocol's next addition.
+- **A call's tracks are listed only over signaling.** `CallSnapshot` names `producers`, and `rtc.call.get` answers none: who publishes what is known to a device in the call and to no program. Whether a capability should answer it is a question of [the requirements on programs](../../docs/requirements-agent-friendly.md).
 - **Where the shared call client lives.** The requirements name `modules/rtc/client`; Chat and Meet both need it, and a module may not import another. Today it is `modules/meet/client/call/`, used by Meet's page, which Chat's calls open. A contribution point of the client core, or a place in it, is to be decided when Chat shows media in its own page.
 - **A second media node.** The binding records the node and the lease, and one service is configured by URL. Placing calls across several nodes, and draining one, needs a list of nodes and their measured capacity (RTC-051).
 - **The three numbers above** are ours and not a published default of the industry; they are settings, to be confirmed by measurement.

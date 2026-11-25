@@ -274,8 +274,14 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         if (!directory) return checkBoth(caller);
         // The principal was established before the transaction. Use the current role without widening scopes.
         const role = (await directory.of(caller.user)).find((entry) => entry.id === caller.workspace)?.role;
-        if (!role) throw unknown();
-        await checkBoth({ ...caller, context: { ...context, role } });
+        if (role) return checkBoth({ ...caller, context: { ...context, role } });
+        // The organization's own service account is nobody's member (K6): it passes as a member with its drive role
+        // does, on the standing its token was given. SERVICE_ACCOUNTS cannot be asked here, since its store is not
+        // one the catalog's transaction may read (SQLite refuses it); identity read the account's state and its
+        // organization again when this call began, and its token acts only in that organization, so one of another
+        // never gets here as this organization's.
+        if (context.actor.kind !== "service" || context.workspace !== caller.workspace) throw unknown();
+        await checkBoth(caller);
       });
     },
     async may(caller: Caller, id: string, action: Action) {

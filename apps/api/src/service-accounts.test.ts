@@ -287,6 +287,17 @@ for (const engine of engines) {
       const added = await tool(server, it, "drive_folder_create", { name: "March", folder: ledgers });
       assert.equal(added.refused, false, added.text);
       assert.equal((await tool(server, it, "drive_drive_update", { id: drive.id, name: "Mine now" })).refused, true);
+      // Made a content manager, it moves files between the drive's folders, as a member with that role does: over
+      // MCP and over HTTP, in a drive that keeps guests out.
+      assert.equal((await capability(teamDriveOperations.updateMember.id, { id: drive.id, userId: id, role: "contentManager" }, grace)).status, 200);
+      const archive = (await capability("drive.folder.create", { name: "Archive", folder: drive.id }, grace)).body.id as string;
+      const march = (added.value as { id: string }).id;
+      const movedOverMcp = await tool(server, it, "drive_file_update", { id: march, folder: archive });
+      assert.equal(movedOverMcp.refused, false, movedOverMcp.text);
+      assert.equal((movedOverMcp.value as { parentId: string }).parentId, archive);
+      const movedBack = await capability("drive.file.update", { id: march, folder: ledgers }, it);
+      assert.equal(movedBack.status, 200, JSON.stringify(movedBack.body));
+      assert.equal(movedBack.body.parentId, ledgers);
       // Taken out of the drive, it reaches nothing of it again.
       assert.equal((await capability(teamDriveOperations.removeMember.id, { id: drive.id, userId: id }, grace)).status, 200);
       assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).status, 404);
@@ -448,6 +459,13 @@ for (const engine of engines) {
       const outside = await capability(teamDriveOperations.addMember.id, { id: books.id, userId: id, role: "viewer" }, hedy);
       assert.equal(outside.status, 400, JSON.stringify(outside.body));
       assert.match(outside.body.message, /service account of this organization/);
+      // And it moves nothing in that drive, which it does not reach, over HTTP or MCP.
+      const [shelf, box] = await Promise.all(["Shelf", "Box"].map(async (name) => (await capability("drive.folder.create", { name, folder: books.id }, hedy)).body.id as string));
+      const movedAcross = await capability("drive.file.update", { id: box, folder: shelf }, it);
+      assert.equal(movedAcross.status, 404, JSON.stringify(movedAcross.body));
+      const movedAcrossOverMcp = await tool(server, it, "drive_file_update", { id: box, folder: shelf });
+      assert.equal(movedAcrossOverMcp.refused, true);
+      assert.match(movedAcrossOverMcp.text, /no such file/i);
       assert.equal((await capability("drive.file.list", {}, it)).status, 200, "nothing the other organization tried touched it");
 
       // Given administration by name, it still administers nothing until its organization opens administration to
@@ -477,7 +495,7 @@ for (const engine of engines) {
       assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
       assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
       assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
-      assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Acme books", "Acme's ledger"]);
+      assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Acme books", "Acme's ledger", "Box", "Shelf"]);
       assert.equal((await capability("drive.access.explain", { id: ours }, plain.headers)).status, 404);
       const acrossOverMcp = await tool(server, plain.headers, "drive_file_read", { id: ours });
       assert.equal(acrossOverMcp.refused, true);

@@ -9,7 +9,7 @@ import type { AuditRecord, AuditRepository } from "../audit.ts";
 import type { Sealer } from "../config/secrets.ts";
 import type { Events } from "../events/bus.ts";
 import { checkJoinRequest, lookupOf, makeJoinAnswer } from "./join.ts";
-import type { ClusterRecord, ClusterRepository, NodeRecord, TokenRecord } from "./repository.ts";
+import type { ClusterRecord, ClusterRepository, EndpointRecord, NodeRecord, TokenRecord } from "./repository.ts";
 import { fingerprintOf, issueCertificate, makeAuthority } from "./x509.ts";
 
 /*
@@ -65,6 +65,11 @@ export interface ClusterOptions {
 }
 
 export type Cluster = ReturnType<typeof createClusterService>;
+
+/** One process that answers people's requests for a role: its machine, the machine's name, and host:port. */
+export interface Endpoint { node: string; name: string; address: string }
+/** Where the way in sends people's requests, by role (N5). */
+export interface Routes { api: Endpoint[]; collab: Endpoint[] }
 
 const iso = (at: number) => new Date(at).toISOString();
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && [...left].sort().every((value, at) => value === [...right].sort()[at]);
@@ -322,6 +327,34 @@ export function createClusterService(options: ClusterOptions) {
       });
       await options.release?.(id, at);
       return nodeView(removed, at);
+    },
+
+    /**
+     * What one process of a machine serves, written with its heartbeat (N5): `ready`, or `draining` once it was asked to
+     * stop. Rows of processes silent for an hour are forgotten as it writes.
+     */
+    async serve(node: string, process: string, entries: { role: EndpointRecord["role"]; address: string }[], state: EndpointRecord["state"] = "ready") {
+      const at = await now();
+      await repository.serve(node, process, entries, state, at, at - 3_600_000);
+    },
+    /** A process stopped: nothing is sent to it any more. */
+    async withdraw(node: string, process: string) {
+      await repository.withdraw(node, process);
+    },
+    /**
+     * Where people's requests for a role may be sent now: the processes that are ready and heard from within thirty
+     * seconds, on machines that are active and reachable. A machine draining, removed or silent has none.
+     */
+    async endpoints(role: EndpointRecord["role"]) {
+      const at = await now();
+      const machines = new Map((await repository.nodes()).filter((node) => reachable(node, at)).map((node) => [node.id, node]));
+      return (await repository.endpoints())
+        .filter((entry) => entry.role === role && entry.state === "ready" && entry.heartbeatAt > at - UNREACHABLE_MS && machines.has(entry.node))
+        .map((entry) => ({ node: entry.node, name: machines.get(entry.node)!.name, address: entry.address }));
+    },
+    /** Where the way in sends people's requests: `api` and `collab`, as `endpoints` answers each. */
+    async routes(): Promise<Routes> {
+      return { api: await service.endpoints("api"), collab: await service.endpoints("collab") };
     },
 
     nodeView: async (node: NodeRecord) => nodeView(node, await now()),

@@ -1,6 +1,6 @@
 import type { ClusterRepository } from "@open-workspace/server-core/cluster/repository";
 import {
-  clusterColumns, clusterRow, clusterValues, nodeColumns, nodeRow, nodeValues, tokenColumns, tokenRow, tokenValues, type ClusterRow, type NodeRow, type TokenRow,
+  clusterColumns, clusterRow, clusterValues, endpointRow, nodeColumns, nodeRow, nodeValues, tokenColumns, tokenRow, tokenValues, type ClusterRow, type EndpointRow, type NodeRow, type TokenRow,
 } from "../schema/cluster.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -35,6 +35,16 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
       await on.query("UPDATE cluster_nodes SET state = $1, changed_at = $2 WHERE id = $3 AND state <> 'removed'", [state, at, id]);
       return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);
     },
+    async serve(on, node, process, entries, state, at, forgetBefore) {
+      await on.query("DELETE FROM cluster_endpoints WHERE (node_id = $1 AND process = $2) OR heartbeat_at < $3", [node, process, forgetBefore]);
+      for (const entry of entries) {
+        await on.query("INSERT INTO cluster_endpoints (node_id, process, role, address, state, heartbeat_at) VALUES ($1, $2, $3, $4, $5, $6)", [node, process, entry.role, entry.address, state, at]);
+      }
+    },
+    async withdraw(on, node, process) {
+      await on.query("DELETE FROM cluster_endpoints WHERE node_id = $1 AND process = $2", [node, process]);
+    },
+    endpoints: async (on) => (await on.query<EndpointRow>("SELECT * FROM cluster_endpoints ORDER BY node_id, role, process")).rows.map(endpointRow),
     async addToken(on, record) {
       await on.query(`INSERT INTO cluster_tokens (${tokenColumns}) VALUES (${placeholders(tokenColumns)})`, tokenValues(record));
     },

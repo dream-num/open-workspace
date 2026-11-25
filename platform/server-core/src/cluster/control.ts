@@ -2,7 +2,7 @@ import { request as httpsRequest, createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
-import { clusterRoles, HEARTBEAT_MS, storeRoles, type ClusterRole, type NodeLoad } from "@open-workspace/core/cluster";
+import { clusterRoles, HEARTBEAT_MS, storeRoles, type ClusterRole, type NodeLoad, type NodeState } from "@open-workspace/core/cluster";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Cluster } from "./service.ts";
 
@@ -16,6 +16,8 @@ import type { Cluster } from "./service.ts";
  * - The agent runs on a machine without the stores: it keeps its row alive through a control listener, and answers
  *   calls from the machines that hold the stores, such as an `api` placing a call on a `media` machine, at its own
  *   address. Which callers it takes it learns with each heartbeat.
+ * - The roster a control listener gives (`/cluster/roster`) carries the routes of people's requests too: where each
+ *   process of `api` and `collab` answers, which a `gateway` machine, which has no database, reads every few seconds.
  */
 
 /** Who a machine is in its cluster, as `init` or `join` left it in the node file (node-file.ts). */
@@ -98,7 +100,8 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
       }
       if (request.method === "GET" && path === "/cluster/roster") {
         const nodes = Object.fromEntries(await Promise.all(clusterRoles.map(async (role) => [role, (await cluster.routable(role)).map((node) => ({ id: node.id, name: node.name, address: node.address, load: node.load }))])));
-        return send(response, 200, { nodes });
+        // Where people's requests go, for a gateway (N5).
+        return send(response, 200, { nodes, routes: await cluster.routes() });
       }
       send(response, 404, { code: "not_found", message: "No such control request." });
     } catch (error) {
@@ -135,6 +138,8 @@ export function callNode<T = unknown>(identity: NodeIdentity, address: string, p
 
 export interface Agent {
   port: number;
+  /** The control listeners it sends its heartbeat to, as the last heartbeat told them. */
+  control(): string[];
   /** Sends a heartbeat now; answers whether the machine is still in the cluster. */
   beat(): Promise<boolean>;
   close(): Promise<void>;
@@ -203,23 +208,31 @@ export async function startAgent(options: {
     await listening.close();
   }
   await beat();
-  return { port: listening.port, beat, close: stop };
+  return { port: listening.port, beat, control: () => [...control], close: stop };
 }
 
 /**
  * A machine that holds the stores, as a member of the roster: a heartbeat into the database every ten seconds with
  * its load, and its control listener. `removed` is told when its row says it was removed, so it stops serving.
+ *
+ * A machine may run its roles in several processes (N5), each a member: each writes the heartbeat and what it serves
+ * people (`serves`), and the one given `listen` runs the control listener. `drain` tells the way in at once that this
+ * process takes nothing new; `state` is told the machine's state at each heartbeat, `draining` once it is leaving.
  */
 export async function startMember(options: {
-  cluster: Cluster; identity: NodeIdentity; listen: { host: string; port: number };
-  load?(): NodeLoad; heartbeatMs?: number; removed?(): void; onError?(error: unknown): void;
+  cluster: Cluster; identity: NodeIdentity; listen?: { host: string; port: number };
+  serves?: { process: string; entries: { role: "api" | "collab"; address: string }[] };
+  load?(): NodeLoad; heartbeatMs?: number; removed?(): void; onError?(error: unknown): void; state?(state: NodeState): void;
 }) {
-  const { cluster, identity } = options;
-  const listener = await serveControl(cluster, identity, options.listen);
+  const { cluster, identity, serves } = options;
+  const listener = options.listen ? await serveControl(cluster, identity, options.listen) : undefined;
   let stopped = false;
+  let draining = false;
   async function beat() {
     try {
-      await cluster.heartbeat(identity.node, { ...machineLoad(), ...options.load?.() });
+      const node = await cluster.heartbeat(identity.node, { ...machineLoad(), ...options.load?.() });
+      options.state?.(node.state);
+      if (serves?.entries.length && !stopped) await cluster.serve(identity.node, serves.process, serves.entries, draining || node.state === "draining" ? "draining" : "ready");
     } catch (error) {
       if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
         await stop();
@@ -233,8 +246,20 @@ export async function startMember(options: {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
-    await listener.close();
+    await listener?.close();
   }
   await beat();
-  return { port: listener.port, beat, close: stop };
+  return {
+    port: listener?.port, beat,
+    /** Nothing new is sent to this process from now on; what it serves stays listed as draining until it stops. */
+    async drain() {
+      draining = true;
+      if (serves?.entries.length && !stopped) await cluster.serve(identity.node, serves.process, serves.entries, "draining").catch((error: unknown) => options.onError?.(error));
+    },
+    async close() {
+      const listed = !stopped;
+      await stop();
+      if (listed && serves?.entries.length) await cluster.withdraw(identity.node, serves.process).catch((error: unknown) => options.onError?.(error));
+    },
+  };
 }

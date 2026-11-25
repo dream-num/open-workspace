@@ -380,3 +380,13 @@ test("another microphone or camera chosen in the call goes out through the same 
   await local.toggle("microphone");
   assert.deepEqual([local.state().microphone, local.state().problem], ["off", { source: "microphone", id: "meet.device.denied" }]);
 });
+
+test("the speakers chosen in the lobby are the call's, and open nothing (RTC-010)", async () => {
+  const { capture, asked } = browser();
+  const call = sessionOf();
+  const local = createLocalMedia({ capture });
+  local.attach(call.session);
+  local.join({ microphone: false, camera: false }, { speaker: "speaker-b" });
+  await settled();
+  assert.deepEqual([asked, local.state().chosen], [[], { speaker: "speaker-b" }]);
+});

@@ -48,6 +48,7 @@ Drive and SDK file bytes use the selected store with either database. SQLite kee
 | `WORKSPACE_DATABASE_REPLICA_URL` | With `postgres`: a read replica's address, for reports and other reads that may be a little late ([below](#postgresql-with-a-standby)). It holds a password |
 | `WORKSPACE_DATABASE_POOL` | With `postgres`: the connections each process keeps at most, 10 by default |
 | `WORKSPACE_DATABASE_FAILOVER_WAIT` | With `postgres`: how long, in seconds, a call waits for the primary while it fails over before it is refused as one to try again, 60 by default |
+| `WORKSPACE_BUS` | The bus a cluster's machines share: `memory`, the default, for one machine, or the `redis://` or `rediss://` address of a Valkey ([below](#the-bus-between-machines)). It may hold a password |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |
 | `WORKSPACE_WORKER_INTERVAL` | How often, in milliseconds, the worker looks for work nobody told it of: 1000 by default |
@@ -183,6 +184,14 @@ What the workspace does while the primary fails over:
 **Read replicas.** `WORKSPACE_DATABASE_REPLICA_URL` names a replica, such as one of Patroni's replicas behind HAProxy's `/replica` check or a managed read replica. Only reads that may be a little late go there: the audit's list and the models' usage reports today. Everything else reads the primary, so a person always reads what they just wrote. A replica that does not answer is left alone for 30 seconds and the primary answers meanwhile.
 
 **Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first.
+
+## The bus between machines
+
+The machines of a cluster share a bus that speaks the Redis protocol: committed events reach the live connections every machine holds, a changed setting drops every machine's cached copy, and presence is kept there ([cluster design](../design/cluster.md#4-what-the-machines-share)). One machine needs none: without `WORKSPACE_BUS` the bus stays in the process.
+
+- **Valkey 7.2 or later** (BSD-3-Clause), of one's own or managed; Redis 7.0 or later works over the same protocol. `WORKSPACE_BUS=redis://:password@valkey:6379`, or `rediss://` for TLS. A machine that joins the cluster is given the same value.
+- **Cluster mode** is found by itself: give one or more of its nodes, comma-separated, such as `redis://valkey-1:7000,redis://valkey-2:7000`; the client finds the rest and uses sharded pub/sub, so each channel lives on one shard.
+- The bus holds nothing authoritative and needs no backup. A server whose bus does not answer when it starts does not start. While the bus is away people go on working: what needs it, such as a new collaboration session, is refused with a retryable 503, and once it is back the machines catch up from the database.
 
 ## Backing up
 

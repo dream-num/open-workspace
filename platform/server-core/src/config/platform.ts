@@ -29,6 +29,7 @@ export const platformSettings: ConfigDefinition[] = [
   s3PathStyle,
   deployment("s3.accessKeyId", "WORKSPACE_S3_ACCESS_KEY_ID", "string", "Access key id", "The id of the key pair the workspace uses with the store. Without it, the one AWS's tools would find."),
   deployment("s3.secretAccessKey", "WORKSPACE_S3_SECRET_ACCESS_KEY", "secret", "Secret access key", "The secret of that key pair."),
+  deployment("bus", "WORKSPACE_BUS", "secret", "Bus", "The bus between a cluster's machines: memory, the default, for one machine, or the redis:// or rediss:// address of the Valkey 7.2 or later every machine shares, standalone or in cluster mode; several nodes of one cluster are separated by commas. It may hold a password."),
   deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),
   deployment("configFile", "WORKSPACE_CONFIG_FILE", "string", "Deployment file", "A JSON file of settings by key, read before the environment, which overrides it."),
   deployment("modules", "WORKSPACE_MODULES", "list", "Modules", "The modules this server loads; without it all of them, and `none` loads none."),

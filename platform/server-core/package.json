@@ -16,6 +16,7 @@
     "./call-permissions": "./src/call-permissions.ts",
     "./bus": "./src/bus/bus.ts",
     "./bus/notices": "./src/bus/notices.ts",
+    "./bus/redis": "./src/bus/redis.ts",
     "./busy": "./src/busy.ts",
     "./calls": "./src/calls.ts",
     "./capabilities": "./src/capabilities.ts",

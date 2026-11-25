@@ -12,6 +12,7 @@ import { busDown, type Bus, type BusState, type PresenceEntry } from "./bus.ts";
  * - Presence is a sorted set of members scored by when each expires, with their values in a hash beside it, both under
  *   one hash tag so that one shard holds them and a transaction can touch both. Both keys expire after their last
  *   entry, so a group nobody is in any more leaves nothing behind.
+ * - A value read once is a key of its own with an expiry, set with SET … PX and taken with GETDEL (Valkey 6.2 and later).
  * - The bus is down while a connection it needs is not ready: `ready` refuses with a retryable 503, `publish` answers
  *   false, presence is refused. The client reconnects by itself, with a pause that grows to two seconds, and
  *   subscribes again before it says it is ready; then `onResume` tells since when the bus was down, and whoever relies
@@ -329,6 +330,17 @@ export async function createRedisBus(options: RedisBusOptions): Promise<RedisBus
           entries.push({ member, value: valueOf.get(member) ?? "", expiresAt: Number(scored[i + 1]) });
         }
         return entries.sort((a, b) => a.member < b.member ? -1 : a.member > b.member ? 1 : 0);
+      },
+    },
+    once: {
+      async put(key, value, ttlMs) {
+        const name = `${namespace}workspace.once:${key}`;
+        await command(() => wire.transaction(name, [["SET", name, value, "PX", String(Math.max(1, Math.ceil(ttlMs)))]]));
+      },
+      async take(key) {
+        const name = `${namespace}workspace.once:${key}`;
+        const [value] = await command(() => wire.transaction(name, [["GETDEL", name]]));
+        return typeof value === "string" ? value : undefined;
       },
     },
     async close() {

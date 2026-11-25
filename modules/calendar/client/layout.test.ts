@@ -60,3 +60,12 @@ test("the repetition menu names Google Calendar's choices for the day an event s
   assert.deepEqual(repeatChoices("2026-11-26").map((choice) => choice.rule), [null, "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=TH", "FREQ=MONTHLY;BYDAY=4TH", "FREQ=YEARLY", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"]);
   assert.equal(repeatChoices("2026-11-30")[3].rule, "FREQ=MONTHLY;BYDAY=-1MO");
 });
+
+test("an event planned in another zone names its own time there, and only then (G7)", async () => {
+  const { ownTimeText } = await import("./format.ts");
+  const zoned = { time: { kind: "zoned" as const, start: "2026-12-03T09:00:00", end: "2026-12-03T10:00:00", timeZone: "Asia/Shanghai", dst: { skipped: "shiftForward" as const, repeated: "earlier" as const } }, start: "2026-12-03T01:00:00.000Z", end: "2026-12-03T02:00:00.000Z" };
+  assert.match((ownTimeText(zoned, "America/New_York", "en-US") ?? "").replace(/[  ]/g, " "), /Thursday, December 3.*9:00\s*–\s*10:00 AM GMT\+8/);
+  assert.equal(ownTimeText(zoned, "Asia/Shanghai", "en-US"), undefined, "the viewer's own zone");
+  assert.equal(ownTimeText(zoned, "Asia/Singapore", "en-US"), undefined, "another zone on the same clock");
+  assert.equal(ownTimeText({ time: { kind: "allDay", start: "2026-12-03", end: "2026-12-04" }, start: zoned.start, end: zoned.end }, "America/New_York", "en-US"), undefined, "a date has no zone");
+});

@@ -258,3 +258,23 @@ test("a guest asks to enter a later occurrence and sees only that call's message
     await call(host, "rtc.call.end", { call: second });
   } finally { await closeAccounts(pages); }
 });
+
+test("a meeting planned in another time zone shows the reader's time first, with its own time and zone beside it (G7)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const host = pages[0];
+  try {
+    // Kiritimati is UTC+14: no reader of these tests is on its clock, so the meeting's own time is always named.
+    const start = Date.now() + 2 * 60_000;
+    const { meeting } = await call<{ meeting: { timeZone: string; local: { start: string } } }>(host, "meet.meeting.create", {
+      title: "Line Islands sync", start, end: start + 30 * 60_000, timeZone: "Pacific/Kiritimati",
+    });
+    expect(meeting.timeZone).toBe("Pacific/Kiritimati");
+    await visit(host, "#/meet");
+    const item = host.getByRole("listitem").filter({ hasText: "Line Islands sync" });
+    await expect(item).toBeVisible();
+    await expect(item.locator(".mh-list-zone")).toContainText("GMT+14");
+    await expect(item.locator(".mh-list-zone")).toHaveAttribute("title", "In the meeting's own time zone, Pacific/Kiritimati");
+  } finally {
+    await closeAccounts(pages);
+  }
+});

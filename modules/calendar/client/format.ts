@@ -36,3 +36,17 @@ export function offsetLabel(zone: TimeZoneId, at: Date): string {
   const match = /GMT([+-])(\d+)(?::(\d+))?/.exec(part);
   return match ? `GMT${match[1]}${match[2].padStart(2, "0")}${match[3] ?? ""}` : "GMT";
 }
+
+/**
+ * An occurrence's time in its own zone, named, where that reads otherwise than on the viewer's clock (G7, GLB-050):
+ * `Thursday, December 3, 9:00 – 10:00 AM GMT+8` for an event planned in Shanghai looked at in New York. Nothing for
+ * an all-day, floating or instant event, which has no zone of its own, nor where the two clocks agree.
+ */
+export function ownTimeText(occurrence: { time: EventTime; start: Instant; end: Instant }, zone: TimeZoneId, locale: string): string | undefined {
+  if (occurrence.time.kind !== "zoned" || occurrence.time.timeZone === zone) return undefined;
+  const options = { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
+  const start = new Date(occurrence.start), end = new Date(occurrence.end);
+  const own = format(locale, { ...options, timeZone: occurrence.time.timeZone });
+  if (own.formatRange(start, end) === format(locale, { ...options, timeZone: zone }).formatRange(start, end)) return undefined;
+  return format(locale, { ...options, timeZone: occurrence.time.timeZone, timeZoneName: "short" }).formatRange(start, end);
+}

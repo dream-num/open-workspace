@@ -6,7 +6,7 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const sql = (text: string) => database.prepare(text);
   const meeting = sql("SELECT * FROM meet_meetings WHERE workspace_id = ? AND id = ?");
   const byCode = sql("SELECT * FROM meet_meetings WHERE code = ?");
-  const putMeeting = sql(`INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`);
+  const putMeeting = sql(`INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`);
   const meetingsOf = sql(`SELECT * FROM meet_meetings WHERE workspace_id = ? AND (host = ? OR EXISTS (SELECT 1 FROM json_each(cohosts) WHERE value = ?)
     OR EXISTS (SELECT 1 FROM json_each(invitees) WHERE value = ?)) ORDER BY created_at DESC, id DESC LIMIT ?`);
   const messages = sql("SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");

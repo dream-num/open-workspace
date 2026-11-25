@@ -198,8 +198,8 @@ N1 lets Drive and Office use an S3-compatible store for file bytes. A fresh Post
 | The secret key kept in the data directory when not set | N2: the cluster's key, given at joining |
 | Conversion and covers in the API process | T5 and W14 |
 | Features chosen per machine in `workspace.features.json` | N2: the cluster's features in the database |
-| Caches of settings that only their own process clears | N3 |
-| The live channel told of events committed in its own process only; others reach a client when it reconnects, from the outbox | N3 |
+| Caches of settings that only their own process clears | N3: done. Notices on the bus drop every machine's copy; the bus is the Valkey `WORKSPACE_BUS` names |
+| The live channel told of events committed in its own process only; others reach a client when it reconnects, from the outbox | N3: done. Committed events are relayed on the bus, and the live channel catches up from the outbox when the bus comes back (CL-06) |
 | One process for every role | N5 |
 
 ## 16. Packages and acceptance

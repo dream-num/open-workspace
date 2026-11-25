@@ -123,6 +123,12 @@ export interface Tasks {
   /** Starts the worker's passes every `intervalMs`, and one at once after something is enqueued. */
   start(intervalMs?: number): void;
   stop(): Promise<void>;
+  /**
+   * Stops taking tasks, lets those in hand finish for `graceMs`, then gives back the leases of the ones still running,
+   * so that another worker takes them at once rather than after their lease runs out, and stops them here (N5).
+   * Answers how many it gave back.
+   */
+  drain(graceMs: number): Promise<number>;
 }
 
 export const TASKS = token<Tasks>("workspace.tasks", "tasks and their queues");
@@ -185,6 +191,9 @@ export function createTasks(options: TaskOptions): Tasks {
   const started = new Map<string, number[]>();
   const breakers = new Map<string, { failures: number; restingUntil?: number }>();
   const inFlight = new Set<Promise<void>>();
+  /** How to stop each attempt running here, as if its lease were lost: a draining worker gave it back. */
+  const handBack = new Set<() => void>();
+  let draining = false;
   let timer: NodeJS.Timeout | undefined;
   let passing: Promise<void> | undefined;
   let wanted = false;
@@ -239,6 +248,8 @@ export function createTasks(options: TaskOptions): Tasks {
         else if (cancelRequested) stop("cancelled");
       }, () => undefined);
     }, Math.max(50, Math.floor(leaseMs / 3)));
+    const lost = () => stop("lost");
+    handBack.add(lost);
     const aborted = new Promise<never>((_resolve, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
     aborted.catch(() => undefined);
     try {
@@ -264,6 +275,7 @@ export function createTasks(options: TaskOptions): Tasks {
     } finally {
       clearTimeout(timeout);
       clearInterval(heartbeat);
+      handBack.delete(lost);
     }
   }
 
@@ -287,6 +299,7 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function pass() {
+    if (draining) return;
     for (const queue of queues.values()) {
       const state = breaker(queue.name);
       if (state.restingUntil && state.restingUntil > now()) continue;
@@ -437,6 +450,24 @@ export function createTasks(options: TaskOptions): Tasks {
       if (timer) clearInterval(timer);
       timer = undefined;
       await Promise.all([...inFlight]);
+    },
+    async drain(graceMs) {
+      draining = true;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+      await passing?.catch(() => undefined);
+      let wait: NodeJS.Timeout | undefined;
+      const finished = await Promise.race([
+        Promise.all([...inFlight]).then(() => true),
+        new Promise<boolean>((resolve) => { wait = setTimeout(() => resolve(false), graceMs); }),
+      ]);
+      clearTimeout(wait);
+      if (finished) return 0;
+      // The leases first, so that another worker may take them now; then the attempts here stop as if they lost them.
+      const released = await repository.releaseHeld(worker, now());
+      for (const stop of handBack) stop();
+      await Promise.all([...inFlight]);
+      return released;
     },
   };
 }

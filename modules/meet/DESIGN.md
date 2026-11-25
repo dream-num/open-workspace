@@ -48,6 +48,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
+- **Time and languages (G7; GLB-028, GLB-050).** A meeting keeps its own IANA zone, the organizer's resolved zone when it is made unless they name another, and its schedule as instants. `MeetingView` gives `startAt` and `endAt`, `local` (the wall clock of its own zone) and `occurrence`: for a recurring meeting the first occurrence of its rule, read on its own wall clock (a skipped start moved forward, a repeated one the earlier, as iCalendar reads them), that has not ended, which is what a join belongs to. `languages` holds the caption and the transcription language, each on its own; the interface language is each reader's, from their context. The page (`client/when.ts`) shows the reader's days and clock and names the meeting's own time and zone where it reads otherwise.
+
 ## Interface
 
 Follows Google Meet: the lobby before joining, the grid of people, the bar of controls at the bottom, the side panel for people and chat.
@@ -60,4 +62,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **Whether a muted microphone stays open.** Built: it is paused and kept open, as Google Meet does, so that unmuting is immediate. The alternative closes it like the camera, so that the browser shows no microphone in use while muted, at the price of asking the browser again and losing the first moment of speech on every unmute. The documents do not settle it.
 - **A call opened by its address starts with devices off.** A direct call's page is entered without a lobby, so there is no act of joining with a device turned on. Whether answering a ringing call should open the microphone, as a phone does, is not settled.
 - **Backgrounds and effects.** Blurring or replacing what is behind a person needs a model that tells the person from the background, which is a heavy asset or a dependency ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)). Nothing of it is built; a filter over the whole picture would not be the thing.
+- **A meeting's schedule is kept as instants.** G7 keeps `start` and `end` as instants with the zone, and works the wall clock out from them; a change of the zone rules after a meeting is made keeps its instant, not its local intent (GLB-034 would keep the local time). Storing the local start beside the instant is the change that would settle it.
+- **Choosing the transcription provider by its declared languages** (GLB-050) is the transcription module's (R6): Meet keeps the language asked for and does not check it against an engine.
+- **Not compared on a screen.** The meeting's own time under the reader's on Meet's home follows the list's existing measures (12px, #444746); Google Meet's home was not measured for it.
 - **Choosing a speaker in the lobby.** The call's microphone menu lists the speakers where the browser lets a page choose them (R4); the lobby still offers only the microphone and the camera.

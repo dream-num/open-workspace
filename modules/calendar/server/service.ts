@@ -14,6 +14,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
 import { calendarEvents, eventOperations, type AccessLevel, type CalendarView, type EventView, type OccurrenceView } from "./definitions.ts";
+import type { InvitationKind, Invitations, Telling } from "./invitations.ts";
 import type { CalendarRecord, CalendarRepository, EventRecord, OrganizationAccess } from "./repository.ts";
 
 /*
@@ -76,8 +77,10 @@ export function eventCapabilities(options: {
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
+  /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
+  invitations?: Invitations;
 }): Capability[] {
-  const { repository, access, events, time, memberships, busySources = [] } = options;
+  const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const now = () => epochMilliseconds(time.now());
 
@@ -256,6 +259,16 @@ export function eventCapabilities(options: {
   }
   const exceptionsOf = (series: EventSeries) => [...series.exdates ?? [], ...(series.overrides ?? []).map((override) => override.recurrenceId)];
   const publish = (context: ExecutionContext, type: string, record: { calendar: string }, data: object) => events.publish(context, type, { calendar: record.calendar, ...data }, { subject: record.calendar });
+  /**
+   * What invitees are told of a change, worked out before it is kept and told with it (G7, GAT-12): people newly
+   * invited, the time changed, the event cancelled. Nothing is told where no notifications module is installed.
+   */
+  const tell = async (context: ExecutionContext, kind: InvitationKind, record: EventRecord, recipients: string[], at = record.series.time): Promise<Telling> =>
+    !invitations || !recipients.length ? async () => {} : invitations.prepare(context, kind, {
+      id: record.id, title: record.title, time: at, repeats: Boolean(record.series.recurrence || record.series.rdates?.length), version: record.version,
+    }, recipients);
+  const both = (left: string[], right: string[]) => left.filter((person) => right.includes(person));
+  const without = (left: string[], right: string[]) => left.filter((person) => !right.includes(person));
 
   /* ---- iCalendar. ---- */
   const DETAILS = new Set(["DESCRIPTION", "LOCATION", "TRANSP", "CLASS"]);
@@ -409,10 +422,12 @@ export function eventCapabilities(options: {
         ...(input.description?.trim() ? { description: input.description.trim() } : {}), ...(input.location?.trim() ? { location: input.location.trim() } : {}),
         ...(defaults.length ? { defaults } : {}), ...seriesBounds(series), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
       };
+      const invite = await tell(context, "new", record, record.attendees);
       await repository.atomically(async (store) => {
         await kept(store, calendar);
         await store.putEvent(record);
         await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
+        await invite();
       });
       return eventView(context, record, { level: "write", invited: false });
     }),
@@ -466,9 +481,11 @@ export function eventCapabilities(options: {
         if (!changedTime) invalid("Give the occurrence's new time.");
         const next: EventRecord = { ...before, series: overrideOccurrence(series, { recurrenceId: recurrenceId!, time: changedTime.time }), version: before.version + 1, updatedAt: at };
         Object.assign(next, seriesBounds(next.series));
+        const changed = await tell(context, "changed", next, next.attendees, changedTime.time);
         await repository.atomically(async (store) => {
           await store.putEvent(next);
           await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: ["time"] });
+          await changed();
         });
         return { event: await eventView(context, next, reach) };
       }
@@ -481,12 +498,17 @@ export function eventCapabilities(options: {
           ...details({ ...before, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
+        // The following occurrences are a new event: who was invited before hears its time changed, whoever is new is invited.
+        const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};
+        const invite = await tell(context, "new", later, without(later.attendees, before.attendees));
         await repository.atomically(async (store) => {
           if (target) await kept(store, target);
           await store.putEvent(earlier);
           await store.putEvent(later);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
           await publish(context, calendarEvents.eventCreated.type, later, { event: later.id, version: 1 });
+          await moved();
+          await invite();
         });
         return { event: await eventView(context, later, reach), ...(dropped.length ? { dropped } : {}) };
       }
@@ -496,11 +518,17 @@ export function eventCapabilities(options: {
         version: before.version + 1, updatedAt: at,
       };
       if (changedTime && !changedTime.defaults.length) delete after.defaults;
+      // Told only of what concerns them: a new time to those who had the old one, an invitation to those new to it.
+      const retimedNow = JSON.stringify(after.series.time) !== JSON.stringify(before.series.time) || after.series.recurrence !== before.series.recurrence;
+      const moved = retimedNow ? await tell(context, "changed", after, both(after.attendees, before.attendees)) : async () => {};
+      const invite = await tell(context, "new", after, without(after.attendees, before.attendees));
       await repository.atomically(async (store) => {
         if (target) await kept(store, target);
         await store.putEvent(after);
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
         if (target) await publish(context, calendarEvents.eventDeleted.type, before, { event: before.id, version: after.version });
+        await moved();
+        await invite();
       });
       return { event: await eventView(context, after, target ? { level: "write", invited: false } : reach), ...(dropped.length ? { dropped } : {}) };
     }),
@@ -512,9 +540,13 @@ export function eventCapabilities(options: {
       const recurrenceId = scope === "all" ? undefined : occurrenceOf(series, input.recurrenceId);
       if (scope === "following" && recurrenceId === series.time.start) scope = "all";
       if (scope === "all") {
+        const cancelled = await tell(context, "cancelled", record, record.attendees);
         await repository.atomically(async (store) => {
           await store.removeEvent(context.workspace, record.id);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
+          // An invitation nobody read yet is taken back; the cancellation is told instead.
+          if (invitations && record.attendees.length) await invitations.withdraw(context, record.id);
+          await cancelled();
         });
         await access.authorization?.forget(context.workspace, "calendar.event", [record.id]);
         return { deleted: true };

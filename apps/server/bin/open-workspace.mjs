@@ -15,10 +15,10 @@ const dataPath = value => resolve(value ?? process.env.WORKSPACE_DATA ?? join(ho
 if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({
     args: command === "start" ? args.slice(1) : args,
-    options: { data: { type: "string" }, port: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: { data: { type: "string" }, port: { type: "string" }, roles: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--roles api,collab,worker | gateway] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     if (!process.env.WORKSPACE_AUTH || (process.env.WORKSPACE_AUTH.trim() === "local" && values["login-link"])) {
       process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
@@ -29,6 +29,8 @@ if (command === "start" || command.startsWith("--")) {
       if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");
       process.env.PORT = values.port;
     }
+    // The roles of this process, from those the machine joined for (N5): one process each, or several together.
+    if (values.roles !== undefined) process.env.WORKSPACE_ROLES = values.roles;
     process.env.WORKSPACE_WEB_ROOT ??= join(root, "web");
     const { readDeploymentFile } = await import("../runtime/platform/server-core/src/config/loader.js");
     const settings = readDeploymentFile(process.env.WORKSPACE_CONFIG_FILE?.trim());
@@ -66,7 +68,7 @@ if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
   if (!values.test) throw new Error("Only the local test can be added on this machine for now: open-workspace add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");
   await addMailTest({ data: dataPath(values.data) });
-} else if (["init", "token", "join", "leave", "node", "status"].includes(command)) {
+} else if (["init", "token", "join", "leave", "node", "status", "lb"].includes(command)) {
   // The cluster's commands (N2): they act on this machine's data directory, the default one unless --data or WORKSPACE_DATA says.
   const at = args.indexOf("--data");
   process.env.WORKSPACE_DATA = dataPath(at >= 0 ? args[at + 1] : undefined);

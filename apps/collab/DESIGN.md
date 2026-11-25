@@ -17,7 +17,9 @@ A sketch of the shape, not a published interface. Names are settled when the ste
 ## How it works
 
 - Runs inside the API process first. It becomes its own process when several instances have to route a document to one of them.
+- N5: the role `collab` of the one entry (`apps/api/src/main.ts`, `roles.ts`). The way in sends `/universer-api/` to `collab` processes by consistent hashing on the unit id (`platform/server-core/src/cluster/gateway.ts`), so the sessions of one document meet on one process without the SDK's pub/sub; N4 brings the pub/sub, after which a unit may move between processes with no session lost.
 
 ## Open
 
-- Routing by document across instances (DOC-06, P1)
+- Routing by document across instances (DOC-06, P1): by consistent hashing at the way in since N5; leases and fencing of a unit's owner come with N4
+- Whether a `collab` process loads only what collaboration needs rather than every module: today it loads them all and refuses the rest of the requests

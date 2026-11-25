@@ -99,11 +99,24 @@ Needs: N2, K2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), s
 1. The interface `Bus` and `BUS`, the bus of one machine, a network of buses in memory for the tests (`bus/bus.ts`): done
 2. Committed events relayed to every machine; the live hub caught up from the outbox when the bus is back (`events/bus.ts`, `events/live.ts`): done
 3. Notices and caches (`bus/notices.ts`); the configuration service tells changed settings; the server's copy of the services turned off: done
-4. The bus on the Redis protocol through the `redis` client, `WORKSPACE_BUS`, tests on Valkey standalone and in cluster mode, Valkey in CI: waits for the dependency
+4. The bus on the Redis protocol through the `redis` client (`bus/redis.ts`), `WORKSPACE_BUS`, tests on Valkey standalone and in cluster mode, Valkey in CI: done
 
-Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two servers on PostgreSQL); the bus and notices in `bus/bus.test.ts` and `config/notices.test.ts`.
+Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two servers on PostgreSQL, on the bus in memory and on the bus `WORKSPACE_BUS` names at the RESP stand-in, which the test stops and starts); the bus and notices in `bus/bus.test.ts` and `config/notices.test.ts`; the bus on the Redis protocol in `bus/redis.test.ts`, on the RESP stand-in (`tests/support/resp-server.mjs`) always, on a real Valkey through a TCP gate with `WORKSPACE_TEST_REDIS_URL` (CI's Valkey 8 service), and in cluster mode with `WORKSPACE_TEST_REDIS_CLUSTER_URL`.
 
 Leaves to: N4 (collaboration asks `BUS.ready()` before a new session, and the SDK's own pub/sub), N5 (the worker woken and a removal heard through the bus), N6 (learning of a commit without the one lock).
+
+## N5: Roles as processes
+
+Needs: N2, W14. Design: [docs/design/cluster.md](../../docs/design/cluster.md), sections 3, 9 and 10.
+
+1. `WORKSPACE_ROLES`, `WORKSPACE_DRAIN_SECONDS` and the gateway's TLS in `config.ts`: done
+2. Where each process answers in the roster (migration 214), written with its heartbeat, draining, withdrawn, and given by the control listener: done
+3. `drain` for the queues and the worker: done
+4. The gateway (`cluster/gateway.ts`) and the printed configurations (`cluster/balancers.ts`): done
+
+Proves: CL-12 and CL-01's routing in `cluster/gateway.test.ts` and `apps/api/src/roles.test.ts`; CL-10's hand-back in `tasks/queue.test.ts` and `apps/api/src/worker-roles.test.ts`.
+
+Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab` processes with its sessions), N7 (metrics as signals to scale, upgrades one machine at a time, the gateway's own pair and certificates).
 
 ## W16 group limits
 

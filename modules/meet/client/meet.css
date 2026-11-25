@@ -60,7 +60,9 @@
 .mh-empty p { font: 16px/24px var(--ow-font-family-body); color: #444746; }
 .mh-list, .mh-people, .mh-history { margin: 0; padding: 0; list-style: none; }
 .mh-list li, .mh-history li { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e3e3e3; }
-.mh-list-time { width: 88px; color: #444746; }
+.mh-list-time { display: flex; width: 88px; flex-direction: column; color: #444746; }
+/* A meeting planned in another zone names its own time under the reader's, as Google Calendar names an event's zone (G7). */
+.mh-list-zone { color: #444746; font-size: 12px; }
 .mh-list-what { display: flex; flex: 1; flex-direction: column; }
 .mh-list-what span, .mh-history small, .mh-people small { color: #444746; font-size: 12px; }
 .mh-calls { max-width: 720px; }

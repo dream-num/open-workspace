@@ -3,6 +3,7 @@ import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/localization";
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
@@ -13,6 +14,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
+import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
@@ -28,7 +30,6 @@ import { Avatar, Card, External, MessageView, type MessageActions, type Translat
 export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">, me: string, t: (id: string) => string) =>
   view.kind === "space" ? view.name : view.people.filter((person) => person.id !== me).map((person) => person.name).join(", ") || t("chat.justYou");
 
-const DAY = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
 const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
 
 function usePending(outbox: ChatStorage["outbox"], conversation: string, user: string, messages: ChatMessage[], thread?: string) {
@@ -58,16 +59,15 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
 }) {
   const t = useT();
   const locale = useLocale();
-  const formatDay = displayDateFormatter(locale, DAY);
+  // The reader's own days, in the zone their settings resolved; the order is the server's for everyone (G7).
+  const breaks = dayBreaks(messages, displayFormats()?.day ?? dayIn(deviceTimeZone()));
   const shown: React.ReactNode[] = [];
-  let day = "";
   let previous: ChatMessage | undefined;
   let marked = false;
   for (const message of messages) {
-    const today = formatDay(message.sentAt);
-    if (today !== day) {
-      day = today;
-      shown.push(<div key={`day-${today}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
+    const today = breaks.get(message.id);
+    if (today) {
+      shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
       previous = undefined;
     }
     if (!marked && unreadFrom !== undefined && message.position > unreadFrom && message.sender.id !== me && !message.notice) {

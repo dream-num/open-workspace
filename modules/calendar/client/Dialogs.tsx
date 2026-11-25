@@ -1,9 +1,10 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TimeZoneId } from "@open-workspace/core/localization";
-import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Scope } from "./api";
+import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope } from "./api";
 import { ScopeDialog } from "./EventDialog";
 import { ownTimeText, whenText } from "./format";
 
@@ -22,6 +23,8 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   const [event, setEvent] = useState<EventView>();
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const [response, setResponse] = useState<Response | undefined>(occurrence.response);
+  const [answering, setAnswering] = useState<Response>();
   useEffect(() => { void calendarApi.event(occurrence.event).then(setEvent, (failure: Error) => setProblem(failure.message)); }, [occurrence.event]);
   const calendar = calendars.find((entry) => entry.id === occurrence.calendar);
   const title = occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
@@ -33,6 +36,20 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
       onDeleted(t("calendar.deleted"));
     } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
   };
+  // Those invited to this occurrence alone are its guests too, and answer for it alone (G7).
+  const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence.recurrenceId)?.attendees ?? [];
+  const guests = event ? [...event.attendees, ...alone.filter((person) => !event.attendees.some((other) => other.id === person.id))] : [];
+  const me = useSession()?.principal?.user.id;
+  const invitedToAll = !occurrence.recurring || Boolean(event?.attendees.some((person) => person.id === me));
+  const respond = async (answer: Response, scope?: Scope) => {
+    setProblem(undefined);
+    try {
+      await calendarApi.respond({ event: occurrence.event, response: answer, ...(scope === "this" ? { recurrenceId: occurrence.recurrenceId } : {}) });
+      setResponse(answer);
+    } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  // Google Calendar asks whether an answer to a repeating event is for this event or all of them.
+  const answer = (choice: Response) => occurrence.recurring && invitedToAll ? setAnswering(choice) : void respond(choice, occurrence.recurring ? "this" : undefined);
   return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
@@ -52,9 +69,9 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     </div>
     {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
-    {event && event.attendees.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
-      <div><span>{t("calendar.guestCount", { count: event.attendees.length })}</span>
-        <ul aria-label={t("calendar.guests")}>{event.attendees.map((person) => <li key={person.id}>{person.name ?? person.id}</li>)}</ul></div>
+    {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
+      <div><span>{t("calendar.guestCount", { count: guests.length })}</span>
+        <ul aria-label={t("calendar.guests")}>{guests.map((person) => <li key={person.id}>{person.name ?? person.id}</li>)}</ul></div>
     </div>}
     {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
       <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
@@ -67,7 +84,14 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     <div className="cal-details-row"><Lock size={20} aria-hidden/>
       <span>{occurrence.busy ? t("calendar.busy") : t("calendar.free")} · {t(`calendar.visibility.${occurrence.visibility}`)}</span>
     </div>
+    {occurrence.invited && <div className="cal-rsvp" role="group" aria-label={t("calendar.going")}>
+      <span>{t("calendar.going")}</span>
+      {(["accepted", "declined", "tentative"] as const).map((choice) => <button key={choice} type="button" className="cal-rsvp-choice" aria-pressed={response === choice}
+        onClick={() => answer(choice)}>{t(`calendar.response.${choice}`)}</button>)}
+    </div>}
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
+    {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
+      onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope); }}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
   </Modal>;
 }

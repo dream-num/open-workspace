@@ -6,17 +6,22 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { exitAddressAllowed, loopbackAddress, type MediaRtpParameters, type MediaSrtpParameters } from "@open-workspace/core/media-service";
 import { RECORDER_RPC, type RecorderManifest, type RecorderObject, type RecorderTrackResult } from "@open-workspace/core/recorder-service";
+import { fileRef } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
-import type { Calls } from "@open-workspace/server-core/calls";
+import type { Calls, OriginSchedule } from "@open-workspace/server-core/calls";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { driveFiling } from "./drive.ts";
 import { RecorderError, recorderClient, type RecorderClient } from "./recorder-client.ts";
-import { inProgress, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
+import { inProgress, type DriveFiling, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
 import { transcriptionAfter } from "./settings.ts";
 
 /*
@@ -40,6 +45,10 @@ import { transcriptionAfter } from "./settings.ts";
  *   was kept; `failed` with none. A finished upload is never `ready` by itself (RAT-21).
  * - Reading, playing, exporting and sharing are each authorized on their own, every time, by the recording's own
  *   access (RTC-027, RTC-041): its owner is whoever started it, and nobody else reads it without a grant.
+ * - With Drive installed, a recording that became `ready` or `partial` is filed in Drive as Google Meet files one, in
+ *   the same task (drive.ts): in its meeting's organizer's "Meet Recordings" folder, owned by the organizer, shared with
+ *   the organizer's invited colleagues when it started within the meeting's scheduled time. From then on its access is
+ *   the Drive file's, and its owner and starter are told. Without Drive, the first point above holds.
  */
 
 /** How long a recorder session's exits go on without a renewal, in seconds. The sweep renews them every `SWEEP_MS`. */
@@ -68,6 +77,12 @@ export interface RecordingServiceOptions {
   events: Pick<Events, "publish">;
   tasks?: Tasks;
   blobs?: BlobStorage;
+  /** Drive's files: where it is there, a finished recording is filed in its organizer's Drive. */
+  documents?: Documents;
+  memberships?: Memberships;
+  notifications?: Notifications;
+  /** What a call's origin says of its organizer, invitees and schedule (CALL_SCHEDULES). */
+  schedule?(workspace: string, origin: { type: string; id: string }, at: number): Promise<OriginSchedule | undefined>;
   log(error: unknown, message: string): void;
   now?: () => number;
   /** Replaces the recorder's client, for tests of this file alone. */
@@ -90,6 +105,9 @@ export function gapsOf(covered: { startMs: number; endMs: number }[], start: num
 export function createRecordings(options: RecordingServiceOptions) {
   const { repository, configuration, permissions, calls, exits, authorization, events, tasks, blobs, log } = options;
   const now = options.now ?? Date.now;
+  const { documents, notifications } = options;
+  const filing = documents && authorization ? driveFiling({ documents, authorization, memberships: options.memberships, now,
+    schedule: async (workspace, origin, at) => options.schedule?.(workspace, origin, at) }) : undefined;
   let cached: { key: string; client: RecorderClient } | undefined;
 
   /** The recorder this deployment has, or nothing: recording is then `not_configured` and calls go on (RTC-059). */
@@ -361,6 +379,8 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   async function finalize(id: string, context: ExecutionContext, signal: AbortSignal) {
     const recording = await repository.get(context.workspace, id);
+    // Finished, it is filed in Drive; a task retried after that failed takes it up there.
+    if (recording && recording.deletedAt === undefined && filed(recording)) return fileInDrive(recording, context);
     if (!recording || recording.deletedAt !== undefined || recording.state !== "finalizing") return { state: recording?.state ?? "deleted" };
     const client = await recorder();
     if (!client) throw new RetryLater("Waiting for the recorder to be configured again.", 60_000, { unavailable: true });
@@ -388,7 +408,38 @@ export function createRecordings(options: RecordingServiceOptions) {
     }
     const result = await conclude(recording, final.manifest, kept);
     await client.call("session.discard", { recordingId: id }).catch(() => undefined);
-    return result;
+    const concluded = await repository.get(context.workspace, id);
+    return concluded && filed(concluded) ? fileInDrive(concluded, context) : result;
+  }
+
+  /** Whether a recording is still to be filed in Drive: one that was kept, where Drive is installed, and only once. */
+  const filed = (recording: RecordingRecord) => !!filing && !recording.drive && (recording.state === "ready" || recording.state === "partial");
+
+  /**
+   * Files a finished recording in its organizer's Drive and shares it (drive.ts), then says so: the event, and a
+   * notification to its owner and its starter, as Google Meet mails them the link, in the transaction that keeps it.
+   */
+  async function fileInDrive(recording: RecordingRecord, context: ExecutionContext) {
+    const drive: DriveFiling = await filing!.file(recording);
+    for (;;) {
+      const fresh = await repository.get(recording.workspace, recording.id);
+      if (!fresh || fresh.deletedAt !== undefined || fresh.drive) return { state: fresh?.state ?? "deleted" };
+      const next: RecordingRecord = { ...fresh, drive, revision: fresh.revision + 1, updatedAt: now() };
+      const saved = await repository.atomically(async (store) => {
+        if (!await store.put(next, fresh.revision)) return false;
+        await events.publish(context, "recording.recording.filed", { recording: next.id, call: next.call, file: drive.file, owner: drive.owner, scheduled: drive.scheduled,
+          shared: drive.shared.length, revision: next.revision }, { subject: next.id });
+        if (notifications) {
+          await notifications.notify(context, {
+            recipients: [...new Set([drive.owner, next.startedBy.id])], includeActor: true, app: "recording", category: "recording", key: `recording:${next.id}:filed`,
+            actor: context.actor.id, link: `/#/file/${encodeURIComponent(drive.file)}`, resource: { type: RECORDING_TYPE, id: next.id },
+            title: next.title ? { id: "recording.notify.filed", params: { title: next.title, owner: { person: drive.owner } } } : { id: "recording.notify.filedUntitled", params: { owner: { person: drive.owner } } },
+          });
+        }
+        return true;
+      });
+      if (saved) return { state: next.state };
+    }
   }
 
   /** Copies one object of the recorder into this workspace's store, believing its bytes only when their digest is the signed one (RTC-040). */
@@ -457,6 +508,16 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   // ---- Reading, playing, exporting, sharing, deleting ----
 
+  type Rights = RecordingView["you"];
+  const rightsOf = (you: { role?: Role; owner: boolean }): Rights => ({
+    ...(you.owner ? { role: "owner" as const } : you.role && you.role !== "commenter" ? { role: you.role } : {}),
+    read: atLeast(you.role, "viewer"), export: atLeast(you.role, "editor"), share: atLeast(you.role, "manager"), delete: you.owner,
+  });
+  /** What the caller may do with it: by its Drive file once filed there, else by its own access. */
+  async function rightsOn(context: ExecutionContext, recording: RecordingRecord): Promise<Rights> {
+    if (recording.drive && filing) return await filing.rights(context, recording.drive) ?? { read: false, export: false, share: false, delete: false };
+    return rightsOf(await roleOn(context, recording));
+  }
   async function roleOn(context: ExecutionContext, recording: RecordingRecord): Promise<{ role?: Role; owner: boolean }> {
     if (!authorization) return { owner: recording.startedBy.id === context.actor.id, ...(recording.startedBy.id === context.actor.id ? { role: "manager" as Role } : {}) };
     try {
@@ -464,7 +525,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       return { role: reach.role, owner: reach.owner };
     } catch { return { owner: false }; }
   }
-  function viewOf(recording: RecordingRecord, you: { role?: Role; owner: boolean }): RecordingView {
+  function viewOf(recording: RecordingRecord, you: Rights): RecordingView {
     return {
       id: recording.id, callId: recording.call, mode: recording.mode, state: recording.state, revision: recording.revision, workspace: recording.workspace,
       origin: recording.origin, ...(recording.title ? { title: recording.title } : {}), startedBy: recording.startedBy, requestedAt: recording.requestedAt,
@@ -475,8 +536,8 @@ export function createRecordings(options: RecordingServiceOptions) {
       marks: recording.marks,
       objects: recording.objects.map(({ key: _key, ...object }): RecordingObject => object),
       ...(recording.task ? { task: recording.task } : {}), ...(recording.transcription ? { transcription: recording.transcription } : {}),
-      you: { ...(you.owner ? { role: "owner" as const } : you.role && you.role !== "commenter" ? { role: you.role } : {}),
-        read: atLeast(you.role, "viewer"), export: atLeast(you.role, "editor"), share: atLeast(you.role, "manager"), delete: you.owner },
+      ...(recording.drive ? { drive: { file: recording.drive.file, owner: recording.drive.owner, scheduled: recording.drive.scheduled } } : {}),
+      you,
     };
   }
   async function readable(context: ExecutionContext, id: string, action: "recording.read" | "recording.export" | "recording.share" = "recording.read") {
@@ -488,7 +549,7 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   async function get(context: ExecutionContext, id: string) {
     const recording = await readable(context, id);
-    return viewOf(recording, await roleOn(context, recording));
+    return viewOf(recording, await rightsOn(context, recording));
   }
 
   async function list(context: ExecutionContext, input: { call?: string; origin?: { type: string; id: string }; limit?: number }) {
@@ -497,12 +558,23 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (input.call) ids = [input.call];
     else if (input.origin && calls) ids = (await calls.history(context.workspace, input.origin, limit)).map((call) => call.id);
     if (!ids.length) return { recordings: [] };
-    const found = await repository.ofCalls(context.workspace, ids, limit);
-    if (!authorization) return { recordings: found.filter((recording) => recording.startedBy.id === context.actor.id).map((recording) => viewOf(recording, { owner: true, role: "manager" })) };
-    const placements = new Map(found.map((recording) => [recording.id, { owner: recording.startedBy.id, parents: [] as string[] }]));
-    const reach = await authorization.reach(context, RECORDING_TYPE, placements);
-    return { recordings: found.filter((recording) => reach.has(recording.id) && atLeast(reach.get(recording.id)!.role, "viewer"))
-      .map((recording) => viewOf(recording, { role: reach.get(recording.id)!.role, owner: reach.get(recording.id)!.owner })) };
+    const all = await repository.ofCalls(context.workspace, ids, limit);
+    // A recording filed in Drive is listed for whoever may read its Drive file, as Drive would list it.
+    const inDrive = filing ? all.filter((recording) => recording.drive) : [];
+    const fromDrive = new Map<string, Rights>();
+    for (const recording of inDrive) {
+      const rights = await filing!.rights(context, recording.drive!);
+      if (rights) fromDrive.set(recording.id, rights);
+    }
+    const found = all.filter((recording) => !inDrive.includes(recording));
+    const own = async (): Promise<Map<string, Rights>> => {
+      if (!authorization) return new Map(found.filter((recording) => recording.startedBy.id === context.actor.id).map((recording) => [recording.id, rightsOf({ owner: true, role: "manager" })]));
+      const placements = new Map(found.map((recording) => [recording.id, { owner: recording.startedBy.id, parents: [] as string[] }]));
+      const reach = await authorization.reach(context, RECORDING_TYPE, placements);
+      return new Map([...reach].filter(([, entry]) => atLeast(entry.role, "viewer")).map(([id, entry]) => [id, rightsOf({ role: entry.role, owner: entry.owner })]));
+    };
+    const rights = new Map([...await own(), ...fromDrive]);
+    return { recordings: all.filter((recording) => rights.has(recording.id)).map((recording) => viewOf(recording, rights.get(recording.id)!)) };
   }
 
   /** The object a player or a download reads, after the right to it is asked again now (RTC-041): never a lasting address. */
@@ -523,7 +595,8 @@ export function createRecordings(options: RecordingServiceOptions) {
   async function share(context: ExecutionContext, id: string, user: string, role: "viewer" | "editor" | "manager") {
     const recording = await readable(context, id, "recording.share");
     if (!authorization) throw new WorkspaceError("not_configured", "Sharing needs the authorization module.");
-    await authorization.grant(context, ref(recording.workspace, recording.id), { kind: "user", id: user }, role);
+    // Filed in Drive, it is shared as its Drive file is, by Drive's rules.
+    await authorization.grant(context, recording.drive && filing ? fileRef(recording.workspace, recording.drive.file) : ref(recording.workspace, recording.id), { kind: "user", id: user }, role);
     await events.publish(context, "recording.recording.shared", { recording: recording.id, call: recording.call, user, role }, { subject: recording.id });
     return get(context, id);
   }
@@ -550,8 +623,8 @@ export function createRecordings(options: RecordingServiceOptions) {
     const recording = await repository.get(context.workspace, id);
     if (!recording || recording.deletedAt !== undefined) throw notFound();
     await permissions.artifact(context, ref(context.workspace, id), "recording.read");
-    const you = await roleOn(context, recording);
-    if (!you.owner) throw new WorkspaceError("forbidden", "Only the recording's owner can delete it.");
+    const you = await rightsOn(context, recording);
+    if (!you.delete) throw new WorkspaceError("forbidden", "Only the recording's owner can delete it.");
     await remove(recording, "deleted", context);
     return { deleted: true };
   }
@@ -582,8 +655,9 @@ export function createRecordings(options: RecordingServiceOptions) {
     async placement(workspace: string, id: string) {
       const recording = await repository.get(workspace, id);
       if (!recording || recording.deletedAt !== undefined) return undefined;
-      return { resource: ref(workspace, id), callId: recording.call, owner: recording.startedBy.id, revision: recording.revision,
-        source: { workspace, type: recording.origin.type, id: recording.origin.id } };
+      const inDrive = recording.drive && filing ? recording.drive : undefined;
+      return { resource: ref(workspace, id), callId: recording.call, owner: inDrive?.owner ?? recording.startedBy.id, revision: recording.revision,
+        source: { workspace, type: recording.origin.type, id: recording.origin.id }, ...(inDrive ? { file: inDrive.file } : {}) };
     },
     async idle() { await Promise.all([...following.values()]); },
   };

@@ -311,7 +311,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
   const cluster = createClusterService({
-    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version: release, features,
+    repository: database.cluster, audit: database.work.audit, events, notices, sealer: keys, version: release, features,
     stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node,
     handOver: handOver(config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
     release: async (node, at) => await database.work.tasks.releaseHeld(`${node}/`, at),

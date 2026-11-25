@@ -1,4 +1,5 @@
 import { INTERFACE_CONTRACT, type InterfacePack } from "@open-workspace/client-core/interface";
+import { tokens } from "./tokens";
 
 /**
  * The default interface pack: Google Workspace's look, as measured in docs/ui/. It brings the token set
@@ -15,9 +16,5 @@ export const google: InterfacePack = {
   version: "1.0.0",
   contract: INTERFACE_CONTRACT,
   reference: "docs/ui/",
-  // The contexts of `tokens/theme.resolver.json`; interfaces/tools/tokens.mjs checks that they agree.
-  tokens: {
-    stylesheet: "tokens.css",
-    contexts: { theme: ["light", "dark"], shape: ["default", "soft", "square"], font: ["default", "system", "serif"] },
-  },
+  tokens,
 };

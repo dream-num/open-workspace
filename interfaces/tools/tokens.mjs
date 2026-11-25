@@ -239,9 +239,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   }
   // The pack names the contexts its token set has (U2); they are the resolver's.
-  const { google } = await import("../google/index.ts");
-  if (JSON.stringify(google.tokens.contexts) !== JSON.stringify(tokenContexts())) {
-    console.error(`interfaces/google/index.ts lists the token contexts ${JSON.stringify(google.tokens.contexts)}; the token set has ${JSON.stringify(tokenContexts())}.`);
+  const { tokens } = await import("../google/tokens.ts");
+  if (JSON.stringify(tokens.contexts) !== JSON.stringify(tokenContexts())) {
+    console.error(`interfaces/google/tokens.ts lists the token contexts ${JSON.stringify(tokens.contexts)}; the token set has ${JSON.stringify(tokenContexts())}.`);
     process.exitCode = 1;
   }
   if (!process.exitCode) console.log(`Design tokens: ${pairs.length} text contrasts pass in light and dark.`);

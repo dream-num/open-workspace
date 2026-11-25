@@ -18,6 +18,7 @@ export default {
   "notifications.unreadOnly": "Unread",
   "notifications.source.office": "Comments in documents",
   "notifications.source.notifications": "Test notifications",
+  "notifications.source.notices": "Notices from your organization",
   "notifications.desktop.title": "Desktop notifications",
   "notifications.desktop.label": "Show notifications on the desktop",
   "notifications.desktop.note": "This browser shows each new notification while the workspace is open in it.",

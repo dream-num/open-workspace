@@ -148,7 +148,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (input.mode === "direct" && ids.length !== 1) throw new WorkspaceError("invalid_input", "A direct call needs exactly one other person.");
     // Display names can be fetched ahead of the transaction. Membership itself is checked again under the write lock.
     const people = new Map((await directory.people(ctx.workspace, ids)).map(p => [p.id, p.name]));
-    return repository.atomically(async store => {
+    return repository.atomically(ctx.workspace, async store => {
       const at = now(), id = randomUUID();
       const key = input.operationId ?? ctx.idempotencyKey;
       const operationId = key && createHash("sha256").update(JSON.stringify([ctx.actor.id, ctx.delegation?.client, ctx.delegation?.grant, input.origin, key])).digest("hex");
@@ -257,7 +257,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     else c.emptySince ??= now();
   }
   async function leave(ctx: ExecutionContext, id: string, endpointId?: string) {
-    return repository.atomically(async store => {
+    return repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       if (callOver(c.state)) return callView(c);
       const endpoints = await store.endpoints(ctx.workspace, id);
@@ -286,7 +286,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     return c;
   }
   async function moderate(ctx: ExecutionContext, id: string, participantId: string, action: "admit" | "deny" | "remove" | "restrict", stop: ("audio" | "video" | "screen")[] = []) {
-    return repository.atomically(async store => {
+    return repository.atomically(ctx.workspace, async store => {
       const c = await host(store, ctx, id);
       const p = await store.participant(ctx.workspace, participantId);
       if (!p || p.call !== id) throw hidden();
@@ -318,7 +318,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return participantView(next, await store.endpoints(ctx.workspace, id));
     });
   }
-  const answerInvitation = (ctx: ExecutionContext, id: string, accept: boolean, options: JoinCall) => repository.atomically(async store => {
+  const answerInvitation = (ctx: ExecutionContext, id: string, accept: boolean, options: JoinCall) => repository.atomically(ctx.workspace, async store => {
     const c = await readCall(store, ctx, id);
     if (accept) return enter(store, ctx, c, options, true);
     if (!await visibleParticipant(store, ctx, c)) throw hidden();
@@ -343,7 +343,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     admit: (ctx, id, participant, admit) => moderate(ctx, id, participant, admit ? "admit" : "deny"),
     remove: (ctx, id, participant) => moderate(ctx, id, participant, "remove"),
     restrict: (ctx, id, participant, stop) => moderate(ctx, id, participant, "restrict", stop),
-    update: (ctx, id, changes) => repository.atomically(async store => {
+    update: (ctx, id, changes) => repository.atomically(ctx.workspace, async store => {
       const c = await host(store, ctx, id);
       const policy = { ...c.policy, ...changes, publish: { ...c.policy.publish, ...changes.publish } };
       if (JSON.stringify(policy) === JSON.stringify(c.policy)) return callView(c);
@@ -353,12 +353,12 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return callView(changed);
     }),
     // The room is placed and the grant made after the join is committed: no request to the media service holds the database.
-    join: async (ctx, id, options = {}) => attach(ctx, await repository.atomically(async store => enter(store, ctx, await readCall(store, ctx, id), options, false))),
+    join: async (ctx, id, options = {}) => attach(ctx, await repository.atomically(ctx.workspace, async store => enter(store, ctx, await readCall(store, ctx, id), options, false))),
     answer: async (ctx, id, accept, options = {}) => {
       const answer = await answerInvitation(ctx, id, accept, options);
       return "declined" in answer ? answer : attach(ctx, answer);
     },
-    unstop: (ctx, id, kind) => repository.atomically(async store => {
+    unstop: (ctx, id, kind) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       if (callOver(c.state) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "Join the call first.");
       if (!p.stopped[kind]) return;
@@ -369,7 +369,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       await store.putCall(changed);
       await emit(ctx, "rtc.call.changed", id, { policyRevision: changed.policyRevision });
     }),
-    hand: (ctx, id, raised) => repository.atomically(async store => {
+    hand: (ctx, id, raised) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       if (callOver(c.state) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "Join the call before raising your hand.");
       if ((p.hand !== undefined) !== raised) {
@@ -380,7 +380,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       return participantView(p, await store.endpoints(ctx.workspace, id));
     }),
-    end: (ctx, id) => repository.atomically(async store => {
+    end: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       if (!hosts(p.role) || (p.admission !== "admitted" && ctx.actor.id !== c.createdBy)) throw new WorkspaceError("forbidden", "A host can end this call for everyone.");
       return callView(await finish(store, ctx, c, "ended"));
@@ -390,16 +390,16 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return c && !callOver(c.state) ? callView(c) : undefined;
     },
     history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(callView),
-    get: (ctx, id) => repository.atomically(async store => {
+    get: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
       return c && await visibleParticipant(store, ctx, c) ? callView(c) : undefined;
     }),
-    list: (ctx, limit) => repository.atomically(async store => {
+    list: (ctx, limit) => repository.atomically(ctx.workspace, async store => {
       const result: CallView[] = [];
       for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await visibleParticipant(store, ctx, c)) result.push(callView(c));
       return result;
     }),
-    ringing: (ctx) => repository.atomically(async store => {
+    ringing: (ctx) => repository.atomically(ctx.workspace, async store => {
       const result: InvitationView[] = [];
       for (const i of await store.invitationsFor(ctx.workspace, ctx.actor.id, ["offered"])) {
         if (i.expiresAt <= now()) continue;
@@ -408,17 +408,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       return result;
     }),
-    participant: (ctx, id) => repository.atomically(async store => {
+    participant: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const c = await store.call(ctx.workspace, id);
       const p = c && await visibleParticipant(store, ctx, c);
       return p && participantView(p, await store.endpoints(ctx.workspace, id));
     }),
-    invitations: (ctx, id) => repository.atomically(async store => {
+    invitations: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       const invitations = await store.invitations(ctx.workspace, id);
       return invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView);
     }),
-    snapshot: (ctx, id) => repository.atomically(async store => {
+    snapshot: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);
       const endpoints = await store.endpoints(ctx.workspace, id);
       const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
@@ -428,7 +428,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
     }),
     async revisit(ctx, origin) {
-      await repository.atomically(async store => {
+      await repository.atomically(ctx.workspace, async store => {
         const [c] = await store.callsOf(ctx.workspace, origin.type, origin.id, 1);
         if (!c || callOver(c.state)) return;
         let policyChanged = false;
@@ -477,7 +477,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         }
       });
     },
-    authorize: (workspace, id) => repository.atomically(async store => {
+    authorize: (workspace, id) => repository.atomically(workspace, async store => {
       const c = await store.call(workspace, id);
       if (!c || callOver(c.state)) return [];
       const ctx = systemContext(workspace);
@@ -521,7 +521,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return gone;
     }),
     authority: {
-      membership: (workspace, id, user, context) => repository.atomically(async store => {
+      membership: (workspace, id, user, context) => repository.atomically(workspace, async store => {
         const c = await store.call(workspace, id);
         const p = await store.participantOf(workspace, id, user);
         if (!c || callOver(c.state) || !p || p.admission !== "admitted") return undefined;

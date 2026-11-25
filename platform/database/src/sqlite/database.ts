@@ -83,7 +83,13 @@ function transaction<T>(database: SqliteDatabase, work: (state: Transaction) => 
 /** A repository's methods as the driver runs them: asked once, answered at once. */
 /** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
 type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => O : never };
-interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
+/** `atomically(change)`, or `atomically(parts, change)` for a store whose transactions name the parts they reach. */
+interface Atomic { atomically(...input: never[]): Promise<unknown> }
+/**
+ * The work of `atomically(change)` or `atomically(parts, change)`. The parts a transaction names order PostgreSQL's
+ * transactions (decision 0068); here every writer takes turns with every other, so they change nothing.
+ */
+const changeOf = <R>(input: readonly unknown[]) => input[input.length - 1] as (store: R) => Promise<unknown>;
 
 /**
  * Makes a module's repository from its statements. A call takes a turn of its own. `atomically` takes one turn
@@ -94,7 +100,7 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  * kept together. Outside every transaction they work as any repository does.
  * `readJoins`: only the named reads may also join inside an explicit transaction read scope.
  */
-export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>, options: {
+export function repositoryOf<R extends Atomic>(database: SqliteDatabase, statements: Statements<R>, options: {
   joins?: boolean;
   /** Methods that participate in the calling module’s transaction, e.g. binding a folder created by Drive. */
   joinMethods?: readonly Extract<keyof Statements<R>, string>[];
@@ -111,11 +117,11 @@ export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, stat
     };
     const inside: R = {
       ...methods(async (_name, work) => { during(); return work(); }),
-      async atomically(change: (store: R) => Promise<unknown>) { during(); return change(inside); },
+      async atomically(...input: unknown[]) { during(); return changeOf<R>(input)(inside); },
     } as unknown as R;
     return inside;
   }
-  const begin = (change: (store: R) => Promise<unknown>) => transaction(database, (state) => change(insideOf(state)));
+  const begin = (...input: unknown[]) => transaction(database, (state) => changeOf<R>(input)(insideOf(state)));
   if (options.joins) {
     const current = () => {
       const state = transacting.getStore();
@@ -123,9 +129,9 @@ export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, stat
     };
     return {
       ...methods((_name, work) => current() ? Promise.resolve().then(work) : inTurn(database, work)),
-      atomically: (change: (store: R) => Promise<unknown>) => {
+      atomically: (...input: unknown[]) => {
         const state = current();
-        return state ? change(insideOf(state)) : begin(change);
+        return state ? changeOf<R>(input)(insideOf(state)) : begin(...input);
       },
     } as unknown as R;
   }

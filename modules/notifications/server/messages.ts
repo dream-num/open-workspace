@@ -14,4 +14,8 @@ export default {
   "notifications.test.body": "Sent {time}. This device is set up when it shows here.",
   "notifications.mail.open": "Open it: {link}",
   "notifications.mail.footer": "You get this mail because the workspace tells you about it. Change what you are told under Notifications in the workspace.",
+  "notifications.notice.title": "{organization}: {title}",
+  "notifications.notice.body": "{text}",
+  "notifications.outbound.test.subject": "Test message from {organization}",
+  "notifications.outbound.test.text": "This message was sent to check how the workspace of {organization} sends its mail. It left from {from} {route, select, server {through the organization's own mail server} other {through the SMTP relay {host}}}.\n\nIf it reached you, the workspace's invitations, notification mail and notices reach people the same way. Nothing else needs to be done.",
 } satisfies Record<string, string>;

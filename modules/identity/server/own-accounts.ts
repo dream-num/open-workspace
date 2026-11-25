@@ -373,7 +373,9 @@ export function ownAccounts(options: OwnAccountsOptions) {
         await admit([named, addressKey(request.ip)], now);
         // Counted like a failure, so that nobody is sent a flood of mail.
         await limits.fail(named, request.ip, now);
-        const account = mail && email ? await repository.ownAccount(email) : undefined;
+        // The port is always there once a module provides it; whether mail actually leaves is what `ready` says.
+        const sends = Boolean(mail) && (await mail!.ready?.() ?? true);
+        const account = sends && email ? await repository.ownAccount(email) : undefined;
         if (account && mail && !(await ownSignInRefused(account.userId))) {
           const token = random();
           const minutes = await setting<number>("identity.recoveryLinkMinutes", 60);
@@ -384,7 +386,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
           }).catch(() => undefined);
         }
         reply.code(202);
-        return { mail: Boolean(mail) };
+        return { mail: sends };
       });
 
     route<{ token?: unknown }>("POST", accountRoutes.link, "What a link is for",

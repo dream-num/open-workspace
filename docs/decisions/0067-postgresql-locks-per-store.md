@@ -1,6 +1,6 @@
 # 0067 PostgreSQL's transactions take turns by store, and the outbox's readers wait behind what is still being published
 
-Date: 2026-11-25. Status: accepted, by the owner's request of that day that the lead write it. Supersedes the second item of [decision 0010](0010-postgresql-in-practice.md) and the second item of [decision 0037](0037-live-channel.md); the rest of both stands.
+Date: 2026-11-25. Status: accepted, by the owner's request of that day that the lead write it. Supersedes the second item of [decision 0010](0010-postgresql-in-practice.md) and the second item of [decision 0037](0037-live-channel.md); the rest of both stands. Its last consequence, that finer locks than a store are not taken, is superseded by [decision 0068](0068-chat-locks-per-organization-taken-at-start.md): Chat's transactions take turns by organization, with those locks taken when a transaction begins.
 
 ## Context
 

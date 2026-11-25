@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
@@ -91,9 +92,23 @@ interface QueuedRecipient {
     errorType?: string; errorMessage?: string | null;
   };
 }
-interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; recipients?: Record<string, QueuedRecipient> }
+interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; envId?: string | null; recipients?: Record<string, QueuedRecipient> }
 /** How long after a submission its message may appear in the queue, to join the two by sender, recipients and time. */
 const QUEUE_WINDOW_MS = 15 * 60_000;
+
+/** A submission's envelope as JMAP gives it back (RFC 8621, section 7). */
+interface JmapEnvelope { mailFrom?: { email?: string; parameters?: Record<string, string | null> | null }; rcptTo?: { email: string }[] }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The envelope id a send is submitted with (RFC 3461's ENVID, MAIL-031): the send's own id where it is one the
+ * workspace could have made, a UUID, and otherwise a new random UUID kept with the send's outcome. A send's id may be
+ * chosen by its caller and could name a person or a subject, and the ENVID travels with the message to every server
+ * on its way and comes back in delivery status notifications (Original-Envelope-Id), so it is never anything but an
+ * opaque id. A UUID is also within the 100 characters of xtext RFC 3461 allows, with no character to encode.
+ */
+export function envIdOf(send: string) {
+  return UUID.test(send) ? send : randomUUID();
+}
 
 /**
  * What Stalwart's queue says of each recipient of one message (MAIL-031): the tries, the next one, the server that
@@ -312,7 +327,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         ["EmailSubmission/query", { accountId: where.own, filter: { emailIds: [emailId] }, limit: 1 }, "q"],
         ["EmailSubmission/get", { accountId: where.own, "#ids": { resultOf: "q", name: "EmailSubmission/query", path: "/ids" } }, "g"],
       ], [MAIL, SUBMISSION]);
-      return (result(responses, "g", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+      return (result(responses, "g", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery>; envelope?: JmapEnvelope | null }[])[0];
     } catch {
       return undefined;
     }
@@ -322,22 +337,27 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   const admin = (methodCalls: Invocation[]) => call(connection.user, "/jmap/", [STALWART], methodCalls);
 
   /**
-   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). The queue names no
-   * Message-ID, so a submission is joined to it by its envelope: the same sender, recipients among the submission's,
-   * and made within QUEUE_WINDOW_MS of it; two such entries are left alone rather than guessed between. Nothing when
-   * the instance's administrator may not read the queue or its release has none.
+   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). A send submitted with an
+   * envelope id (ENVID, RFC 3461) is joined by it exactly: Stalwart keeps it as the entry's `envId`. The queue names no
+   * Message-ID, so a send made before the workspace gave one is joined by its envelope instead: the same sender,
+   * recipients among the submission's, made within QUEUE_WINDOW_MS of it, and no envelope id of its own (an entry with
+   * one belongs to a send joined by it); two such entries are left alone rather than guessed between. Nothing when the
+   * instance's administrator may not read the queue or its release has none.
    */
-  async function queueEntryOf(sender: string, recipients: string[], sentAt: number): Promise<QueuedMessage | undefined> {
+  async function queueEntryOf(sender: string, recipients: string[], sentAt: number, envId?: string): Promise<QueuedMessage | undefined> {
     try {
       const responses = await admin([
         ["x:QueuedMessage/query", { filter: { returnPath: sender }, limit: 50 }, "q"],
-        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "recipients"] }, "g"],
+        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "envId", "recipients"] }, "g"],
       ]);
+      const list = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => (entry.returnPath ?? sender).toLowerCase() === sender);
+      if (envId) return list.find((entry) => entry.envId === envId);
+      if (!Number.isFinite(sentAt)) return undefined;
       const wanted = new Set(recipients);
-      const found = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => {
+      const found = list.filter((entry) => {
         const created = Date.parse(entry.createdAt ?? "");
         const queued = Object.keys(entry.recipients ?? {}).map((address) => address.toLowerCase());
-        return (entry.returnPath ?? sender).toLowerCase() === sender && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
+        return !entry.envId && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
           && queued.length > 0 && queued.every((address) => wanted.has(address));
       });
       return found.length === 1 ? found[0] : undefined;
@@ -564,6 +584,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
      * kept. Sent as a shared mailbox, it is submitted from the member's own account, which Stalwart lets members do,
      * and then moved into the shared mailbox's Sent, since Stalwart keeps it only in the member's (MAIL-024).
      * With `retry`, the Message-ID is looked for first, so that a send that timed out is never delivered twice.
+     * The submission's envelope carries an envelope id (ENVID, see envIdOf) by which its entry in Stalwart's queue is
+     * found later (MAIL-031); the outcome keeps it.
      */
     async send(mailbox: string | MailboxAccess, message: OutgoingMessage, options: { retry?: boolean } = {}): Promise<SendOutcome> {
       const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
@@ -580,8 +602,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           const first = await submissionOf(own, mine.find((email) => !email.draft)?.id);
           if (shared && !filed.length) await fileInShared(where, submitted.id);
           const local = await localDomains();
+          // The first attempt's own envelope id, where it gave one: the queue knows the message by that.
+          const firstEnvId = first?.envelope?.mailFrom?.parameters?.ENVID;
           return {
-            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), state: "submitted", found: true,
+            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), ...(firstEnvId ? { envId: firstEnvId } : {}), state: "submitted", found: true,
             recipients: recipients.map((address) => {
               const delivery = deliveryOf(first?.deliveryStatus?.[address], local.has(domainOf(address)));
               return { address, state: "accepted" as const, ...(first?.deliveryStatus?.[address]?.smtpReply ? { reply: first.deliveryStatus[address].smtpReply } : {}), ...(delivery ? { status: delivery.status } : {}) };
@@ -606,6 +630,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         else files.push(file);
       }
       // A forwarded file lives in the shared mailbox's account: the member's account needs its own handle on it.
+      const envId = envIdOf(message.send);
       const borrowed = shared ? (message.attachments ?? []).filter((file): file is MailAttachment => !("bytes" in file)).map((file) => file.blobId) : [];
       if (borrowed.length) await jmap(own, [["Blob/copy", { fromAccountId: where.accountId, accountId: where.own, blobIds: borrowed }, "b"]]);
       const responses = await jmap(own, [
@@ -619,7 +644,11 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           ...(files.length ? { attachments: files.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
         } } }, "e"],
         ["EmailSubmission/set", {
-          accountId: where.own, create: { submission: { identityId: identity, emailId: "#draft" } },
+          accountId: where.own, create: { submission: {
+            identityId: identity, emailId: "#draft",
+            // Given whole, since an envelope names its recipients too: the same as the message's, each once (RFC 8621, section 7).
+            envelope: { mailFrom: { email: message.from.toLowerCase(), parameters: { ENVID: envId } }, rcptTo: [...new Set(recipients)].map((email) => ({ email, parameters: null })) },
+          } },
           onSuccessUpdateEmail: { "#submission": { [`mailboxIds/${drafts}`]: null, ...(sent ? { [`mailboxIds/${sent}`]: true } : {}), "keywords/$draft": null } },
         }, "s"],
       ], [MAIL, SUBMISSION]);
@@ -645,28 +674,28 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       });
       const accepted = outcomes.filter((outcome) => outcome.state === "accepted").length;
       return {
-        send: message.send, messageId: message.messageId, ...(created ? { submission: created.id } : {}),
+        send: message.send, messageId: message.messageId, ...(created ? { submission: created.id, envId } : {}),
         state: accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused", recipients: outcomes,
       };
     },
     /**
      * Each recipient's delivery of a submission now (E4; RFC 8621, section 7): the instance updates a submission's
      * delivery status as its queue works. While the message is still in the instance's queue, the queue adds how many
-     * times it tried, when it tries next and the server that answered (MAIL-031). Nothing when the instance no longer
-     * keeps the submission.
+     * times it tried, when it tries next and the server that answered (MAIL-031), found by the send's envelope id where
+     * it was submitted with one. Nothing when the instance no longer keeps the submission.
      */
-    async delivery(access: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined> {
+    async delivery(access: MailboxAccess, submission: string, envId?: string): Promise<ReportedDelivery[] | undefined> {
       const where = await reach(access);
       const own = { ...where, accountId: where.own };
       const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as {
-        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: { mailFrom?: { email?: string } } | null;
+        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: JmapEnvelope | null;
       }[])[0];
       if (!found?.deliveryStatus) return undefined;
       const local = await localDomains();
       const recipients = Object.keys(found.deliveryStatus).map((recipient) => recipient.toLowerCase());
       const sentAt = Date.parse(found.sendAt ?? "");
       const sender = (found.envelope?.mailFrom?.email ?? access.address).trim().toLowerCase();
-      const queued = Number.isFinite(sentAt) ? await queueEntryOf(sender, recipients, sentAt) : undefined;
+      const queued = await queueEntryOf(sender, recipients, sentAt, envId);
       return Object.entries(found.deliveryStatus).map(([address, entry]) => {
         const recipient = address.toLowerCase();
         const isLocal = local.has(domainOf(recipient));
@@ -731,8 +760,133 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!members.length) return;
       await admin([["x:Account/set", { update: Object.fromEntries(members.map((entry) => [entry.id, { [`memberGroupIds/${group.id}`]: null }])) }, "u"]]);
     },
+    /**
+     * Submits one message the workspace sends of its own accord (K3's route through the organization's own mail
+     * server; modules/mail/DESIGN.md, "Workspace mail through Stalwart"). It is sent from the account at the sender's
+     * address, made on the instance as one nobody signs in to where the instance holds the domain and no account
+     * there yet, and reached with the master login like any other. The message is written in that account's Drafts and
+     * submitted in one request with an envelope id (ENVID, RFC 3461, as E4's sends; a random UUID, since such a message
+     * has no send of its own), and destroyed once submitted: it may carry a single-use link, which no mailbox keeps.
+     * A refusal that will not change (the address, the recipient, the message) is a WorkspaceError; a server that
+     * does not answer, or one that refuses for now, is a plain Error, so that whoever queued it tries again.
+     */
+    async submitOwn(message: OwnMessage): Promise<{ submission: string; envId: string }> {
+      const sender = message.from.address.trim().toLowerCase();
+      const to = message.to.trim().toLowerCase();
+      await senderAccount(sender);
+      const current = await session(sender);
+      const where = { login: sender, session: current, accountId: current.accountId, own: current.accountId };
+      const { drafts } = await folders(where);
+      if (!drafts) throw unavailable(`The mailbox ${sender} has no Drafts folder to send from.`);
+      const identities = result(await jmap(where, [["Identity/get", { accountId: where.own, ids: null }, "i"]], [MAIL, SUBMISSION]), "i").list as { id: string; email: string }[];
+      let identity = identities.find((entry) => entry.email.toLowerCase() === sender)?.id;
+      if (!identity) {
+        const made = result(await jmap(where, [["Identity/set", { accountId: where.own, create: { own: { email: sender, name: message.from.name ?? "" } } }, "n"]], [MAIL, SUBMISSION]), "n") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
+        identity = made.created?.own?.id;
+        if (!identity) throw new WorkspaceError("precondition_failed", `The mail server does not let ${sender} send as itself: ${made.notCreated?.own?.description ?? made.notCreated?.own?.type ?? "no identity"}.`);
+      }
+      const envId = randomUUID();
+      const text = { partId: "text", type: "text/plain", ...(message.language ? { language: [message.language] } : {}) };
+      // An invitation goes as mail programs expect one: its text beside an iCalendar part with its iTIP method (RFC 6047).
+      const body = message.calendar
+        ? { bodyStructure: { type: "multipart/alternative", subParts: [text, { partId: "calendar", "header:Content-Type": `text/calendar; charset=UTF-8; method=${message.calendar.method}` }] } }
+        : { textBody: [text] };
+      const responses = await jmap(where, [
+        ["Email/set", { accountId: where.own, create: { own: {
+          mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },
+          from: [{ email: sender, ...(message.from.name ? { name: message.from.name } : {}) }], to: [{ email: to }], subject: message.subject,
+          messageId: [`${randomUUID()}@${domainOf(sender)}`],
+          // Sent by the workspace, not by a person: nobody's auto-reply answers it (RFC 3834).
+          "header:Auto-Submitted:asText": "auto-generated",
+          bodyValues: { text: { value: message.text }, ...(message.calendar ? { calendar: { value: message.calendar.content } } : {}) }, ...body,
+        } } }, "e"],
+        ["EmailSubmission/set", {
+          accountId: where.own, create: { submission: {
+            identityId: identity, emailId: "#own",
+            envelope: { mailFrom: { email: sender, parameters: { ENVID: envId } }, rcptTo: [{ email: to, parameters: null }] },
+          } },
+          onSuccessDestroyEmail: ["#submission"],
+        }, "s"],
+      ], [MAIL, SUBMISSION]);
+      const draft = result(responses, "e", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
+      if (draft.notCreated?.own) throw new WorkspaceError("precondition_failed", `The mail server would not take the message: ${draft.notCreated.own.description ?? draft.notCreated.own.type}.`);
+      const submitted = result(responses, "s", "EmailSubmission/set") as {
+        created?: Record<string, { id: string; deliveryStatus?: Record<string, JmapDelivery> }>;
+        notCreated?: Record<string, { type: string; description?: string }>;
+      };
+      const created = submitted.created?.submission;
+      if (!created) {
+        // What was not sent is not kept either: it may carry a single-use link.
+        const made = draft.created?.own?.id;
+        if (made) await jmap(where, [["Email/set", { accountId: where.own, destroy: [made] }, "d"]]).catch(() => undefined);
+        const refusal = submitted.notCreated?.submission;
+        const why = `The mail server refused the message: ${refusal?.description ?? refusal?.type ?? "without saying why"}.`;
+        if (refusal && FOR_NOW.has(refusal.type)) throw new Error(why);
+        throw new WorkspaceError("precondition_failed", why);
+      }
+      // A recipient refused at once is refused for good; one refused for now waits in the instance's queue, which tries again.
+      const status = Object.entries(created.deliveryStatus ?? {}).find(([address]) => address.toLowerCase() === to)?.[1];
+      const reply = status?.smtpReply;
+      if (reply?.startsWith("5") || status?.delivered === "no") throw new WorkspaceError("precondition_failed", `The mail server refused ${to}: ${reply ?? "not delivered"}.`);
+      return { submission: created.id, envId };
+    },
+    /**
+     * The DKIM keys the instance signs a domain's mail with, as the TXT records to publish (RFC 6376, section 3.6.1):
+     * its active `x:DkimSignature` entries of DKIM1, at `<selector>._domainkey.<domain>`. Nothing when the instance
+     * does not hold the domain or signs it with none.
+     */
+    async dkimRecords(domain: string): Promise<{ selector: string; value: string }[]> {
+      const found = (await this.domains()).find((entry) => entry.name === domain.trim().toLowerCase());
+      if (!found) return [];
+      const responses = await admin([
+        ["x:DkimSignature/query", { filter: { domainId: found.id } }, "q"],
+        ["x:DkimSignature/get", { "#ids": { resultOf: "q", name: "x:DkimSignature/query", path: "/ids" }, properties: ["selector", "publicKey", "stage", "domainId"] }, "g"],
+      ]);
+      const list = result(responses, "g", "x:DkimSignature/get").list as { "@type"?: string; selector?: string; publicKey?: string | null; stage?: string; domainId?: string }[];
+      return list.filter((entry) => entry.selector && entry.publicKey && (entry.stage ?? "active") === "active" && entry.domainId === found.id && DKIM1[entry["@type"] ?? ""])
+        .map((entry) => ({ selector: entry.selector!, value: `v=DKIM1; k=${DKIM1[entry["@type"]!]}; p=${entry.publicKey}` }));
+    },
   };
+
+  /**
+   * The account the workspace's own mail is sent from: the one at the sender's address, or one made for it where the
+   * instance holds the domain, with no password, so that only the master login reaches it (see submitOwn).
+   */
+  async function senderAccount(address: string) {
+    const there = (await registry()).find((entry) => entry.emailAddress?.toLowerCase() === address);
+    if (there) {
+      if ((there["@type"] ?? "User") !== "User") throw new WorkspaceError("precondition_failed", `${address} is a shared mailbox on the mail server, which sends nothing by itself. Choose another sender's address in Admin › Apps › Workspace mail.`);
+      return;
+    }
+    const at = address.lastIndexOf("@");
+    const held = await stalwartDomains();
+    const domain = held.find((entry) => entry.name === address.slice(at + 1));
+    if (!domain) {
+      throw new WorkspaceError("precondition_failed", `The mail server does not hold the domain of ${address}${held.length ? `; it holds ${held.map((entry) => entry.name).join(", ")}` : ""}. Set the sender's address at one of its domains in Admin › Apps › Workspace mail, or add the domain to the mail server.`);
+    }
+    const made = result(await admin([["x:Account/set", { create: { sender: { "@type": "User", name: address.slice(0, at), domainId: domain.id, description: "Sends the workspace's own mail: invitations, notifications and notices." } } }, "c"]]), "c") as { notCreated?: Record<string, { type: string; description?: string }> };
+    const refused = made.notCreated?.sender;
+    if (refused && refused.type !== "alreadyExists") throw unavailable(`The mail server would not make ${address} to send the workspace's mail from: ${refused.description ?? refused.type}.`);
+  }
+  async function stalwartDomains() {
+    const list = result(await admin([["x:Domain/get", { ids: null, properties: ["name"] }, "d"]]), "d").list as { id: string; name: string }[];
+    return list.map(({ id, name }) => ({ id, name: name.toLowerCase() }));
+  }
 }
+
+/** One message the workspace sends of its own accord, as `OUTBOUND_MAIL` hands it to the organization's own server. */
+export interface OwnMessage {
+  from: { address: string; name?: string };
+  to: string;
+  subject: string;
+  text: string;
+  language?: string;
+  calendar?: { method: string; content: string };
+}
+/** Refusals of a submission that may pass later (RFC 8620, section 5.3; RFC 8621, section 7.5): tried again. */
+const FOR_NOW = new Set(["rateLimit", "overQuota", "serverFail", "serverUnavailable"]);
+/** DKIM1's key types by Stalwart's signature variants; DKIM2's are not published as DKIM1 records. */
+const DKIM1: Record<string, string> = { Dkim1Ed25519Sha256: "ed25519", Dkim1RsaSha256: "rsa" };
 export type StalwartClient = ReturnType<typeof stalwartClient>;
 
 /** Stalwart as a provider of the contract, reaching each organization's own instance (decision 0027, item 3). */
@@ -774,7 +928,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
       if (!found) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${id}.`);
       return found;
     },
-    async delivery(workspace, mailbox, submission) { return (await client(workspace)).delivery(mailbox, submission); },
+    async delivery(workspace, mailbox, submission, envId) { return (await client(workspace)).delivery(mailbox, submission, envId); },
     async folders(workspace, mailbox) { return (await client(workspace)).folders(mailbox); },
     async createLabel(workspace, mailbox, name) { return (await client(workspace)).createLabel(mailbox, name); },
     async renameLabel(workspace, mailbox, label, name) { return (await client(workspace)).renameLabel(mailbox, label, name); },

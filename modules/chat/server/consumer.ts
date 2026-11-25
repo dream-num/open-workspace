@@ -39,7 +39,7 @@ export function startConsumer(options: {
     const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
     const conversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found.id] : []);
     const roles = await rolesBefore(repository, options.roles, workspace, conversations);
-    return repository.atomically(async (store) => {
+    return repository.atomically(workspace, async (store) => {
       let handled = 0;
       for (const event of events) {
         const conversation = await store.conversationByRoom(workspace, event.room);

@@ -313,6 +313,13 @@ export interface SendOutcome {
    * no longer says: they are given as accepted.
    */
   found?: boolean;
+  /**
+   * The envelope id the message was submitted with (ENVID, RFC 3461), where the provider gives one: an opaque id, the
+   * send's own where that is a UUID. Stalwart keeps it with the message in its queue, which is how delivery tracking
+   * finds the message there (MAIL-031). Recipients do not see it in the message; it comes back only in delivery
+   * status notifications to the sender, as Original-Envelope-Id.
+   */
+  envId?: string;
 }
 
 /**
@@ -520,9 +527,10 @@ export interface MailProvider {
   original?(workspace: string, mailbox: MailboxAccess, message: string): Promise<Uint8Array>;
   /**
    * E4: each recipient's delivery of a submission as the provider knows it now, where it declares `deliveryStatus`
-   * (MAIL-030, MAIL-031). Nothing when it no longer knows the submission.
+   * (MAIL-030, MAIL-031). `envId` is the send outcome's, where it was submitted with one. Nothing when it no longer
+   * knows the submission.
    */
-  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined>;
+  delivery?(workspace: string, mailbox: MailboxAccess, submission: string, envId?: string): Promise<ReportedDelivery[] | undefined>;
 }
 
 /** A shared mailbox as the workspace keeps it, with its members and their rights (MAIL-024). */

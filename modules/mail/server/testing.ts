@@ -60,7 +60,11 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.addSend(send("s1", { fingerprint: "other" })), false);
     assert.equal(await store.addSend(send("s1", { workspace: "other" })), true);
     assert.deepEqual(await store.send("default", "s1"), send("s1"));
-    const outcome = { send: "s1", messageId: "s1@openworkspace.test", submission: "sub", state: "submitted" as const, recipients: [{ address: "bob@openworkspace.test", state: "accepted" as const, reply: "250 2.1.5 Queued" }] };
+    // With the envelope id it was submitted with, by which delivery tracking finds it in Stalwart's queue (MAIL-031).
+    const outcome = {
+      send: "s1", messageId: "s1@openworkspace.test", submission: "sub", envId: "0b6f8f9e-3c1a-4d2b-9e7f-5a6b7c8d9e0f", state: "submitted" as const,
+      recipients: [{ address: "bob@openworkspace.test", state: "accepted" as const, reply: "250 2.1.5 Queued" }],
+    };
     await store.updateSend(send("s1", { state: "submitted", outcome, updatedAt: 200 }));
     assert.deepEqual(await store.send("default", "s1"), send("s1", { state: "submitted", outcome, updatedAt: 200 }));
     assert.equal((await store.send("other", "s1"))?.state, "pending");

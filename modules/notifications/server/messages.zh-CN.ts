@@ -13,4 +13,8 @@ export default {
   "notifications.test.body": "发送于{time}。此设备收到即表示已设置完成。",
   "notifications.mail.open": "打开：{link}",
   "notifications.mail.footer": "你收到此邮件是因为工作区会通知你此事。可在工作区的“通知”中更改通知内容。",
+  "notifications.notice.title": "{organization}：{title}",
+  "notifications.notice.body": "{text}",
+  "notifications.outbound.test.subject": "来自{organization}的测试邮件",
+  "notifications.outbound.test.text": "这封邮件用于检查{organization}的工作区如何发送邮件。它从 {from} {route, select, server {经由组织自己的邮件服务器} other {经由 SMTP 中继 {host}}}发出。\n\n如果你收到了它，工作区的邀请、通知邮件和公告也会以同样的方式送达。无需其他操作。",
 } satisfies Record<string, string>;

@@ -3,13 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Notifications on the server: what each person is told, their choices, their devices, and the push services",
+  "description": "Notifications on the server: what each person is told, their choices, their devices, the push services, administrators' notices, and the workspace's own mail",
   "exports": {
     ".": "./index.ts",
     "./fixture": "./fixture.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./outbound": "./outbound/index.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -18,6 +19,19 @@
   },
   "openWorkspace": {
     "server": [
+      {
+        "export": "outbound",
+        "from": "./outbound",
+        "order": 148,
+        "display": {
+          "name": "Workspace mail",
+          "translations": {
+            "zh-CN": {
+              "name": "工作区邮件"
+            }
+          }
+        }
+      },
       {
         "export": "notifications",
         "order": 149

@@ -335,3 +335,15 @@ Security › Protected files ([AdminProtected.tsx](../../modules/drive/client/Ad
 
 Not measured: Context-Aware Access and Devices › Endpoints were not captured for this package (the agent that built it had no access to the console). What differs, from Google's published help rather than a measure: Google assigns access levels made of conditions (device policy, IP ranges) to apps and organizational units; here a protection is put on a place in Drive and has one condition, an approved browser. Google approves devices from a list of endpoints with their details page; here a browser waiting is a row of the same table. A shared drive's manager, who is not an administrator, does not reach the console: she approves through the capabilities over HTTP or the command line until Drive's Manage shared drive panel offers it (modules/drive/DESIGN.md, Open). The next person with access measures both console pages at 1440x900 and 390x844 and records them here.
 
+
+## Workspace mail and Notices (K3)
+
+Apps › Workspace mail and Directory › Notices were built on 2026-11-25, by the owner's decision of that day. Google's console was **not opened** for them: the agent that built them had no browser, so no page was captured at 1440×900 or 390×844 and no new measure was taken. Both use the console's own headings, tables, fields, switches and buttons, already measured; whoever reviews the pull request puts them beside Google's and records what differs.
+
+| Part | Google | Here |
+| --- | --- | --- |
+| Where | Apps › Google Workspace › Gmail › Routing (SMTP relay service) and Authenticate email; the admin help's "Set up SPF, DKIM and DMARC" | Apps › Workspace mail (`outbound.settings`, `modules/admin/client/mail-sending.tsx`), the outbound module's settings page |
+| Status | Gmail's status card; DKIM's "Authenticating email" or "Not authenticating email" | "Status": Not configured with the reason, Ready, or Last message failed; Sends through, Sends as, Last message sent, Last failure with what the server said; a test message and "Check again" |
+| Guide | The help's steps, after verifying the domain: SPF, then DKIM, then DMARC starting with `p=none` | Six numbered steps: verify the domain (a link to Account › Domains), choose how mail leaves, SPF, DKIM, DMARC, a test message; then "DNS records" with the values the route knows, and where the others come from |
+| Settings | Cards per setting | The module's settings drawn by the console under the page: the route, the sender's address and name, the relay's host, port, security, user and password |
+| Notices | No page sends a notice to people; the nearest are Gmail's compliance footers and the alert center | Directory › Notices (`notifications.notices`, `modules/admin/client/notices.tsx`): To (everyone, a group, one person), Title, Notice, Show it (In notifications, On phones, By mail), Urgent, Send notice; then "Notices sent" with To, Show it, Sent by, Sent and the status, "Sent to N people" |

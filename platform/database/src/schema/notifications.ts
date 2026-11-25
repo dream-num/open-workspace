@@ -1,5 +1,5 @@
-import type { NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
-import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredNotification, StoredPreference } from "@open-workspace/notifications-server/repository";
+import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPreference } from "@open-workspace/notifications-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -70,21 +70,58 @@ const tables = (big: string) => `
 
 const registerGeneration = "ALTER TABLE notification_devices ADD COLUMN registration TEXT";
 
+/*
+ * K3, the owner's decision of 2026-11-25: a notification kept only to be sent to phones or by mail is not listed; the
+ * notices administrators send, with who they were for and how far their sending got; and what became of the
+ * workspace's own mail per organization ("" for mail of none), so that Admin shows the last failure with its reason.
+ */
+const noticesAndMail = (big: string) => `
+  ALTER TABLE notifications ADD COLUMN listed INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE notification_notices (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    author TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    channels TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    urgency TEXT NOT NULL,
+    state TEXT NOT NULL,
+    recipients INTEGER,
+    created_at ${big} NOT NULL,
+    sent_at ${big},
+    detail TEXT
+  );
+  CREATE INDEX notification_notices_sent ON notification_notices (workspace_id, created_at);
+  CREATE TABLE notification_mail_state (
+    scope TEXT PRIMARY KEY,
+    sent_at ${big},
+    failed_at ${big},
+    failure TEXT
+  );
+`;
+
 export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
-  { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration }];
+  { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration },
+  { id: 229, name: "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail", sqlite: noticesAndMail("INTEGER"), postgres: noticesAndMail("BIGINT") }];
+
+/** The tables migration 229 adds, in the order their references keep. */
+export const noticeTables = ["notification_notices", "notification_mail_state"];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
 
-export const notificationColumns = "id, workspace_id, user_id, notification_key, app, category, title, body, link, resource_type, resource_id, actor, urgency, call_data, expires_at, at, read_at";
+export const notificationColumns = "id, workspace_id, user_id, notification_key, app, category, title, body, link, resource_type, resource_id, actor, urgency, call_data, expires_at, at, read_at, listed";
+/** How many columns a notification has, for the placeholders of an insert. */
+export const notificationColumnCount = notificationColumns.split(",").length;
 export interface NotificationRow {
   id: string; workspace_id: string; user_id: string; notification_key: string; app: string; category: string; title: string; body: string | null; link: string | null;
   resource_type: string | null; resource_id: string | null; actor: string | null; urgency: string; call_data: string | null;
-  expires_at: number | string | null; at: number | string; read_at: number | string | null;
+  expires_at: number | string | null; at: number | string; read_at: number | string | null; listed: number | boolean | null;
 }
 export const notificationValues = (entry: StoredNotification) => [
   entry.id, entry.workspace, entry.user, entry.key, entry.app, entry.category, JSON.stringify(entry.title), json(entry.body), entry.link ?? null,
-  entry.resource?.type ?? null, entry.resource?.id ?? null, json(entry.actor), entry.urgency, json(entry.call), entry.expiresAt ?? null, entry.at, entry.readAt ?? null,
+  entry.resource?.type ?? null, entry.resource?.id ?? null, json(entry.actor), entry.urgency, json(entry.call), entry.expiresAt ?? null, entry.at, entry.readAt ?? null, entry.listed === false ? 0 : 1,
 ];
 export const notificationRow = (row: NotificationRow): StoredNotification => ({
   id: row.id, workspace: row.workspace_id, user: row.user_id, key: row.notification_key, app: row.app, category: row.category, title: JSON.parse(row.title) as NotificationText,
@@ -93,6 +130,7 @@ export const notificationRow = (row: NotificationRow): StoredNotification => ({
   ...(row.actor !== null ? { actor: JSON.parse(row.actor) as { id: string; name: string } } : {}), urgency: row.urgency as NotificationUrgency,
   ...(row.call_data !== null ? { call: JSON.parse(row.call_data) as NotificationCall } : {}),
   ...(row.expires_at !== null ? { expiresAt: number(row.expires_at)! } : {}), at: Number(row.at), ...(row.read_at !== null ? { readAt: number(row.read_at)! } : {}),
+  ...(row.listed !== null && !row.listed ? { listed: false as const } : {}),
 });
 
 export interface PreferenceRow { workspace_id: string; user_id: string; app: string; in_app: number | boolean; push: number | boolean; changed_at: number | string }
@@ -123,4 +161,26 @@ export interface DeliveryRow { notification_id: string; device_id: string; state
 export const deliveryValues = (entry: StoredDelivery) => [entry.notification, entry.device, entry.state, entry.at, entry.detail ?? null];
 export const deliveryRow = (row: DeliveryRow): StoredDelivery => ({
   notification: row.notification_id, device: row.device_id, state: row.state as StoredDelivery["state"], at: Number(row.at), ...(row.detail !== null ? { detail: row.detail } : {}),
+});
+
+export const noticeColumns = "id, workspace_id, author, audience, channels, title, body, urgency, state, recipients, created_at, sent_at, detail";
+export interface NoticeRow {
+  id: string; workspace_id: string; author: string; audience: string; channels: string; title: string; body: string; urgency: string; state: string;
+  recipients: number | string | null; created_at: number | string; sent_at: number | string | null; detail: string | null;
+}
+export const noticeValues = (entry: StoredNotice) => [
+  entry.id, entry.workspace, JSON.stringify(entry.author), JSON.stringify(entry.audience), JSON.stringify(entry.channels), entry.title, entry.text, entry.urgency, entry.state,
+  entry.recipients ?? null, entry.createdAt, entry.sentAt ?? null, entry.detail ?? null,
+];
+export const noticeRow = (row: NoticeRow): StoredNotice => ({
+  id: row.id, workspace: row.workspace_id, author: JSON.parse(row.author) as StoredNotice["author"], audience: JSON.parse(row.audience) as NoticeAudience & { name?: string },
+  channels: JSON.parse(row.channels) as NoticeChannel[], title: row.title, text: row.body, urgency: row.urgency as NotificationUrgency, state: row.state as StoredNotice["state"],
+  ...(row.recipients !== null ? { recipients: Number(row.recipients) } : {}), createdAt: Number(row.created_at),
+  ...(row.sent_at !== null ? { sentAt: Number(row.sent_at) } : {}), ...(row.detail !== null ? { detail: row.detail } : {}),
+});
+
+export interface MailStateRow { scope: string; sent_at: number | string | null; failed_at: number | string | null; failure: string | null }
+export const mailStateRow = (row: MailStateRow): StoredMailState => ({
+  scope: row.scope, ...(row.sent_at !== null ? { sentAt: Number(row.sent_at) } : {}),
+  ...(row.failed_at !== null ? { failedAt: Number(row.failed_at) } : {}), ...(row.failure !== null ? { failure: row.failure } : {}),
 });

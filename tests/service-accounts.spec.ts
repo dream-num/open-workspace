@@ -228,10 +228,10 @@ test("a shared drive lists the service account Invoices import as a member, and 
   const created = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
     { name, purpose: "Brings the invoices in every night", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
   const id = created.account.id;
-  const drive = await call<{ id: string; settingsVersion: number }>(hedy, "drive.drive.create", { name: `Accounting ${stamp}` });
+  const drive = await call<{ id: string }>(hedy, "drive.drive.create", { name: `Accounting ${stamp}` });
   try {
-    // A service account has a guest's standing: the drive lets guests in, and Hedy, its manager, adds it with a role.
-    await call(hedy, "drive.drive.update", { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion });
+    // The drive keeps guests out; the organization's own service account is an internal member all the same, and
+    // Hedy, its manager, adds it with a role.
     await call(hedy, "drive.drive.member.add", { id: drive.id, userId: id, role: "contributor" });
 
     // The program signs in and makes a sheet in the drive, then changes it.

@@ -43,7 +43,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 - **A track that ends on its own closes its producer** (RTC-011): a device unplugged, or a share stopped from the browser's own bar.
 - **Everything captured is stopped** when the call ends, when the page leaves it, when the tab is closed, and when the media session is replaced. The device never stops a track: the tracks are the page's, so the session can publish them again after the media was set up anew.
 - A phone's other camera goes out through the same producer (RTC-011): the camera in use is closed first, since a phone opens one at a time, and the new track takes its place without a new negotiation.
-- The device's own connection failing (ICE or DTLS) makes the endpoint join again and set everything up anew. Restarting ICE in place is R4's.
+- The device's own connection failing (ICE or DTLS), or staying disconnected, restarts ICE in place with the server's new parameters and fresh TURN credentials (R4). Only a restart that does not bring it back makes the endpoint join again and set everything up anew.
+- **Another device is chosen in the call by the person's own act** (R4, RTC-010): from the settings half beside the microphone or the camera. The one in use is closed first, the chosen one replaces it in the same producer, and a muted microphone stays muted.
 - Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
@@ -59,4 +60,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **Whether a muted microphone stays open.** Built: it is paused and kept open, as Google Meet does, so that unmuting is immediate. The alternative closes it like the camera, so that the browser shows no microphone in use while muted, at the price of asking the browser again and losing the first moment of speech on every unmute. The documents do not settle it.
 - **A call opened by its address starts with devices off.** A direct call's page is entered without a lobby, so there is no act of joining with a device turned on. Whether answering a ringing call should open the microphone, as a phone does, is not settled.
 - **Backgrounds and effects.** Blurring or replacing what is behind a person needs a model that tells the person from the background, which is a heavy asset or a dependency ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)). Nothing of it is built; a filter over the whole picture would not be the thing.
-- **Choosing a device in the call.** The devices chosen in the lobby are used in the call, and a phone turns its camera. The menus beside the microphone and the camera, with the speaker among them, are not built.
+- **Choosing a speaker in the lobby.** The call's microphone menu lists the speakers where the browser lets a page choose them (R4); the lobby still offers only the microphone and the camera.

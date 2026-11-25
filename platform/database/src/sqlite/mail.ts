@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  bindingRow, bindingValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailBindingRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  bindingRow, bindingValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailBindingRow, type MailDeliveryRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -32,6 +32,12 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const addSignIn = sql("INSERT INTO mail_sign_ins (id, workspace_id, user_id, provider, verifier, redirect_uri, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const takeSignIn = sql("DELETE FROM mail_sign_ins WHERE id = ? RETURNING *");
   const expiredSignIns = sql("DELETE FROM mail_sign_ins WHERE expires_at < ? RETURNING *");
+  const sendByMessageId = sql("SELECT * FROM mail_sends WHERE workspace_id = ? AND mailbox = ? AND message_id = ? ORDER BY created_at DESC LIMIT 1");
+  const deliveries = sql("SELECT * FROM mail_delivery WHERE workspace_id = ? AND send_id = ? ORDER BY recipient");
+  const putDelivery = sql(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at`);
+  const pruneDeliveries = sql("DELETE FROM mail_delivery WHERE workspace_id = ? AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = ? AND created_at < ?)");
+  const pruneSends = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND created_at < ?");
   return repositoryOf<MailRepository>(database, {
     bindings: (workspace, user) => ((user === undefined ? allBindings.all(workspace) : bindingsOf.all(workspace, user)) as MailBindingRow[]).map(bindingRow),
     putBinding: (binding) => void putBinding.run(...bindingValues(binding)),
@@ -51,5 +57,13 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     addSignIn: (signIn) => void addSignIn.run(...signInValues(signIn)),
     takeSignIn: (id) => { const row = takeSignIn.get(id) as MailSignInRow | undefined; return row && signInRow(row); },
     expiredSignIns: (before) => (expiredSignIns.all(before) as MailSignInRow[]).map(signInRow),
+    sendByMessageId: (workspace, mailbox, messageId) => { const row = sendByMessageId.get(workspace, mailbox, messageId) as MailSendRow | undefined; return row && sendRow(row); },
+    deliveries: (workspace, send) => (deliveries.all(workspace, send) as MailDeliveryRow[]).map(deliveryRow),
+    putDelivery: (record) => void putDelivery.run(...deliveryValues(record)),
+    searchDeliveries: (workspace, search) => {
+      const { sql: text, values } = deliverySearchSql(workspace, search);
+      return (database.prepare(text).all(...values as (string | number)[]) as MailSendRow[]).map(sendRow);
+    },
+    pruneSends: (workspace, before) => { pruneDeliveries.run(workspace, workspace, before); return pruneSends.run(workspace, before).changes; },
   });
 }

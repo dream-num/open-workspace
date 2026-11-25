@@ -7,7 +7,7 @@ import type { TaskRepository } from "@open-workspace/server-core/tasks/repositor
 import {
   auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
 } from "../schema/work.ts";
-import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /* The platform's own stores in PostgreSQL (schema/work.ts), with SQLite's rules. Each joins a transaction it is called in. */
 
@@ -95,20 +95,41 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     async counts(on) {
       return (await on.query<{ queue: string; state: TaskState; count: number }>("SELECT queue, state, COUNT(*)::integer AS count FROM tasks GROUP BY queue, state ORDER BY queue, state")).rows;
     },
-  }, { joins: true });
+  }, { lock: "tasks", joined: "none", joins: true });
 }
+
+/**
+ * Events are numbered when they are written, and the transactions that write them commit in any order, so an event
+ * with a lower number can commit after one with a higher. A publisher therefore says, before it draws its number,
+ * that it is publishing: a lock of its transaction, shared, keyed by the last number drawn so far, which it holds to
+ * its end. A reader that goes on from a cursor reads only the events numbered below the lowest such key, so it never
+ * steps past an event that may still commit. The keys are the outbox's own range of advisory locks.
+ */
+const PUBLISHING = 2_000_000_000;
+const publishing = `SELECT min(((classid::bigint - ${PUBLISHING}) << 31) + objid::bigint) FROM pg_locks
+  WHERE locktype = 'advisory' AND objsubid = 2 AND classid::bigint BETWEEN ${PUBLISHING} AND ${PUBLISHING + 1023}
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()`;
 
 export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
   const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
   return repositoryOf<OutboxRepository>(database, {
     async add(on, event: EventEnvelope, at) {
+      // The event's own lock, kept to the end of the transaction it is published in: a reader that asks for it by its
+      // id waits for that transaction, which is how the events' listeners learn that it committed (server-core's
+      // events/bus.ts), now that transactions of different stores no longer take turns.
+      await lockResource(on, "outbox", event.id);
+      // Said to be publishing, before its number is drawn: a reader that goes on from a cursor stops before it (following).
+      await on.query(`SELECT pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer) FROM outbox_seq_seq`);
       await on.query("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES ($1, $2, $3, $4, $5)", [event.id, event.workspace, event.type, JSON.stringify(event), at]);
     },
     undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
     async dispatched(on, ids, at) {
       if (ids.length) await on.query("UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2)", [at, ids]);
     },
-    get: async (on, id) => (await envelopes(on, "SELECT envelope FROM outbox WHERE id = $1", [id]))[0],
+    async get(on, id) {
+      await lockResource(on, "outbox", id);
+      return (await envelopes(on, "SELECT envelope FROM outbox WHERE id = $1", [id]))[0];
+    },
     async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
     list(on, { workspace, type, before, limit }) {
       const where = ["workspace_id = $1"];
@@ -123,9 +144,11 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       let from = "";
       if (after !== undefined) { values.push(after); from = `AND seq > COALESCE((SELECT seq FROM outbox WHERE id = $${values.length}), 0)`; }
       values.push(limit);
-      return envelopes(on, `SELECT envelope FROM outbox WHERE workspace_id = $1 AND created_at >= $2 ${from} ORDER BY seq LIMIT $${values.length}`, values);
+      // Never past an event that is not committed yet: only below the number every publisher still under way drew from.
+      return envelopes(on, `SELECT envelope FROM outbox WHERE workspace_id = $1 AND created_at >= $2 ${from}
+        AND seq < COALESCE((${publishing}), seq + 1) ORDER BY seq LIMIT $${values.length}`, values);
     },
-  }, { joins: true });
+  }, { lock: "outbox", joined: "none", joins: true });
 }
 
 export function postgresAudit(database: PostgresDatabase): AuditRepository {
@@ -150,7 +173,7 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       values.push(limit);
       return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);
     },
-  }, { joins: true });
+  }, { lock: "audit", joined: "none", joins: true, late: ["list"] });
 }
 
 export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepository {
@@ -195,5 +218,5 @@ export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepo
     async sweep(on, now) {
       await on.query("DELETE FROM idempotency_keys WHERE expires_at <= $1", [now]);
     },
-  }, { joins: true });
+  }, { lock: "idempotency", joined: "none", joins: true });
 }

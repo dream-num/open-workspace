@@ -1,6 +1,6 @@
-import { CALL_DEFAULTS, kindOfSource, type CallAction, type ProducerView, type TrackSource } from "@open-workspace/core/call";
+import { CALL_DEFAULTS, kindOfSource, type CallAction, type IceServer, type ProducerView, type TrackSource } from "@open-workspace/core/call";
 import { supportedCodecs, type ConsumerDescription, type SignalingEvent, type SignalingSnapshot, type TransportDescription } from "@open-workspace/core/call-signaling";
-import type { MediaDtlsParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import type { MediaDtlsParameters, MediaIceParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
 import { openSignaling, SignalingRefused, type Signaling, type SignalingOptions } from "./signaling.ts";
 
 /*
@@ -19,8 +19,10 @@ import { openSignaling, SignalingRefused, type Signaling, type SignalingOptions 
  *   with what it kept.
  * - A source that is paused stays this device's and sends nothing: a muted microphone, or a camera the browser
  *   suspended. Pausing is done at once; resuming is asked of the server first, which may refuse it.
- * - When the device's own connection to the media fails, the endpoint joins again and sets everything up anew.
- *   Recovering it in place, by restarting ICE, is R4's.
+ * - When the device's own connection to the media fails, or stays disconnected, as when its network changed, ICE is
+ *   restarted in place (R4): the server answers new ICE parameters and TURN credentials made now, and the same
+ *   transports, producers and consumers go on. Only where that does not bring the connection back, or the device
+ *   cannot restart ICE, does the endpoint join again and set everything up anew (RTC-034).
  * - Capture is never started here: a track is handed in by the page, after the person's own act (RTC-010), and it
  *   stays the page's: closing a producer or a transport stops no track.
  */
@@ -34,10 +36,15 @@ export interface DeviceProducer {
 }
 /** A track that is received, and the way to give it up. */
 export interface DeviceConsumer { track: MediaStreamTrack; close(): void }
-export interface DeviceSendTransport { produce(track: MediaStreamTrack, source: TrackSource): Promise<DeviceProducer>; close(): void }
-export interface DeviceRecvTransport { consume(consumer: ConsumerDescription): Promise<DeviceConsumer>; close(): void }
-/** What a transport asks of the session: its connection at the server, and to be told when its own connection failed. */
-export interface TransportHandlers { connect(dtlsParameters: MediaDtlsParameters): Promise<void>; failed(): void }
+/** Takes the server's new ICE parameters, and the servers to use from now on, without making a new transport. */
+type RestartIce = (iceParameters: MediaIceParameters, iceServers?: IceServer[]) => Promise<void>;
+export interface DeviceSendTransport { produce(track: MediaStreamTrack, source: TrackSource): Promise<DeviceProducer>; restartIce?: RestartIce; close(): void }
+export interface DeviceRecvTransport { consume(consumer: ConsumerDescription): Promise<DeviceConsumer>; restartIce?: RestartIce; close(): void }
+/**
+ * What a transport asks of the session: its connection at the server, and to be told how its own connection is:
+ * `failed` and `disconnected` as a peer connection says them, `connected` when it is (again).
+ */
+export interface TransportHandlers { connect(dtlsParameters: MediaDtlsParameters): Promise<void>; failed(): void; disconnected?(): void; connected?(): void }
 /** What the page's WebRTC engine does for a call. Its transports call the handlers when they need the server. */
 export interface MediaDevice {
   /** Takes what the call's router speaks, and answers what this device can receive. */
@@ -90,6 +97,8 @@ export interface CallMediaOptions {
   delay?(ms: number): Promise<void>;
   /** The time in milliseconds; a test gives its own. */
   now?(): number;
+  /** How long a restarted ICE may take to connect again, and how long a disconnected one is waited for, in milliseconds. */
+  iceWaits?: { restart: number; disconnected: number };
 }
 export interface CallMedia {
   state(): CallMediaState;
@@ -111,6 +120,12 @@ export interface CallMedia {
 const RETRIES = [1000, 2000, 4000];
 /** Within this long, a device whose connection to the media keeps failing is set up again as often as `RETRIES` is long. */
 const RENEW_WINDOW = 60_000;
+/**
+ * A disconnected peer connection often comes back by itself within a moment; one that does not is restarted. A
+ * restart that has not connected again within its wait is given up for setting everything up anew. Both are ours,
+ * not a published default, and are to be measured with R9.
+ */
+const ICE_WAITS = { restart: 10_000, disconnected: 2_000 };
 
 export function startCallMedia(options: CallMediaOptions): CallMedia {
   const { device, endpointId } = options;
@@ -118,6 +133,13 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
   const delay = options.delay ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const clock = options.now ?? Date.now;
   let renewals: number[] = [];
+  let restarts: number[] = [];
+  const waits = options.iceWaits ?? ICE_WAITS;
+  /** By transport: how its own connection is, as the device last said. */
+  const ice = new Map<string, "connected" | "disconnected" | "failed">();
+  /** By transport: the restart under way, given up when its wait runs out. */
+  const restarting = new Map<string, ReturnType<typeof setTimeout>>();
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
   const listeners = new Set<() => void>();
   let signaling: Signaling | undefined;
   let phase: MediaPhase = "connecting";
@@ -147,6 +169,8 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
 
   // Closing a transport closes what was made on it, at the device as at the server.
   function tearDown() {
+    for (const timer of [...restarting.values(), ...waiting.values()]) clearTimeout(timer);
+    restarting.clear(); waiting.clear(); ice.clear();
     try { recv?.transport.close(); } catch { /* It is given up either way. */ }
     try { send?.transport.close(); } catch { /* It is given up either way. */ }
     recv = undefined; send = undefined;
@@ -211,7 +235,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
         producerOf.set(source, producer);
         return producer;
       },
-      failed: () => renew(transport.id),
+      ...watching(transport.id),
     }) };
     return send;
   }
@@ -234,7 +258,7 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
     const description = (await signaling!.request("transport.create", { direction: "recv", rtpCapabilities: capabilities })).transport;
     recv = { id: description.id, transport: device.recvTransport(description, {
       connect: async (dtlsParameters) => { await signaling!.request("transport.connect", { transport: description.id, dtlsParameters }); },
-      failed: () => renew(description.id),
+      ...watching(description.id),
     }) };
     phase = "live";
     changed();
@@ -322,18 +346,77 @@ export function startCallMedia(options: CallMediaOptions): CallMedia {
       phase = "live";
       changed();
       for (const producer of snapshot.producers) await receive(producer);
+      // What failed while signaling was away is restarted now that the server can be asked.
+      for (const [id, state] of [...ice]) if (state !== "connected") renew(id);
       return;
     }
     tearDown();
     await negotiate(snapshot);
   }
 
+  /** What a transport's own connection tells the session. */
+  function watching(id: string): Pick<TransportHandlers, "failed" | "disconnected" | "connected"> {
+    // A transport given up already has nothing left to say.
+    const current = () => recv?.id === id || send?.id === id;
+    return {
+      failed: () => { if (!current()) return; ice.set(id, "failed"); renew(id); },
+      disconnected: () => {
+        if (!current()) return;
+        ice.set(id, "disconnected");
+        if (waiting.has(id) || restarting.has(id)) return;
+        // It may come back by itself; if it does not, it is restarted.
+        const timer = setTimeout(() => { waiting.delete(id); if (ice.get(id) === "disconnected") renew(id); }, waits.disconnected);
+        waiting.set(id, timer);
+      },
+      connected: () => {
+        if (!current()) return;
+        ice.set(id, "connected");
+        clearTimeout(waiting.get(id)); waiting.delete(id);
+        const restarted = restarting.get(id);
+        if (restarted === undefined) return;
+        clearTimeout(restarted);
+        restarting.delete(id);
+        if (!restarting.size && phase === "reconnecting" && signaling) { phase = "live"; changed(); }
+      },
+    };
+  }
+
   /**
-   * The device's own connection to the media failed, by ICE or DTLS, while signaling went on. Recovering it in place
-   * is R4's (an ICE restart); here the endpoint joins again and opens without `resume`, so that the server closes
-   * what it had, and everything is set up anew with the tracks the page still holds.
+   * The device's own connection to the media failed or stayed disconnected, while signaling went on, as when its
+   * network changed (RTC-034). First ICE is restarted on the same transport, with credentials made now; where that is
+   * not possible or does not bring it back in time, everything is set up anew (`rebuild`).
    */
   function renew(transport: string) {
+    if (left || phase === "ended" || restarting.has(transport)) return;
+    const target = recv?.id === transport ? recv.transport : send?.id === transport ? send.transport : undefined;
+    if (!target) return;
+    const at = clock();
+    restarts = restarts.filter((earlier) => at - earlier < RENEW_WINDOW);
+    const channel = signaling;
+    // Signaling is away too: the transport is restarted once the session is resumed (connect).
+    if (!channel) return;
+    if (!target.restartIce || restarts.length >= RETRIES.length) return rebuild(transport);
+    restarts.push(at);
+    phase = "reconnecting";
+    changed();
+    const limit = setTimeout(() => { if (restarting.get(transport) === limit) { restarting.delete(transport); rebuild(transport); } }, waits.restart);
+    restarting.set(transport, limit);
+    channel.request("transport.restartIce", { transport })
+      .then(({ iceParameters, iceServers }) => target.restartIce!(iceParameters, iceServers))
+      .catch(() => {
+        // The server or the device could not restart it: set up anew, unless it was given up meanwhile.
+        if (restarting.get(transport) !== limit) return;
+        clearTimeout(limit);
+        restarting.delete(transport);
+        rebuild(transport);
+      });
+  }
+
+  /**
+   * Sets the media up anew: the endpoint joins again and opens without `resume`, so that the server closes what it
+   * had, and everything is made again with the tracks the page still holds.
+   */
+  function rebuild(transport: string) {
     if (left || phase === "ended" || (recv?.id !== transport && send?.id !== transport)) return;
     const channel = signaling;
     signaling = undefined;

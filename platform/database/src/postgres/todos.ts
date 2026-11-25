@@ -46,5 +46,5 @@ export function postgresTodos(database: PostgresDatabase): TodoRepository {
       await on.query("DELETE FROM todo_people WHERE workspace_id = $1 AND todo_id = $2", [workspace, id]);
       await on.query("DELETE FROM todos WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
-  });
+  }, { lock: "todos" });
 }

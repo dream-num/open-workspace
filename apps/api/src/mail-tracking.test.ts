@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { routes } from "@open-workspace/core/api";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, PAGE, type Headers } from "./testing.ts";
+
+/*
+ * E4 through the server's ways in, on both databases, over HTTP and MCP (MAIL-030, MAIL-040, MAIL-050, MAIL-060;
+ * MAT-03, MAT-04, MAT-09, MAT-10): Ada (alice@) puts a sheet in a message to Grace (bob@), a temporary and a permanent
+ * failure, with an earlier message attached whole; the composer's check says Grace cannot open the sheet; Grace sees a
+ * restricted card, opens the attached message in place and reads its file; once Ada shares the sheet the card opens,
+ * and once she takes it back it is restricted again. Ada sees each recipient's delivery, the administrator finds it in
+ * the Admin search, a member may not. The mail server is the JMAP stand-in of tests/support, not Stalwart.
+ */
+
+const SECRET = "mail-tracking-api-secret";
+const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
+
+async function launch(context: TestContext) {
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  return /(http:\/\/\S+)/.exec(line)![1];
+}
+
+interface ToolAnswer { isError?: boolean; content: { text: string }[] }
+interface Card { file: string; link: string; access: string; name?: string }
+interface Message { id: string; text: string; attachments: { blobId: string; name: string; type: string }[]; cards?: Card[]; protection?: string }
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: delivery per recipient, a message attached whole and opened in place, and a sheet card that follows sharing (MAT-03, MAT-04, MAT-09)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const url = await launch(t);
+    const { capability, call, mcp, person } = await accountsServer(t, {
+      WORKSPACE_MODULES: "files,drive,organization,authorization,admin,mail",
+      ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const hedy = await person("hedy", "owner");
+    const ada = await person("ada", "member");
+    const grace = await person("grace", "member");
+    const ok = async <T = Record<string, unknown>>(id: string, input: object = {}, actor: Headers = hedy) => {
+      const answer = await capability(id, input, actor);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const tool = async <T = Record<string, unknown>>(name: string, input: object, actor: Headers) => {
+      const answer = (await mcp("tools/call", { name, arguments: input }, actor)).body.result as ToolAnswer;
+      assert.ok(!answer.isError, `${name}: ${answer.content[0]?.text}`);
+      return JSON.parse(answer.content[0].text) as T;
+    };
+    const toolNames = async (actor: Headers) => {
+      const names: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = (await mcp("tools/list", cursor ? { cursor } : {}, actor)).body.result as { tools: { name: string }[]; nextCursor?: string };
+        names.push(...page.tools.map((entry) => entry.name));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return names;
+    };
+
+    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 });
+    await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true });
+    await ok("mail.admin.binding.set", { user: "grace", address: BOB, bound: true });
+    const names = await toolNames(ada);
+    for (const name of ["mail_message_original_get", "mail_attachment_preview", "mail_remote_get", "mail_delivery_get", "mail_card_check"]) assert.ok(names.includes(name), name);
+    assert.ok(!names.includes("mail_admin_delivery_search"));
+
+    // Ada's sheet, which Grace may not open.
+    const made = await call("POST", routes.files, { kind: "sheet", name: "Budget 2027", parentId: null }, ada);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const sheet = made.body.id as string;
+    const link = `${PAGE}/#/file/${sheet}`;
+
+    // The composer's check: Grace's mailbox cannot open it, an outside address is outside; Ada may share it.
+    const check = await ok<{ share: boolean; recipients: { address: string; access: string }[] }>("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB, "carol@outside.example"] }, ada);
+    assert.equal(check.share, true);
+    assert.deepEqual(check.recipients.map((recipient) => `${recipient.address} ${recipient.access}`), [`${BOB} no_access`, "carol@outside.example outside"]);
+    assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => recipient.access), ["no_access"]);
+    assert.equal((await capability("mail.card.check", { mailbox: BOB, file: sheet, recipients: [ALICE] }, grace)).status, 404);
+
+    // An earlier message from Grace, which Ada attaches whole, with the sheet's title and link, to Grace and two failures.
+    await ok("mail.message.send", { mailbox: BOB, to: [ALICE], subject: "Notes", text: "The notes.", attachments: [{ name: "notes.txt", type: "text/plain", content: Buffer.from("step one").toString("base64") }] }, grace);
+    const [notes] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: ALICE }, ada)).messages;
+    const eml = await tool<{ name: string; type: string; content: string }>("mail_message_original_get", { mailbox: ALICE, message: notes.id }, ada);
+    assert.equal(eml.name, "Notes.eml");
+    assert.match(Buffer.from(eml.content, "base64").toString(), /^Subject: /m);
+    const sent = await tool<{ recipients: { address: string; status?: string }[] }>("mail_message_send", {
+      mailbox: ALICE, to: [BOB, "defer@openworkspace.test", "nobody@openworkspace.test"], subject: "The budget", text: `Here.\n\nBudget 2027\n${link}\n`, messages: [notes.id],
+    }, ada);
+    assert.deepEqual(sent.recipients.map((recipient) => recipient.status), ["delivered", "retrying", "bounced"]);
+
+    // Grace reads it: a restricted card, the attached message opened in place with its file.
+    const [received] = (await tool<{ messages: { id: string }[] }>("mail_message_search", { mailbox: BOB, subject: "budget" }, grace)).messages;
+    const read = async (actor: Headers) => (await ok<{ messages: Message[] }>("mail.thread.get", { mailbox: BOB, message: received.id }, actor)).messages[0];
+    const message = await read(grace);
+    assert.deepEqual(message.cards, [{ file: sheet, link, access: "restricted" }]);
+    assert.equal(message.protection, "ordinary");
+    const attached = message.attachments.find((file) => file.type === "message/rfc822")!;
+    assert.equal(attached.name, "Notes.eml");
+    const preview = await tool<{ subject: string; text: string; attachments: { part: string; name: string }[] }>("mail_attachment_preview", { mailbox: BOB, message: received.id, attachment: attached.blobId }, grace);
+    assert.deepEqual([preview.subject, preview.text, preview.attachments.map((file) => file.name)], ["Notes", "The notes.", ["notes.txt"]]);
+    const inner = await ok<{ content: string }>("mail.attachment.get", { mailbox: BOB, message: received.id, attachment: attached.blobId, part: preview.attachments[0].part }, grace);
+    assert.equal(Buffer.from(inner.content, "base64").toString(), "step one");
+    assert.deepEqual(await ok("mail.remote.get", { mailbox: BOB, message: received.id }, grace), { mailbox: BOB, images: [] });
+    assert.deepEqual((await tool<{ images: unknown[] }>("mail_remote_get", { mailbox: BOB, message: received.id }, grace)).images, []);
+    // The message's source holds the title and the link, and nothing else of the sheet.
+    const source = Buffer.from((await ok<{ content: string }>("mail.message.original.get", { mailbox: BOB, message: received.id }, grace)).content, "base64").toString();
+    const text = /Content-Type: text\/plain[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([A-Za-z0-9+/=\r\n]+)/.exec(source)?.[1] ?? "";
+    assert.match(Buffer.from(text.replace(/\s/g, ""), "base64").toString(), new RegExp(`Budget 2027\n${link.replace(/[.?/]/g, "\\$&")}`));
+    assert.doesNotMatch(source, /image\//);
+
+    // Shared through Drive, the card opens with the sheet's name; taken back, it is restricted again.
+    await ok("drive.access.grant", { id: sheet, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
+    assert.deepEqual((await read(grace)).cards, [{ file: sheet, link, access: "open", name: "Budget 2027", kind: "sheet" }]);
+    await ok("drive.access.revoke", { id: sheet, subject: { kind: "user", id: "grace" } }, ada);
+    assert.deepEqual((await read(grace)).cards, [{ file: sheet, link, access: "restricted" }]);
+    // Grace cannot follow the link either: Drive refuses her the file.
+    assert.ok([403, 404].includes((await call("GET", routes.file(sheet), undefined, grace)).status));
+
+    // Ada sees each recipient's delivery over HTTP and MCP; Grace sees none of Ada's sent mail.
+    const [mine] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: ALICE, folder: "sent", subject: "budget" }, ada)).messages;
+    const delivery = await tool<{ available: boolean; recipients: { recipient: string; status: string; reason?: string }[] }>("mail_delivery_get", { mailbox: ALICE, message: mine.id }, ada);
+    assert.equal(delivery.available, true);
+    assert.deepEqual(delivery.recipients.map((record) => `${record.recipient} ${record.status}`), [`${BOB} delivered`, "defer@openworkspace.test retrying", "nobody@openworkspace.test bounced"]);
+    assert.match(delivery.recipients[2].reason!, /^550 /);
+    assert.equal((await ok<{ recipients: unknown[] }>("mail.delivery.get", { mailbox: ALICE, message: mine.id }, ada)).recipients.length, 3);
+    assert.equal((await capability("mail.delivery.get", { mailbox: ALICE, message: mine.id }, grace)).status, 403);
+
+    // The administrator finds it by recipient; a member may not search; the search is audited.
+    const found = await ok<{ sends: { mailbox: string; user: string; recipients: { recipient: string; status: string }[] }[] }>("mail.admin.delivery.search", { recipient: "nobody" });
+    assert.deepEqual(found.sends.map((entry) => `${entry.mailbox} ${entry.user} ${entry.recipients.length}`), [`${ALICE} ada 3`]);
+    assert.equal((await capability("mail.admin.delivery.search", {}, ada)).status, 403);
+    const audit = await ok<{ capability: string }[]>("admin.audit.list", {});
+    assert.ok(audit.some((record) => record.capability === "mail.admin.delivery.search"));
+  });
+}

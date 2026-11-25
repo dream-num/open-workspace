@@ -1,4 +1,4 @@
-import type { MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
+import type { DeliveryStatus, MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -84,6 +84,33 @@ export interface MailSendRecord {
   updatedAt: number;
 }
 
+/**
+ * What became of one recipient of a send (E4; MAIL-030, MAIL-031): the mail server's state and answer, never anything
+ * of the message. Kept with its send for as long as the organization's administrators set.
+ */
+export interface MailDeliveryRecord {
+  workspace: string;
+  send: string;
+  recipient: string;
+  status: DeliveryStatus;
+  reason?: string;
+  attempts: number;
+  firstAt: number;
+  updatedAt: number;
+}
+
+/** Finding sends with delivery records (MAIL-030): any of these together, newest first. Addresses match in part. */
+export interface MailDeliverySearch {
+  from?: string;
+  recipient?: string;
+  messageId?: string;
+  /** Only the sends of these mailboxes. */
+  mailboxes?: string[];
+  after?: number;
+  before?: number;
+  limit: number;
+}
+
 export interface MailRepository {
   /** People's mailboxes: one person's, oldest first, or the organization's. */
   bindings(workspace: string, user?: string): Promise<MailBindingRecord[]>;
@@ -116,6 +143,16 @@ export interface MailRepository {
   takeSignIn(id: string): Promise<MailSignInRecord | undefined>;
   /** Removes the sign-ins that expired before a time, and answers them, so that their sealed verifiers are forgotten. */
   expiredSignIns(before: number): Promise<MailSignInRecord[]>;
+  /** E4: a send by the Message-ID the workspace gave it, sent from a mailbox. */
+  sendByMessageId(workspace: string, mailbox: string, messageId: string): Promise<MailSendRecord | undefined>;
+  /** E4: a send's delivery records, by recipient. */
+  deliveries(workspace: string, send: string): Promise<MailDeliveryRecord[]>;
+  /** E4: adds a recipient's delivery record or changes it. */
+  putDelivery(record: MailDeliveryRecord): Promise<void>;
+  /** E4: the sends that have delivery records, by any conditions together, newest first. */
+  searchDeliveries(workspace: string, search: MailDeliverySearch): Promise<MailSendRecord[]>;
+  /** E4: forgets the sends made before a time, with their delivery records; answers how many sends went. */
+  pruneSends(workspace: string, before: number): Promise<number>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

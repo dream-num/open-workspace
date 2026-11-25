@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  MailAccount, MailAttachment, Mailbox, MailFolder, MailMessage, MailServerAddress, MailStatus, MailSummary, SendOutcome, SharedMailbox,
+  DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress, MailStatus, MailSummary, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SearchQuery } from "./search";
 
@@ -11,7 +11,14 @@ import type { SearchQuery } from "./search";
 
 export interface MailPageAnswer { mailbox: string; messages: MailSummary[]; total: number; position: number }
 export interface ThreadAnswer { mailbox: string; id: string; subject: string; messages: MailMessage[] }
-export interface Outgoing { mailbox: string; send: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; attachments: { name: string; type: string; content: string }[] }
+export interface Outgoing {
+  mailbox: string; send: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; attachments: { name: string; type: string; content: string }[];
+  /** E4: messages of the mailbox attached whole, as .eml files. */
+  messages?: string[];
+}
+/** E4: what became of each recipient of a sent message, or why nothing is known. */
+export interface DeliveryAnswer { mailbox: string; available: boolean; reason?: string; recipients: DeliveryRecord[] }
+export type RemoteImage = { index: number; type: string; content: string } | { index: number; problem: string };
 
 export const PAGE_SIZE = 50;
 
@@ -36,6 +43,17 @@ export const mailApi = {
     callCapability<{ account: MailAccount }>("mail.account.imap.add", input),
   addShared: (mailbox: string, address: string) => callCapability<{ account: MailAccount }>("mail.account.shared.add", { mailbox, address }),
   removeAccount: (address: string) => callCapability("mail.account.remove", { address }),
+  // E4: messages as files, cleaned HTML's pictures, delivery, and the cards of the workspace's files.
+  original: (mailbox: string, message: string) => callCapability<{ name: string; type: string; content: string }>("mail.message.original.get", { mailbox, message }),
+  preview: (mailbox: string, message: string, attachment: string) => callCapability<MailPreview>("mail.attachment.preview", { mailbox, message, attachment }),
+  part: (mailbox: string, message: string, attachment: string, part: string) =>
+    callCapability<{ name: string; type: string; content: string }>("mail.attachment.get", { mailbox, message, attachment, part }),
+  remote: async (mailbox: string, message: string, attachment?: string) =>
+    (await callCapability<{ images: RemoteImage[] }>("mail.remote.get", { mailbox, message, ...(attachment ? { attachment } : {}) })).images,
+  delivery: (mailbox: string, message: string) => callCapability<DeliveryAnswer>("mail.delivery.get", { mailbox, message }),
+  cardCheck: (mailbox: string, file: string, recipients: string[]) => callCapability<MailCardCheck>("mail.card.check", { mailbox, file, recipients }),
+  deliverySearch: (input: { from?: string; recipient?: string; messageId?: string; after?: number; before?: number }) =>
+    callCapability<{ sends: MailDelivery[]; keptDays: number }>("mail.admin.delivery.search", input),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

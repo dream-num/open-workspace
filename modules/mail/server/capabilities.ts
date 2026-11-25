@@ -1,4 +1,4 @@
-import { mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
+import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -73,11 +73,42 @@ const browserOnly = "Signing in at Google or Microsoft ends in the person's brow
 
 const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, description: "A mail address." };
 const mailboxField: JsonSchema = { type: "string", minLength: 3, maxLength: 320, description: "The mailbox's address, as mail.mailbox.list names it: one of the caller's own or a shared one they are a member of." };
+const attachmentField: JsonSchema = { type: "string", minLength: 1, maxLength: 256, description: "The file's blobId, as mail.thread.get names it." };
 const messageField: JsonSchema = { type: "string", minLength: 1, maxLength: 256, description: "The message's id in the mailbox, as mail.message.search answers it." };
 const addresses = (what: string): JsonSchema => ({ type: "array", maxItems: 100, items: address, description: what });
 const attachmentSchema: JsonSchema = {
   type: "object", required: ["blobId", "name", "type", "size"],
-  properties: { blobId: { type: "string", description: "The file's id at the provider, for mail.attachment.get." }, name: { type: "string" }, type: { type: "string", description: "Its media type." }, size: { type: "integer", description: "Its size in bytes." } },
+  properties: {
+    blobId: { type: "string", description: "The file's id at the provider, for mail.attachment.get." }, name: { type: "string" }, type: { type: "string", description: "Its media type." }, size: { type: "integer", description: "Its size in bytes." },
+    cid: { type: "string", description: "The Content-ID the message's HTML shows it by, for a picture inside the message." },
+    inline: { type: "boolean", description: "True for a picture shown inside the message rather than attached." },
+  },
+};
+const cardSchema: JsonSchema = {
+  type: "object", required: ["file", "link", "access"], description: "A workspace file the message links to, as the caller may see it now (MAIL-050).",
+  properties: {
+    file: { type: "string", description: "The file's id in Drive." }, link: { type: "string", description: "The link in the message, which opens it in the workspace." },
+    access: { type: "string", enum: ["open", "restricted"], description: "open when the caller may open it now; restricted, with nothing of the file, when not." },
+    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind, such as sheet." },
+  },
+};
+const deliveryRecordSchema: JsonSchema = {
+  type: "object", required: ["send", "recipient", "status", "attempts", "at"],
+  properties: {
+    send: { type: "string" }, recipient: { type: "string" },
+    status: { type: "string", enum: [...deliveryStatuses], description: "queued, retrying after a temporary failure, delivered to a mailbox of the organization's mail server, accepted by the receiving server, bounced, or unavailable." },
+    reason: { type: "string", description: "The mail server's answer for a failure." },
+    attempts: { type: "integer", description: "How many different answers the mail server gave for this recipient." },
+    at: { type: "integer", description: "When it last changed, in milliseconds since 1970." }, firstAt: { type: "integer", description: "When the first answer came." },
+  },
+};
+const deliverySchema: JsonSchema = {
+  type: "object", required: ["send", "mailbox", "messageId", "user", "sentAt", "available", "recipients"],
+  properties: {
+    send: { type: "string", description: "The send's id." }, mailbox: { type: "string", description: "The mailbox it was sent from." }, messageId: { type: "string" },
+    user: { type: "string", description: "Who sent it, by their id." }, sentAt: { type: "integer" }, available: { type: "boolean" },
+    recipients: { type: "array", items: deliveryRecordSchema },
+  },
 };
 const summarySchema: JsonSchema = {
   type: "object", required: ["id", "from", "to", "subject", "receivedAt", "preview", "unread"],
@@ -96,6 +127,10 @@ const messageSchema: JsonSchema = {
     replyTo: { type: "array", items: { type: "string" } }, text: { type: "string", description: "The message's text; one with HTML only has its text taken out, without markup." },
     attachments: { type: "array", items: attachmentSchema }, inReplyTo: { type: "array", items: { type: "string" } }, references: { type: "array", items: { type: "string" } },
     draft: { type: "boolean" }, folders: { type: "array", items: { type: "string", enum: [...mailFolders] } },
+    html: { type: "string", description: "The message's HTML, cleaned on the server: no script, form, handler or outside style sheet; remote pictures held back as placeholders with data-remote, inline ones named by data-cid (MAIL-060)." },
+    remote: { type: "integer", description: "How many remote pictures the HTML holds back; mail.remote.get fetches them through the workspace." },
+    cards: { type: "array", items: cardSchema, description: "The workspace's files the message links to, as the caller may see them now." },
+    protection: { type: "string", enum: [...mailProtections], description: "What protects the message: ordinary mail is encrypted between servers only where both support it, and is not end-to-end encrypted (MAIL-064)." },
   },
 };
 const outcomeSchema: JsonSchema = {
@@ -113,8 +148,12 @@ const writing: Record<string, JsonSchema> = {
   cc: addresses("Copies."), bcc: addresses("Hidden copies."),
   text: { type: "string", maxLength: 1_000_000, description: "The message's text." },
   attachments: {
-    type: "array", maxItems: 50, description: "Files to attach, at most 25 MB together.",
+    type: "array", maxItems: 50, description: "Files to attach, at most 25 MB together. An .eml or Outlook .msg file is sent as it is.",
     items: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", minLength: 1, maxLength: 255 }, type: { type: "string", description: "Its media type." }, content: { type: "string", description: "The file's bytes in base64." } } },
+  },
+  messages: {
+    type: "array", maxItems: 20, items: messageField,
+    description: "Messages of the same mailbox, as mail.message.search names them, to attach whole as .eml files, as Gmail's Forward as attachment does (MAIL-040). The caller must be allowed to read them.",
   },
 };
 const sharedSchema: JsonSchema = {
@@ -278,11 +317,85 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.get",
-        description: "Reads a file attached to a message of one of the caller's mailboxes, checked against the message each time (MAIL-061): its name, media type, size and bytes in base64.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: { mailbox: mailboxField, message: messageField, attachment: { type: "string", minLength: 1, maxLength: 256, description: "The file's blobId, as mail.thread.get names it." } } },
-        output: { type: "object", required: ["blobId", "name", "type", "size", "content"], properties: { ...(attachmentSchema.properties as Record<string, JsonSchema>), content: { type: "string", description: "The file's bytes in base64." } } },
+        description: "Reads a file attached to a message of one of the caller's mailboxes, checked against the message each time (MAIL-061): its name, media type, size and bytes in base64. With part, reads a file of an attached .eml message instead, by its place as mail.attachment.preview names it.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: {
+          mailbox: mailboxField, message: messageField, attachment: attachmentField,
+          part: { type: "string", minLength: 1, maxLength: 64, description: "For an attached .eml message: the place of one of its own files, as mail.attachment.preview answers it." },
+        } },
+        output: { type: "object", required: ["blobId", "name", "type", "size", "content"], properties: { ...(attachmentSchema.properties as Record<string, JsonSchema>), part: { type: "string" }, content: { type: "string", description: "The file's bytes in base64." } } },
       },
       run: (input: Input, context: ExecutionContext) => mail.attachment(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.message.original.get",
+        description: "Reads a message of one of the caller's mailboxes as it is, an .eml file (RFC 5322) with every header, part and file, as Gmail's Download message and Show original give it (MAIL-040). Answers a file name made from its subject, message/rfc822, its size and its bytes in base64.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField } },
+        output: { type: "object", required: ["mailbox", "name", "type", "size", "content"], properties: {
+          mailbox: { type: "string" }, name: { type: "string", description: "The subject as a file name, with .eml." }, type: { type: "string" }, size: { type: "integer" }, content: { type: "string", description: "The message's bytes in base64." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.original(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.preview",
+        description: "Opens a message attached to a message (an .eml file) in place, under the same cleaning as any message (MAIL-040, MAIL-060): its sender, recipients, subject, date and text, its HTML cleaned with its inline pictures given in place and its remote pictures held back, and its own files by their place, which mail.attachment.get reads with part. An Outlook .msg file is not read: it is refused with unsupported and passed on as it is.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: { mailbox: mailboxField, message: messageField, attachment: attachmentField } },
+        output: { type: "object", required: ["mailbox", "from", "to", "cc", "subject", "text", "remote", "attachments"], properties: {
+          mailbox: { type: "string" }, from: { type: "string" }, to: { type: "array", items: { type: "string" } }, cc: { type: "array", items: { type: "string" } },
+          subject: { type: "string" }, date: { type: "integer", description: "When it was written, in milliseconds since 1970, from its Date header." }, text: { type: "string" },
+          html: { type: "string", description: "Its HTML, cleaned, with inline pictures in place as data addresses and remote ones held back as data-remote placeholders." },
+          remote: { type: "integer", description: "How many remote pictures are held back; mail.remote.get with attachment fetches them." },
+          attachments: { type: "array", items: { type: "object", required: ["part", "name", "type", "size"], properties: { part: { type: "string" }, name: { type: "string" }, type: { type: "string" }, size: { type: "integer" } } } },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.preview(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["read"] }, id: "mail.remote.get",
+        description: "Fetches the remote pictures of a message of one of the caller's mailboxes, or of a message attached to it, through the workspace, for a reader who asked to see them (MAIL-060, MAT-10): the sender's server sees the workspace's address and not the reader's, and nothing of the reader's browser. Only the pictures the message's HTML names are fetched, in the order of its data-remote placeholders; never from this machine or a private network; only pictures, each up to 5 MB. Answers each by its place, as a media type and base64, or why it could not be had.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: {
+          mailbox: mailboxField, message: messageField, attachment: { ...attachmentField, description: "For the pictures of an attached .eml message: its blobId." },
+        } },
+        output: { type: "object", required: ["mailbox", "images"], properties: {
+          mailbox: { type: "string" },
+          images: { type: "array", items: { type: "object", required: ["index"], properties: {
+            index: { type: "integer", description: "The placeholder's data-remote." }, type: { type: "string" }, content: { type: "string", description: "The picture in base64." },
+            problem: { type: "string", description: "Why this picture could not be fetched." },
+          } } },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.remote(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.delivery.get",
+        description: "Says what became of each recipient of a message sent from one of the caller's mailboxes, or from a shared mailbox they may read (MAIL-030): queued, retrying after a temporary failure with the server's answer, delivered to a mailbox of the organization's mail server, accepted by the receiving server, or bounced with the reason, and when. Asks the mail server again while a delivery is under way. Where the provider says nothing (Gmail, Microsoft 365, IMAP), or the workspace kept no record, available is false with why.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: { ...messageField, description: "The sent message's id in the mailbox, as mail.message.search answers it." } } },
+        output: { type: "object", required: ["mailbox", "available", "recipients"], properties: {
+          mailbox: { type: "string" }, messageId: { type: "string" }, available: { type: "boolean" }, reason: { type: "string", description: "Why there is no delivery information." },
+          send: { type: "string" }, user: { type: "string" }, sentAt: { type: "integer" }, recipients: { type: "array", items: deliveryRecordSchema },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.delivery(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.card.check",
+        description: "Before a message goes with a workspace file in it as a card (MAIL-050), says for each recipient whether they may open the file: open, no_access for a person of the organization who may not, unknown for an address in the organization's domains the workspace cannot tell, or outside for one outside the organization, which follows its policy for sharing outside. Says whether the caller may share the file, to let them in through Drive. The caller must be able to open the file and send from the mailbox.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "file", "recipients"], properties: {
+          mailbox: mailboxField, file: { type: "string", minLength: 1, maxLength: 128, description: "The file's id in Drive." }, recipients: addresses("Everyone the message goes to: To, Cc and Bcc."),
+        } },
+        output: { type: "object", required: ["mailbox", "file", "name", "share", "recipients"], properties: {
+          mailbox: { type: "string" }, file: { type: "string" }, name: { type: "string" }, share: { type: "boolean", description: "Whether the caller may share the file." },
+          recipients: { type: "array", items: { type: "object", required: ["address", "access"], properties: {
+            address: { type: "string" }, access: { type: "string", enum: ["open", "no_access", "unknown", "outside"] }, user: { type: "string", description: "The person of the organization the address is theirs." },
+          } } },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.cardCheck(context, input as never),
     },
     {
       definition: {
@@ -365,6 +478,17 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         },
       },
     }, (_input, context) => mail.testConnection(context)),
+    administrative({
+      id: "mail.admin.delivery.search", kind: "query", effect: "none", idempotent: true, audited: true,
+      description: "For the organization's administrators: finds mail sent from the organization's mail server by sender, recipient, time or Message-ID, together, newest first, with each recipient's delivery: queued, retrying, delivered to a local mailbox, accepted by the receiving server or bounced, with the server's answer and the times (MAIL-030). Records hold no subject, text or file and are kept as long as mail.delivery.retentionDays says. The search itself is audited.",
+      input: { type: "object", additionalProperties: false, properties: {
+        from: { type: "string", maxLength: 320, description: "Part of the sending mailbox's address." }, recipient: { type: "string", maxLength: 320, description: "Part of a recipient's address." },
+        messageId: { type: "string", maxLength: 998, description: "The Message-ID, with or without its angle brackets." },
+        after: { type: "integer", description: "Sent at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Sent before this time." },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "How many sends to answer, 50 when left out." },
+      } },
+      output: { type: "object", required: ["sends", "keptDays"], properties: { sends: { type: "array", items: deliverySchema }, keptDays: { type: "integer", description: "How many days the records are kept." } } },
+    }, (input, context) => mail.deliverySearch(context, input as never)),
     administrative({
       id: "mail.shared.create", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       description: "For the organization's administrators: makes a shared mailbox such as support@ in one of the mail server's domains, with a name for the menu of mailboxes (MAIL-024). Nobody is a member yet: mail.shared.member.set adds them. Answers the shared mailbox, and publishes mail.shared.created.",

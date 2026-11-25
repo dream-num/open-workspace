@@ -43,3 +43,22 @@ test("other programs' messages are read: quoted-printable, another charset, enco
   // Cut short, as a list reads only its start, the text it has is still read.
   assert.match(parseMessage(writeMessage({ ...message, text: "x".repeat(5000) }, []).subarray(0, 900)).text, /^x+$/);
 });
+
+test("a message's HTML, a picture it shows by Content-ID and an attached message are read apart (E4)", () => {
+  const raw = Buffer.from([
+    "From: carol@example.com", "To: bob@example.com", "Subject: With a picture", "Content-Type: multipart/mixed; boundary=outer", "",
+    "--outer", "Content-Type: multipart/related; boundary=rel", "",
+    "--rel", "Content-Type: text/html; charset=utf-8", "", "<p>See <img src=\"cid:logo@x\"></p>",
+    "--rel", "Content-Type: image/png", "Content-ID: <logo@x>", "Content-Transfer-Encoding: base64", "", Buffer.from("png-bytes").toString("base64"),
+    "--rel--", "",
+    "--outer", "Content-Type: message/rfc822", "Content-Disposition: attachment", "", "From: a@example.com", "Subject: Inner", "", "Inner text",
+    "--outer--", "",
+  ].join("\r\n"));
+  const parsed = parseMessage(raw);
+  assert.equal(parsed.html, "<p>See <img src=\"cid:logo@x\"></p>");
+  assert.equal(parsed.text, "See");
+  assert.deepEqual(parsed.attachments.map((file) => [file.part, file.name, file.type, file.cid ?? "", Boolean(file.inline)]), [
+    ["1.2", "attachment", "image/png", "logo@x", true], ["2", "message.eml", "message/rfc822", "", false],
+  ]);
+  assert.equal(parseMessage(parsed.attachments[1].bytes).header("subject"), "Inner");
+});

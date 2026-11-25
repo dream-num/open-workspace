@@ -67,5 +67,5 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
       await on.query(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`, endpointValues(entry));
     },
     readRules: (_on, read) => withTransactionReads(database, read),
-  });
+  }, { lock: "rtc", reads: ["chat", "meet", "organization"] });
 }

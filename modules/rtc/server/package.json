@@ -6,7 +6,8 @@
   "description": "Calls on the server: their state, admission, join grants, signaling and the media service's client",
   "exports": {
     ".": "./index.ts",
-    "./repository": "./repository.ts"
+    "./repository": "./repository.ts",
+    "./testing/turn": "./turn.testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

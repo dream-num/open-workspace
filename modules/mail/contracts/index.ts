@@ -99,8 +99,11 @@ export interface MailSearch {
 /** One page of a folder or of what was found. */
 export interface MailPage { messages: MailSummary[]; total: number; position: number }
 
-/** A file in a message, named by the provider's blob. Its bytes are read with the message's authorization (MAIL-061). */
-export interface MailAttachment { blobId: string; name: string; type: string; size: number }
+/**
+ * A file in a message, named by the provider's blob. Its bytes are read with the message's authorization (MAIL-061).
+ * E4: a picture shown inside the message's HTML is `inline`, with the Content-ID its HTML names it by.
+ */
+export interface MailAttachment { blobId: string; name: string; type: string; size: number; cid?: string; inline?: boolean }
 
 /** A message as Web Mail reads it: its text, never its HTML as such, which E4 cleans (MAIL-060). */
 export interface MailMessage extends MailSummary {
@@ -116,6 +119,48 @@ export interface MailMessage extends MailSummary {
   references: string[];
   draft: boolean;
   folders: MailFolder[];
+  /**
+   * E4 (MAIL-060): the message's HTML, cleaned on the server before it leaves it: no script, form, handler or outside
+   * style sheet; each remote picture replaced by a placeholder (`data-remote` with its place in `remote`), and each
+   * inline one named by its Content-ID (`data-cid`). Absent for a message with text only.
+   */
+  html?: string;
+  /** How many remote pictures the cleaned HTML holds back until the reader asks for them (mail.remote.get). */
+  remote?: number;
+  /** E4 (MAIL-050): the workspace's files the message links to, each as the reader may see it now. */
+  cards?: MailCard[];
+  /** E4 (MAIL-064): what protects the message, never more than holds. */
+  protection?: MailProtection;
+}
+
+/**
+ * What protects a message (MAIL-064). `ordinary`: encrypted between servers only where both support it, kept as the
+ * mail server keeps its mail, readable by it. End-to-end encrypted mail is a later step (E7).
+ */
+export const mailProtections = ["ordinary"] as const;
+export type MailProtection = (typeof mailProtections)[number];
+
+/**
+ * A workspace file a message links to, drawn as a card in Web Mail (MAIL-050). The message carries only its title and
+ * link; whether the reader may open it, and its current name, are the workspace's answer for that reader at the time
+ * they read. A reader who may not open it gets `restricted` and nothing of the file.
+ */
+export interface MailCard {
+  file: string;
+  link: string;
+  access: "open" | "restricted";
+  /** The file's current name and kind, for a reader who may open it. */
+  name?: string;
+  kind?: string;
+}
+
+/** Whether each recipient may open a file put in a message as a card, before it is sent (MAIL-050). */
+export interface MailCardCheck {
+  file: string;
+  name: string;
+  /** Whether the sender may share the file, to let those who cannot open it in through Drive. */
+  share: boolean;
+  recipients: { address: string; access: "open" | "no_access" | "outside" | "unknown"; user?: string }[];
 }
 
 /** A conversation: its messages, oldest first. */
@@ -182,7 +227,13 @@ export interface OutgoingMessage {
 }
 
 /** What became of one recipient when a send was submitted. Delivery after that is a delivery record's (E4). */
-export interface RecipientOutcome { address: string; state: "accepted" | "refused"; reply?: string }
+export interface RecipientOutcome {
+  address: string;
+  state: "accepted" | "refused";
+  reply?: string;
+  /** E4: the delivery the provider reported for this recipient, where it declares delivery status (MAIL-030). */
+  status?: DeliveryStatus;
+}
 
 export interface SendOutcome {
   send: string;
@@ -200,14 +251,59 @@ export interface SendOutcome {
   found?: boolean;
 }
 
+/**
+ * MAIL-030's states: waiting in the queue, waiting after a temporary failure, delivered to a mailbox of the mail
+ * server itself, accepted by the receiving server, bounced; and unavailable where the provider says nothing (MAIL-031).
+ */
+export const deliveryStatuses = ["queued", "retrying", "delivered", "accepted", "bounced", "unavailable"] as const;
+export type DeliveryStatus = (typeof deliveryStatuses)[number];
+/** The states after which nothing changes any more. */
+export const finalDeliveryStatuses: readonly DeliveryStatus[] = ["delivered", "accepted", "bounced", "unavailable"];
+
 /** One recipient's delivery, as MAIL-030 names its states. Kept without content (MAIL-031). Built in E4. */
 export interface DeliveryRecord {
   send: string;
   recipient: string;
-  status: "queued" | "retrying" | "delivered" | "accepted" | "bounced" | "unavailable";
+  status: DeliveryStatus;
   reason?: string;
+  /**
+   * How many different answers the workspace saw from the mail server for this recipient: one for a delivery answered
+   * at once, more for one that was tried again. JMAP gives no count of the server's own attempts.
+   */
   attempts: number;
+  /** When the record was last changed, in milliseconds since 1970. */
   at: number;
+  /** When the workspace first saw an answer for this recipient. */
+  firstAt?: number;
+}
+
+/** One sent message with each recipient's delivery, as Web Mail and Admin show it (MAIL-030). */
+export interface MailDelivery {
+  send: string;
+  mailbox: string;
+  messageId: string;
+  /** Who sent it, by their id. */
+  user: string;
+  sentAt: number;
+  /** `available` when the provider reported delivery; otherwise why not (MAIL-031, MAIL-032). */
+  available: boolean;
+  reason?: string;
+  recipients: DeliveryRecord[];
+}
+
+/** An attached message (`.eml`) opened in the reader, under the same cleaning as any message (MAIL-040). */
+export interface MailPreview {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  date?: number;
+  text: string;
+  /** Cleaned as `MailMessage.html` is; its inline pictures are given in place as data addresses. */
+  html?: string;
+  remote: number;
+  /** Its own files, by their place in it, read with mail.attachment.get and `part`. */
+  attachments: { part: string; name: string; type: string; size: number }[];
 }
 
 /** A message as a list shows it: who, what and when, never its body. */
@@ -259,6 +355,13 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /** E4: the message as it is, an RFC 5322 file (`.eml`), where the provider declares `original` (MAIL-040). */
+  original?(workspace: string, mailbox: MailboxAccess, message: string): Promise<Uint8Array>;
+  /**
+   * E4: each recipient's delivery of a submission as the provider knows it now, where it declares `deliveryStatus`
+   * (MAIL-030, MAIL-031). Nothing when it no longer knows the submission.
+   */
+  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined>;
 }
 
 /** A shared mailbox as the workspace keeps it, with its members and their rights (MAIL-024). */
@@ -270,6 +373,27 @@ export interface SharedMailbox {
   createdAt: number;
 }
 export interface SharedMember { user: string; name: string; read: boolean; sendAs: boolean; manage: boolean }
+
+/** The link a sheet card carries: the workspace's address of a file (MAIL-050). `origin` is the workspace's own. */
+export const mailCardLink = (origin: string, file: string) => `${origin.replace(/\/+$/, "")}/#/file/${encodeURIComponent(file)}`;
+/** The files a text links to at the workspace's address, each with the line before its link as its title. */
+export function cardLinksOf(text: string, origin: string): { file: string; link: string; title?: string }[] {
+  const base = origin.replace(/\/+$/, "");
+  const found: { file: string; link: string; title?: string }[] = [];
+  const lines = text.split(/\r?\n/);
+  lines.forEach((line, index) => {
+    for (const match of line.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+      const link = match[0].replace(/[.,;:!?)\]]+$/, "");
+      if (!link.startsWith(`${base}/#/file/`)) continue;
+      let file: string;
+      try { file = decodeURIComponent(link.slice(`${base}/#/file/`.length).split(/[/?#]/)[0]); } catch { continue; }
+      if (!file || found.some((entry) => entry.file === file)) continue;
+      const before = line.slice(0, match.index).replace(/[:\s]+$/, "").trim() || lines[index - 1]?.trim();
+      found.push({ file, link, ...(before && !/^https?:/.test(before) ? { title: before } : {}) });
+    }
+  });
+  return found;
+}
 
 /** The most a message's files may weigh together, as Gmail allows: 25 MB (support.google.com/mail/answer/6584). */
 export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
@@ -394,6 +518,18 @@ export const mailEvents: EventDefinition[] = [{
       provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "Where the mailbox lives." },
       kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, or one the provider shares with them." },
       state: { type: "string", enum: ["connected", "reconnect", "removed"], description: "connected: it works; reconnect: the person signs in or gives the password again; removed: it is gone from the workspace." },
+    },
+  },
+}, {
+  type: "mail.delivery.changed", version: 1, resource: "mail.mailbox",
+  description: "What became of a sent message for one recipient changed, as the mail server reported it: queued, retrying after a temporary failure, delivered to a mailbox of the server, accepted by the receiving server, or bounced. Carries the send's id, its Message-ID and the recipient, never the subject or text (MAIL-030, MAIL-062).",
+  data: {
+    type: "object", required: ["mailbox", "send", "messageId", "recipient", "status"],
+    properties: {
+      mailbox: string("The mailbox it was sent from."), send: string("The send's id."), messageId: string("The message's Message-ID."),
+      recipient: string("The recipient's address."),
+      status: { type: "string", enum: [...deliveryStatuses], description: "queued, retrying, delivered, accepted, bounced or unavailable." },
+      reason: string("The mail server's answer for a failure, where it gave one."),
     },
   },
 }, {

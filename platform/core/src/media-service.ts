@@ -23,6 +23,11 @@ import type { TrackSource } from "./call.ts";
  * - The service says what happened on its own, a transport that closed, a worker that died, through `events.read`,
  *   which the workspace polls: events are numbered within one start of the service (`bootId`) and delivered at least
  *   once, and the workspace applies each by what it names, so a repeated one changes nothing (RTC-018).
+ * - Media goes on only while the workspace says it may (R4; RTC-025, section 9.1). A room made with `leaseSeconds`
+ *   gives each endpoint a lease from its first object on, which `lease.renew` extends for the endpoints the
+ *   workspace still admits. An endpoint whose lease runs out loses everything it has in the room, reported as
+ *   `object.closed` with the reason `lease_expired`: when the workspace is gone, or a revocation never reached the
+ *   service, publishing and subscribing stop within the lease all the same.
  *
  * The RTP, ICE and DTLS shapes are what WebRTC and the media engine define; this contract carries them as they are
  * and names only the fields the workspace reads.
@@ -83,14 +88,23 @@ export interface MediaNode {
   rooms: number;
   consumers: number;
   capacity: { workers: number; consumersPerWorker: number };
+  /** Whether it stops an endpoint's media when its lease runs out (R4). A service that does not say so does not. */
+  leases?: boolean;
+  /** Where browsers reach its media ports, as it announces them, for the deployment's checks (RTC-033, RTC-050). */
+  network?: MediaNodeNetwork;
 }
+/**
+ * The media ports as browsers are told of them. `addresses`: the announced addresses, or the address bound when none
+ * is announced. `ports`: one per worker through a WebRtcServer, or a range with a port per transport.
+ */
+export interface MediaNodeNetwork { addresses: string[]; protocols: ("udp" | "tcp")[]; ports: { first: number; last: number }; webRtcServer: boolean }
 export interface MediaRoom { roomHandle: string; nodeId: string; bootId: string; epoch: number; routerRtpCapabilities: MediaRtpCapabilities }
 export interface MediaTransport { transportHandle: string; iceParameters: MediaIceParameters; iceCandidates: MediaIceCandidate[]; dtlsParameters: MediaDtlsParameters }
 export interface MediaConsumer { consumerHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true }
 
 /** What the service reports on its own. `sequence` rises by one within a `bootId`. */
 export type MediaEvent = { sequence: number; at: number } & (
-  /** An object closed without being asked: its transport's connection ended, or its producer did. */
+  /** An object closed without being asked: its transport's connection ended, its producer did, or its endpoint's lease ran out (`lease_expired`). */
   | { type: "object.closed"; workspace: string; callId: string; epoch: number; endpointId: string; kind: "transport" | "producer" | "consumer"; handle: string; reason: string }
   /** A room is gone with everything in it: its worker died. The workspace places the call again under a new epoch. */
   | { type: "room.lost"; workspace: string; callId: string; epoch: number; reason: string }
@@ -98,7 +112,8 @@ export type MediaEvent = { sequence: number; at: number } & (
 
 export interface MediaRpc {
   "node.describe": { request: Record<string, never>; response: MediaNode };
-  "room.create": { request: MediaRoomRef & { operationId: string; workspace: string }; response: MediaRoom };
+  /** `leaseSeconds`: the room's endpoints have their media only while `lease.renew` keeps renewing it (R4). */
+  "room.create": { request: MediaRoomRef & { operationId: string; workspace: string; leaseSeconds?: number }; response: MediaRoom };
   /** Closes the room and everything in it. A room that is not there is answered `closed: false`, not an error. */
   "room.close": { request: MediaRoomRef & { operationId: string }; response: { closed: boolean } };
   /** What became of an operation: `done` with its answer, `failed` with its error, or `unknown` when it never arrived. */
@@ -120,10 +135,20 @@ export interface MediaRpc {
   "endpoint.close": { request: MediaEndpointRef; response: { closed: number } };
   /** The events after `after` of this `bootId`, waiting up to `waitMs` for the first. Another `bootId` starts from 0. */
   "events.read": { request: { bootId?: string; after: number; waitMs?: number }; response: { bootId: string; events: MediaEvent[] } };
+  /**
+   * Renews, for `seconds` from now, the lease of each endpoint named, in rooms made with a lease (R4). An endpoint
+   * not named is not renewed and loses its media when its lease runs out. `missing`: the rooms named that the service
+   * does not hold at that epoch, which the workspace places again.
+   */
+  "lease.renew": { request: { seconds: number; rooms: MediaLease[] }; response: { renewed: number; missing: MediaRoomRef[] } };
 }
+/** The endpoints of one room whose media may go on. */
+export interface MediaLease extends MediaRoomRef { endpoints: string[] }
+/** The longest lease either side accepts, in seconds. */
+export const MEDIA_LEASE_LIMIT = 300;
 export type MediaRpcMethod = keyof MediaRpc;
 export const mediaRpcMethods = [
   "node.describe", "room.create", "room.close", "operation.get", "transport.create", "transport.connect", "transport.restartIce", "transport.close",
   "producer.create", "producer.pause", "producer.resume", "producer.close", "consumer.create", "consumer.resume", "consumer.close",
-  "endpoint.close", "events.read",
+  "endpoint.close", "events.read", "lease.renew",
 ] as const satisfies readonly MediaRpcMethod[];

@@ -33,4 +33,9 @@ export const rtcEvents: EventDefinition[] = [
   event("rtc.participant.removed", "A host removed someone from a call.", { participant, user }),
   event("rtc.participant.hand", "An admitted participant raised or lowered their hand.", { participant, raised: { type: "boolean" } }),
   event("rtc.participant.left", "Someone left a call on their last device.", { participant, user }),
+  event("rtc.endpoint.changed", "One of a participant's devices lost its connection to the call and is reconnecting, came back, or stayed away past the grace period and left.", {
+    participant, endpoint: { type: "string", description: "The device's endpoint in the call." },
+    state: { type: "string", enum: ["reconnecting", "connected", "left"] },
+    reason: { type: "string", enum: ["connection_lost", "returned", "grace_ended"], description: "connection_lost: its signaling dropped; returned: it joined again in time; grace_ended: it did not." },
+  }),
 ];

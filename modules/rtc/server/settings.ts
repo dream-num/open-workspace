@@ -1,4 +1,6 @@
+import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import { SIGNALING_LIMITS } from "@open-workspace/core/call-signaling";
+import { MEDIA_LEASE_LIMIT } from "@open-workspace/core/media-service";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -34,6 +36,12 @@ export const rtcSettings: ServerConfigDefinition[] = [
     description: "Addresses used for media connectivity, such as stun:stun.example.com:3478 or turns:turn.example.com:443?transport=tcp." },
   { ...deployment, key: "rtc.turnSecret", type: "secret", label: "TURN secret",
     description: "Shared secret for issuing short-lived TURN credentials." },
+  { ...deployment, key: "rtc.turnCredentialSeconds", type: "integer", default: CALL_DEFAULTS.turnCredentialSeconds, minimum: 60, maximum: 86_400, label: "TURN credential lifetime",
+    description: "How long the TURN credential a device is given when it joins or restarts its connection lasts, in seconds. A day is what the REST API for TURN servers recommends." },
+  { ...deployment, key: "rtc.mediaLeaseSeconds", type: "integer", default: CALL_DEFAULTS.leaseSeconds, minimum: 3, maximum: MEDIA_LEASE_LIMIT, label: "Media authorization lease",
+    description: "How long the media service lets a device's audio and video go on without the workspace renewing it, in seconds: the longest a removal takes to stop media when the workspace cannot reach the media service." },
+  { ...deployment, key: "rtc.reconnectGraceSeconds", type: "integer", default: CALL_DEFAULTS.reconnectGraceSeconds, minimum: 1, maximum: 300, label: "Reconnection grace",
+    description: "How long a device whose connection dropped keeps its place in a call, in seconds, before it counts as gone." },
   { ...deployment, key: "rtc.grantKey", type: "secret", effect: "restart", label: "Join grant key",
     description: "Signing key shared by workspace instances that issue or verify join grants." },
   { ...deployment, key: "rtc.joinGrantSeconds", type: "integer", default: 60, minimum: 10, maximum: 600, label: "Join grant lifetime",

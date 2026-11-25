@@ -33,7 +33,7 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 | `WORKSPACE_RTC_CONSUMERS_PER_WORKER` | The most consumers a worker carries before it takes no more: mediasoup's documentation puts a worker at roughly 500 | `500` |
 | `WORKSPACE_RTC_NODE` | The node's name in the workspace's records | The host name |
 
-The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service (R4).
+The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service: the workspace gives devices its addresses with short-lived credentials (`WORKSPACE_RTC_TURN_URLS`, `WORKSPACE_RTC_TURN_SECRET`, coturn's `use-auth-secret` with the same `static-auth-secret`), and Admin › Apps › Calls probes it.
 
 In a container, from the repository root: `docker build -f services/media/Dockerfile -t open-workspace-media .`, then run it with the secret and the announced address, the control port on the private network and `44000-44003` published for UDP and TCP, or with host networking.
 
@@ -59,6 +59,8 @@ A request is signed with HMAC-SHA-256 over the method, its timestamp, its nonce 
 | Nothing is transcoded | The router speaks Opus, VP8 and H.264 constrained baseline. A receiver without a producer's codec is answered `unsupported_codec` |
 | Closing cascades | A transport takes its producers and consumers, a producer its consumers, an endpoint all of its own, a room everything |
 | What happens unasked is reported | A transport whose peer ended it and a room whose worker died are events, read with `events.read`, numbered within one start of the service |
+| Media goes on only while the workspace says so | A room made with `leaseSeconds` gives each endpoint a lease from its first transport. `lease.renew` extends it for the endpoints named, and answers the rooms it does not hold. Checked every second: an endpoint whose lease ran out loses everything it has, and its transports are reported closed with `lease_expired`, whether or not the workspace is there (R4) |
+| What the deployment checks | `node.describe` says that leases are enforced and where browsers reach the media ports: the announced address, or the one bound, the protocols and the ports |
 
 ## Tests
 
@@ -70,7 +72,5 @@ node --experimental-strip-types --test service.test.ts mediasoup.test.ts
 
 ## Not here yet
 
-- A lease on media authorization, renewed by the workspace, after which media stops when the workspace is gone (RTC-025, R4).
-- TURN credentials and the checks of a deployment's network (RTC-033, RTC-050, R4).
 - Simulcast and bandwidth adaptation, active speakers, capacity measured on the target hardware (RTC-032, R9).
 - A controlled exit of tracks to a recorder (RTC-038, R5).

@@ -54,6 +54,8 @@ Needs: E2.
 
 Proves: MAT-03, MAT-04, MAT-09, MAT-10.
 
+As built: steps 1 to 4, with these limits. Delivery records come from the JMAP submission's delivery status alone; Stalwart's delivery log is not read, since which history the pinned Community release keeps is not known here (DESIGN.md, "Open"). `.msg` is passed on as it is and not previewed: reading Outlook's OLE compound format needs a parser the platform does not have, and no dependency was added. Cards are offered for sheets; other files (MAIL-051, P1) are drawn the same way when a message links to them, but the composer's picker lists sheets only. Gmail's screens were not captured: Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Checked against the JMAP stand-in; the browser test is written and not run where it was built.
+
 ## E5: A company's deployment
 
 Needs: E1 to E4.

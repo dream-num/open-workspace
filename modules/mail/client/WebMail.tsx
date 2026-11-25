@@ -6,12 +6,14 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Mail, Menu, Paperclip, Pencil, Reply, RotateCw, Search, Send, SlidersHorizontal, X,
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileCode, FileText, Mail, Menu, Paperclip, Pencil, Reply, RotateCw, Search, Send, ShieldCheck,
+  SlidersHorizontal, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailMessage, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer } from "./Composer";
+import { Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
@@ -161,16 +163,21 @@ function Row({ message, href, view, locale }: { message: MailSummary; href: stri
   </li>;
 }
 
-function Conversation({ thread, mailbox, locale, onReply, onForward, onDownload, onUnread, back }: {
+/** Whether a file is a whole message Web Mail opens in place (MAIL-040). An Outlook .msg is passed on and downloaded. */
+const isEml = (file: MailMessage["attachments"][number]) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
+
+function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string;
-  onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void;
-  onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onUnread: () => void;
+  onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
+  onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
 }) {
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
   const canSend = mailbox.rights.sendAs;
-  // MAIL-030's "Delivery information unavailable" where the provider does not say what became of a message (E3).
-  const delivery = mailbox.abilities?.find((entry) => entry.ability === "deliveryStatus" && !entry.available)?.reason;
+  // E4: an attached message opened in place, and a message's original.
+  const [opened, setOpened] = useState<{ message: string; attachment: string; name: string }>();
+  const [original, setOriginal] = useState<string>();
+  const shownInline = (message: MailMessage, file: MailMessage["attachments"][number]) => Boolean(file.inline && file.cid && message.html?.includes(`data-cid="${file.cid.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`));
   return <article className="ml-thread" aria-label={thread.subject || t("mail.web.noSubject")}>
     <div className="ml-toolbar">
       <a className="ml-round" href={back} aria-label={t("mail.web.back")} title={t("mail.web.back")}><ArrowLeft size={20}/></a>
@@ -186,16 +193,26 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onDownload,
           <span className="ml-muted">{t("mail.web.toWhom", { to: [...message.to, ...message.cc].join(", ") || t("mail.web.noRecipients") })}</span>
         </div>
         <time className="ml-muted" dateTime={new Date(message.receivedAt).toISOString()}>{fullTime(message.receivedAt, locale)}</time>
+        <div className="ml-message-actions">
+          <button type="button" className="ml-round small" onClick={() => onDownloadMessage(message)} aria-label={t("mail.read.downloadMessage")} title={t("mail.read.downloadMessage")}><Download size={18}/></button>
+          <button type="button" className="ml-round small" onClick={() => setOriginal(message.id)} aria-label={t("mail.read.showOriginal")} title={t("mail.read.showOriginal")}><FileCode size={18}/></button>
+          {canSend && <button type="button" className="ml-round small" onClick={() => onForwardAttached(message)} aria-label={t("mail.read.forwardAttached")} title={t("mail.read.forwardAttached")}><Paperclip size={18}/></button>}
+        </div>
       </header>
-      <div className="ml-body-text">{message.text}</div>
-      {message.folders.includes("sent") && delivery && <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {delivery}</span></p>}
-      {message.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
-        {message.attachments.map((file) => <li key={file.blobId}>
+      {message.protection && <p className="ml-protection"><ShieldCheck size={14} aria-hidden="true"/>{t(`mail.read.protection.${message.protection}`)}</p>}
+      <MessageBody mailbox={mailbox.address} message={message}/>
+      {message.cards?.length ? <div className="ml-cards" role="group" aria-label={t("mail.card.files")}>{message.cards.map((card) => <FileCard key={card.file} card={card}/>)}</div> : null}
+      {message.folders.includes("sent") && <Delivery mailbox={mailbox.address} message={message.id}/>}
+      {message.attachments.some((file) => !shownInline(message, file)) && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
+        {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
           <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span><span className="ml-muted">{sizeText(file.size, locale)}</span>
+          {isEml(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}
       </ul>}
     </section>)}
+    {opened && <MessagePreview mailbox={mailbox.address} message={opened.message} attachment={opened.attachment} name={opened.name} onClose={() => setOpened(undefined)}/>}
+    {original && <Original mailbox={mailbox.address} message={original} onClose={() => setOriginal(undefined)}/>}
     <div className="ml-answers">
       <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, false)}><Reply size={20}/>{t("mail.web.reply")}</button>
       <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, true)}><Reply size={20}/>{t("mail.web.replyAll")}</button>
@@ -303,6 +320,12 @@ export default function WebMail({ app, route }: AppPageProps) {
     compose({ mode: all ? "replyAll" : "reply", message: message.id, to: to.join(", "), cc: cc.join(", "), subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}` });
   };
   const forward = (message: MailMessage) => compose({ mode: "forward", message: message.id, subject: /^fwd:/i.test(message.subject) ? message.subject : `Fwd: ${message.subject}` });
+  // E4: Gmail's Forward as attachment: a new message with this one attached whole, as an .eml (MAIL-040).
+  const forwardAttached = (message: MailMessage) => compose({ mode: "new", subject: /^fwd:/i.test(message.subject) ? message.subject : `Fwd: ${message.subject}`, messages: [{ id: message.id, subject: message.subject }] });
+  const downloadMessage = (message: MailMessage) => {
+    if (!address) return;
+    void mailApi.original(address, message.id).then((file) => download(blobOf(file.content, file.type), file.name), (failure) => setNotice(errorText(failure)));
+  };
   const search = (next: SearchQuery) => {
     setOptions(false);
     if (!address) return;
@@ -385,7 +408,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !thread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onDownload={downloadFile} onUnread={markUnread}/>}
+        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">
             <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RotateCw size={20}/></button>

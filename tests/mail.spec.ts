@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
@@ -224,6 +226,155 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
   } finally {
     // The organization's mail is left as other tests expect it: no shared mailbox, nobody's mailbox, no mail server.
     for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list").catch(() => ({ shared: [] }))).shared) await call(hedy, "mail.shared.remove", { mailbox: shared.address }).catch(() => undefined);
+    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
+    }
+    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+/*
+ * Delivery, originals, sheet cards and remote content (E4; MAT-03, MAT-04, MAT-09, MAT-10), against the JMAP stand-in:
+ * defer@ is refused for now and retried, nobody@ does not exist. A sender's server is a small HTTP server here, which
+ * the tests' fixture lets the workspace reach on this machine.
+ */
+/** Puts a message with HTML straight into a mailbox of the stand-in, as one from another mail program would arrive. */
+async function seedHtml(mailbox: string, message: { from: string; subject: string; text: string; html: string }) {
+  const login = `Basic ${Buffer.from(`${mailbox}%admin:${SECRET}`).toString("base64")}`;
+  const session = await (await fetch(`${standIn!.address}/.well-known/jmap`, { headers: { authorization: login } })).json() as { primaryAccounts: Record<string, string> };
+  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
+  await fetch(`${standIn!.address}/jmap/`, {
+    method: "POST", headers: { authorization: login, "content-type": "application/json" },
+    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { m: {
+      mailboxIds: { inbox: true }, keywords: {}, from: [{ email: message.from }], to: [{ email: mailbox }], subject: message.subject,
+      bodyValues: { t: { value: message.text }, h: { value: message.html } }, textBody: [{ partId: "t", type: "text/plain" }], htmlBody: [{ partId: "h", type: "text/html" }],
+    } } }, "s"]] }),
+  });
+}
+
+test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, each recipient's delivery and remote pictures on request", async ({ browser }) => {
+  test.setTimeout(300_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  // The sender's server, which records who asks it for the message's pictures.
+  const asked: { url: string; headers: IncomingHttpHeaders }[] = [];
+  const sender = createServer((request, response) => {
+    asked.push({ url: request.url ?? "", headers: request.headers });
+    response.writeHead(200, { "content-type": "image/png" });
+    // A 1×1 PNG.
+    response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  });
+  await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+  const senderAt = `http://127.0.0.1:${(sender.address() as AddressInfo).port}`;
+  let sheet: string | undefined;
+  try {
+    const address = await startStandIn();
+    await setting(hedy, "mail.stalwart.mode", "test");
+    await setting(hedy, "mail.stalwart.url", address);
+    await setting(hedy, "mail.stalwart.secret", SECRET);
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
+    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    await call(hedy, "mailfixture.provider.point", { endpoints: {}, remoteHosts: ["127.0.0.1"] });
+    sheet = await make(ada, "sheet", "Budget 2027");
+
+    // Grace writes to Alice with notes; Ada forwards that message whole to Grace, with the sheet as a card.
+    await call(grace, "mail.message.send", { mailbox: BOB, to: [ALICE], subject: "Notes", text: "The notes.", attachments: [{ name: "notes.txt", type: "text/plain", content: Buffer.from("step one").toString("base64") }] });
+    await visit(ada, "#/mail");
+    await ada.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Notes/ }).click();
+    await expect(ada.getByText("Ordinary mail: encrypted between servers only where both support it, and not end-to-end encrypted.")).toBeVisible();
+    await ada.getByRole("button", { name: "Forward as attachment" }).click();
+    const composer = ada.getByRole("dialog", { name: "Fwd: Notes" });
+    await expect(composer.getByRole("list", { name: "Attached messages" })).toContainText("Notes.eml");
+    await composer.getByLabel("To", { exact: true }).fill(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test, carol@outside.example`);
+    await composer.getByRole("button", { name: "Insert a sheet from Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert a sheet from Drive" });
+    await picker.getByRole("button", { name: "Budget 2027" }).click();
+    const cards = composer.getByRole("list", { name: "Sheets in this message" });
+    await expect(cards).toContainText("Budget 2027");
+    // The composer says who cannot open it, and that sending outside follows the organization's rules.
+    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this sheet.`);
+    await expect(cards).toContainText("carol@outside.example is outside your organization");
+    await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ada.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test");
+
+    // Ada sees each recipient's delivery under what she sent (MAT-03).
+    await ada.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent" }).click();
+    await ada.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Fwd: Notes/ }).click();
+    const delivery = ada.getByRole("region", { name: "Delivery" });
+    await expect(delivery.getByRole("listitem").filter({ hasText: BOB })).toContainText("Delivered to a local mailbox");
+    await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("Retrying");
+    await expect(delivery.getByRole("listitem").filter({ hasText: "nobody@openworkspace.test" })).toContainText("Bounced");
+
+    // The administrator finds it in Admin › Apps › Mail by its recipient.
+    await visit(hedy, "#/admin/p/mail.settings");
+    const search = hedy.getByRole("search", { name: "Find sent mail" });
+    await search.getByLabel("Recipient", { exact: true }).fill("nobody");
+    await search.getByRole("button", { name: "Search" }).click();
+    const results = hedy.getByRole("table", { name: "Delivery of sent mail" });
+    await expect(results.getByRole("row").filter({ hasText: "nobody@openworkspace.test" })).toContainText("Bounced");
+    await expect(results.getByRole("row").filter({ hasText: "nobody@openworkspace.test" })).toContainText(ALICE);
+
+    // Grace may not open the sheet: a restricted card, with nothing of it, and Drive refuses her the link (MAT-04).
+    await visit(grace, "#/mail");
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Fwd: Notes/ }).click();
+    const files = grace.getByRole("group", { name: "Files in this message" });
+    const restricted = files.getByRole("link", { name: /Restricted file/ });
+    await expect(restricted).toContainText("You don't have access to this file");
+    await expect(restricted).not.toContainText("Budget 2027");
+    await expect(restricted).toHaveAttribute("href", new RegExp(`/#/file/${sheet}$`));
+    await expect(restricted).toHaveAttribute("target", "_blank");
+    expect([403, 404]).toContain((await grace.request.get(api(`files/${sheet}`))).status());
+    // The message's source holds the title and the link, and no picture or data of the sheet.
+    const [received] = (await call<{ messages: { id: string }[] }>(grace, "mail.message.search", { mailbox: BOB, subject: "Fwd: Notes" })).messages;
+    const source = Buffer.from((await call<{ content: string }>(grace, "mail.message.original.get", { mailbox: BOB, message: received.id })).content, "base64").toString();
+    expect(source).not.toMatch(/image\//);
+
+    // The attached message opens in place, with its text and its file.
+    await grace.getByRole("button", { name: "Open Notes.eml" }).click();
+    const attached = grace.getByRole("dialog", { name: "Notes" });
+    await expect(attached.getByText("The notes.")).toBeVisible();
+    await expect(attached.getByRole("list", { name: "Attachments" })).toContainText("notes.txt");
+    await attached.getByRole("button", { name: "Close" }).click();
+
+    // Shared through Drive, the card shows the sheet and opens it in a new tab; taken back, it is restricted again (MAT-09).
+    await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
+    await grace.reload();
+    const open = files.getByRole("link", { name: "Open Budget 2027 in a new tab" });
+    await expect(open).toContainText("Budget 2027");
+    const [tab] = await Promise.all([grace.context().waitForEvent("page"), open.click()]);
+    await expect(tab).toHaveURL(new RegExp(`#/file/${sheet}`));
+    await tab.close();
+    await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") } });
+    await grace.reload();
+    await expect(files.getByRole("link", { name: /Restricted file/ })).toBeVisible();
+
+    // A message with remote pictures and a tracking pixel shows neither until asked, then through the workspace (MAT-10).
+    await seedHtml(BOB, {
+      from: "news@sender.example", subject: "Our news", text: "News.",
+      html: `<p>Our news <img src="${senderAt}/logo.png" alt="Logo"></p><img src="${senderAt}/open.gif?u=grace" width="1" height="1" alt="">`,
+    });
+    await visit(grace, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Our news/ }).click();
+    await expect(grace.getByText("Images are not displayed.")).toBeVisible();
+    const body = grace.frameLocator('iframe[title="Body of the message from news@sender.example"]');
+    await expect(body.getByText("Our news")).toBeVisible();
+    await expect(body.getByRole("img", { name: "Logo" })).not.toHaveAttribute("src", /.+/);
+    expect(asked).toHaveLength(0);
+    await grace.getByRole("button", { name: "Display images below" }).click();
+    await expect(body.getByRole("img", { name: "Logo" })).toHaveAttribute("src", /^data:image\/png;base64,/);
+    expect(asked.map((request) => request.url).sort()).toEqual(["/logo.png", "/open.gif?u=grace"]);
+    for (const request of asked) {
+      expect(request.headers["user-agent"]).toBe("Open Workspace image proxy");
+      expect(request.headers.cookie).toBeUndefined();
+    }
+  } finally {
+    sender.close();
+    if (sheet) await remove(ada, sheet).catch(() => undefined);
+    await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }

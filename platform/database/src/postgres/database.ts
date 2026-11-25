@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Migration } from "../schema/migration.ts";
 
 /*
@@ -9,6 +11,11 @@ import type { Migration } from "../schema/migration.ts";
  *
  * The schema changes only through the numbered steps in `migrations` (schema/), the same steps as SQLite's. Two
  * servers starting at once on one database take turns: the steps run under a lock that lasts their transaction.
+ *
+ * For a cluster (N6, docs/design/cluster.md section 12): each store's transactions take a lock of that store, not
+ * one lock of the whole database; a connection keeps nothing between transactions, so a pooler can sit in front;
+ * while the primary fails over, a call waits for it rather than failing; and reads a repository names as ones that
+ * may be late go to a replica when there is one.
  */
 
 /** A BIGINT, such as a time in milliseconds, comes back as a number: every value the workspace keeps fits. */
@@ -17,20 +24,168 @@ const types = { getTypeParser: ((oid: number, format?: "text" | "binary") => oid
 
 /** Any number will do, as long as nothing else in this database takes the same advisory locks. */
 const MIGRATING = 7_317_001;
+/**
+ * The one lock every transaction took before N6, exclusively. Transactions now take it shared, so they do not wait
+ * for each other but do wait for a machine of the release before, which still takes it exclusively: while a cluster
+ * is upgraded one machine at a time, an older machine's transaction and a newer one's never overlap. A release after
+ * the last that ran with the one lock stops taking it (docs/design/cluster.md section 11).
+ */
 const TRANSACTING = 7_317_002;
+/** The first key of the stores' locks; the second is the store's name, hashed. */
+const STORES = 7_317;
+
+/** The store a repository belongs to when it names none: one lock for all of them, as before N6. */
+export const SHARED_STORE = "workspace";
+
+/** A stable 32-bit key for a name, the same on every machine and in every release. */
+export function keyOf(name: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of Buffer.from(name, "utf8")) hash = Math.imul(hash ^ byte, 0x01000193);
+  return hash | 0;
+}
+
+/** How a call that cannot reach the primary, or found a standby there, is told to try again. */
+const unreachable = (cause: unknown, message = "The database cannot be reached just now. Try again in a moment.") =>
+  Object.assign(new WorkspaceError("unavailable", message, { retryable: true, retryAfter: 1 }), { cause });
+
+const lostCodes = new Set(["57P01", "57P02", "57P03", "08000", "08001", "08003", "08004", "08006", "53300", "25006"]);
+const lostErrnos = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN"]);
+/** The connection to the primary is gone, or what answers is a standby that may not write: a failover, most likely. */
+export function lostPrimary(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (typeof code === "string" && (lostCodes.has(code) || lostErrnos.has(code))) return true;
+  return typeof message === "string" && /Connection terminated|connection error|timeout exceeded when trying to connect|Connection ended|not queryable/i.test(message);
+}
+/** A standby answered: refused before anything was done. */
+const readOnly = (error: unknown) => (error as { code?: unknown })?.code === "25006";
+/** PostgreSQL stopped this transaction so that another could go on; nothing of it was kept. */
+const stopped = (error: unknown) => ["40P01", "40001"].includes((error as { code?: unknown })?.code as string);
+
+/** A refusal callers can act on, for a statement's failure that only a later attempt can mend. */
+function translated(error: unknown): unknown {
+  if (stopped(error)) return unreachable(error, "This change waited for another that waited for it, and was stopped without being kept. Try again.");
+  if (lostPrimary(error)) return unreachable(error);
+  return error;
+}
+
+/** What a statement is run on: a pool for a call of its own, a transaction's own connection inside it. */
+export type Queryable = Pick<pg.Pool, "query">;
+
+export interface PostgresOptions {
+  /** The connections this process keeps, at most. */
+  max?: number;
+  /** A read replica's address, for the reads repositories name as ones that may be late. */
+  replica?: string;
+  /** How long a call waits for the primary while it fails over, in milliseconds. */
+  failoverWait?: number;
+  /** This machine's id in the cluster's roster, which the steps that remove something do not count as older. */
+  self?: string;
+}
 
 export interface PostgresDatabase {
   readonly kind: "postgres";
-  /** The connections. The SDK's adapters take the same pool. */
+  /** The connections to the primary. The SDK's adapters take the same pool. */
   readonly pool: pg.Pool;
+  /** Statements outside every transaction, on the primary, waiting through a failover for it. */
+  readonly primary: Queryable;
+  /** Reads that may be late: the replica when there is one and it answers, the primary otherwise. */
+  readonly late: Queryable;
+  /** How long a call waits for the primary, in milliseconds. */
+  readonly failoverWait: number;
   /** Admit a repository writer while keeping a pool connection available for ordinary reads when possible. */
   withWriter<T>(work: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
-export async function openPostgres(url: string, migrations: Migration[], options: { max?: number } = {}): Promise<PostgresDatabase> {
+/**
+ * A connection the server ends while it is checked out, as when the primary stops, tells it as an event; unheard,
+ * that would end the process. Its next statement fails instead, and is seen there as a lost primary.
+ */
+const heard = new WeakSet<pg.PoolClient>();
+const ignore = () => {};
+
+/** Waits through a failover for a connection, until `deadline`. Nothing has been sent on it yet. */
+async function connectBy(pool: pg.Pool, deadline: number): Promise<pg.PoolClient> {
+  for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
+    try {
+      const client = await pool.connect();
+      if (!heard.has(client)) { heard.add(client); client.on("error", ignore); }
+      return client;
+    } catch (error) {
+      if (!lostPrimary(error) || Date.now() >= deadline) throw lostPrimary(error) ? unreachable(error) : error;
+      await sleep(pause);
+    }
+  }
+}
+
+/** The connection could not be had, or was found dead before the statement went: nothing was sent. */
+const unsent = (error: unknown) => {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return (typeof code === "string" && (lostErrnos.has(code) || code === "57P03" || code === "53300"))
+    || (typeof message === "string" && /timeout exceeded when trying to connect|not queryable/i.test(message));
+};
+
+/**
+ * The primary for calls of their own. A connection that cannot be had yet is waited for; a statement a standby
+ * refused did nothing and is sent again, and so is a read whose connection was lost. A write whose connection was
+ * lost may or may not have been kept, so it is refused as one to try again. The pool's own `query` sends it, which
+ * gives back a connection that failed rather than keeping it.
+ */
+function waiting(pool: pg.Pool, failoverWait: number): Queryable {
+  return {
+    async query(text: string, values?: unknown[]) {
+      const deadline = Date.now() + failoverWait;
+      const read = /^\s*SELECT\b/i.test(text) && !/\bFOR\s+(UPDATE|SHARE|NO KEY|KEY)\b/i.test(text);
+      for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
+        try {
+          return await pool.query(text, values);
+        } catch (error) {
+          const again = lostPrimary(error) && (unsent(error) || readOnly(error) || read);
+          if (!again || Date.now() >= deadline) throw translated(error);
+          await sleep(pause);
+        }
+      }
+    },
+  } as Queryable;
+}
+
+/** Compares two releases by their numbers, `1.10.0` after `1.9.2`. */
+export function compareReleases(left: string, right: string): number {
+  const parts = (version: string) => version.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
+  const [a, b] = [parts(left), parts(right)];
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const [x, y] = [a[index] ?? 0, b[index] ?? 0];
+    if (Number.isNaN(x) || Number.isNaN(y)) return left.localeCompare(right);
+    if (x !== y) return x - y;
+  }
+  return 0;
+}
+
+/**
+ * A step that removes what an earlier release reads runs only once every other machine of the cluster runs the
+ * release that stopped reading it, or a later one: with one release of difference between machines, the step of
+ * release N+1 that removes what release N-1 read runs at once. A machine further behind refuses the start, saying
+ * which, so that nothing still running reads what is gone.
+ */
+async function checkRemovals(client: pg.PoolClient, step: Migration, self: string | undefined) {
+  if (!step.removes) return;
+  const roster = (await client.query<{ found: string | null }>("SELECT to_regclass('cluster_nodes')::text AS found")).rows[0].found;
+  if (!roster) return;
+  const nodes = (await client.query<{ id: string; name: string; version: string }>(
+    "SELECT id, name, version FROM cluster_nodes WHERE state IN ('active', 'draining') AND id <> $1", [self ?? ""])).rows;
+  const behind = nodes.filter((node) => compareReleases(node.version, step.removes!.since) < 0);
+  if (behind.length) {
+    throw new Error(`Step ${step.id} (${step.name}) removes what releases before ${step.removes.since} still read, and ${behind.map((node) => `${node.name} runs ${node.version}`).join(", ")}. Upgrade or remove ${behind.length === 1 ? "that machine" : "those machines"} first, then start this one again.`);
+  }
+}
+
+export async function openPostgres(url: string, migrations: Migration[], options: PostgresOptions = {}): Promise<PostgresDatabase> {
   const max = options.max ?? 10;
-  const pool = new pg.Pool({ connectionString: url, types, max });
+  const failoverWait = options.failoverWait ?? 60_000;
+  // Bounded, and nothing kept on a connection between transactions: a connection is dropped after a while, so that
+  // one to a primary that was replaced does not live on, and one that does not answer is given up.
+  const settings = { types, max, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000, maxLifetimeSeconds: 30 * 60, keepAlive: true };
+  const pool = new pg.Pool({ connectionString: url, ...settings });
   // A connection the server dropped is taken out of the pool; the error is not the process's end.
   pool.on("error", () => {});
   try {
@@ -42,6 +197,7 @@ export async function openPostgres(url: string, migrations: Migration[], options
       const applied = new Set((await client.query<{ id: number }>("SELECT id FROM schema_migrations")).rows.map((row) => row.id));
       for (const step of [...migrations].sort((left, right) => left.id - right.id)) {
         if (applied.has(step.id)) continue;
+        await checkRemovals(client, step, options.self);
         await client.query(step.postgres);
         await client.query("INSERT INTO schema_migrations (id, name, applied_at) VALUES ($1, $2, $3)", [step.id, step.name, Date.now()]);
       }
@@ -56,23 +212,41 @@ export async function openPostgres(url: string, migrations: Migration[], options
     await pool.end();
     throw error;
   }
-  // The database advisory lock serializes writers across processes. In this pool, leave a connection for
-  // ordinary reads instead of filling every slot with transactions waiting for the same lock.
+  const replica = options.replica ? new pg.Pool({ connectionString: options.replica, ...settings, connectionTimeoutMillis: 2_000 }) : undefined;
+  replica?.on("error", () => {});
+  const primary = waiting(pool, failoverWait);
+  // A replica that failed is left alone for a while, and its reads are the primary's meanwhile.
+  let replicaRestsUntil = 0;
+  const late: Queryable = !replica ? primary : {
+    async query(text: string, values?: unknown[]) {
+      if (Date.now() >= replicaRestsUntil) {
+        try {
+          return await replica.query(text, values);
+        } catch (error) {
+          if (!lostPrimary(error)) throw error;
+          replicaRestsUntil = Date.now() + 30_000;
+        }
+      }
+      return primary.query(text, values);
+    },
+  } as Queryable;
+  // The stores' locks order writers across processes. In this pool, leave a connection for ordinary reads instead
+  // of filling every slot with transactions that wait for a lock.
   const writerLimit = Math.max(1, max - 1);
-  const waiting: (() => void)[] = [];
+  const queued: (() => void)[] = [];
   let writers = 0;
   let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   return {
-    kind: "postgres", pool,
+    kind: "postgres", pool, primary, late, failoverWait,
     async withWriter(work) {
       if (closing) throw new Error("The PostgreSQL database is closing.");
       if (writers < writerLimit) writers++;
-      else await new Promise<void>(resolve => waiting.push(resolve));
+      else await new Promise<void>(resolve => queued.push(resolve));
       try {
         return await work();
       } finally {
-        const next = waiting.shift();
+        const next = queued.shift();
         if (next) next();
         else if (--writers === 0) drained?.();
       }
@@ -80,21 +254,34 @@ export async function openPostgres(url: string, migrations: Migration[], options
     close() {
       if (closing) return closing;
       const finished = writers ? new Promise<void>(resolve => { drained = resolve; }) : Promise.resolve();
-      closing = finished.then(() => pool.end());
+      closing = finished.then(() => Promise.all([pool.end(), replica?.end()])).then(() => undefined);
       return closing;
     },
   };
 }
 
-/** What a statement is run on: the pool for a call of its own, a transaction's own connection inside it. */
-export type Queryable = Pick<pg.Pool, "query">;
-
-/** The transaction the running code is inside of, with the database it belongs to and its connection. */
-interface Transaction { database: PostgresDatabase; open: boolean; client: Queryable }
+/** The transaction the running code is inside of, with the database it belongs to, its connection and its locks. */
+interface Transaction { database: PostgresDatabase; open: boolean; client: Queryable; held: Map<string, Promise<unknown>> }
 const transacting = new AsyncLocalStorage<Transaction>();
 const reading = new AsyncLocalStorage<{ transaction: Transaction; open: boolean }>();
 const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const ended = () => new Error("This repository belongs to a transaction that has ended.");
+
+/** Takes a store's lock shared for the rest of the transaction, once: its own transactions wait for this one. */
+function share(transaction: Transaction, store: string) {
+  let taken = transaction.held.get(store);
+  if (!taken) transaction.held.set(store, taken = transaction.client.query("SELECT pg_advisory_xact_lock_shared($1, $2)", [STORES, keyOf(store)]));
+  return taken;
+}
+
+/**
+ * Takes the lock of one resource of a store, such as one event of the outbox, to the end of the transaction it is
+ * called in: another transaction that takes it waits for this one to end. Taken outside every transaction, it waits
+ * for whichever holds it and is let go at once. Statements after it see what that transaction committed.
+ */
+export async function lockResource(on: Queryable, store: string, id: string) {
+  await on.query("SELECT pg_advisory_xact_lock($1, $2)", [keyOf(`${store}:`), keyOf(id)]);
+}
 
 /** Lets designated repository reads use the current transaction's connection. */
 export async function withTransactionReads<T>(database: PostgresDatabase, work: () => Promise<T>): Promise<T> {
@@ -108,6 +295,38 @@ export async function withTransactionReads<T>(database: PostgresDatabase, work: 
   }
 }
 
+/**
+ * Begins a transaction of `store` on a connection of its own, the store's lock taken, and the locks of the stores
+ * its transactions read in a scope (`reads`) taken shared, all in the order of their names so that two transactions
+ * never wait for each other's: waits through a failover for a primary that may write, since nothing has been done
+ * yet. The lock statement may wait, so the reads after it see what the transaction before committed.
+ */
+async function begin(database: PostgresDatabase, store: string, reads: readonly string[]): Promise<pg.PoolClient> {
+  const deadline = Date.now() + database.failoverWait;
+  const names = [...new Set([store, ...reads])].sort();
+  const values: unknown[] = [TRANSACTING, STORES];
+  const locks = ["pg_advisory_xact_lock_shared($1)", ...names.map((name) => {
+    values.push(keyOf(name));
+    return `${name === store ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($2, $${values.length})`;
+  })];
+  for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
+    const client = await connectBy(database.pool, deadline);
+    try {
+      const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
+      if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
+      // A target list is evaluated in its order: the locks are taken one after the other, as listed.
+      await client.query(`SELECT ${locks.join(", ")}`, values);
+      return client;
+    } catch (error) {
+      const lost = lostPrimary(error);
+      if (!lost) await client.query("ROLLBACK").catch(() => {});
+      client.release(lost ? error as Error : undefined);
+      if (!lost || Date.now() >= deadline) throw translated(error);
+      await sleep(pause);
+    }
+  }
+}
+
 /** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
 type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (on: Queryable, ...input: I) => Promise<O> : never };
 interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
@@ -117,24 +336,51 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  * cannot tell the two apart:
  *
  * - `atomically` runs its work in a transaction on a connection of its own, and hands it the repository that
- *   works there. The transactions of this database take turns, as SQLite's writers do: each takes one lock when
- *   it begins and keeps it to its end. So what a transaction read still holds when it writes, which is what a
- *   save that names its revision relies on. A call outside every transaction does not wait for them.
+ *   works there. Each transaction takes the lock of its store, `lock`, when it begins and keeps it to its end, so the
+ *   transactions of one store take turns, as SQLite's writers do, and what a transaction read of its store still
+ *   holds when it writes. Transactions of different stores do not wait for each other. A call outside every
+ *   transaction does not wait.
  * - Inside a transaction, a repository of the same database used from outside it refuses, and so does the
  *   transaction's own repository once the transaction has ended. A transaction asked for inside one is part of it.
  * - `joins`: the platform's own stores (tasks, the outbox, the audit log) take part in whatever transaction of this
  *   database they are called in, on its connection, so a module's change and the event it publishes are kept together.
  * - `readJoins`: only the named reads may also join inside an explicit transaction read scope.
+ * - A store's statements that run inside another store's transaction (`joins`, `joinMethods`, `readJoins`) take the
+ *   store's lock shared, so that a transaction of that store waits for them and they for it; with `joined: "none"`
+ *   they take none, for a store whose every statement is safe on its own (the queues, the outbox, the audit log).
+ * - `late`: reads that may be a little late, which go to the replica when they are called outside every transaction.
+ * - `reads`: the stores this store's transactions read in a transaction read scope, such as the grants and the groups
+ *   a move checks. Their locks are taken shared when the transaction begins, so a change of grants or groups asked for
+ *   after it began waits for it: the transaction answers by the permissions held when it started, as with one lock.
  */
 export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: {
+  /** The store this repository's transactions lock: one name per module's data. Without it, the one shared by all. */
+  lock?: string;
   joins?: boolean;
+  /** Whether this store's statements inside another store's transaction take its lock shared (the default) or none. */
+  joined?: "shared" | "none";
   /** Methods that participate in the calling module’s transaction, e.g. binding a folder created by Drive. */
   joinMethods?: readonly Extract<keyof Statements<R>, string>[];
   readJoins?: readonly Extract<keyof Statements<R>, string>[];
+  /** Reads that may be a little late: search, reports, listings a person did not just change. */
+  late?: readonly Extract<keyof Statements<R>, string>[];
+  /** The stores this store's transactions read in a transaction read scope, locked shared from their beginning. */
+  reads?: readonly string[];
 } = {}): R {
-  const methods = (on: Queryable, check: () => void) => Object.fromEntries(
-    Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
-      .map(([name, statement]) => [name, async (...input: unknown[]) => { check(); return statement(on, ...input); }]));
+  const store = options.lock ?? SHARED_STORE;
+  const lateReads = new Set<string>(options.late);
+  const run = async (name: string, on: Queryable, input: unknown[]) => {
+    try {
+      return await (statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)[name](on, ...input);
+    } catch (error) { throw translated(error); }
+  };
+  /** A statement of this store inside a transaction another store may have begun. */
+  const within = async (transaction: Transaction, name: string, input: unknown[]) => {
+    if (options.joined !== "none" && !transaction.held.has(store)) await share(transaction, store);
+    return run(name, transaction.client, input);
+  };
+  const standalone = (name: string) => lateReads.has(name) ? database.late : database.primary;
+  const names = Object.keys(statements as object);
   const outside = () => { if (transacting.getStore()?.database === database) throw refusal(); };
 
   async function transaction<T>(change: (store: R) => Promise<T>): Promise<T> {
@@ -143,48 +389,55 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   }
 
   async function runTransaction<T>(change: (store: R) => Promise<T>): Promise<T> {
-    const client = await database.pool.connect();
-    const state = { database, open: true, client };
+    const client = await begin(database, store, options.reads ?? []);
+    const state: Transaction = { database, open: true, client, held: new Map([store, ...options.reads ?? []].map((name) => [name, Promise.resolve()])) };
     const during = () => { if (!state.open) throw ended(); };
-    const inside: R = { ...methods(client, during), atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); } } as unknown as R;
+    const inside: R = {
+      ...Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => { during(); return run(name, client, input); }])),
+      atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); },
+    } as unknown as R;
+    let lost: unknown;
     try {
-      // The advisory-lock statement may wait, so reads after it need a fresh snapshot.
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-      await client.query("SELECT pg_advisory_xact_lock($1)", [TRANSACTING]);
       const result = await transacting.run(state, () => change(inside));
-      await client.query("COMMIT");
+      try {
+        await client.query("COMMIT");
+      } catch (error) {
+        if (!lostPrimary(error)) throw error;
+        lost = error;
+        throw unreachable(error, "The database was lost while this change was being kept, and whether it was is not known. Repeat it with the same idempotency key.");
+      }
       return result;
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw error;
+      if (lostPrimary(error)) lost = error;
+      if (!lost) await client.query("ROLLBACK").catch(() => {});
+      throw translated(error);
     } finally {
       state.open = false;
-      client.release();
+      client.release(lost ? lost as Error : undefined);
     }
   }
   if (options.joins) {
     const current = () => { const state = transacting.getStore(); return state?.database === database && state.open ? state : undefined; };
-    const joining = Object.fromEntries(
-      Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
-        .map(([name, statement]) => [name, async (...input: unknown[]) => statement(current()?.client ?? database.pool, ...input)]));
-    const store: R = {
+    const joining = Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => {
+      const state = current();
+      return state ? within(state, name, input) : run(name, standalone(name), input);
+    }]));
+    const joined: R = {
       ...joining,
-      atomically: async (change: (store: R) => Promise<unknown>) => current() ? change(store) : transaction(change),
+      atomically: async (change: (store: R) => Promise<unknown>) => current() ? change(joined) : transaction(change),
     } as unknown as R;
-    return store;
+    return joined;
   }
   const joins = new Set<string>(options.joinMethods);
   const reads = new Set<string>(options.readJoins);
-  const guarded = Object.fromEntries(
-    Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
-      .map(([name, statement]) => [name, async (...input: unknown[]) => {
-        const transaction = transacting.getStore();
-        if (joins.has(name) && transaction?.open && transaction.database === database) return statement(transaction.client, ...input);
-        const scope = reading.getStore();
-        if (reads.has(name) && scope?.open && scope.transaction.open && scope.transaction.database === database
-          && scope.transaction === transacting.getStore()) return statement(scope.transaction.client, ...input);
-        outside();
-        return statement(database.pool, ...input);
-      }]));
+  const guarded = Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => {
+    const transaction = transacting.getStore();
+    if (joins.has(name) && transaction?.open && transaction.database === database) return within(transaction, name, input);
+    const scope = reading.getStore();
+    if (reads.has(name) && scope?.open && scope.transaction.open && scope.transaction.database === database
+      && scope.transaction === transacting.getStore()) return within(scope.transaction, name, input);
+    outside();
+    return run(name, standalone(name), input);
+  }]));
   return { ...guarded, atomically: transaction } as unknown as R;
 }

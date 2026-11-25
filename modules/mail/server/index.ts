@@ -4,6 +4,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -24,12 +25,14 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
  * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
  * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
- * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK).
+ * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK). E4 adds
+ * each recipient's delivery, messages as .eml files, cleaned HTML with remote pictures fetched by the workspace on
+ * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
  */
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -42,16 +45,16 @@ export const mail: ServerModule = {
     // The providers reach a person's mailbox only with that person's sealed credential, which accounts opens.
     let imap: ReturnType<typeof imapProvider> | undefined;
     let microsoft: ReturnType<typeof microsoftProvider> | undefined;
+    const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const accounts = createAccounts({
-      settings, repository, secrets: services.find(SECRETS), events, audit,
-      origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
+      settings, repository, secrets: services.find(SECRETS), events, audit, origin,
       checkImap: (server, password) => imap!.check(server, password),
       probeShared: (workspace, access) => microsoft!.probe(workspace, access),
     });
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const service = createMail({
-      settings, provider, repository, events, audit, accounts,
+      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS),
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });

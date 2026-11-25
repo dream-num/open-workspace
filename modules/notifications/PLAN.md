@@ -26,7 +26,19 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 - [x] `NotificationRequest.mail` in the core, a language and an iTIP part in `OUTBOUND_MAIL` in server-core
 - [x] The task `notifications.mail.send`: rendered for the recipient when it leaves, sent once, recorded among the deliveries, not sent once taken back, retried when refused
 - [x] `notifications.mail.enabled`; the fixture's outbox for the tests (`notificationsfixture.mail.catch`, `.list`)
-- [ ] A provider of `OUTBOUND_MAIL` (DESIGN.md, "Open")
+- [x] A provider of `OUTBOUND_MAIL`: the module `outbound`, by the owner's decision of 2026-11-25
+
+## K3, the owner's decision of 2026-11-25, in progress
+
+- [x] The contract by addition: `ready`, `register` and the message's organization in `OUTBOUND_MAIL`; the sender's view, DNS records and notices in the core
+- [x] Migration 229: notices, notifications kept only for phones and mail, what became of each organization's mail; contract tests on the three stores
+- [x] The module `outbound`: settings, the SMTP relay over node:net and node:tls, the organization's own server through what registers, sealed and queued sends with retries, audit, events, `outbound.sender.get`, `outbound.message.test`
+- [x] The organization registers its name and verified domains, and mails an invitation only where its mail leaves
+- [x] Notices: `notifications.notice.send`, `.list`, a task that tells the audience in batches as the administrator, bell, push and mail as chosen
+- [x] Admin › Apps › Workspace mail with the state, the test and the DNS guide; Admin › Directory › Notices
+- [x] Tests over HTTP and MCP on both databases; the browser test written
+- [ ] The Mail module registers its Stalwart as the organization's own mail server (`OUTBOUND_MAIL.register`), with its DKIM key and host
+- [ ] Identity asks `ready()` before it promises a recovery link by mail (DESIGN.md, "Open")
 
 ## What needs the real services
 

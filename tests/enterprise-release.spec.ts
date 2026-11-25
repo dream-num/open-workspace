@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -29,6 +29,9 @@ import { securityKey, useSecurityKey, type Device } from "./support/authenticato
  * server's version or newer: without it the run stops before the backup and says so.
  */
 
+// One step that cannot happen fails the run where it is, instead of waiting out the whole scenario's time.
+test.use({ actionTimeout: 60_000 });
+
 const PROVIDER = { issuer: "http://127.0.0.1:3011", id: "workspace", secret: "only-for-tests", name: "Company directory" };
 
 async function freePort() {
@@ -55,8 +58,14 @@ function settingsOf(data: string, origin: string, databaseUrl?: string, journal?
 }
 
 /** Runs one of the guides' commands on the server's machine: `open-workspace <args>` or `pnpm admin:first`. */
-function command(entry: string, args: string[], env: NodeJS.ProcessEnv): string {
-  return execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", entry, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+// Asynchronous, with a limit of its own: a command that waits would otherwise hold the test's own timeout up as well.
+function command(entry: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, ["--experimental-strip-types", "--no-warnings", entry, ...args], { env, encoding: "utf8", timeout: 180_000 }, (error, stdout, stderr) => {
+      if (error) reject(new Error(`${entry} ${args[0] ?? ""} failed: ${error.message}\n${stderr}`));
+      else resolve(stdout);
+    });
+  });
 }
 const cli = (args: string[], env: NodeJS.ProcessEnv) => command("apps/cli/src/main.ts", args, env);
 
@@ -123,7 +132,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
   try {
     // installation.md, accounts.md: the first administrator is named on the server's machine, then the server starts
     // with the company's sign-in and, by operations.md section 1, the journal of revocations on another volume.
-    expect(command("apps/api/src/first-administrator.ts", ["hedy@example.com"], production)).toContain("hedy@example.com is the workspace's first administrator");
+    expect(await command("apps/api/src/first-administrator.ts", ["hedy@example.com"], production)).toContain("hedy@example.com is the workspace's first administrator");
     server = (await serve(production, port)).child;
 
     // Hedy signs in with her company account; Admin is hers. She invites Ada and Grace (Directory › Users).
@@ -213,10 +222,10 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const key = join(places.backups, "backup.key");
     await writeFile(key, randomBytes(32).toString("base64"), { mode: 0o600 });
     const set = join(places.backups, "workspace-eat-01");
-    const taken = JSON.parse(cli(["backup", "--to", set, "--key-file", key], production)) as { id: string; encrypted: boolean; journal: { last?: { seq: number } } | null };
+    const taken = JSON.parse(await cli(["backup", "--to", set, "--key-file", key], production)) as { id: string; encrypted: boolean; journal: { last?: { seq: number } } | null };
     expect(taken.encrypted).toBe(true);
     expect(taken.journal?.last?.seq).toBeGreaterThan(0);
-    expect(JSON.parse(cli(["backup", "verify", set, "--key-file", key], production))).toMatchObject({ ok: true, opened: true });
+    expect(JSON.parse(await cli(["backup", "verify", set, "--key-file", key], production))).toMatchObject({ ok: true, opened: true });
 
     // Ada's laptop is lost. From her phone she signs in again and, with her security key, signs the laptop out.
     const phone = await browserOf(browser, adaKey);
@@ -261,7 +270,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const drillPort = await freePort();
     const drillOrigin = `http://127.0.0.1:${drillPort}`;
     const drillSettings = settingsOf(places.drill, drillOrigin, await postgres?.database());
-    const restored = cli(["restore", set, "--key-file", key, "--journal", places.journal, "--apart", "--address", drillOrigin], drillSettings);
+    const restored = await cli(["restore", set, "--key-file", key, "--journal", places.journal, "--apart", "--address", drillOrigin], drillSettings);
     expect(restored).toContain(taken.id);
     drill = (await serve(drillSettings, drillPort)).child;
 

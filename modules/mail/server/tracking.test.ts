@@ -22,7 +22,8 @@ import { mailSettingsOf } from "./settings.ts";
  * search, with a success, a temporary and a permanent failure, and a retry after a timeout that sends once (MAT-03);
  * a message as an .eml, attached whole and opened in place with its inline picture and its file, an Outlook .msg passed
  * on as it is and opened in place the same way, a damaged one refused with why, and a sheet card drawn for each reader with nothing of the sheet in the message (MAT-04, MAT-09); remote
- * pictures held back and fetched by the workspace on request (MAT-10). What a person sees is in tests/mail.spec.ts.
+ * pictures held back and fetched by the workspace on request (MAT-10); what Stalwart's queue says of a recipient
+ * (MAIL-031). What a person sees is in tests/mail.spec.ts.
  */
 
 const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
@@ -123,6 +124,42 @@ test("MAT-03: each recipient's delivery is kept and found by administrators, and
   await assert.rejects(mail.deliverySearch(as("grace"), {}), { code: "forbidden" });
   // Nothing of the message is kept: the records hold addresses, states and the server's answers.
   assert.doesNotMatch(JSON.stringify(await repository.deliveries("default", "tracked-1")), /Quarterly|See the sheet/);
+});
+
+test("MAIL-031: Stalwart's queue adds its tries, its next try and its answer, joined to the send by its envelope", async (t) => {
+  const url = await launch(t);
+  const { mail, published, repository } = setUp(url);
+  const hedy = as("hedy", "owner");
+  const DEFER = "defer@openworkspace.test", EXPIRE = "expire@openworkspace.test";
+  const before = Date.now();
+  const outcome = await mail.send(hedy, { mailbox: ALICE, send: "queued-1", to: [BOB, DEFER, EXPIRE], subject: "Queue", text: "Through the queue." });
+  // At sending, the submission says both are waiting after a temporary failure.
+  assert.deepEqual(outcome.recipients.map((recipient) => [recipient.address, recipient.status]), [[BOB, "delivered"], [DEFER, "retrying"], [EXPIRE, "retrying"]]);
+
+  const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent" })).messages;
+  const delivery = await mail.delivery(hedy, { mailbox: ALICE, message: sent.id });
+  const byRecipient = Object.fromEntries(delivery.recipients.map((record) => [record.recipient, record]));
+  // The queue tried the deferred one twice and says when it tries next; the answer is the same, so no new attempt.
+  const deferred = byRecipient[DEFER];
+  assert.deepEqual([deferred.status, deferred.reason, deferred.tries, deferred.host, deferred.attempts], ["retrying", "451 4.3.0 Mailbox temporarily unavailable, will try again", 2, "localhost", 1]);
+  assert.ok(deferred.nextAt! >= before + 4 * 60_000, "the next try is the queue's");
+  assert.match(deferred.queue ?? "", /^q/);
+  // The queue knows the other one failed for good, which the submission did not say yet.
+  const expired = byRecipient[EXPIRE];
+  assert.deepEqual([expired.status, expired.reason, expired.tries, expired.nextAt, expired.attempts], ["bounced", "550 5.4.7 Delivery time expired after 6 attempts", 6, undefined, 2]);
+  assert.equal(byRecipient[BOB].tries, 1);
+  assert.deepEqual(published.filter((event) => event.type === "mail.delivery.changed" && event.data.recipient === EXPIRE).map((event) => event.data.status), ["retrying", "bounced"]);
+  // Kept as the records are, without content; the administrator's search shows it too.
+  assert.equal((await repository.deliveries("default", "queued-1")).find((record) => record.recipient === DEFER)?.tries, 2);
+  const [found] = (await mail.deliverySearch(hedy, { recipient: "expire" })).sends;
+  assert.equal(found.recipients.find((record) => record.recipient === EXPIRE)?.tries, 6);
+
+  // Two messages from the same sender to the same people at once cannot be told apart in the queue: neither is joined.
+  await mail.send(hedy, { mailbox: ALICE, send: "queued-2", to: [DEFER], subject: "Twin one", text: "One." });
+  await mail.send(hedy, { mailbox: ALICE, send: "queued-3", to: [DEFER], subject: "Twin two", text: "Two." });
+  const [twin] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent", subject: "Twin one" })).messages;
+  const alone = (await mail.delivery(hedy, { mailbox: ALICE, message: twin.id })).recipients[0];
+  assert.deepEqual([alone.status, alone.tries, alone.queue], ["retrying", undefined, undefined]);
 });
 
 test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole and opened in place, and a sheet card for each reader", async (t) => {

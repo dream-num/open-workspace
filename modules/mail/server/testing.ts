@@ -111,6 +111,12 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     // Changed, it keeps when it was first seen and loses a reason it no longer has.
     await store.putDelivery(record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, firstAt: 9_999, updatedAt: 1_500 }));
     assert.deepEqual((await store.deliveries("default", "s1"))[1], record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, updatedAt: 1_500 }));
+    // What the mail server's queue says is kept beside it, and replaced as a whole (MAIL-031).
+    const queued = { status: "retrying" as const, reason: "451 4.3.0 Try again later", tries: 3, nextAt: 1_600_000_000_000, queue: "q-17", host: "mx.example.com", updatedAt: 1_700 };
+    await store.putDelivery(record("s1", "defer@openworkspace.test", queued));
+    assert.deepEqual((await store.deliveries("default", "s1"))[1], record("s1", "defer@openworkspace.test", queued));
+    await store.putDelivery(record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, tries: 4, updatedAt: 1_800 }));
+    assert.deepEqual((await store.deliveries("default", "s1"))[1], record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, tries: 4, updatedAt: 1_800 }));
 
     const ids = async (search: Partial<MailDeliverySearch>) => (await store.searchDeliveries("default", { limit: 10, ...search })).map((entry) => entry.id);
     assert.deepEqual(await ids({}), ["s2", "s1"]);

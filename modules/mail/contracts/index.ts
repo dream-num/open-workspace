@@ -301,6 +301,28 @@ export interface DeliveryRecord {
   at: number;
   /** When the workspace first saw an answer for this recipient. */
   firstAt?: number;
+  /**
+   * From the mail server's own queue, where it reports one (Stalwart's queued messages, MAIL-031): how many times it
+   * tried to deliver to this recipient, when it tries next, the queue entry's id, and the server that answered last.
+   */
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
+}
+
+/**
+ * One recipient's delivery as a provider reports it now (MAIL-030, MAIL-031): its state with the server's answer for a
+ * failure, and what the mail server's queue says of it where the provider reads one.
+ */
+export interface ReportedDelivery {
+  recipient: string;
+  status: DeliveryStatus;
+  reason?: string;
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
 }
 
 /** One sent message with each recipient's delivery, as Web Mail and Admin show it (MAIL-030). */
@@ -392,7 +414,7 @@ export interface MailProvider {
    * E4: each recipient's delivery of a submission as the provider knows it now, where it declares `deliveryStatus`
    * (MAIL-030, MAIL-031). Nothing when it no longer knows the submission.
    */
-  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined>;
+  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined>;
 }
 
 /** A shared mailbox as the workspace keeps it, with its members and their rights (MAIL-024). */

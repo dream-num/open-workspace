@@ -97,6 +97,11 @@ export interface MailDeliveryRecord {
   attempts: number;
   firstAt: number;
   updatedAt: number;
+  /** From the mail server's queue, where it reports one (migration 224): its tries, next try, entry and last server. */
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
 }
 
 /** Finding sends with delivery records (MAIL-030): any of these together, newest first. Addresses match in part. */

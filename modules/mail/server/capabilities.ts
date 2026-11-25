@@ -109,6 +109,10 @@ const deliveryRecordSchema: JsonSchema = {
     reason: { type: "string", description: "The mail server's answer for a failure." },
     attempts: { type: "integer", description: "How many different answers the mail server gave for this recipient." },
     at: { type: "integer", description: "When it last changed, in milliseconds since 1970." }, firstAt: { type: "integer", description: "When the first answer came." },
+    tries: { type: "integer", description: "How many times the mail server tried to deliver it, from its own queue, where it reports one (Stalwart)." },
+    nextAt: { type: "integer", description: "When the mail server tries next, in milliseconds since 1970, while it is still trying." },
+    queue: { type: "string", description: "The mail server's queue entry the send was joined to, for a diagnosis on the server." },
+    host: { type: "string", description: "The receiving server that answered last, where the queue names it." },
   },
 };
 const deliverySchema: JsonSchema = {

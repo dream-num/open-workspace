@@ -26,6 +26,12 @@
 // refused for now with a temporary failure and stays queued, as a server that is tried again later; a message keeps an
 // HTML body and inline pictures given by htmlBody and a part's cid; and each message's whole RFC 5322 form is served
 // as its blobId, as Stalwart serves it, written here from the record.
+//
+// Its queue (E4, MAIL-031) is Stalwart 1.x's `x:QueuedMessage`, read by administrators with /query (by returnPath, to
+// or text) and /get: a submission with a recipient not yet delivered leaves an entry with every recipient, as Stalwart
+// keeps it until each is done. Its queue says more than the submission: a "defer" recipient was tried twice and
+// failed for now, with the next try due; an "expire" recipient, which the submission still shows as waiting, has
+// failed for good after its tries ran out.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -61,6 +67,7 @@ function addAccount(name, domainId, secret, type = "User", description) {
 const typeOf = (account) => account.type ?? "User";
 state.blobs ??= {};
 state.submissions ??= [];
+state.queue ??= [];
 state.identities ??= [];
 if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
@@ -140,7 +147,7 @@ function deliver(from, email, recipients) {
   const { bcc: _bcc, mailboxIds: _mailboxIds, keywords: _keywords, id: _id, threadId: _threadId, ...copy } = email;
   for (const rcpt of recipients) {
     const local = state.domains.some((domain) => domain.name === domainOf(rcpt));
-    if (local && rcpt.split("@")[0].startsWith("defer")) {
+    if (local && /^(defer|expire)/.test(rcpt.split("@")[0])) {
       status[rcpt] = { smtpReply: "451 4.3.0 Mailbox temporarily unavailable, will try again", delivered: "queued", displayed: "unknown" };
       continue;
     }
@@ -158,6 +165,37 @@ function deliver(from, email, recipients) {
     }
   }
   return status;
+}
+
+/** Keeps a submitted message in the queue while any of its recipients waits, as Stalwart's x:QueuedMessage. */
+function queue(returnPath, deliveryStatus, sendAt) {
+  if (!Object.values(deliveryStatus).some((status) => status.delivered === "queued")) return;
+  const created = Date.parse(sendAt);
+  const later = (minutes) => new Date(created + minutes * 60_000).toISOString();
+  const recipients = {};
+  for (const [rcpt, status] of Object.entries(deliveryStatus)) {
+    const [code, enhanced, ...words] = status.smtpReply.split(" ");
+    const response = { responseHostname: "localhost", responseCode: Number(code), responseEnhanced: enhanced, responseMessage: words.join(" ") };
+    const base = { retryCount: 0, retryDue: later(0), notifyCount: 0, notifyDue: later(240), expires: { "@type": "Ttl", expiresAt: later(5 * 24 * 60) }, queueName: "default", flags: [] };
+    const local = rcpt.split("@")[0];
+    if (status.delivered === "yes") recipients[rcpt] = { ...base, retryCount: 1, status: { "@type": "Completed", ...response } };
+    else if (status.delivered === "no") recipients[rcpt] = { ...base, retryCount: 1, status: { "@type": "PermanentFailure", errorType: "unexpectedResponse", errorCommand: "RCPT TO", ...response } };
+    else if (local.startsWith("expire")) {
+      recipients[rcpt] = { ...base, retryCount: 6, status: { "@type": "PermanentFailure", errorType: "unexpectedResponse", ...response, responseCode: 550, responseEnhanced: "5.4.7", responseMessage: "Delivery time expired after 6 attempts" } };
+    } else if (local.startsWith("defer")) recipients[rcpt] = { ...base, retryCount: 2, retryDue: later(5), status: { "@type": "TemporaryFailure", errorType: "unexpectedResponse", ...response } };
+    else recipients[rcpt] = { ...base, retryDue: later(1), status: "Scheduled" };
+  }
+  state.queue.push({ id: id("q"), createdAt: sendAt, returnPath, recipients, receivedFromIp: "127.0.0.1", receivedViaPort: 443, flags: ["authenticated"], priority: 0, size: 0 });
+}
+/** x:QueuedMessage/query's conditions the workspace uses: one condition or AllOf them, matched in part as text. */
+function queueMatches(entry, filter) {
+  if (!filter) return true;
+  if (filter.operator === "AND" || filter.operator === "AllOf") return (filter.conditions ?? []).every((condition) => queueMatches(entry, condition));
+  const has = (value, wanted) => String(value ?? "").toLowerCase().includes(String(wanted).toLowerCase());
+  if (filter.returnPath !== undefined && !has(entry.returnPath, filter.returnPath)) return false;
+  if (filter.to !== undefined && !Object.keys(entry.recipients).some((rcpt) => has(rcpt, filter.to))) return false;
+  if (filter.text !== undefined && !has(`${entry.returnPath} ${Object.keys(entry.recipients).join(" ")}`, filter.text)) return false;
+  return true;
 }
 
 /** Follows a back-reference to an earlier method's result: only the paths the workspace uses. */
@@ -236,6 +274,14 @@ function run(name, args, who, responses, created) {
         ...(typeOf(account) === "User" ? { memberGroupIds: { ...account.memberGroupIds } } : {}), ...(account.description ? { description: account.description } : {}),
       }));
       case "x:NetworkListener/get": return registryGet(state.listeners, args, (listener) => listener);
+      case "x:QueuedMessage/query": {
+        const found = state.queue.filter((entry) => queueMatches(entry, args.filter));
+        return { ids: found.slice(0, args.limit ?? 50).map((entry) => entry.id), position: 0, total: found.length, queryState: String(state.next), canCalculateChanges: false };
+      }
+      case "x:QueuedMessage/get": {
+        const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids;
+        return registryGet(state.queue, { ...args, ids }, (entry) => entry);
+      }
       case "x:MtaStageRcpt/get": return { list: [{ id: "singleton", allowRelaying: { match: {}, else: state.relay } }], notFound: [], state: String(state.next) };
       case "x:Domain/set": case "x:Account/set": case "x:NetworkListener/set": case "x:MtaStageRcpt/set": {
         const out = { created: {}, notCreated: {}, updated: {}, notUpdated: {}, destroyed: [], notDestroyed: {} };
@@ -425,7 +471,9 @@ function run(name, args, who, responses, created) {
         const accepted = Object.values(deliveryStatus).some((status) => status.smtpReply.startsWith("2"));
         const submission = id("s");
         out.created[key] = { id: submission, undoStatus: accepted ? "pending" : "final", deliveryStatus, sendAt: new Date().toISOString() };
-        state.submissions.push({ id: submission, accountId: account.id, emailId: email.id, identityId: value.identityId, deliveryStatus, sendAt: out.created[key].sendAt, undoStatus: "final" });
+        const envelope = { mailFrom: { email: identity.email, parameters: null }, rcptTo: recipients.map((rcpt) => ({ email: rcpt, parameters: null })) };
+        state.submissions.push({ id: submission, accountId: account.id, emailId: email.id, identityId: value.identityId, envelope, deliveryStatus, sendAt: out.created[key].sendAt, undoStatus: "final" });
+        queue(identity.email, deliveryStatus, out.created[key].sendAt);
         const onSuccess = args.onSuccessUpdateEmail?.[`#${key}`];
         if (onSuccess) {
           for (const [path, flag] of Object.entries(onSuccess)) {

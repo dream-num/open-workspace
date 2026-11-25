@@ -195,8 +195,10 @@ test("EAT-09: a conflict between two tabs of the Finance sheet, in an approved b
     // The sheet opens here, in two tabs.
     await visit(ada, `#/file/${book.id}`);
     await saved(ada, 60_000);
-    const other = await ada.context().newPage();
-    await other.goto(`${PAGE}/#/file/${book.id}`);
+    // A page from browser.newPage() owns its context, which takes no newPage(): the second tab is opened by the first,
+    // as a person opens one, and shares its storage.
+    const [other] = await Promise.all([ada.context().waitForEvent("page"), ada.evaluate((url) => { window.open(url, "_blank"); }, `${PAGE}/#/file/${book.id}`)]);
+    await other.waitForLoadState();
     await saved(other, 60_000);
 
     // The first tab's change waits on its way to the server while the other restores the first version.

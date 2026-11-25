@@ -1,12 +1,18 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { FieldsData, default as MsgReaderClass } from "@kenjiuno/msgreader";
 import type { CFolder } from "@kenjiuno/msgreader/lib/Reader.js";
+import { bodyOfCompressedRtf, decoderOf, RtfError, type RtfBody } from "./rtf.ts";
+import { textOfHtml } from "./text.ts";
 
 /*
  * Reads an Outlook .msg (MS-OXMSG: an OLE compound file, MS-CFB, holding MAPI properties) in a worker thread of its
  * own (msg.ts starts it), so that a file made to make the reader loop, nest or allocate without end costs this worker
  * and never the server: msg.ts gives it a time and a heap of its own and ends it past them. The reader is loaded here
  * with import() only, so a server that previews no .msg never loads it.
+ *
+ * A message whose only body is Outlook's compressed RTF (PidTagRtfCompressed) is read from it (rtf.ts): the HTML or text
+ * a mail program encapsulated in it, or its own text. The HTML that some Outlook versions keep only there is read from
+ * it too when the file keeps text beside it and no HTML.
  *
  * Nothing in the file is followed: what it names outside itself (a remote picture, a link) stays text for the
  * service to clean as it cleans an .eml's (html.ts), and its files are only listed and read.
@@ -45,16 +51,6 @@ function checkDirectory(root: CFolder, size: number) {
   visit(root, 0);
 }
 
-/** Outlook's code pages as TextDecoder names them, for HTML kept as bytes (PidTagHtml). */
-function decoderOf(codepage: number | undefined) {
-  const named: Record<number, string> = {
-    65001: "utf-8", 1200: "utf-16le", 20127: "us-ascii", 932: "shift_jis", 936: "gbk", 54936: "gb18030", 949: "euc-kr", 950: "big5",
-    51932: "euc-jp", 50220: "iso-2022-jp", 20866: "koi8-r", 21866: "koi8-u", 28591: "iso-8859-1", 28592: "iso-8859-2", 28595: "iso-8859-5", 28597: "iso-8859-7", 28599: "iso-8859-9", 28605: "iso-8859-15",
-  };
-  const label = codepage === undefined ? "utf-8" : named[codepage] ?? (codepage === 874 || (codepage >= 1250 && codepage <= 1258) ? `windows-${codepage}` : "utf-8");
-  try { return new TextDecoder(label); } catch { return new TextDecoder("utf-8"); }
-}
-
 /** A person's address as an .msg keeps it: the SMTP address where there is one; an Exchange address is not mail's. */
 function smtpOf(...candidates: (string | undefined)[]) {
   for (const candidate of candidates) {
@@ -87,7 +83,19 @@ export async function readMsgBytes(bytes: Uint8Array): Promise<MsgAnswer> {
     const recipients = data.recipients ?? [];
     const addresses = (kind: "to" | "cc") => [...new Set(recipients.filter((entry) => (entry.recipType ?? "to") === kind).map((entry) => smtpOf(entry.smtpAddress, entry.email, entry.name)).filter((entry): entry is string => Boolean(entry)))];
     const date = Date.parse(data.clientSubmitTime ?? data.messageDeliveryTime ?? "") || headerDate(data.headers);
-    const html = data.bodyHtml ?? (data.html ? decoderOf(data.internetCodepage).decode(data.html) : undefined);
+    let html = data.bodyHtml ?? (data.html ? decoderOf(data.internetCodepage).decode(data.html) : undefined);
+    let text = (data.body ?? "").replace(/\r\n/g, "\n").trim();
+    if (!html && data.compressedRtf?.byteLength) {
+      let rtf: RtfBody | undefined;
+      try {
+        rtf = bodyOfCompressedRtf(data.compressedRtf);
+      } catch (error) {
+        // With text beside it the message still reads; with nothing else, the reader is told why its body is missing.
+        if (!text) throw error instanceof RtfError ? new Refused(error.message) : error;
+      }
+      if (rtf?.kind === "html" && rtf.content.trim()) html = rtf.content;
+      if (!text && rtf) text = rtf.kind === "html" ? textOfHtml(rtf.content) : rtf.content;
+    }
     const files: MsgFile[] = (data.attachments ?? []).map((entry: FieldsData) => {
       const found = reader.getAttachment(entry);
       const inner = entry.innerMsgContent === true;
@@ -99,7 +107,7 @@ export async function readMsgBytes(bytes: Uint8Array): Promise<MsgAnswer> {
     return {
       ok: true, from: smtpOf(data.senderSmtpAddress, data.sentRepresentingSmtpAddress, data.senderAddressType?.toUpperCase() === "SMTP" ? data.senderEmail : undefined, headerAddress(data.headers)) ?? "",
       to: addresses("to"), cc: addresses("cc"), subject: data.subject ?? "", ...(Number.isFinite(date) && date > 0 ? { date } : {}),
-      text: (data.body ?? "").replace(/\r\n/g, "\n").trim(), ...(html ? { html } : {}), files,
+      text, ...(html ? { html } : {}), files,
     };
   } catch (error) {
     if (error instanceof Refused) return { ok: false, reason: error.message };

@@ -201,3 +201,17 @@ test.describe("with accounts", () => {
     }
   });
 });
+
+test("an event planned in another time zone names its own time and zone in its details (G7)", async ({ page, request }) => {
+  // Kiritimati is UTC+14: no reader of these tests is on its clock. Noon there is 22:00 UTC the day before.
+  await capability(request, "calendar.event.create", {
+    title: "Line Islands sync", time: { kind: "zoned", start: "2026-11-20T12:00", end: "2026-11-20T13:00", timeZone: "Pacific/Kiritimati" },
+  });
+  await page.goto("/#/calendar/week/2026-11-20");
+  await page.getByRole("button", { name: /^Line Islands sync, / }).click();
+  const details = dialog(page, "Line Islands sync");
+  const own = details.getByTestId("event-own-time");
+  await expect(own).toContainText("Event time zone Pacific/Kiritimati:");
+  await expect(own).toContainText("Friday, November 20");
+  await expect(own).toContainText("GMT+14");
+});

@@ -112,3 +112,26 @@ export interface OriginSchedules {
 
 /** The recording module provides it; a module names it under `optional` and registers its origins while it starts. */
 export const CALL_SCHEDULES = token<OriginSchedules>("calls.schedules", "who organizes a call's origin, whom it invites and when it is scheduled");
+
+/*
+ * The calendar events an origin is held at (R5): Google Meet attaches a recording started at the scheduled time to its
+ * meeting's Calendar event, where its guests find it. The calendar module provides it where it is installed, and the
+ * recording module names it under `optional`; without the calendar nothing is attached, and nothing else changes.
+ * Neither module knows the other, nor Meet: an event holds an origin when it links the origin among its attachments
+ * by the origin's resource (`{ type: "meet.meeting", id }`), in a calendar of the organizer's own.
+ */
+
+/** An event something was attached to, with the people it invites by user id. */
+export interface OriginEvent { calendar: string; event: string; attendees: string[] }
+
+export interface OriginEvents {
+  /**
+   * Adds `file` to the attachments of each event of `context`'s actor's own calendars that links `origin` and has an
+   * occurrence under way at `at` (milliseconds since 1970), as that actor, and answers those events. Asked again, it
+   * adds nothing twice and answers the same events. Being invited to an event gives no access to what it links.
+   */
+  attach(context: ExecutionContext, input: { origin: CallOrigin; at: number; file: { type: string; id: string } }): Promise<OriginEvent[]>;
+}
+
+/** The calendar module provides it; the recording module names it under `optional`. */
+export const CALL_EVENTS = token<OriginEvents>("calls.events", "the calendar events a call's origin is held at, and what is attached to them");

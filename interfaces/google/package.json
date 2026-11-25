@@ -6,7 +6,10 @@
   "description": "The default interface pack: Google Workspace's look, its design tokens and the pack that names them",
   "exports": {
     ".": "./index.ts",
-    "./tokens.css": "./tokens.css"
+    "./tokens.css": "./tokens.css",
+    "./arrange/navigation": "./arrange/navigation.ts",
+    "./skin/shell.css": "./skin/shell.css",
+    "./skin/home.css": "./skin/home.css"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*"

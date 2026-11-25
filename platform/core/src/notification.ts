@@ -73,6 +73,20 @@ export interface NotificationRequest {
   call?: NotificationCall;
   /** After this nothing is sent to a phone any more, in milliseconds since the epoch. */
   expiresAt?: number;
+  /**
+   * Also by mail, to each recipient's address, rendered for them as the list renders it (G7; GLB-025). Absent, the
+   * notification stays in the list and on phones. Where the deployment sends no mail, nothing more happens.
+   */
+  mail?: NotificationMail;
+}
+
+/**
+ * What a notification sent by mail carries besides its text. A calendar invitation carries its iCalendar object
+ * (RFC 5545) with its iTIP method (RFC 5546), so that a mail program can add it and answer it; it is the same for every
+ * recipient, since the event's time is written in the event's own zone and each program shows it in its reader's.
+ */
+export interface NotificationMail {
+  calendar?: { method: "REQUEST" | "CANCEL"; content: string };
 }
 
 /** A notification as its reader sees it, rendered in their language and time zone when it was read. */

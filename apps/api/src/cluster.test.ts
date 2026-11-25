@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { clusterRoutes, parseJoinToken, type ClusterView, type NodeView, type TokenView } from "@open-workspace/core/cluster";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { createBusNetwork } from "@open-workspace/server-core/bus";
 import { makeJoinRequest } from "@open-workspace/server-core/cluster/join";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
@@ -18,7 +19,8 @@ import { accountsServer, type Headers } from "./testing.ts";
  * The cluster through the composed server on both databases (N2): Admin's capabilities over HTTP and MCP, joining
  * over the server's own way in with each refusal said and audited (CL-02, CL-08), what a media machine and an api
  * machine are given (CL-03), and a second server joined as an `api` machine that serves the same data, is in the
- * roster at once, and is refused and stops serving once removed (CL-04, CL-12's roster). Several machines are several
+ * roster at once, and is refused and stops serving once removed, at once since the bus the machines share tells it
+ * (CL-04, CL-12's roster). Several machines are several
  * servers in this process, each with a data directory of its own. The service's own rules are in
  * platform/server-core/src/cluster/service.test.ts; machines over TLS in control.test.ts.
  */
@@ -173,8 +175,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const env = { WORKSPACE_DATA: first.app.data, WORKSPACE_URL: "http://127.0.0.1:4999", WORKSPACE_AUTH: "oidc", ...first.stores, ...first.objects };
     assert.equal(await runCluster(["init", "--address", firstAddress, "--name", "first"], env, terminal), 0);
     assert.match(output.join("\n"), new RegExp(`Cluster ${cluster.id}`));
-    // Started again, it reads its node file: its control listener runs and its heartbeat keeps it in the roster.
-    const restarted = await accountsServer(t, { WORKSPACE_DATA: first.app.data, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...first.stores, ...first.objects });
+    // Started again, it reads its node file: its control listener runs and its heartbeat keeps it in the roster. The
+    // machines share a bus, which stands for Valkey.
+    const network = createBusNetwork();
+    const restarted = await accountsServer(t, { WORKSPACE_DATA: first.app.data, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...first.stores, ...first.objects }, undefined, { bus: network.connect() });
     assert.equal(restarted.config.node?.name, "first");
 
     // CL-03 and CL-12: an api machine joins while people work, is given the stores, and is in the roster at once.
@@ -186,7 +190,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(joined.given.environment.WORKSPACE_S3_BUCKET, "workspace");
     assert.ok(joined.given.environment.WORKSPACE_SECRET_KEY);
     assert.ok(!("WORKSPACE_DATA" in joined.given.environment), "where it keeps its own files is its own");
-    const second = await accountsServer(t, { WORKSPACE_DATA: secondData, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" });
+    const second = await accountsServer(t, { WORKSPACE_DATA: secondData, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" }, undefined, { bus: network.connect() });
     const roster = await first.view();
     assert.deepEqual(roster.nodes.map((node) => [node.name, node.state, node.reachable]), [["media-1", "active", true], ["first", "active", true], ["second", "active", true]]);
     // The same data through either: the person signed in on the first is signed in on the second, and a token made on
@@ -201,13 +205,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { callNode } = await import("@open-workspace/server-core/cluster/control");
     const secondFile = readNodeFile(secondData)!;
     assert.equal((await callNode(secondFile, firstAddress, "/cluster/roster")).status, 200);
-    const removed = await first.http<NodeView>("workspace.cluster.node.remove", { id: joined.node });
-    assert.equal(removed.state, "removed");
+    // Removed through the first machine as it runs now, on the bus the second shares.
+    const removal = await restarted.capability("workspace.cluster.node.remove", { id: joined.node }, first.olga);
+    assert.equal(removal.status, 200, JSON.stringify(removal.body));
+    assert.equal((removal.body as NodeView).state, "removed");
     assert.equal((await callNode(secondFile, firstAddress, "/cluster/roster")).status, 403);
     assert.ok(!(await first.view()).nodes.some((node) => node.name === "second" && node.reachable), "and given no more work");
-    // ... and stops serving at its next heartbeat, within ten seconds.
+    // ... and stops serving at once: the removal is told on the bus, well before its next heartbeat ten seconds away.
     let ready = 200;
-    for (let waited = 0; waited < 120 && ready === 200; waited += 1) {
+    for (let waited = 0; waited < 30 && ready === 200; waited += 1) {
       ready = (await second.call("GET", "/workspace-api/health/ready")).status;
       if (ready === 200) await new Promise((resolve) => setTimeout(resolve, 100));
     }

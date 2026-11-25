@@ -12,6 +12,8 @@ import type { EventTime } from "@open-workspace/intl/recurrence";
 export type AccessLevel = "freeBusy" | "read" | "write" | "manage";
 export type Visibility = "default" | "public" | "private";
 export type Scope = "all" | "this" | "following";
+/** How an invitee answered: going, not going, maybe. */
+export type Response = "accepted" | "declined" | "tentative";
 
 export interface CalendarView {
   id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean;
@@ -20,11 +22,16 @@ export interface CalendarView {
 export interface Occurrence {
   id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string;
   busy: boolean; visibility: Visibility; recurring: boolean; color: string; canEdit: boolean; changed?: true; applied?: string; invited?: true; hidden?: true;
+  /** What the caller answered for this occurrence, or for the whole event (G7). */
+  response?: Response;
 }
 export interface EventView {
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;
   attendees: { id: string; name?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
   version: number; canEdit: boolean; invited?: true; hidden?: true;
+  /** G7: guests of one occurrence only, and what invitees answered. */
+  occurrences?: { recurrenceId: string; attendees: { id: string; name?: string }[] }[];
+  responses?: { person: string; recurrenceId?: string; response: Response }[];
 }
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
@@ -70,6 +77,7 @@ export const calendarApi = {
   update: (input: EventChanges & { event: string; expectedVersion: number; scope?: Scope; recurrenceId?: string }) =>
     capability<{ event: EventView; dropped?: string[] }>("calendar.event.update", input),
   remove: (input: { event: string; scope?: Scope; recurrenceId?: string }) => callCapability<{ deleted: boolean }>("calendar.event.delete", input),
+  respond: (input: { event: string; recurrenceId?: string; response: Response }) => callCapability<{ response: Response }>("calendar.event.respond", input),
   freeBusy: (input: { people?: string[]; calendars?: string[]; from: Instant; to: Instant; timeZone: TimeZoneId }) =>
     callCapability<{ calendars: BusyAnswer[] }>("calendar.freebusy.query", input).then((answer) => answer.calendars),
   access: (calendar: string) => callCapability<AccessList>("calendar.access.list", { calendar }),

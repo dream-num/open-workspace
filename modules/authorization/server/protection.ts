@@ -6,6 +6,7 @@ import {
   BOUND_CREDENTIAL_MS, DEFAULT_PROTECTION, EXPORT_VERIFICATION_MS, PROTECTED_OPENED, PROTECTED_REASON, PROTECTED_REFUSED, protectionCapabilities, protectionEvent,
   type BrowserView, type ContentUse, type ProtectedPlace, type ProtectedRefusal, type ProtectionSetting,
 } from "@open-workspace/core/protection";
+import type { AccessReason } from "@open-workspace/core/operations";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Authorization, Placement, ResourceResolver } from "@open-workspace/server-core/authorization";
@@ -248,6 +249,51 @@ export function protectionOf(options: ProtectionOptions) {
     }),
   ];
 
+  /**
+   * Why someone can or cannot reach a file's content, as protection and approved browsers decide it (ENT-045): each
+   * protected place above it with its setting, and the person's browsers approved for all of them, or why none is.
+   * Told to Admin's "why can or cannot" through ACCESS_REASONS; a refusal here closes the content, not the sharing.
+   */
+  async function reasons(workspace: string, user: string, resource: { type: string; id: string }): Promise<AccessReason[]> {
+    const places = await protectedPlaces(workspace, resource);
+    if (!places.length) return [];
+    const at = now();
+    const date = (value: number) => new Date(value).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+    const told: AccessReason[] = places.map((place) => ({
+      kind: "protection", where: placeKey(place), at: place.at, by: place.by,
+      message: `Protected on ${place.id === resource.id ? "the file itself" : `${place.type} ${place.id}`}: its content opens only in a browser approved for it by ${place.approvers === "managers" ? "the organization's administrators or the shared drive's managers" : "the organization's administrators"}, for ${place.approvalDays} days at a time; a key kept in the browser verifies again every ${place.reverifyHours} hours${place.exportVerify ? ", and exporting asks to verify again each time" : ""}. Programs, agents, Copilot, the index and covers are refused it.`,
+    }));
+    const views = (await options.browsers?.list(workspace, new Set(places.map(placeKey))).catch(() => [] as BrowserView[]) ?? []).filter((view) => view.user === user);
+    const standing = (view: BrowserView) => places.map((place) => view.approvals.find((entry) => entry.place.type === place.type && entry.place.id === place.id
+      && entry.state === "approved" && (entry.expiresAt ?? 0) > at));
+    let approved = 0;
+    for (const view of views) {
+      const which = `${view.name} on ${view.system}`;
+      if (view.revokedAt !== undefined) {
+        told.push({ kind: "browser", at: view.revokedAt, message: `${which} was revoked: it opens nothing protected.` });
+        continue;
+      }
+      const approvals = standing(view);
+      if (approvals.every(Boolean)) {
+        approved++;
+        const until = Math.min(...approvals.map((entry) => entry!.expiresAt ?? at));
+        const stale = !view.hardware && at - view.verifiedAt > Math.min(...places.map((place) => place.reverifyHours)) * HOUR;
+        told.push({
+          kind: "browser", allows: true, at: view.verifiedAt,
+          message: `${which}, approved until ${date(until)}, its key ${view.hardware ? "bound to the device's hardware" : "kept in the browser"}${stale ? "; it must verify again with a security key or the device's lock before it opens anything" : ""}.`,
+        });
+      } else if (view.approvals.some((entry) => entry.state === "pending")) {
+        told.push({ kind: "browser", at: view.createdAt, message: `${which} waits for an approver to approve it.` });
+      } else {
+        told.push({ kind: "browser", message: `${which} is not approved for every protected place above the file: its approval was declined, revoked or ran out.` });
+      }
+    }
+    if (!approved) {
+      told.push({ kind: "browser", allows: false, message: "No browser of theirs is approved for it, so its content opens for them nowhere until an approver approves one. They ask by opening the file in the browser they use." });
+    }
+    return told;
+  }
+
   /** The authorization service with protection added: `register` also keeps the resolvers protection needs. */
   function extend(base: Authorization): Authorization {
     return {
@@ -269,5 +315,5 @@ export function protectionOf(options: ProtectionOptions) {
     };
   }
 
-  return { extend, capabilities, protectedPlaces, protect };
+  return { extend, capabilities, protectedPlaces, protect, reasons };
 }

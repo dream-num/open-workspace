@@ -11,7 +11,10 @@ import type { Migration } from "../schema/migration.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
-import { compareReleases, openPostgres, type PostgresDatabase, type PostgresOptions } from "./database.ts";
+import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
+import type { StoredConversation } from "@open-workspace/chat-server/repository";
+import { postgresChat } from "./chat.ts";
+import { compareReleases, openPostgres, repositoryOf, withTransactionReads, type PostgresDatabase, type PostgresOptions, type Queryable } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresModels } from "./models.ts";
 import { postgresOrganization } from "./organization.ts";
@@ -137,6 +140,130 @@ test("postgres: a change of groups asked for after a move began waits for the mo
   held.open();
   assert.deepEqual(await move, []);
   await change;
+});
+
+/* ---- Finer than a store (CAT-27): Chat's transactions take turns by organization ---- */
+
+const space = (workspace: string, id: string, version = 1): StoredConversation => ({
+  workspace, id, kind: "space", name: id, allowsGuests: false, discoverable: false, settings: defaultSpaceSettings,
+  createdBy: "ada", createdAt: 1, changedAt: 1, lastPosition: 0, lastActivityAt: 1, version,
+});
+const withOther = async (database: PostgresDatabase) => {
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+};
+
+test("postgres: Chat's transactions of two organizations do not wait for each other; those of one organization take turns (CAT-27)", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const chat = postgresChat(database);
+  await chat.putConversation(space("default", "c1"));
+  const held = gate();
+  const entered = gate();
+  const first = chat.atomically(async (store) => {
+    const position = await store.nextPosition("default");
+    await store.putConversation({ ...space("default", "c1", 2), lastPosition: position });
+    entered.open();
+    await held.opened;
+    return position;
+  });
+  await entered.opened;
+  // Another organization's message is ordered and kept while the first is still open: with one lock per store, it waited.
+  assert.equal(await chat.atomically(async (store) => {
+    const position = await store.nextPosition("other");
+    await store.putConversation({ ...space("other", "c1"), lastPosition: position });
+    return position;
+  }), 1);
+  // A transaction of the same organization that only reads waits before it reads, and then sees what the first kept.
+  const second = chat.atomically((store) => store.conversation("default", "c1"));
+  assert.ok(await pending(second), "a reader of the same organization waits for the writer");
+  held.open();
+  assert.equal(await first, 1);
+  assert.deepEqual([(await second)?.version, (await second)?.lastPosition], [2, 1]);
+});
+
+test("postgres: what a transaction of Chat read of its organization still holds when it writes, while other organizations go on (CAT-27)", { timeout: 30_000 }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const chat = postgresChat(database);
+  await chat.putConversation(space("default", "c1", 0));
+  await chat.putConversation(space("other", "c1", 0));
+  // Each reads the version, waits, and writes it one higher: without turns within an organization, most would write the same.
+  await Promise.all(["default", "other"].flatMap((workspace) => Array.from({ length: 6 }, () => chat.atomically(async (store) => {
+    const found = (await store.conversation(workspace, "c1"))!;
+    await wait(5);
+    await store.putConversation({ ...found, version: found.version + 1 });
+  }))));
+  assert.deepEqual([(await chat.conversation("default", "c1"))?.version, (await chat.conversation("other", "c1"))?.version], [6, 6]);
+});
+
+/** A store with parts, as Chat's, and another store that reads it in its transactions, on a table of their own. */
+interface Tally {
+  value(part: string): Promise<number | undefined>;
+  set(part: string, value: number): Promise<void>;
+  /** Every part's: a statement that names none. */
+  total(): Promise<number>;
+  withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
+  atomically<T>(change: (store: Tally) => Promise<T>): Promise<T>;
+}
+interface Reader { atomically<T>(change: (store: Reader) => Promise<T>): Promise<T> }
+async function tallies(database: PostgresDatabase) {
+  await database.pool.query("CREATE TABLE tally (part TEXT PRIMARY KEY, value INTEGER NOT NULL)");
+  const tally = repositoryOf<Tally>(database, {
+    value: async (on: Queryable, part: string) => (await on.query<{ value: number }>("SELECT value FROM tally WHERE part = $1", [part])).rows[0]?.value,
+    set: async (on: Queryable, part: string, value: number) => { await on.query("INSERT INTO tally (part, value) VALUES ($1, $2) ON CONFLICT (part) DO UPDATE SET value = excluded.value", [part, value]); },
+    total: async (on: Queryable) => Number((await on.query<{ total: string }>("SELECT COALESCE(SUM(value), 0) AS total FROM tally")).rows[0].total),
+  } as never, { lock: "tally", partOf: (method, input) => method === "total" ? undefined : input[0] as string, readJoins: ["value", "total"] });
+  tally.withTransactionReads = (work) => withTransactionReads(database, work);
+  const reader = repositoryOf<Reader>(database, {} as never, { lock: "reader", reads: ["tally"] });
+  return { tally, reader };
+}
+
+test("postgres: a statement of a store with parts that names none waits for every part, and every part waits for it", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  const { tally } = await tallies(database);
+  const held = gate();
+  const entered = gate();
+  const writer = tally.atomically(async (store) => { await store.set("a", 1); entered.open(); await held.opened; });
+  await entered.opened;
+  const whole = tally.atomically((store) => store.total());
+  assert.ok(await pending(whole), "the whole store waits for a part's writer");
+  held.open();
+  await writer;
+  assert.equal(await whole, 1);
+  // And the other way round: a part waits for a transaction that holds the whole store.
+  const holding = gate();
+  const counted = gate();
+  const counting = tally.atomically(async (store) => { const total = await store.total(); counted.open(); await holding.opened; return total; });
+  await counted.opened;
+  const part = tally.atomically((store) => store.set("b", 2));
+  assert.ok(await pending(part), "a part's writer waits for the whole store");
+  holding.open();
+  assert.equal(await counting, 1);
+  await part;
+  assert.equal(await tally.total(), 3);
+});
+
+test("postgres: another store's transaction that read a part holds up that part's writers, and no other's", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  const { tally, reader } = await tallies(database);
+  await tally.set("a", 1);
+  const held = gate();
+  const read = gate();
+  // As a move reads the grants it checks: the part read is not changed under it until it ends.
+  const reading = reader.atomically(async () => {
+    const value = await tally.withTransactionReads!(() => tally.value("a"));
+    read.open();
+    await held.opened;
+    return value;
+  });
+  await read.opened;
+  const same = tally.atomically((store) => store.set("a", 5));
+  assert.ok(await pending(same), "a writer of the part read waits for the reader");
+  await tally.atomically((store) => store.set("b", 7));
+  held.open();
+  assert.equal(await reading, 1);
+  await same;
+  assert.deepEqual([await tally.value("a"), await tally.value("b")], [5, 7]);
 });
 
 test("postgres: a cursor over the outbox never steps past an event whose transaction has not ended", { timeout: 15_000 }, async () => {

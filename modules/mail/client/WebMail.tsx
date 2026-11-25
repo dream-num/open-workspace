@@ -3,14 +3,15 @@ import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileCode, FileText, Mail, Menu, Paperclip, Pencil, Reply, RotateCw, Search, Send, ShieldCheck,
-  SlidersHorizontal, X,
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  Search, Send, ShieldCheck, SlidersHorizontal, Tag, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
-import type { Mailbox, MailFolder, MailMessage, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
+import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer } from "./Composer";
@@ -19,7 +20,6 @@ import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
-import "@open-workspace/client-core/home/home.css";
 import "./mail.css";
 
 /*
@@ -28,23 +28,34 @@ import "./mail.css";
  * navigation with Compose; the list on a white panel; a conversation in its place; the composer at the bottom right.
  * Addresses: #/mail/<mailbox>/<inbox|sent|drafts|all>[/<message>] and #/mail/<mailbox>/search/<query>[/<message>].
  * Each mailbox is apart: an answer that comes for another mailbox than the one in use is dropped (scope.ts).
+ *
+ * E2's second part: each folder's and label's counts in the navigation (unread for the inbox and labels, all of them
+ * for drafts, as Gmail shows them), the labels with Create new label, Archive, Delete and Move to Inbox and the
+ * Labels menu above a conversation, the Trash, drafts opened again from the Drafts, and new mail shown as it arrives:
+ * the page keeps its mailbox watched (mail.mailbox.watch) and reads again when the live channel tells of a change.
+ * Label views: #/mail/<mailbox>/label/<label>[/<message>].
  */
 
-type View = MailFolder | "search";
-interface Place { mailbox?: string; view: View; query: string; message?: string }
-const views: View[] = ["inbox", "sent", "drafts", "all", "search"];
-const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all"];
+type View = MailFolder | "search" | "label";
+interface Place { mailbox?: string; view: View; query: string; label?: string; message?: string }
+const views: View[] = ["inbox", "sent", "drafts", "all", "trash", "search", "label"];
+const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all", "trash"];
+/** The changes to a mailbox the open page reads again for: any of Mail's events about it (new mail, moves, labels, marks, sends, drafts). */
+const LIVE_TYPES = ["mail.*"];
+/** How often the page asks again to keep its mailbox watched: before the server's five minutes run out. */
+const WATCH_AGAIN_MS = 4 * 60_000;
 const LAST_MAILBOX = "ow-mail.lastMailbox";
 
 export function placeOf(route: string): Place {
   const [, , mailbox, view, ...rest] = route.split("?")[0].split("/");
   const known = views.includes(view as View) ? view as View : "inbox";
   if (known === "search") return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) };
+  if (known === "label") return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: "", label: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) };
   return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: "", ...(rest[0] ? { message: decodeURIComponent(rest[0]) } : {}) };
 }
 export function routeOf(place: Place): string {
   const base = `#/mail/${encodeURIComponent(place.mailbox ?? "")}/${place.view}`;
-  const withQuery = place.view === "search" ? `${base}/${encodeURIComponent(place.query)}` : base;
+  const withQuery = place.view === "search" ? `${base}/${encodeURIComponent(place.query)}` : place.view === "label" ? `${base}/${encodeURIComponent(place.label ?? "")}` : base;
   return place.message ? `${withQuery}/${encodeURIComponent(place.message)}` : withQuery;
 }
 const go = (place: Place) => { location.hash = routeOf(place); };
@@ -63,6 +74,20 @@ function MailboxMenu({ mailboxes, current, onChoose, onAdd }: { mailboxes: Mailb
   const t = useT();
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
+  // E2: each mailbox's unread mail in its inbox, asked when the menu opens; one whose provider does not count shows none.
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    for (const mailbox of mailboxes) {
+      if (mailbox.state === "reconnect" || !mailbox.rights.read) continue;
+      void mailApi.folders(mailbox.address).then((found) => {
+        const inbox = found.folders.find((entry) => entry.folder === "inbox");
+        if (current && inbox) setUnread((before) => ({ ...before, [mailbox.address]: inbox.unread }));
+      }, () => undefined);
+    }
+    return () => { current = false; };
+  }, [open, mailboxes]);
   useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => { if (!holder.current?.contains(event.target as Node)) setOpen(false); };
@@ -87,6 +112,7 @@ function MailboxMenu({ mailboxes, current, onChoose, onAdd }: { mailboxes: Mailb
           {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
             : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
               : mailbox.provider !== "stalwart" ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
+        {unread[mailbox.address] ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: unread[mailbox.address] })}>{unread[mailbox.address]}</span> : null}
         {mailbox.address === current.address && <Check size={18} aria-hidden="true"/>}
       </button>)}
       {onAdd && <button type="button" role="menuitem" className="ml-menu-add" onClick={() => { setOpen(false); onAdd(); }}>
@@ -145,14 +171,66 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
   </form>;
 }
 
-function Row({ message, href, view, locale }: { message: MailSummary; href: string; view: View; locale: string }) {
+/** E2: a label's name asked for, to make one or rename it, as Gmail's New label dialog does. */
+function LabelDialog({ title, initial: given, onDone, onClose }: { title: string; initial?: string; onDone: (name: string) => Promise<void>; onClose: () => void }) {
+  const t = useT();
+  const [name, setName] = useState(given ?? "");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className="ml-dialog ml-label-dialog" role="dialog" aria-modal="true" aria-label={title} onSubmit={(event) => {
+      event.preventDefault();
+      setBusy(true);
+      void onDone(name.trim()).then(onClose, (failure) => { setProblem(errorText(failure)); setBusy(false); });
+    }}>
+      <header><h2>{title}</h2></header>
+      <div className="ml-dialog-body">
+        <label className="ml-option"><span>{t("mail.label.nameField")}</span><input value={name} autoFocus maxLength={200} onChange={(event) => setName(event.target.value)}/></label>
+        {problem && <p className="ml-problem" role="alert">{problem}</p>}
+      </div>
+      <div className="ml-dialog-actions">
+        <button type="button" className="ml-text-button" onClick={onClose}>{t("mail.web.cancel")}</button>
+        <button type="submit" className="ml-filled" disabled={busy || !name.trim()}>{t(given === undefined ? "mail.label.create" : "mail.label.save")}</button>
+      </div>
+    </form>
+  </div>;
+}
+
+/** E2: Gmail's Labels menu above a conversation: each label checked where every message of it carries it. */
+function LabelsMenu({ labels, carried, onToggle, onCreate }: { labels: MailLabel[]; carried: Set<string>; onToggle: (label: string, on: boolean) => void; onCreate: () => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: MouseEvent) => { if (!holder.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return <div className="ml-labels-menu" ref={holder}>
+    <button type="button" className="ml-round" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} aria-label={t("mail.label.labels")} title={t("mail.label.labels")}><Tag size={20}/></button>
+    {open && <div className="ml-mailbox-menu ml-label-list" role="menu" aria-label={t("mail.label.labelAs")}>
+      <p className="ml-menu-title">{t("mail.label.labelAs")}</p>
+      {labels.map((label) => <button key={label.id} type="button" role="menuitemcheckbox" aria-checked={carried.has(label.id)} onClick={() => onToggle(label.id, !carried.has(label.id))}>
+        <span className="ml-check-box" aria-hidden="true">{carried.has(label.id) && <Check size={16}/>}</span><span>{label.name}</span>
+      </button>)}
+      {!labels.length && <p className="ml-muted ml-menu-title">{t("mail.label.none")}</p>}
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); onCreate(); }}><Plus size={16} aria-hidden="true"/><span>{t("mail.label.createNew")}</span></button>
+    </div>}
+  </div>;
+}
+
+function Row({ message, href, view, locale, labels, onOpen }: { message: MailSummary; href: string; view: View; locale: string; labels?: MailLabel[]; onOpen?: () => void }) {
   const t = useT();
   const zone = useReaderZone();
   const who = view === "sent" || view === "drafts" ? t("mail.web.toWhom", { to: message.to.join(", ") || t("mail.web.noRecipients") }) : message.from;
+  const named = (message.labels ?? []).map((id) => labels?.find((label) => label.id === id)?.name).filter((name): name is string => Boolean(name));
   return <li className={`ml-row ${message.unread ? "unread" : ""}`}>
-    <a href={href}>
-      <span className="ml-row-who">{who}</span>
-      <span className="ml-row-what"><span className="ml-row-subject">{message.subject || t("mail.web.noSubject")}</span>
+    <a href={href} onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}>
+      <span className="ml-row-who">{view === "drafts" && <span className="ml-draft-mark">{t("mail.web.draftMark")} </span>}{who}</span>
+      <span className="ml-row-what">{named.map((name) => <span key={name} className="ml-chip">{name}</span>)}<span className="ml-row-subject">{message.subject || t("mail.web.noSubject")}</span>
         {message.preview && <span className="ml-row-preview"> – {message.preview}</span>}</span>
       {message.hasAttachment && <Paperclip size={16} aria-label={t("mail.web.withAttachment")}/>}
       {message.unread && <span className="ml-visually-hidden">{t("mail.web.unread")}</span>}
@@ -182,8 +260,9 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
-function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back }: {
+function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back, labels, onMove, onLabel, onCreateLabel }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string;
+  labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
   onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
 }) {
@@ -197,6 +276,21 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
   return <article className="ml-thread" aria-label={thread.subject || t("mail.web.noSubject")}>
     <div className="ml-toolbar">
       <a className="ml-round" href={back} aria-label={t("mail.web.back")} title={t("mail.web.back")}><ArrowLeft size={20}/></a>
+      {/* Gmail's Archive, Delete and Move to Inbox; each disabled with why where the provider does not do it. */}
+      {(() => {
+        const why = (ability: string) => mailbox.abilities?.find((entry) => entry.ability === ability && !entry.available)?.reason;
+        const inTrash = thread.messages.every((message) => message.folders.includes("trash"));
+        const inInbox = thread.messages.some((message) => message.folders.includes("inbox"));
+        const labelsWhy = why("labels");
+        const carried = new Set((labels ?? []).filter((label) => thread.messages.every((message) => message.labels?.includes(label.id))).map((label) => label.id));
+        return <>
+          {!inTrash && inInbox && <button type="button" className="ml-round" disabled={Boolean(why("archive"))} onClick={() => onMove("archive")} aria-label={t("mail.web.archive")} title={why("archive") ?? t("mail.web.archive")}><Archive size={20}/></button>}
+          {!inTrash && <button type="button" className="ml-round" disabled={Boolean(why("trash"))} onClick={() => onMove("trash")} aria-label={t("mail.web.delete")} title={why("trash") ?? t("mail.web.delete")}><Trash2 size={20}/></button>}
+          {(inTrash || !inInbox) && <button type="button" className="ml-round" disabled={Boolean(why("trash") && why("archive"))} onClick={() => onMove("inbox")} aria-label={t("mail.web.moveToInbox")} title={t("mail.web.moveToInbox")}><MoveToInbox size={20}/></button>}
+          {labelsWhy ? <button type="button" className="ml-round" disabled aria-label={t("mail.label.labels")} title={labelsWhy}><Tag size={20}/></button>
+            : <LabelsMenu labels={labels ?? []} carried={carried} onToggle={onLabel} onCreate={onCreateLabel}/>}
+        </>;
+      })()}
       <span className="ml-toolbar-gap"/>
       <button type="button" className="ml-round" onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t("mail.web.markUnread")}><Mail size={20}/></button>
     </div>
@@ -263,6 +357,9 @@ export default function WebMail({ app, route }: AppPageProps) {
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
   const drafts = useMemo(() => draftsOf(sessionStorage, me), [me]);
+  // E2: the folders' and labels' counts, and the label dialog (made new, or one renamed).
+  const [folders, setFolders] = useState<MailFolderList & { mailbox: string }>();
+  const [naming, setNaming] = useState<{ label?: MailLabel; then?: (label: MailLabel) => void }>();
 
   const loadMailboxes = useCallback(() => {
     setProblem("");
@@ -275,7 +372,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
-  const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : { folder: place.view as MailFolder }, [place.view, place.query]);
+  const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
@@ -289,7 +386,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     setPosition(0);
     setTyped(place.view === "search" ? place.query : "");
   }, [address]);
-  useEffect(() => { setPosition(0); }, [place.view, place.query]);
+  useEffect(() => { setPosition(0); }, [place.view, place.query, place.label]);
 
   const loadList = useCallback(() => {
     if (!address || !mailboxes) return;
@@ -299,6 +396,35 @@ export default function WebMail({ app, route }: AppPageProps) {
     void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
   useEffect(loadList, [loadList]);
+
+  // E2: each folder's and label's counts, where the provider counts; kept to the mailbox that asked.
+  const loadFolders = useCallback(() => {
+    const mailbox = mailboxes?.find((entry) => entry.address === address);
+    const counts = mailbox?.abilities?.some((entry) => (entry.ability === "counts" || entry.ability === "labels") && entry.available);
+    if (!mailbox || !counts || mailbox.state === "reconnect") { setFolders(undefined); return; }
+    void answers.ask("folders", mailbox.address, () => mailApi.folders(mailbox.address)).then((answer) => { if (answer) setFolders({ ...answer.value, mailbox: mailbox.address }); }, () => setFolders(undefined));
+  }, [address, mailboxes]);
+  useEffect(loadFolders, [loadFolders]);
+
+  // E2: the mailbox in use is kept watched for new mail while the page is open, and what the live channel tells of
+  // it is read again: new mail, and changes made elsewhere, in another tab or by a program.
+  useEffect(() => {
+    if (!address || !current || current.state === "reconnect" || !current.rights.read) return;
+    const keep = () => void mailApi.watch(address).catch(() => undefined);
+    keep();
+    const timer = window.setInterval(keep, WATCH_AGAIN_MS);
+    return () => window.clearInterval(timer);
+  }, [address, current?.state, current?.rights.read]);
+  const reread = useRef<number | undefined>(undefined);
+  useLiveEvents(LIVE_TYPES, (event) => {
+    if (event.subject !== address) return;
+    window.clearTimeout(reread.current);
+    reread.current = window.setTimeout(() => {
+      loadFolders();
+      if (!place.message) loadList();
+      if (/\.arrived$/.test(event.type) && place.view === "inbox" && !place.message) setNotice(t("mail.web.newMail"));
+    }, 300);
+  }, () => { loadFolders(); loadList(); });
 
   useEffect(() => {
     if (!address || !place.message || !mailboxes) { setThread(undefined); return; }
@@ -358,6 +484,43 @@ export default function WebMail({ app, route }: AppPageProps) {
     void mailApi.mark(address, [thread.messages[thread.messages.length - 1].id], false).then(() => go({ ...place, mailbox: address, message: undefined }), (failure) => setNotice(errorText(failure)));
   };
 
+  // E2: Archive, Delete and Move to Inbox for the conversation open, and its labels.
+  const move = (to: MailMove) => {
+    if (!address || !thread) return;
+    void mailApi.move(address, thread.messages.map((message) => message.id), to).then(() => {
+      setNotice(t(`mail.web.moved.${to}`));
+      loadFolders();
+      go({ ...place, mailbox: address, message: undefined });
+    }, (failure) => setNotice(errorText(failure)));
+  };
+  const labelThread = (label: string, on: boolean) => {
+    if (!address || !thread) return;
+    void mailApi.label(address, thread.messages.map((message) => message.id), on ? { add: [label] } : { remove: [label] })
+      .then(() => { setThreadVersion((version) => version + 1); loadFolders(); }, (failure) => setNotice(errorText(failure)));
+  };
+  const deleteLabel = (label: MailLabel) => {
+    if (!address || !window.confirm(t("mail.label.deleteConfirm", { name: label.name }))) return;
+    void mailApi.deleteLabel(address, label.id).then(() => {
+      loadFolders();
+      if (place.view === "label" && place.label === label.id) go({ mailbox: address, view: "inbox", query: "" });
+    }, (failure) => setNotice(errorText(failure)));
+  };
+  /** A draft in the Drafts opened again in the composer, as Gmail opens one, from the mailbox it is in. */
+  const openDraft = (id: string) => {
+    if (!current) return;
+    void mailApi.draft(current.address, id).then(({ draft: kept }) => {
+      if (draft) drafts.put(draft);
+      setDraft({
+        send: newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
+        attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
+      });
+    }, (failure) => setNotice(errorText(failure)));
+  };
+  const keepsDrafts = Boolean(current?.abilities?.some((entry) => entry.ability === "drafts" && entry.available));
+  // The counts shown are the mailbox in use's only.
+  const counted = folders && folders.mailbox === address ? folders : undefined;
+  const count = (folder: MailFolder) => counted?.folders.find((entry) => entry.folder === folder);
+
   const bar = <header className="ph-bar ml-bar">
     <div className="ph-bar-start">
       <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
@@ -404,11 +567,35 @@ export default function WebMail({ app, route }: AppPageProps) {
         <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
         {NAVIGATION.map((folder) => {
           const chosen = place.view === folder;
-          const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : Mail;
-          return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={chosen ? "chosen" : ""} aria-current={chosen ? "page" : undefined}>
+          const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : folder === "trash" ? Trash2 : Mail;
+          // As Gmail: the inbox shows its unread mail, the drafts how many there are, the others nothing.
+          const numbers = count(folder);
+          const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : undefined;
+          return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
             <Icon size={20} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
+            {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
           </a>;
         })}
+        {current && (() => {
+          const labelsWhy = current.abilities?.find((entry) => entry.ability === "labels" && !entry.available)?.reason;
+          return <section className="ml-nav-labels" aria-label={t("mail.label.labels")}>
+            <header><h2>{t("mail.label.labels")}</h2>
+              <button type="button" className="ml-round small" disabled={Boolean(labelsWhy)} onClick={() => setNaming({})} aria-label={t("mail.label.createNew")} title={labelsWhy ?? t("mail.label.createNew")}><Plus size={18}/></button>
+            </header>
+            {counted?.labels.map((label) => {
+              const chosen = place.view === "label" && place.label === label.id;
+              return <div key={label.id} className={`ml-nav-label ${chosen ? "chosen" : ""}`}>
+                <a href={routeOf({ mailbox: address, view: "label", query: "", label: label.id })} aria-current={chosen ? "page" : undefined} className={label.unread ? "has-unread" : ""}>
+                  <Tag size={18} aria-hidden="true"/><span>{label.name}</span>
+                  {label.unread ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: label.unread })}>{label.unread}</span> : null}
+                </a>
+                <button type="button" className="ml-round small" onClick={() => setNaming({ label })} aria-label={t("mail.label.rename", { name: label.name })} title={t("mail.label.rename", { name: label.name })}><Pencil size={16}/></button>
+                <button type="button" className="ml-round small" onClick={() => deleteLabel(label)} aria-label={t("mail.label.delete", { name: label.name })} title={t("mail.label.delete", { name: label.name })}><X size={16}/></button>
+              </div>;
+            })}
+            {labelsWhy && <p className="ml-why">{labelsWhy}</p>}
+          </section>;
+        })()}
         {current?.kind === "shared" && current.provider === "stalwart" && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
         {current && current.provider !== "stalwart" && <div className="ml-nav-note">
           <p>{t("mail.web.connectedAt", { provider: t(`mail.provider.${current.provider}`) })}</p>
@@ -424,11 +611,14 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !thread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}/>}
+        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
+          labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">
             <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RotateCw size={20}/></button>
             {place.view === "search" && <span className="ml-search-says">{t("mail.web.results", { query: place.query })}</span>}
+            {place.view === "label" && <span className="ml-search-says">{counted?.labels.find((label) => label.id === place.label)?.name ?? ""}</span>}
+            {place.view === "trash" && <span className="ml-search-says">{t("mail.web.trashNote")}</span>}
             <span className="ml-toolbar-gap"/>
             {range && <span className="ml-range">{range}</span>}
             <button type="button" className="ml-round" aria-label={t("mail.web.newer")} title={t("mail.web.newer")} disabled={position === 0} onClick={() => setPosition(Math.max(0, position - PAGE_SIZE))}><ChevronLeft size={20}/></button>
@@ -437,7 +627,9 @@ export default function WebMail({ app, route }: AppPageProps) {
           {!list && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
           {list && !listed.length && <p className="ml-empty">{t(place.view === "search" ? "mail.web.nothingFound" : `mail.web.empty.${place.view}`)}</p>}
           {listed.length > 0 && <ul className="ml-list" aria-label={t("mail.web.messages")}>
-            {listed.map((message) => <Row key={message.id} message={message} view={place.view} locale={locale} href={routeOf({ ...place, mailbox: address, message: message.id })}/>)}
+            {listed.map((message) => <Row key={message.id} message={message} view={place.view} locale={locale} href={routeOf({ ...place, mailbox: address, message: message.id })}
+              labels={counted?.labels}
+              onOpen={place.view === "drafts" && keepsDrafts && current?.rights.sendAs ? () => openDraft(message.id) : undefined}/>)}
           </ul>}
         </>}
       </main>
@@ -452,8 +644,15 @@ export default function WebMail({ app, route }: AppPageProps) {
         setNotice(refused.length ? t("mail.web.sentExcept", { addresses: refused.join(", ") }) : t("mail.web.sent"));
         if (place.message) setThreadVersion((version) => version + 1);
         else loadList();
+        loadFolders();
       }}
       recipients={addressList}/>}
+    {naming && address && <LabelDialog title={t(naming.label ? "mail.label.renameTitle" : "mail.label.newTitle")} initial={naming.label?.name} onClose={() => setNaming(undefined)}
+      onDone={async (name) => {
+        const made = naming.label ? (await mailApi.renameLabel(address, naming.label.id, name)).label : (await mailApi.createLabel(address, name)).label;
+        naming.then?.(made);
+        loadFolders();
+      }}/>}
     {dialog}
   </div>;
 }

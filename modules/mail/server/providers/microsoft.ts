@@ -1,6 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingMessage, SendOutcome,
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderCount, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingDraft,
+  OutgoingMessage, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
 import { previewOf } from "../mime.ts";
@@ -17,18 +18,20 @@ import { textOfHtml } from "../text.ts";
 
 export const microsoftAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
+  drafts: true, labels: false, archive: true, trash: true, counts: true,
 };
 export const microsoftReasons: Partial<Record<keyof MailAbilities, string>> = {
   deliveryStatus: "Microsoft Graph does not say what became of a message after it took it.",
-  push: "New mail is seen when the list is read again.",
+  push: "The workspace looks at the inbox for new mail every few seconds while Web Mail is open; Microsoft Graph's change notifications are not used.",
   manageAccounts: "Microsoft 365's mailboxes and their sharing are managed at Microsoft.",
+  labels: "Microsoft 365 files a message in one folder and marks it with categories; its categories are not offered as labels here.",
 };
 
 /** The extended property a draft carries the send's id in: a named property of PS_PUBLIC_STRINGS. */
 export const SEND_PROPERTY = "String {00020329-0000-0000-C000-000000000046} Name OpenWorkspaceSend";
 /** Graph takes a file of at most 3 MB in one request; a larger one needs an upload session (learn.microsoft.com, "attach large files"). */
 const ATTACHMENT_LIMIT = 3 * 1024 * 1024;
-const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts" };
+const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts", trash: "deleteditems" };
 const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,sentDateTime,bodyPreview,isRead,hasAttachments";
 
 type Fetch = typeof fetch;
@@ -105,7 +108,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
 
   async function folderIds(workspace: string, access: MailboxAccess) {
     const ids = new Map<string, MailFolder>();
-    for (const folder of ["inbox", "sent", "drafts"] as const) {
+    for (const folder of ["inbox", "sent", "drafts", "trash"] as const) {
       const found = await json<{ id?: string }>(workspace, access, `${root(access)}/mailFolders/${FOLDER[folder]}?$select=id`, {}, "read").catch(() => ({ id: undefined }));
       if (found.id) ids.set(found.id, folder);
     }
@@ -243,6 +246,67 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
         throw error;
       }
       return { ...accepted, submission: draft.id };
+    },
+    /** E2: each well-known folder's counts (mailFolder's totalItemCount and unreadItemCount); Microsoft 365 has no labels here. */
+    async folders(workspace, access) {
+      const folders: MailFolderCount[] = [];
+      for (const folder of ["inbox", "sent", "drafts", "trash"] as const) {
+        const found = await json<{ totalItemCount?: number; unreadItemCount?: number }>(workspace, access, `${root(access)}/mailFolders/${FOLDER[folder]}?$select=id,totalItemCount,unreadItemCount`, {}, "read").catch(() => undefined);
+        if (found) folders.push({ folder, total: found.totalItemCount ?? 0, unread: found.unreadItemCount ?? 0 });
+      }
+      return { folders, labels: [] };
+    },
+    /** E2: Archive, Delete and Move to Inbox as Outlook's: a move to the well-known archive, deleteditems or inbox folder. */
+    async move(workspace, access, messages, to) {
+      const destinationId = to === "archive" ? "archive" : to === "trash" ? "deleteditems" : "inbox";
+      for (const id of messages) {
+        await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destinationId }) }, "change mail in");
+      }
+    },
+    /**
+     * E2: a draft in Outlook's Drafts, made new each time (a reply's from the message it answers, so that Microsoft 365
+     * keeps the conversation), with the files it keeps read from the draft it replaces, which then goes.
+     */
+    async saveDraft(workspace, access, draft: OutgoingDraft, replaces) {
+      if (replaces) {
+        const before = await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(replaces)}?$select=id,isDraft`, {}, "read");
+        if (!before.isDraft) throw new WorkspaceError("invalid_input", `The message ${replaces} is not a draft.`);
+      }
+      const files = await Promise.all((draft.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
+      const large = files.find((file) => file.bytes.byteLength > ATTACHMENT_LIMIT);
+      if (large) throw new WorkspaceError("unsupported", `${large.name} is larger than the 3 MB Microsoft Graph takes in one request. Share it from Drive instead.`);
+      const fields = {
+        subject: draft.subject, body: { contentType: "Text", content: draft.text }, toRecipients: recipients(draft.to), ccRecipients: recipients(draft.cc), bccRecipients: recipients(draft.bcc),
+        ...(access.via ? { from: { emailAddress: { address: access.address } } } : {}),
+      };
+      let original: string | undefined;
+      if (draft.inReplyTo) {
+        const filter = encodeURIComponent(`internetMessageId eq '<${bare(draft.inReplyTo)!.replace(/'/g, "''")}>'`);
+        original = (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?$filter=${filter}&$select=id`, {}, "read").catch(() => ({ value: [] }))).value?.[0]?.id;
+      }
+      const made = original
+        ? await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(original)}/createReply`, { method: "POST" }, "write in")
+        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+      if (original) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(made.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+      const attachments: MailAttachment[] = [];
+      for (const file of files) {
+        const added = await json<{ id: string; size?: number }>(workspace, access, `${root(access)}/messages/${encodeURIComponent(made.id)}/attachments`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ "@odata.type": "#microsoft.graph.fileAttachment", name: file.name, contentType: file.type, contentBytes: Buffer.from(file.bytes).toString("base64") }),
+        }, "write in");
+        attachments.push({ blobId: `${made.id}|${added.id}`, name: file.name, type: file.type, size: added.size ?? file.bytes.byteLength });
+      }
+      if (replaces) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(replaces)}`, { method: "DELETE" }, "change mail in").catch(() => undefined);
+      return { id: made.id, attachments };
+    },
+    async discardDraft(workspace, access, id) {
+      const found = await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}?$select=id,isDraft`, {}, "read").catch((error) => {
+        if (error instanceof WorkspaceError && error.code === "not_found") return undefined;
+        throw error;
+      });
+      if (!found) return;
+      if (!found.isDraft) throw new WorkspaceError("invalid_input", `The message ${id} is not a draft.`);
+      await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "DELETE" }, "change mail in");
     },
     async createShared() { throw new WorkspaceError("unsupported", microsoftReasons.manageAccounts!); },
     async setSharedMember() { throw new WorkspaceError("unsupported", microsoftReasons.manageAccounts!); },

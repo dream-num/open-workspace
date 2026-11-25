@@ -144,7 +144,8 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             const name = member.name || person?.name || member.userId;
             return <li key={member.userId}>
               <span className="td-avatar" aria-hidden>{Array.from(name)[0]}</span>
-              <span className="td-person"><span>{name}</span>{person?.email && <small>{person.email}</small>}</span>
+              <span className="td-person"><span>{name}</span>{member.kind === "service" ? <small>{t("drive.teamDrives.serviceAccount")}</small>
+                : person?.email && <small>{person.email}</small>}</span>
               {edit ? <select className="td-role" aria-label={t("drive.teamDrives.roleFor", { name })}
                 value={member.role} disabled={busy} onChange={event => event.target.value === "remove"
                   ? void removeMember(member.userId) : void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>
@@ -159,7 +160,8 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             <tbody>{drive.members.map((member) => {
               const name = member.name || nameOf(member.userId);
               return <tr key={member.userId}>
-                <td>{name}{member.inactive && <div className="ad-hint">{t("drive.teamDrives.memberInactive")}</div>}</td>
+                <td>{name}{member.kind === "service" && <div className="ad-hint">{t("drive.teamDrives.serviceAccount")}</div>}
+                  {member.inactive && <div className="ad-hint">{t("drive.teamDrives.memberInactive")}</div>}</td>
                 <td>{edit && !(administration && me === member.userId)
                   ? <select className="ad-input" aria-label={t("drive.teamDrives.roleFor", { name })} value={member.role} disabled={busy || member.inactive}
                     onChange={(event) => void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>{options}</select>

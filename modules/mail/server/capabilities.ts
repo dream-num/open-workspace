@@ -1,4 +1,4 @@
-import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
+import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -30,7 +30,8 @@ const statusProperties: Record<string, JsonSchema> = {
   provider: { type: "string", enum: [...mailProviderKinds] }, abilities,
   connect: {
     type: "array", description: "Where the caller may connect a mailbox of their own (Gmail, Microsoft 365, IMAP with SMTP), each with why not where they cannot.",
-    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" } } },
+    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." },
+      oauth: { type: "boolean", description: "For imap: true where the organization set an OAuth application for its IMAP servers, so that mail.account.imap.connect signs in there instead of a password." } } },
   },
 };
 const mailbox: JsonSchema = {
@@ -52,6 +53,11 @@ const mailbox: JsonSchema = {
         receivedDate: { type: "boolean", description: "Whether it says when a message arrived, apart from when it was sent." },
         contentLanguage: { type: "boolean", description: "Whether the languages a message declares (Content-Language) come through." },
         storage: { type: "string", enum: ["organization", "provider"], description: "organization: on the organization's own mail server; provider: at an outside service." },
+        region: { type: "string", description: "The region, as the deployment registered it, where this provider keeps the organization's mail: the organization's own for its server, the one its administrators declared for an outside service." },
+        residency: {
+          type: "object", required: ["allowed"], description: "Whether the organization's residency policy lets mail be kept there; sending through it is refused when not.",
+          properties: { allowed: { type: "boolean" }, reason: { type: "string" } },
+        },
       },
     },
   },
@@ -69,9 +75,10 @@ const accountSchema: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "state", "createdAt"], description: "A mailbox the person connected. Never its credential.",
   properties: {
     address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailConnectKinds] },
-    kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Their own, or one the provider shares with them." },
+    kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Their own, one Microsoft 365 shares with them, or one delegated to them in Gmail." },
     state: { type: "string", enum: ["active", "reconnect"] }, reason: { type: "string", description: "Why it waits to be reconnected." },
-    via: { type: "string", description: "The person's own mailbox through which a shared one is reached." },
+    via: { type: "string", description: "The person's own mailbox through which a shared or delegated one is reached." },
+    auth: { type: "string", enum: ["password", "oauth"], description: "For IMAP: signed in to with a password for applications or an OAuth token." },
     imap: { type: "object", description: "The IMAP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     smtp: { type: "object", description: "The SMTP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     createdAt: { type: "integer", description: "When it was first connected, in milliseconds since 1970." },
@@ -98,7 +105,7 @@ const cardSchema: JsonSchema = {
   properties: {
     file: { type: "string", description: "The file's id in Drive." }, link: { type: "string", description: "The link in the message, which opens it in the workspace." },
     access: { type: "string", enum: ["open", "restricted"], description: "open when the caller may open it now; restricted, with nothing of the file, when not." },
-    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind, such as sheet." },
+    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind: sheet, doc, slide, another app's kind, or upload for any other file (MAIL-051)." },
   },
 };
 const deliveryRecordSchema: JsonSchema = {
@@ -109,6 +116,10 @@ const deliveryRecordSchema: JsonSchema = {
     reason: { type: "string", description: "The mail server's answer for a failure." },
     attempts: { type: "integer", description: "How many different answers the mail server gave for this recipient." },
     at: { type: "integer", description: "When it last changed, in milliseconds since 1970." }, firstAt: { type: "integer", description: "When the first answer came." },
+    tries: { type: "integer", description: "How many times the mail server tried to deliver it, from its own queue, where it reports one (Stalwart)." },
+    nextAt: { type: "integer", description: "When the mail server tries next, in milliseconds since 1970, while it is still trying." },
+    queue: { type: "string", description: "The mail server's queue entry the send was joined to, for a diagnosis on the server." },
+    host: { type: "string", description: "The receiving server that answered last, where the queue names it." },
   },
 };
 const deliverySchema: JsonSchema = {
@@ -131,6 +142,7 @@ const summarySchema: JsonSchema = {
     },
     preview: { type: "string", description: "The start of its text." },
     unread: { type: "boolean" }, hasAttachment: { type: "boolean" },
+    labels: { type: "array", items: { type: "string" }, description: "The labels it carries, by their ids as mail.folder.list names them." },
   },
 };
 const messageSchema: JsonSchema = {
@@ -170,7 +182,32 @@ const writing: Record<string, JsonSchema> = {
     type: "array", maxItems: 20, items: messageField,
     description: "Messages of the same mailbox, as mail.message.search names them, to attach whole as .eml files, as Gmail's Forward as attachment does (MAIL-040). The caller must be allowed to read them.",
   },
+  draft: { ...messageField, description: "The draft this message was written in, as mail.draft.save answered it: its files are attached (those keep names, or all), and it leaves the Drafts once the message is sent." },
+  keep: { type: "array", maxItems: 50, items: attachmentField, description: "With draft: which of its files to attach, by blobId. All of them when left out." },
 };
+const labelSchema: JsonSchema = {
+  type: "object", required: ["id", "name"], description: "A label, as Gmail has them: a name a message carries beside its folder, any number per message.",
+  properties: {
+    id: { type: "string", description: "The label's id in the mailbox." }, name: { type: "string" },
+    total: { type: "integer", description: "How many messages carry it." }, unread: { type: "integer", description: "How many of them are unread." },
+  },
+};
+const labelField: JsonSchema = { type: "string", minLength: 1, maxLength: 256, description: "The label's id, as mail.folder.list names it." };
+const labelName: JsonSchema = { type: "string", minLength: 1, maxLength: 200, description: "The label's name, 1 to 200 characters." };
+const draftSchema: JsonSchema = {
+  type: "object", required: ["id", "from", "to", "cc", "bcc", "subject", "text", "attachments", "savedAt"], description: "A draft in the mailbox's Drafts.",
+  properties: {
+    id: { type: "string", description: "The draft's id in the mailbox. It changes each time the draft is saved: name the latest one." },
+    from: { type: "string", description: "The address it goes from: the mailbox." }, to: { type: "array", items: { type: "string" } },
+    cc: { type: "array", items: { type: "string" } }, bcc: { type: "array", items: { type: "string" } }, subject: { type: "string" }, text: { type: "string" },
+    attachments: { type: "array", items: attachmentSchema, description: "Its files; a later save or send keeps them by blobId." },
+    inReplyTo: { type: "string", description: "The Message-ID it answers, for a reply." }, references: { type: "array", items: { type: "string" } },
+    savedAt: { type: "integer", description: "When it was saved, in milliseconds since 1970." },
+  },
+};
+const draftAnswer: JsonSchema = { type: "object", required: ["mailbox", "draft"], properties: { mailbox: { type: "string" }, draft: draftSchema } };
+const draftField: JsonSchema = { type: "string", minLength: 1, maxLength: 256, description: "The draft's id in the mailbox, as mail.draft.save last answered it or mail.message.search lists it in drafts." };
+const messagesField: JsonSchema = { type: "array", minItems: 1, maxItems: 500, items: messageField, description: "The messages' ids in the mailbox: for a conversation, each of its messages." };
 const sharedSchema: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "members", "createdAt"],
   properties: {
@@ -197,7 +234,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.account.list",
-        description: "Lists the mailboxes the caller connected themselves at Gmail, Microsoft 365 or by IMAP and SMTP, and the ones Microsoft 365 shares with them that they opened: each with its address, provider, whether it works or waits to be reconnected and why, and its servers. Never a password or a token.",
+        description: "Lists the mailboxes the caller connected themselves at Gmail, Microsoft 365 or by IMAP and SMTP, the ones Microsoft 365 shares with them and the ones delegated to them in Gmail that they opened: each with its address, provider, whether it works or waits to be reconnected and why, and its servers with how they are signed in to. Never a password or a token.",
         input: empty, output: { type: "object", required: ["accounts"], properties: { accounts: { type: "array", items: accountSchema } } },
       },
       run: async (_input: Input, context: ExecutionContext) => ({ accounts: await accounts.list(context) }),
@@ -221,7 +258,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
       definition: {
         ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.finish",
         channels: ["http"], leftOut: { mcp: browserOnly, cli: browserOnly, automation: browserOnly },
-        description: "Finishes connecting a Gmail or Microsoft 365 mailbox when the provider sends its person back with a code and the state mail.account.connect gave: the code is exchanged for a grant, which is sealed, and the mailbox the provider names is bound to the caller, or reconnected. Called by the workspace's own callback address; answers the mailbox, and publishes mail.account.changed.",
+        description: "Finishes connecting a Gmail or Microsoft 365 mailbox, or one on an IMAP server by OAuth, when the provider sends its person back with a code and the state mail.account.connect or mail.account.imap.connect gave: the code is exchanged for a grant, which is sealed, and the mailbox the provider names is bound to the caller, or reconnected; for IMAP, the mailbox asked for once both of its servers took the token. Called by the workspace's own callback address; answers the mailbox, and publishes mail.account.changed.",
         input: { type: "object", additionalProperties: false, required: ["state"], properties: {
           state: { type: "string", minLength: 16, maxLength: 200, description: "The state the provider sent back." }, code: { type: "string", minLength: 1, maxLength: 4000, description: "The code it sent back." },
           error: { type: "string", maxLength: 200, description: "The error it sent back instead of a code." },
@@ -246,15 +283,49 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     },
     {
       definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.imap.connect",
+        channels: ["http", "mcp", "cli"], leftOut: { automation: "A flow has nobody to sign in at the IMAP servers' sign-in service: a person connects their mailbox in the browser." },
+        description: "Starts connecting a mailbox on an IMAP and SMTP server the organization allows by OAuth instead of a password (MAIL-007), or reconnecting one: where the organization set an OAuth application for its IMAP servers (mail.status.get says oauth for imap), answers the address the person opens in their browser, valid for ten minutes. After they sign in there, the workspace signs in to both servers with the token (OAUTHBEARER, RFC 7628, or XOAUTH2, whichever each offers) and only then keeps the grant sealed; mail.account.list then shows the mailbox. A server the organization does not allow is refused with forbidden; one that offers neither mechanism with precondition_failed.",
+        input: { type: "object", additionalProperties: false, required: ["address", "imap", "smtp"], properties: {
+          address: { ...address, description: "The mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+          user: { type: "string", maxLength: 320, description: "The user name both servers take with the token; the address when left out. Offered to the sign-in service as the account to sign in as." },
+          imap: serverSchema("The IMAP server."), smtp: serverSchema("The SMTP server."),
+        } },
+        output: { type: "object", required: ["provider", "authorizationUrl", "expiresAt"], properties: {
+          provider: { type: "string" }, authorizationUrl: { type: "string", description: "Where the person signs in, in their browser." }, expiresAt: { type: "integer", description: "Until when the sign-in may be finished." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.connectImap(context, input as never),
+    },
+    {
+      definition: {
         ...base, kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.shared.add",
-        description: "Opens a mailbox Microsoft 365 shares with the caller, through their own connected Microsoft 365 mailbox (MAIL-025): Microsoft is asked with their sign-in whether they may read it, and it is refused with forbidden where they may not. It then appears in the menu of mailboxes; whether they may send as it Microsoft decides at each send. Gmail's delegated mailboxes cannot be opened this way and are refused with unsupported. Answers the mailbox, and publishes mail.account.changed.",
+        description: "Opens a mailbox shared with or delegated to the caller, through their own connected mailbox (MAIL-025). At Microsoft 365, Microsoft is asked with their sign-in whether they may read it, and it is refused with forbidden where they may not; whether they may send as it Microsoft decides at each send. At Gmail, a mailbox its owner delegated to the caller's Gmail address in Gmail: the organization's Google service account with domain-wide delegation (mail.google.serviceAccount) is given a token for it, Google is asked whether the delegation is accepted, and it is refused with forbidden where it is not, or not_configured where the organization set no service account; the caller then reads, sends (with their own address as its Sender) and deletes there as Gmail lets delegates, and Google is asked again each hour. A mailbox by IMAP has none: unsupported. It then appears in the menu of mailboxes. Answers the mailbox, and publishes mail.account.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "address"], properties: {
-          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 mailbox, through which the shared one is reached." },
-          address: { ...address, description: "The shared mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 or Gmail mailbox, through which the shared or delegated one is reached." },
+          address: { ...address, description: "The shared or delegated mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
         } },
         output: accountAnswer,
       },
       run: (input: Input, context: ExecutionContext) => accounts.addShared(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["read"] }, id: "mail.account.shared.find",
+        description: "Finds the shared mailboxes Microsoft 365 lets the caller open through their own connected Microsoft 365 mailbox (MAIL-025), so that they need not type an address. Microsoft Graph has no call that lists the mailboxes shared with a person, so each of the shared mailboxes the organization's administrators named (mail.microsoft.sharedMailboxes, the first 100) is asked about with the caller's own sign-in, and only those Microsoft lets them read are answered, each with whether it is in their menu already; open one with mail.account.shared.add. A Gmail mailbox is refused with unsupported: Gmail tells only the mailbox that delegates who its delegates are.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
+          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 mailbox, through which shared ones are reached." },
+        } },
+        output: { type: "object", required: ["mailbox", "mailboxes", "asked", "named"], properties: {
+          mailbox: { type: "string", description: "The caller's own mailbox they were looked for through." },
+          mailboxes: { type: "array", items: { type: "object", required: ["address", "opened"], properties: {
+            address: { type: "string" }, name: { type: "string", description: "Its name, as the administrators named it." }, opened: { type: "boolean", description: "Whether it is in the caller's menu of mailboxes already." },
+          } } },
+          asked: { type: "integer", description: "How many of the named shared mailboxes Microsoft was asked about." },
+          named: { type: "integer", description: "How many the organization's administrators named." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.findShared(context, input as never),
     },
     {
       definition: {
@@ -294,16 +365,17 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.message.search",
-        description: "Finds mail in one of the caller's mailboxes, newest first: in a folder (inbox, sent, drafts) or the whole mailbox (all), by sender, recipient, subject, words in the body or anywhere, a range of dates and whether it has files, any of them together (MAIL-027). Without conditions it lists the folder. Runs on the mail server and answers only from the mailbox named, which the caller must be allowed to read. Answers each message's sender, recipients, subject, time, start of text and whether it is unread, never its whole text: read that with mail.thread.get.",
+        description: "Finds mail in one of the caller's mailboxes, newest first: in a folder (inbox, sent, drafts, trash), a label, or All Mail (all: everything but the Trash and spam), by sender, recipient, subject, words in the body or anywhere, a range of dates and whether it has files, any of them together (MAIL-027). Without conditions it lists the folder. Runs on the mail server and answers only from the mailbox named, which the caller must be allowed to read. Answers each message's sender, recipients, subject, time, start of text and whether it is unread, never its whole text: read that with mail.thread.get.",
         input: {
           type: "object", additionalProperties: false, required: ["mailbox"],
           properties: {
-            mailbox: mailboxField, folder: { type: "string", enum: [...mailFolders], description: "Where to look: inbox (the default), sent, drafts, or all for the whole mailbox." },
+            mailbox: mailboxField, folder: { type: "string", enum: [...mailFolders], description: "Where to look: inbox (the default), sent, drafts, trash, or all for All Mail, which is everything but the Trash and spam." },
             from: { type: "string", maxLength: 320, description: "Part of the sender's address or name." }, to: { type: "string", maxLength: 320, description: "Part of a recipient's address or name." },
             subject: { type: "string", maxLength: 1000, description: "Words in the subject." }, body: { type: "string", maxLength: 1000, description: "Words in the text." },
             text: { type: "string", maxLength: 1000, description: "Words anywhere: sender, recipients, subject or text." },
             after: { type: "integer", description: "Arrived at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Arrived before this time, in milliseconds since 1970." },
             hasAttachment: { type: "boolean", description: "True for mail with files, false for mail without." },
+            label: { ...labelField, description: "Within this label, by its id as mail.folder.list names it, in place of a folder." },
             limit: { type: "integer", minimum: 1, maximum: 100, description: "How many to answer, 50 when left out." }, position: { type: "integer", minimum: 0, description: "How many to skip, for the next page." },
           },
         },
@@ -438,6 +510,125 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         output: outcomeSchema,
       },
       run: (input: Input, context: ExecutionContext) => mail.forward(context, input as never),
+    },
+    // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, id: "mail.draft.save",
+        description: "Saves a draft into the Drafts of one of the caller's mailboxes they may send as, as Gmail does while a person writes (MAIL-023): a new one, or with draft one written again in its place, which goes. Recipients not yet whole addresses are left out; files given in base64 are added, and of the draft's own files those keep names stay (all when it names none). reply names the message a new draft answers, whose conversation it then keeps. Answers the draft with its new id, to name next time, and publishes mail.draft.changed. Refused with unsupported where the mailbox's provider keeps no drafts for the workspace.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
+          mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
+          to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text,
+          attachments: writing.attachments, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
+          reply: { ...messageField, description: "For a new draft: the message it answers." },
+        } },
+        output: draftAnswer,
+      },
+      run: (input: Input, context: ExecutionContext) => mail.draftSave(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.draft.get",
+        description: "Opens a draft of one of the caller's mailboxes they may send as, to go on writing it: its recipients, subject, text, files and the message it answers. Refused with not_found for a message that is not a draft.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField } },
+        output: draftAnswer,
+      },
+      run: (input: Input, context: ExecutionContext) => mail.draftGet(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.send",
+        description: "Sends a draft of one of the caller's mailboxes as it is, from that mailbox, with its files; a reply draft keeps its conversation. It then leaves the Drafts. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent and mail.draft.changed.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField, send: writing.send } },
+        output: outcomeSchema,
+      },
+      run: (input: Input, context: ExecutionContext) => mail.draftSend(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] }, id: "mail.draft.discard",
+        description: "Throws a draft of one of the caller's mailboxes away, as Gmail's Discard draft does: it is gone from the Drafts, not kept in the Trash. One gone already is not an error. Answers the draft's id, and publishes mail.draft.changed.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField } },
+        output: { type: "object", required: ["mailbox", "draft", "discarded"], properties: { mailbox: { type: "string" }, draft: { type: "string" }, discarded: { type: "boolean" } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.draftDiscard(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.folder.list",
+        description: "Lists the folders of one of the caller's mailboxes they may read (inbox, sent, drafts, trash) with how many messages each holds and how many are unread, and its labels with theirs, as Gmail's navigation shows them. Refused with unsupported where the mailbox's provider does not count.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
+        output: { type: "object", required: ["mailbox", "folders", "labels"], properties: {
+          mailbox: { type: "string" },
+          folders: { type: "array", items: { type: "object", required: ["folder", "total", "unread"], properties: {
+            folder: { type: "string", enum: [...mailFolders] }, total: { type: "integer", description: "How many messages it holds." }, unread: { type: "integer", description: "How many of them are unread." },
+          } } },
+          labels: { type: "array", items: labelSchema },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.folders(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, id: "mail.label.create",
+        description: "Makes a label in one of the caller's mailboxes, as Gmail's Create new label does: a name messages carry beside their folder, any number per message. A label or folder of the same name there already is a conflict. Answers the label, and publishes mail.label.changed. Refused with unsupported where the provider has no labels, such as an IMAP server.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "name"], properties: { mailbox: mailboxField, name: labelName } },
+        output: { type: "object", required: ["mailbox", "label"], properties: { mailbox: { type: "string" }, label: labelSchema } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.labelCreate(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.label.rename",
+        description: "Renames a label of one of the caller's mailboxes; its messages keep it. Answers the label, and publishes mail.label.changed.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "label", "name"], properties: { mailbox: mailboxField, label: labelField, name: labelName } },
+        output: { type: "object", required: ["mailbox", "label"], properties: { mailbox: { type: "string" }, label: labelSchema } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.labelRename(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] }, id: "mail.label.delete",
+        description: "Deletes a label of one of the caller's mailboxes, as Gmail's Remove label does: its messages lose it and stay in All Mail, none is deleted. Answers the label's id, and publishes mail.label.changed.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "label"], properties: { mailbox: mailboxField, label: labelField } },
+        output: { type: "object", required: ["mailbox", "label", "deleted"], properties: { mailbox: { type: "string" }, label: { type: "string" }, deleted: { type: "boolean" } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.labelDelete(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.message.label",
+        description: "Puts labels on messages of one of the caller's mailboxes and takes others off, in one step, as Gmail's Labels menu does. A message keeps its folder; one archived with no label left stays in All Mail. Answers what changed, and publishes mail.message.labeled.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "messages"], properties: {
+          mailbox: mailboxField, messages: messagesField,
+          add: { type: "array", maxItems: 50, items: labelField, description: "The labels to put on." }, remove: { type: "array", maxItems: 50, items: labelField, description: "The labels to take off." },
+        } },
+        output: { type: "object", required: ["mailbox", "messages", "add", "remove"], properties: {
+          mailbox: { type: "string" }, messages: { type: "array", items: { type: "string" } }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.label(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.message.move",
+        description: "Archives messages of one of the caller's mailboxes, deletes them to the Trash, or moves them back to the inbox, as Gmail's Archive, Delete and Move to Inbox do: archive takes them out of the inbox and keeps them in All Mail with their labels; trash puts them in the Trash, from which inbox restores them; nothing is deleted for good. Answers what moved, and publishes mail.message.moved.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "messages", "to"], properties: {
+          mailbox: mailboxField, messages: messagesField,
+          to: { type: "string", enum: [...mailMoves], description: "archive, trash, or inbox (which also restores from the Trash)." },
+        } },
+        output: { type: "object", required: ["mailbox", "messages", "to"], properties: { mailbox: { type: "string" }, messages: { type: "array", items: { type: "string" } }, to: { type: "string", enum: [...mailMoves] } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.move(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["read"] }, id: "mail.mailbox.watch",
+        description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace looks at it now and every few seconds, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and how many seconds apart it looks.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
+        output: { type: "object", required: ["mailbox", "until", "every"], properties: { mailbox: { type: "string" }, until: { type: "integer" }, every: { type: "integer", description: "Seconds between two looks." } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.watch(context, input as never),
     },
     {
       definition: {

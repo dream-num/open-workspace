@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
+import { deliveryDetail } from "./delivery";
 
 /*
  * Admin › Apps › Mail (MAIL-010, MAT-01): how the organization's mail stands, as rows of the console's settings.
@@ -121,7 +122,7 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
       {connected.providers.map((option) => <li key={option.provider}>
         <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
-        {t(`mail.provider.${option.provider}`)}{option.reason ? `: ${option.reason}` : ""}
+        {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{option.reason ? `: ${option.reason}` : ""}
       </li>)}
     </ul>
     <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>
@@ -183,7 +184,7 @@ function DeliverySearch() {
       <tbody>{rows.map(({ send, record }) => <tr key={`${send.send} ${record.recipient}`}>
         <td title={send.messageId}>{when(send.sentAt)}</td><td>{send.mailbox}</td><td>{record.recipient}</td>
         <td><span className={`ad-status${record.status === "bounced" ? " refused" : record.status === "retrying" || record.status === "queued" ? " not_loaded" : ""}`}>{t(`mail.delivery.${record.status}`)}</span></td>
-        <td>{record.reason ?? ""}</td><td>{when(record.at)}{record.attempts > 1 ? ` · ${t("mail.read.answers", { count: record.attempts })}` : ""}</td>
+        <td>{record.reason ?? ""}</td><td title={record.queue}>{deliveryDetail(t, record, when)}</td>
       </tr>)}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.delivery.nothing")}</div>)}
     {found && <p className="ad-hint">{t("mail.admin.delivery.kept", { days: found.keptDays })}</p>}

@@ -94,10 +94,10 @@ export async function checkLogoutToken(token: string, expected: {
 }
 
 /** The ids of logout tokens taken, until each could no longer be taken anyway. */
-export function seenTokens() {
+export function seenTokens(clock: () => number = Date.now) {
   const ids = new Map<string, number>();
   return (id: string, until: number) => {
-    const now = Date.now();
+    const now = clock();
     for (const [key, end] of ids) if (end < now) ids.delete(key);
     if (ids.has(id)) return true;
     ids.set(id, until);

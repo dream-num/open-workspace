@@ -208,6 +208,10 @@ The Flows app follows Google Workspace Studio: Discover, My flows and Activity; 
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## A leaver's flows (EN1)
+
+When an administrator hands everything a leaving member owns to a successor (`drive.admin.owner.transfer`, ENT-014), Drive hands the flows kept as files of their My Drive as it hands any file, and runs what other modules registered with `HANDOVERS`. Automation's registration (`server/handover.ts`) makes the successor the owner of each flow of the leaver's, of one step or kept as a file, in My Drive or in a shared drive, and publishes `automation.flow.transferred`. A flow runs as whoever turned it on, with their permission (AG-08): one that ran as the leaver is turned off and paused with the reason, which its new owner reads in Flows, until they turn it on to run as themselves. Google Workspace does the same with an Apps Script project's installable triggers when their user is deleted: they stop, and the new owner sets them up again. Running the transfer again finds nothing more of the leaver's.
+
 ## Open
 
 - Where connections for people and agents live (X8): a module of its own, or with X6's connections in this module. The documents do not settle it, and the issue asks it to be settled in the design. Built here, as the choice that changes the fewest parts: no new packages, lockfile entries, features or module counts, and X6's guarded transport, kinds of data and step machinery serve both. Copilot reaches it through the registry alone. A module of its own would hold connectors, connections and the two pages, with flows calling into it through a port in the server core; moving there later changes ids only if the capabilities' `automation.` prefix is to change

@@ -1,4 +1,4 @@
-import type { ClusterRecord, EndpointRecord, NodeRecord, TokenRecord } from "@open-workspace/server-core/cluster/repository";
+import type { ClusterRecord, EndpointRecord, LeaseRecord, NodeRecord, TokenRecord } from "@open-workspace/server-core/cluster/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -75,6 +75,32 @@ const endpoints = (big: string) => `
   CREATE INDEX cluster_endpoints_heartbeat ON cluster_endpoints (heartbeat_at);
 `;
 export const clusterEndpointsMigration: Migration = { id: 214, name: "where each process of a machine of the cluster answers people's requests", sqlite: endpoints("INTEGER"), postgres: endpoints("BIGINT") };
+
+/*
+ * The cluster's leases (N7): the upgrade's turn first, held by one machine at a time until it lapses, in the database's
+ * time. Like the endpoints, they are not moved by `db:move`: a lease lives only as long as its holder keeps it.
+ */
+const leases = (big: string) => `
+  CREATE TABLE cluster_leases (
+    name TEXT PRIMARY KEY,
+    holder TEXT NOT NULL,
+    taken_at ${big} NOT NULL,
+    expires_at ${big} NOT NULL
+  );
+`;
+export const clusterLeasesMigration: Migration = { id: 228, name: "the cluster's leases, such as the upgrade's turn", sqlite: leases("INTEGER"), postgres: leases("BIGINT") };
+
+export interface LeaseRow { name: string; holder: string; taken_at: number; expires_at: number }
+export const leaseRow = (row: LeaseRow): LeaseRecord => ({ name: row.name, holder: row.holder, takenAt: Number(row.taken_at), expiresAt: Number(row.expires_at) });
+/**
+ * Takes a lease in one statement, the same in both databases with their own placeholders: written when no one holds
+ * it, its holder holds it again, or it lapsed; a renewal keeps when it was taken.
+ */
+export const takeLeaseStatement = (mark: (index: number) => string) => `
+  INSERT INTO cluster_leases (name, holder, taken_at, expires_at) VALUES (${mark(1)}, ${mark(2)}, ${mark(3)}, ${mark(4)})
+  ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at,
+    taken_at = CASE WHEN cluster_leases.holder = excluded.holder THEN cluster_leases.taken_at ELSE excluded.taken_at END
+  WHERE cluster_leases.holder = excluded.holder OR cluster_leases.expires_at <= excluded.taken_at`;
 
 export interface EndpointRow { node_id: string; process: string; role: string; address: string; state: string; heartbeat_at: number }
 export const endpointRow = (row: EndpointRow): EndpointRecord => ({

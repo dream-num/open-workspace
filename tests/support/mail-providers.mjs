@@ -8,15 +8,28 @@
 // - Google: GET /google/authorize signs in whoever POST /control/next named for "gmail" (else ada@gmail.test) at once
 //   and sends the browser back with a code; POST /google/token takes the code with its PKCE verifier and the client's
 //   secret (CLIENT_ID, CLIENT_SECRET), and a refresh token unless POST /control/revoke ended the grant. The Gmail API
-//   answers /gmail/v1/users/me/{profile, messages, threads, messages/send, messages/batchModify} for the token's person.
+//   answers /gmail/v1/users/me/{profile, messages, threads, messages/send, messages/batchModify} for the token's person,
+//   and (E2's second part) labels with their counts, a message's trash and untrash, and drafts. Its search leaves the
+//   Trash out unless in:trash asks for it, as Gmail's does; labelIds narrows a list to a label.
 // - Microsoft: /microsoft/<tenant>/oauth2/v2.0/{authorize,token} the same way (else ada@contoso.test). Graph answers
-//   /v1.0/me and /v1.0/{me|users/<address>}/{mailFolders, messages, createReply, send, attachments}. A mailbox shared
+//   /v1.0/me and /v1.0/{me|users/<address>}/{mailFolders, messages, createReply, send, attachments}, and (E2's second
+//   part) each well-known folder's counts and a message's move to deleteditems, archive or inbox. A mailbox shared
 //   with someone is read by them; sent as only where it says so: team@contoso.test lets ada@contoso.test read and send
 //   as it, board@contoso.test lets her read only, and Graph refuses her send with ErrorSendAsDenied.
 // - IMAP and SMTP, without TLS on 127.0.0.1: grace@imap.test signs in with "imap-app-password"; mail sent by SMTP to
 //   one of the stand-in's people arrives in their inbox, to refused.test is refused with 550.
+// - E3's second part. Gmail's delegation: POST /control/service-account {clientEmail, publicKey} registers a service
+//   account with domain-wide delegation, whose RS256 assertion (grant urn:ietf:params:oauth:grant-type:jwt-bearer) at
+//   /google/token gives a token for its `sub`, any *@gmail.test; such a token reads /gmail/v1/users/<sub>/… and
+//   /gmail/v1/users/<sub>/settings/delegates/<email>, which no person's token may. boss@gmail.test delegates to
+//   ada@gmail.test (accepted), ceo@gmail.test to her too (pending); POST /control/delegate {delegator, delegate,
+//   status} changes that, a status of null removes it. A person's token reaches only /users/me or their own address.
+// - OAuth for IMAP: /imap-oauth/{authorize,token} as Google's, signing in whoever /control/next named for "imap" (else
+//   grace@imap.test). The IMAP server offers AUTHENTICATE OAUTHBEARER and XOAUTH2 (without SASL-IR, so the first
+//   message follows a continuation), the SMTP server AUTH XOAUTH2 only; each takes a token for the user it names, and
+//   answers any other with an error challenge before it refuses, as RFC 7628 and Google's XOAUTH2 say.
 // POST /control/deliver puts a message into a mailbox: {provider, to, from, subject, text, file?}.
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createVerify, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createServer as createTcp } from "node:net";
 
@@ -25,7 +38,9 @@ const CLIENT_SECRET = process.env.CLIENT_SECRET ?? "stand-in-secret";
 const IMAP_USERS = { "grace@imap.test": "imap-app-password" };
 const SHARED = { "team@contoso.test": { readers: ["ada@contoso.test"], senders: ["ada@contoso.test"] }, "board@contoso.test": { readers: ["ada@contoso.test"], senders: [] } };
 
-const next = { gmail: "ada@gmail.test", microsoft: "ada@contoso.test" };
+const next = { gmail: "ada@gmail.test", microsoft: "ada@contoso.test", imap: "grace@imap.test" };
+const serviceAccounts = new Map(); // client email -> public key (PEM)
+const delegates = new Map([["boss@gmail.test", new Map([["ada@gmail.test", "accepted"]])], ["ceo@gmail.test", new Map([["ada@gmail.test", "pending"]])]]);
 const codes = new Map(); // code -> { provider, address, challenge, redirect }
 const tokens = new Map(); // access token -> { provider, address }
 const refreshes = new Map(); // refresh token -> { provider, address }
@@ -58,7 +73,9 @@ const addresses = (value) => [...(value ?? "").matchAll(/[^\s<>,;"]+@[^\s<>,;"]+
 const bodyText = (raw) => { const text = raw.toString("utf8"); const end = text.search(/\r?\n\r?\n/); return end < 0 ? "" : text.slice(end).trim(); };
 
 // --- Gmail ----------------------------------------------------------------------------------------------------------
-const gmail = new Map(); // address -> messages [{ id, threadId, labelIds, internalDate, raw }]
+const gmail = new Map(); // address -> messages [{ id, threadId, labelIds, internalDate, raw, draftId? }]
+const gmailLabels = new Map(); // address -> the person's own labels [{ id, name }]
+const GMAIL_SYSTEM = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED", "IMPORTANT"];
 const gmailBox = (address) => { if (!gmail.has(address)) gmail.set(address, []); return gmail.get(address); };
 function gmailPut(address, raw, labels, threadId) {
   const message = { id: newId("g"), threadId: threadId ?? newId("t"), labelIds: labels, internalDate: String(Date.now()), raw };
@@ -149,6 +166,10 @@ function caller(request, provider) {
   const found = token && tokens.get(token);
   return found && found.provider === provider && !revoked.has(`${provider} ${found.address}`) ? found.address : undefined;
 }
+/** Whether a bearer token is a service account's, for Gmail's delegates. */
+const byService = (request) => Boolean(tokens.get(/^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1])?.service);
+/** Whether a token is valid for an IMAP or SMTP user. */
+const imapToken = (token, user) => { const found = tokens.get(token); return Boolean(found && found.provider === "imap" && found.address === user.toLowerCase() && !revoked.has(`imap ${found.address}`)); };
 function authorize(provider, url, response) {
   if (url.searchParams.get("client_id") !== CLIENT_ID) return json(response, 400, { error: "invalid_client" });
   const code = randomBytes(16).toString("hex");
@@ -161,8 +182,26 @@ function authorize(provider, url, response) {
   response.writeHead(302, { location: back.toString() });
   response.end();
 }
+/** A service account's signed assertion (RFC 7523), checked as Google does: its signature, issuer, audience, time and scope. */
+function serviceGrant(form, response) {
+  const [header, claims, signature] = String(form.get("assertion") ?? "").split(".");
+  let said;
+  try { said = { header: JSON.parse(Buffer.from(header, "base64url").toString("utf8")), claims: JSON.parse(Buffer.from(claims, "base64url").toString("utf8")) }; } catch { return json(response, 400, { error: "invalid_grant", error_description: "Invalid JWT." }); }
+  const key = serviceAccounts.get(said.claims.iss);
+  if (said.header.alg !== "RS256" || !key) return json(response, 400, { error: "invalid_grant", error_description: "Invalid JWT Signature." });
+  if (!createVerify("RSA-SHA256").update(`${header}.${claims}`).verify(key, Buffer.from(signature ?? "", "base64url"))) return json(response, 400, { error: "invalid_grant", error_description: "Invalid JWT Signature." });
+  const at = Math.floor(Date.now() / 1000);
+  if (!String(said.claims.aud).endsWith("/google/token") || !(said.claims.exp > at) || said.claims.exp - said.claims.iat > 3600) return json(response, 400, { error: "invalid_grant", error_description: "Invalid JWT: Token must be a short-lived token and in a reasonable timeframe." });
+  if (!String(said.claims.scope).split(" ").includes("https://www.googleapis.com/auth/gmail.modify")) return json(response, 401, { error: "unauthorized_client", error_description: "Client is unauthorized to retrieve access tokens using this method." });
+  if (!String(said.claims.sub ?? "").endsWith("@gmail.test")) return json(response, 400, { error: "invalid_grant", error_description: "Invalid email or User ID" });
+  const access = randomBytes(16).toString("hex");
+  tokens.set(access, { provider: "gmail", address: String(said.claims.sub).toLowerCase(), service: true });
+  json(response, 200, { access_token: access, expires_in: 3600, token_type: "Bearer" });
+}
+
 async function token(provider, request, response) {
   const form = new URLSearchParams(await readBody(request));
+  if (provider === "gmail" && form.get("grant_type") === "urn:ietf:params:oauth:grant-type:jwt-bearer") return serviceGrant(form, response);
   if (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET) return json(response, 401, { error: "invalid_client" });
   let address;
   if (form.get("grant_type") === "authorization_code") {
@@ -183,9 +222,17 @@ async function token(provider, request, response) {
   json(response, 200, { access_token: access, refresh_token: refresh, expires_in: 3600, token_type: "Bearer" });
 }
 
-async function gmailApi(request, response, path, url) {
+async function gmailApi(request, response, path, url, user) {
   const me = caller(request, "gmail");
   if (!me) return json(response, 401, { error: { code: 401, message: "Invalid Credentials" } });
+  // Gmail answers only for the token's own mailbox, as "me" or by its address.
+  if (user !== "me" && decodeURIComponent(user).toLowerCase() !== me) return json(response, 403, { error: { code: 403, message: `Delegation denied for ${me}` } });
+  const delegate = /^\/settings\/delegates\/([^/]+)$/.exec(path);
+  if (delegate) {
+    if (!byService(request)) return json(response, 403, { error: { code: 403, message: "Access restricted to service accounts that have been delegated domain-wide authority" } });
+    const status = delegates.get(me)?.get(decodeURIComponent(delegate[1]).toLowerCase());
+    return status ? json(response, 200, { delegateEmail: decodeURIComponent(delegate[1]).toLowerCase(), verificationStatus: status }) : json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
+  }
   const box = gmailBox(me);
   const headers = (message) => { const all = headersOf(message.raw); return ["From", "To", "Subject", "Message-ID"].filter((name) => all[name.toLowerCase()] !== undefined).map((name) => ({ name, value: all[name.toLowerCase()] })); };
   const view = (message, format) => ({
@@ -193,9 +240,67 @@ async function gmailApi(request, response, path, url) {
     ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...(format === "metadata" ? { payload: { headers: headers(message) } } : {}),
   });
   if (path === "/profile") return json(response, 200, { emailAddress: me, messagesTotal: box.length });
+  const labels = gmailLabels.get(me) ?? [];
+  gmailLabels.set(me, labels);
+  const counted = (id, name, type) => ({ id, name, type, messagesTotal: box.filter((message) => message.labelIds.includes(id)).length,
+    messagesUnread: box.filter((message) => message.labelIds.includes(id) && message.labelIds.includes("UNREAD")).length });
+  if (path === "/labels" && request.method === "GET") return json(response, 200, { labels: [...GMAIL_SYSTEM.map((id) => ({ id, name: id, type: "system" })), ...labels.map((label) => ({ ...label, type: "user" }))] });
+  if (path === "/labels" && request.method === "POST") {
+    const body = JSON.parse(await readBody(request));
+    if (labels.some((label) => label.name.toLowerCase() === String(body.name).toLowerCase())) return json(response, 409, { error: { code: 409, message: "Label name exists or conflicts" } });
+    const label = { id: `Label_${counter++}`, name: String(body.name) };
+    labels.push(label);
+    return json(response, 200, { ...label, type: "user" });
+  }
+  const oneLabel = /^\/labels\/([^/]+)$/.exec(path);
+  if (oneLabel) {
+    if (GMAIL_SYSTEM.includes(oneLabel[1]) && request.method === "GET") return json(response, 200, counted(oneLabel[1], oneLabel[1], "system"));
+    const label = labels.find((entry) => entry.id === oneLabel[1]);
+    if (!label) return json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
+    if (request.method === "GET") return json(response, 200, counted(label.id, label.name, "user"));
+    if (request.method === "PATCH") {
+      const body = JSON.parse(await readBody(request));
+      if (labels.some((entry) => entry !== label && entry.name.toLowerCase() === String(body.name).toLowerCase())) return json(response, 409, { error: { code: 409, message: "Label name exists or conflicts" } });
+      label.name = String(body.name);
+      return json(response, 200, counted(label.id, label.name, "user"));
+    }
+    if (request.method === "DELETE") {
+      labels.splice(labels.indexOf(label), 1);
+      for (const message of box) message.labelIds = message.labelIds.filter((id) => id !== label.id);
+      return json(response, 204);
+    }
+  }
+  const toTrash = /^\/messages\/([^/]+)\/(trash|untrash)$/.exec(path);
+  if (toTrash && request.method === "POST") {
+    const message = box.find((entry) => entry.id === toTrash[1]);
+    if (!message) return json(response, 404, { error: { code: 404 } });
+    message.labelIds = toTrash[2] === "trash" ? [...new Set([...message.labelIds.filter((id) => id !== "INBOX"), "TRASH"])] : message.labelIds.filter((id) => id !== "TRASH");
+    return json(response, 200, view(message, "minimal"));
+  }
+  if (path === "/drafts" && request.method === "GET") {
+    return json(response, 200, { drafts: box.filter((message) => message.draftId).map((message) => ({ id: message.draftId, message: { id: message.id, threadId: message.threadId } })) });
+  }
+  const oneDraft = /^\/drafts(?:\/([^/]+))?$/.exec(path);
+  if (oneDraft && (request.method === "POST" || request.method === "PUT")) {
+    const body = JSON.parse(await readBody(request));
+    const before = oneDraft[1] && box.find((message) => message.draftId === oneDraft[1]);
+    if (oneDraft[1] && !before) return json(response, 404, { error: { code: 404 } });
+    if (before) box.splice(box.indexOf(before), 1);
+    const message = gmailPut(me, Buffer.from(body.message.raw, "base64url"), ["DRAFT"], body.message.threadId);
+    message.draftId = before ? before.draftId : newId("r");
+    return json(response, 200, { id: message.draftId, message: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } });
+  }
+  if (oneDraft && oneDraft[1] && request.method === "DELETE") {
+    const draft = box.find((message) => message.draftId === oneDraft[1]);
+    if (!draft) return json(response, 404, { error: { code: 404 } });
+    box.splice(box.indexOf(draft), 1);
+    return json(response, 204);
+  }
   if (path === "/messages" && request.method === "GET") {
     const q = url.searchParams.get("q") ?? "";
-    const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT"))).sort((left, right) => Number(right.internalDate) - Number(left.internalDate));
+    const label = url.searchParams.get("labelIds");
+    const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT")) && (q.includes("in:trash") || !message.labelIds.includes("TRASH"))
+      && (!label || message.labelIds.includes(label))).sort((left, right) => Number(right.internalDate) - Number(left.internalDate));
     const start = Number(url.searchParams.get("pageToken") ?? 0);
     const size = Number(url.searchParams.get("maxResults") ?? 100);
     const page = found.slice(start, start + size);
@@ -241,9 +346,12 @@ async function graphApi(request, response, path, url) {
   const rest = scoped[2];
   if (mailbox !== me && !SHARED[mailbox]?.readers.includes(me)) return json(response, 403, { error: { code: "ErrorAccessDenied", message: "Access is denied. Check credentials and try again." } });
   const box = outlookBox(mailbox);
-  const folderOf = (name) => ({ inbox: "inbox", sentitems: "sentitems", drafts: "drafts" })[name];
+  const folderOf = (name) => ({ inbox: "inbox", sentitems: "sentitems", drafts: "drafts", deleteditems: "deleteditems", archive: "archive" })[name];
   const folder = /^\/mailFolders\/([a-z]+)$/.exec(rest);
-  if (folder && folderOf(folder[1])) return json(response, 200, { id: folderId(mailbox, folderOf(folder[1])), displayName: folder[1] });
+  if (folder && folderOf(folder[1])) {
+    const inside = box.filter((message) => message.parentFolderId === folderId(mailbox, folderOf(folder[1])));
+    return json(response, 200, { id: folderId(mailbox, folderOf(folder[1])), displayName: folder[1], totalItemCount: inside.length, unreadItemCount: inside.filter((message) => message.isRead === false).length });
+  }
   const list = /^\/(?:mailFolders\/([a-z]+)\/)?messages$/.exec(rest);
   if (list && request.method === "GET") {
     let found = box.filter((message) => !list[1] || message.parentFolderId === folderId(mailbox, folderOf(list[1])));
@@ -270,7 +378,7 @@ async function graphApi(request, response, path, url) {
     }, "drafts");
     return json(response, 201, shown(draft));
   }
-  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments|\$value)(?:\/([^/]+))?)?$/.exec(rest);
+  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments|move|\$value)(?:\/([^/]+))?)?$/.exec(rest);
   const message = action && box.find((entry) => entry.id === action[1]);
   if (!action || !message) return json(response, 404, { error: { code: "ErrorItemNotFound", message: "The specified object was not found in the store." } });
   if (!action[2]) {
@@ -290,6 +398,13 @@ async function graphApi(request, response, path, url) {
       messageId: (message.internetMessageId ?? `${message.id}@stand-in.test`).replace(/^<|>$/g, ""), date: new Date(message.receivedDateTime ?? Date.now()) });
     response.writeHead(200, { "content-type": "message/rfc822" });
     return response.end(raw);
+  }
+  if (action[2] === "move" && request.method === "POST") {
+    // Graph moves a message to a folder by its id or well-known name, and answers it as it is there now.
+    const body = JSON.parse(await readBody(request));
+    const target = folderOf(String(body.destinationId)) ?? String(body.destinationId).split(":").pop();
+    message.parentFolderId = folderId(mailbox, target);
+    return json(response, 201, shown(message));
   }
   if (action[2] === "createReply" && request.method === "POST") {
     const draft = outlookPut(mailbox, { from: who(mailbox), toRecipients: [message.from], subject: `RE: ${message.subject}`, conversationId: message.conversationId }, "drafts");
@@ -326,7 +441,17 @@ const http = createServer(async (request, response) => {
     const micro = /^\/microsoft\/[^/]+\/oauth2\/v2\.0\/(authorize|token)$/.exec(path);
     if (micro?.[1] === "authorize") return authorize("microsoft", url, response);
     if (micro?.[1] === "token" && request.method === "POST") return await token("microsoft", request, response);
-    if (path.startsWith("/gmail/v1/users/me")) return await gmailApi(request, response, path.slice("/gmail/v1/users/me".length), url);
+    const users = /^\/gmail\/v1\/users\/([^/]+)(\/.*)?$/.exec(path);
+    if (users) return await gmailApi(request, response, users[2] ?? "", url, users[1]);
+    if (path === "/imap-oauth/authorize") return authorize("imap", url, response);
+    if (path === "/imap-oauth/token" && request.method === "POST") return await token("imap", request, response);
+    if (path === "/control/service-account" && request.method === "POST") { const body = JSON.parse(await readBody(request)); serviceAccounts.set(body.clientEmail, body.publicKey); return json(response, 200, { registered: true }); }
+    if (path === "/control/delegate" && request.method === "POST") {
+      const body = JSON.parse(await readBody(request));
+      if (!delegates.has(body.delegator)) delegates.set(body.delegator, new Map());
+      if (body.status) delegates.get(body.delegator).set(body.delegate, body.status); else delegates.get(body.delegator).delete(body.delegate);
+      return json(response, 200, { delegated: body.status ?? null });
+    }
     if (path.startsWith("/v1.0/")) return await graphApi(request, response, path, url);
     if (path === "/control/next" && request.method === "POST") { const body = JSON.parse(await readBody(request)); next[body.provider] = body.address; return json(response, 200, next); }
     if (path === "/control/revoke" && request.method === "POST") { const body = JSON.parse(await readBody(request)); revoked.add(`${body.provider} ${body.address}`); return json(response, 200, { revoked: true }); }
@@ -411,6 +536,18 @@ const imapServer = createTcp((socket) => {
   const write = (text) => socket.write(`${text}\r\n`);
   socket.on("error", () => undefined);
   write("* OK IMAP4rev1 stand-in ready");
+  let authenticating; // { tag, mechanism, failed? } while AUTHENTICATE waits for the client's messages
+  /** The client's answer to AUTHENTICATE's continuation: its first message, or its answer to the error challenge. */
+  const authenticate = (line) => {
+    const { tag, mechanism, failed } = authenticating;
+    if (failed) { authenticating = undefined; return write(`${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (failure)`); }
+    const text = Buffer.from(line, "base64").toString("utf8");
+    const name = mechanism === "OAUTHBEARER" ? /^n,a=([^,]*),/.exec(text)?.[1]?.replace(/=2C/g, ",").replace(/=3D/g, "=") : /^user=([^\u0001]*)\u0001/.exec(text)?.[1];
+    const token = /auth=Bearer ([^\u0001]+)\u0001/.exec(text)?.[1];
+    if (name && token && imapToken(token, name)) { user = name.toLowerCase(); authenticating = undefined; return write(`${tag} OK AUTHENTICATE completed`); }
+    authenticating.failed = true;
+    write(`+ ${Buffer.from(JSON.stringify({ status: "invalid_token", schemes: "bearer", scope: "imap" })).toString("base64")}`);
+  };
   const handle = (line, literals) => {
     const [tag, rawCommand, ...rest] = line.split(" ");
     let command = (rawCommand ?? "").toUpperCase();
@@ -420,7 +557,13 @@ const imapServer = createTcp((socket) => {
     const list = args(restText, literals);
     const box = user && imapBox(user);
     switch (command) {
-      case "CAPABILITY": write("* CAPABILITY IMAP4rev1 SPECIAL-USE"); return write(`${tag} OK CAPABILITY done`);
+      case "CAPABILITY": write("* CAPABILITY IMAP4rev1 SPECIAL-USE AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2"); return write(`${tag} OK CAPABILITY done`);
+      case "AUTHENTICATE": {
+        const mechanism = String(list[0]).toUpperCase();
+        if (!["OAUTHBEARER", "XOAUTH2"].includes(mechanism)) return write(`${tag} NO [CANNOT] Unsupported mechanism`);
+        authenticating = { tag, mechanism };
+        return write("+ ");
+      }
       case "NOOP": return write(`${tag} OK NOOP done`);
       case "LOGIN": {
         const [name, password] = list.map(String);
@@ -497,6 +640,7 @@ const imapServer = createTcp((socket) => {
       if (end < 0) return;
       const piece = buffer.subarray(0, end).toString("utf8");
       buffer = buffer.subarray(end + 2);
+      if (authenticating && !pending) { authenticate(piece); continue; }
       pending ??= { line: "", literals: [] };
       const literal = /\{(\d+)\}$/.exec(piece);
       if (literal) {
@@ -521,6 +665,7 @@ const smtpServer = createTcp((socket) => {
   let data;
   let buffer = "";
   let login; // the steps of AUTH LOGIN
+  let refusedToken = false; // AUTH XOAUTH2's error challenge, waiting for the client's empty answer
   const write = (text) => socket.write(`${text}\r\n`);
   socket.on("error", () => undefined);
   write("220 stand-in ESMTP ready");
@@ -540,6 +685,7 @@ const smtpServer = createTcp((socket) => {
         } else data.push(line.startsWith("..") ? line.slice(1) : line);
         continue;
       }
+      if (refusedToken) { refusedToken = false; write("535 5.7.8 Username and Password not accepted"); continue; }
       if (login) {
         const value = Buffer.from(line, "base64").toString("utf8");
         if (login.step === "user") { login = { step: "password", name: value }; write("334 UGFzc3dvcmQ6"); continue; }
@@ -551,10 +697,19 @@ const smtpServer = createTcp((socket) => {
       }
       const [verb, ...rest] = line.split(" ");
       switch (verb.toUpperCase()) {
-        case "EHLO": socket.write("250-stand-in\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n"); break;
+        case "EHLO": socket.write("250-stand-in\r\n250-AUTH PLAIN LOGIN XOAUTH2\r\n250 8BITMIME\r\n"); break;
         case "HELO": write("250 stand-in"); break;
         case "AUTH": {
           if (rest[0]?.toUpperCase() === "LOGIN") { login = { step: "user" }; write("334 VXNlcm5hbWU6"); break; }
+          if (rest[0]?.toUpperCase() === "XOAUTH2") {
+            const text = Buffer.from(rest[1] ?? "", "base64").toString("utf8");
+            const name = /^user=([^\u0001]*)\u0001/.exec(text)?.[1];
+            const token = /auth=Bearer ([^\u0001]+)\u0001/.exec(text)?.[1];
+            if (name && token && imapToken(token, name)) { user = name.toLowerCase(); write("235 2.7.0 Accepted"); break; }
+            refusedToken = true;
+            write(`334 ${Buffer.from(JSON.stringify({ status: "400", schemes: "Bearer", scope: "https://mail.google.com/" })).toString("base64")}`);
+            break;
+          }
           const [, name, password] = Buffer.from(rest[1] ?? "", "base64").toString("utf8").split("\u0000");
           const ok = name && IMAP_USERS[name.toLowerCase()] === password;
           user = ok ? name.toLowerCase() : undefined;

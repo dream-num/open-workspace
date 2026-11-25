@@ -4,7 +4,8 @@ import type { MailSecurity } from "@open-workspace/mail-contracts";
 
 /*
  * The few IMAP4rev1 commands Mail uses (RFC 3501; LIST's special-use marks, RFC 6154), over node:net and node:tls
- * with no library (E3): signing in with a password for applications, listing and selecting folders, searching,
+ * with no library (E3): signing in with a password for applications or with an OAuth token (AUTHENTICATE OAUTHBEARER,
+ * RFC 7628, or XOAUTH2, Google's and Microsoft's), listing and selecting folders, searching,
  * fetching messages whole or their start, setting \Seen and appending a sent message. One command at a time; no IDLE,
  * no CONDSTORE, no compression. Responses are read with their literals, so a message's bytes come as they are.
  */
@@ -14,6 +15,33 @@ export interface ImapServer { host: string; port: number; security: MailSecurity
 export class SignInRefused extends Error {}
 /** A server did not answer, or broke the connection. */
 export class ServerUnreachable extends Error {}
+/** A server offers no OAuth sign-in (neither OAUTHBEARER nor XOAUTH2) to sign in to with a token. */
+export class OAuthUnsupported extends Error {}
+
+/** What a mailbox is signed in to with: its password for applications, or an OAuth access token. */
+export type ImapSecret = string | { token: string };
+
+/** The SASL mechanisms that carry an OAuth token, the standard one first. */
+export type OAuthMechanism = "OAUTHBEARER" | "XOAUTH2";
+/** Picks the mechanism a server offers, from its AUTH= capabilities or EHLO's AUTH line, in upper case. */
+export function oauthMechanism(offered: string[]): OAuthMechanism | undefined {
+  return offered.includes("OAUTHBEARER") ? "OAUTHBEARER" : offered.includes("XOAUTH2") ? "XOAUTH2" : undefined;
+}
+/**
+ * The client's first message, base64: OAUTHBEARER's GS2 header with the user and the host (RFC 7628, 3.1), or
+ * XOAUTH2's user and bearer token (developers.google.com/gmail/imap/xoauth2-protocol). Never logged.
+ */
+export function oauthResponse(mechanism: OAuthMechanism, user: string, token: string, server: { host: string; port: number }): string {
+  const text = mechanism === "OAUTHBEARER"
+    ? `n,a=${user.replace(/=/g, "=3D").replace(/,/g, "=2C")},\u0001host=${server.host}\u0001port=${server.port}\u0001auth=Bearer ${token}\u0001\u0001`
+    : `user=${user}\u0001auth=Bearer ${token}\u0001\u0001`;
+  return Buffer.from(text, "utf8").toString("base64");
+}
+/**
+ * What a client answers a server's error challenge with before the server says NO: OAUTHBEARER's dummy %x01
+ * (RFC 7628, 3.2.3), XOAUTH2's empty line.
+ */
+export const oauthAbort = (mechanism: OAuthMechanism) => mechanism === "OAUTHBEARER" ? "AQ==" : "";
 
 /** One value of a response: an atom or a string, NIL, a literal's bytes, or a parenthesized list. */
 export type ImapValue = string | null | Buffer | ImapValue[];
@@ -206,6 +234,43 @@ export class ImapSession {
     }
   }
 
+  /** The server's capabilities, in upper case. */
+  async capabilities(): Promise<string[]> {
+    const found: string[] = [];
+    for (const response of await this.run("CAPABILITY")) {
+      if (/^\* CAPABILITY /i.test(response.line)) found.push(...response.line.slice(13).trim().split(/\s+/).map((entry) => entry.toUpperCase()));
+    }
+    return found;
+  }
+
+  /**
+   * Signs in with an OAuth token by AUTHENTICATE (RFC 3501, 6.2.2): OAUTHBEARER where the server offers it, else
+   * XOAUTH2, with the first message in the command where it takes one (SASL-IR, RFC 4959). A refused token is answered
+   * with an error challenge, to which the client answers so that the server can say NO.
+   */
+  async authenticate(server: { host: string; port: number }, user: string, token: string) {
+    const offered = await this.capabilities();
+    const mechanism = oauthMechanism(offered.filter((entry) => entry.startsWith("AUTH=")).map((entry) => entry.slice(5)));
+    if (!mechanism) throw new OAuthUnsupported("The IMAP server offers no OAuth sign-in (AUTH=OAUTHBEARER or AUTH=XOAUTH2).");
+    const initial = oauthResponse(mechanism, user, token, server);
+    const inline = offered.includes("SASL-IR");
+    const tag = `w${++this.#tag}`;
+    this.#socket.write(`${tag} AUTHENTICATE ${mechanism}${inline ? ` ${initial}` : ""}\r\n`);
+    let sent = inline;
+    for (;;) {
+      const answer = await this.#next();
+      if (answer.line.startsWith("+")) {
+        this.#socket.write(`${sent ? oauthAbort(mechanism) : initial}\r\n`);
+        sent = true;
+        continue;
+      }
+      if (!answer.line.startsWith(`${tag} `)) continue;
+      if (/^OK/i.test(answer.line.slice(tag.length + 1))) return;
+      // What the server says of a refused token is not repeated.
+      throw new SignInRefused("The IMAP server refused the sign-in.");
+    }
+  }
+
   async list(): Promise<ImapFolder[]> {
     const found: ImapFolder[] = [];
     for (const response of await this.run("LIST \"\" \"*\"")) {
@@ -273,8 +338,11 @@ function spaced(parts: (string | Buffer)[]): (string | Buffer)[] {
   return parts.flatMap((part, index) => index ? [" ", part] : [part]);
 }
 
-/** Connects and signs in. A refused sign-in throws SignInRefused; one that does not answer, ServerUnreachable. */
-export async function imapSession(server: ImapServer, user: string, password: string, timeoutMs = TIMEOUT_MS): Promise<ImapSession> {
+/**
+ * Connects and signs in, with a password or an OAuth token. A refused sign-in throws SignInRefused; one that does not
+ * answer, ServerUnreachable; a server with no OAuth sign-in, OAuthUnsupported.
+ */
+export async function imapSession(server: ImapServer, user: string, secret: ImapSecret, timeoutMs = TIMEOUT_MS): Promise<ImapSession> {
   let session: ImapSession | undefined;
   const socket = await openSocket(server, async (plain) => { session = new ImapSession(plain); await session.greeting(); }, async () => {
     await session!.run("STARTTLS");
@@ -283,7 +351,8 @@ export async function imapSession(server: ImapServer, user: string, password: st
   }, timeoutMs);
   if (server.security === "starttls") session = new ImapSession(socket);
   try {
-    await session!.login(user, password);
+    if (typeof secret === "string") await session!.login(user, secret);
+    else await session!.authenticate(server, user, secret.token);
   } catch (error) {
     session!.destroy();
     throw error;

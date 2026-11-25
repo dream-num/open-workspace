@@ -1,6 +1,7 @@
 import {
   allowed, refused, type ConversationPermissions, type HistoryPolicy, type NotificationReason, type NotifyLevel,
 } from "@open-workspace/chat-contracts";
+import type { Availability } from "@open-workspace/core/capability";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { StoredConversation, StoredMember } from "./repository.ts";
 
@@ -11,7 +12,7 @@ import type { StoredConversation, StoredMember } from "./repository.ts";
 
 export interface GuestRules { allowed: boolean; whoMayAdd: "none" | "managers" | "members"; directMessages: boolean; createSpaces: boolean }
 
-export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls = false, voiceMessages = true): ConversationPermissions {
+export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true): ConversationPermissions {
   const guest = role === "guest";
   const manager = member.role === "manager";
   const space = conversation.kind === "space";
@@ -47,7 +48,9 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     manageRoles: !space ? refused("notSpace", "Only a space has managers.")
       : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
     leave: direct ? refused("direct", "A direct message can't be left.") : allowed,
-    call: calls ? allowed : refused("noCalls", "Calls are not installed here."),
+    // Not installed, calls are not offered at all; turned off by the organization, they are offered and refused with the reason (R8).
+    call: !calls ? refused("noCalls", "Calls are not installed here.")
+      : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
     voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
   };
 }

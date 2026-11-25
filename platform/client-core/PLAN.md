@@ -41,7 +41,10 @@ Needs: U1, W1.
 3. `skin.ts`: the components' class names and data attributes, with `skin.test.ts`. Done
 4. `interface.ts`: `InterfacePack`, `INTERFACE_CONTRACT`, `installPack`, `currentPack`. Done
 
-`ui/arrange.test.ts`, `interface.test.ts` and `skin.test.ts` run in Node. The end-to-end suite, which must pass unchanged, and the size budget were not run in the batch that built this: CI runs them.
+5. Google's frames and its shell and home stylesheets move into the pack `google`; the client core keeps the places, frames of its own without a layout (`frames/own.tsx`) and `base.css`. Done
+6. `navigation.ts`: the entries the launcher and the product homes' drawer offer, placed by the pack's `arrange.navigation`. Done, with `navigation.test.ts`
+
+`ui/arrange.test.ts`, `interface.test.ts`, `navigation.test.ts` and `skin.test.ts` run in Node; `direction.test.ts` also reads every pack's skin. The end-to-end suite, which must pass unchanged, and the size budget were not run in the batch that built this: CI runs them.
 
 ## V1 shared voice input
 

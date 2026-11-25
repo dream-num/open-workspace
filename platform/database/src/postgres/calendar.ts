@@ -39,7 +39,8 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
         ON CONFLICT (workspace_id, id) DO UPDATE SET calendar_id = excluded.calendar_id, uid = excluded.uid, data = excluded.data, first_at = excluded.first_at, last_at = excluded.last_at,
           version = excluded.version, updated_at = excluded.updated_at`, eventValues(entry));
       await on.query("DELETE FROM calendar_event_attendees WHERE workspace_id = $1 AND event_id = $2", [entry.workspace, entry.id]);
-      for (const person of entry.attendees) {
+      // Invited to all of it or to one occurrence (G7): either way their invitations are found by the person.
+      for (const person of [...new Set([...entry.attendees, ...(entry.occurrences ?? []).flatMap((one) => one.attendees)])]) {
         await on.query("INSERT INTO calendar_event_attendees (workspace_id, event_id, person_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [entry.workspace, entry.id, person]);
       }
     },

@@ -4,13 +4,14 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { testEndpoints } from "./push/endpoints.ts";
+import { testOutbox } from "./test-mail.ts";
 
 /*
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. It does what the
  * modules that tell people do, so that the notifications module's acceptance does not wait for them: it publishes a
  * mention event of its own, as every module with mentions does (PEO-006), and it uses the port, with a text of its own
  * catalog that carries a time, as the calendar would for a meeting, and with a call that rings and stops. It also
- * points the push providers at the tests' stand-in.
+ * points the push providers at the tests' stand-in, and catches the notification mail a server for the tests sends.
  */
 
 const MODULE = "notificationsfixture";
@@ -77,6 +78,19 @@ export const notificationsFixture: ServerModule = {
             call: stop ? { id: call, state: "stopped" } : { id: call, state: "ringing", expiresAt: Date.now() + seconds * 1000, video: true },
           });
         },
+      }, {
+        definition: definition(`${MODULE}.mail.catch`, "Keeps the notification mail this server sends, instead of sending none, and forgets what was kept before; with on: false, stops. A fixture of the tests.",
+          { type: "object", additionalProperties: false, properties: { on: { type: "boolean" } } }, { type: "object", required: ["on"], properties: { on: { type: "boolean" } } }),
+        run(input) {
+          testOutbox.on = (input as { on?: boolean }).on !== false;
+          testOutbox.sent.length = 0;
+          return { on: testOutbox.on };
+        },
+      }, {
+        definition: definition(`${MODULE}.mail.list`, "The notification mail kept since mail.catch, in the order it was sent, with each message's recipient, subject, text, language and iCalendar part. A fixture of the tests.",
+          { type: "object", additionalProperties: false, properties: {} },
+          { type: "object", required: ["sent"], properties: { sent: { type: "array", items: { type: "object" } } } }),
+        run() { return { sent: [...testOutbox.sent] }; },
       }, {
         definition: definition(`${MODULE}.push.point`, "Points the push providers at the tests' stand-in: the addresses given replace the settings' until the server stops. A fixture of the tests.",
           { type: "object", required: ["endpoints"], additionalProperties: false, properties: { endpoints: { type: "object", description: "Addresses by setting key, such as notifications.apns.endpoint." } } },

@@ -1,6 +1,7 @@
 /*
- * Shared styles: the palette, and the few components every page uses (messages, buttons, popover menus, dialogs).
- * Each page keeps its own layout next to its component: drive/drive.css, home/home.css and ui/ui.css.
+ * The pack's shared skin: the page, and the few components every page uses (messages, buttons, popover menus,
+ * dialogs, the launcher, the account menu, sign-in). The products' bar and home pages are in home.css beside it; the
+ * editor shell's menus and toolbar stay in platform/client-core/src/ui/ui.css, which loads with the editor.
  * The colors were read from the Google Drive and Google Sheets interfaces on 2026-11-19.
  */
 :root {
@@ -12,7 +13,6 @@
 body { margin: 0; }
 /* A phone's page never scrolls sideways: a menu placed past the edge would otherwise drag the whole page with it. */
 :root[data-form-factor="mobile"], :root[data-form-factor="mobile"] body { overflow-x: clip; }
-.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
 
 /* Product marks: a soft tile in a tint of the product color, with the glyph in a deeper shade of the same color. */
 .product-icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
@@ -268,8 +268,5 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .phone-drawer-head { display: flex; align-items: center; justify-content: space-between; padding-block: 4px; padding-inline: 20px 8px; }
 .phone-drawer-head button { display: grid; place-items: center; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; }
 
-/* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself.
-   Icons are not turned, except the few that point along the reading direction: back, forward, into a folder or a submenu. */
-[dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
-/* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
-bdi { unicode-bidi: isolate; }
+/* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself;
+   the icons that point along the reading direction are turned by the client core's base.css. */

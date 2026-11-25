@@ -11,6 +11,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { ClusterView, NodeView } from "@open-workspace/core/cluster";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { createBusNetwork } from "@open-workspace/server-core/bus";
 import { readConfig } from "@open-workspace/server-core/config";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
 import { startGatewayProcess } from "./gateway.ts";
@@ -22,7 +23,8 @@ import { accountsServer, PAGE, type Headers } from "./testing.ts";
  * - a process that runs `api` or `collab` apart answers only what its role is sent, on both databases;
  * - on PostgreSQL with an object store, machines of one cluster behind a `gateway` machine that reads the roster
  *   through a control listener: an api machine that joins while people work is sent requests within ten seconds, one
- *   that is removed is sent nothing more, and no request fails on the way (CL-12); a person signed in is signed in on
+ *   that is removed is sent nothing more, and no request fails on the way (CL-12), the roster read again as soon as the
+ *   bus the machines share says it changed (N3); a person signed in is signed in on
  *   every machine (CL-09's share); a machine asked to stop is not ready and leaves the roster's routes before it ends,
  *   and the machine that is left goes on answering (CL-01's share).
  *
@@ -94,6 +96,8 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
     return made;
   };
   const common = { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "", WORKSPACE_DRAIN_SECONDS: "5" };
+  // The bus the machines share, which stands for Valkey: the roster's changes are told on it (N3).
+  const network = createBusNetwork();
 
   // The first machine is made the cluster's first, as an operator does on it, then started again as a member.
   const setup = await accountsServer(t, { ...common, ...stores });
@@ -102,7 +106,7 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   const terminal = { out: () => {}, err: () => {}, fetch: (async () => { throw new Error("not used"); }) as typeof fetch };
   const env = { WORKSPACE_DATA: firstData, WORKSPACE_URL: PAGE, WORKSPACE_AUTH: "oidc", ...stores };
   assert.equal(await runCluster(["init", "--address", `127.0.0.1:${await freePort()}`, "--name", "first"], env, terminal), 0);
-  const first = await accountsServer(t, { ...common, ...stores, WORKSPACE_DATA: firstData, PORT: String(firstPort), WORKSPACE_ROLES: "api,collab" });
+  const first = await accountsServer(t, { ...common, ...stores, WORKSPACE_DATA: firstData, PORT: String(firstPort), WORKSPACE_ROLES: "api,collab" }, undefined, { bus: network.connect() });
   await first.server.app.listen({ port: firstPort, host: "127.0.0.1" });
   await first.database.accounts.addAdministrator("olga@example.com", Date.now());
   const olga = await first.person("olga", "admin");
@@ -158,7 +162,7 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   // CL-12: an api machine joins while people work, and is sent requests within ten seconds, with no configuration.
   const secondMachine = await join_(["api", "worker"], "second");
   const secondPort = await freePort();
-  const second = await accountsServer(t, { ...common, WORKSPACE_DATA: secondMachine.data, PORT: String(secondPort) });
+  const second = await accountsServer(t, { ...common, WORKSPACE_DATA: secondMachine.data, PORT: String(secondPort) }, undefined, { bus: network.connect() });
   await second.server.app.listen({ port: secondPort, host: "127.0.0.1" });
   const atSecond = seen(second);
   const joinedAt = Date.now();
@@ -178,9 +182,11 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   // A machine asked to stop: not ready, out of the routes at once, and the gateway answers from what is left.
   const thirdMachine = await join_(["api"], "third");
   const thirdPort = await freePort();
-  const third = await accountsServer(t, { ...common, WORKSPACE_DATA: thirdMachine.data, PORT: String(thirdPort) });
+  const third = await accountsServer(t, { ...common, WORKSPACE_DATA: thirdMachine.data, PORT: String(thirdPort) }, undefined, { bus: network.connect() });
   await third.server.app.listen({ port: thirdPort, host: "127.0.0.1" });
-  await gateway.gateway.reload();
+  // Told on the bus, through the control listener the gateway machine follows: read before its next reload is due.
+  const startedAt = Date.now();
+  while (gateway.gateway.current().api.length < 2 && Date.now() - startedAt < 1_500) await wait(20);
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name).sort(), ["second", "third"]);
   const stopping = second.server.close();
   await wait(100);

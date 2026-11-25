@@ -1,15 +1,17 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
-import type { Mailbox, MailConnectOption, MailSecurity } from "@open-workspace/mail-contracts";
+import type { Mailbox, MailConnectOption, MailSecurity, MailSharedCandidate } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
 
 /*
  * Adding a mailbox one already has (E3; MAIL-007, MAIL-025): Gmail and Microsoft 365 by signing in there through the
  * organization's application, which sends the person back to Web Mail; any other by IMAP and SMTP with a password made
- * for applications, which goes to the server once and is never shown again; and a mailbox Microsoft 365 shares with the
- * person, through their own. A provider the organization does not offer is shown disabled with why (COM-08).
+ * for applications, which goes to the server once and is never shown again, or by signing in at the servers' sign-in
+ * service where the organization set one; a mailbox Microsoft 365 shares with the person, through their own, picked from
+ * those Microsoft says they may open or typed; and a mailbox delegated to them in Gmail, by its address. A provider the
+ * organization does not offer is shown disabled with why (COM-08).
  */
 
 interface Server { host: string; port: string; security: MailSecurity }
@@ -19,16 +21,29 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
   onClose: () => void; onAdded: (address: string) => void;
 }) {
   const t = useT();
-  const [kind, setKind] = useState<"choose" | "imap" | "shared">(reconnect?.provider === "imap" ? "imap" : "choose");
+  const [kind, setKind] = useState<"choose" | "imap" | "shared" | "delegated">(reconnect?.provider === "imap" ? "imap" : "choose");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ address: reconnect?.address ?? "", name: "", user: "", password: "" });
   const [imap, setImap] = useState<Server>({ host: "", port: "993", security: "tls" });
   const [smtp, setSmtp] = useState<Server>({ host: "", port: "465", security: "tls" });
   const microsoft = mailboxes.filter((mailbox) => mailbox.provider === "microsoft" && mailbox.kind === "personal" && mailbox.state !== "reconnect");
+  const gmail = mailboxes.filter((mailbox) => mailbox.provider === "gmail" && mailbox.kind === "personal" && mailbox.state !== "reconnect");
   const [via, setVia] = useState(microsoft[0]?.address ?? "");
   const [shared, setShared] = useState("");
   const option = (provider: MailConnectOption["provider"]) => options.find((entry) => entry.provider === provider);
+  // How an IMAP server is signed in to: a password for applications, or the organization's sign-in service where it set one.
+  const [method, setMethod] = useState<"password" | "oauth">("password");
+  const oauth = Boolean(option("imap")?.oauth);
+  // The shared mailboxes Microsoft 365 lets the person open, asked for through the mailbox chosen.
+  const [found, setFound] = useState<MailSharedCandidate[] | undefined>();
+  useEffect(() => {
+    if (kind !== "shared" || !via) return;
+    let current = true;
+    setFound(undefined);
+    mailApi.findShared(via).then((answer) => { if (current) setFound(answer.mailboxes); }, (failure) => { if (current) { setFound([]); setProblem(errorText(failure)); } });
+    return () => { current = false; };
+  }, [kind, via]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -39,8 +54,18 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
     const { authorizationUrl } = await mailApi.connect(provider, reconnect?.provider === provider ? reconnect.address : undefined);
     location.assign(authorizationUrl);
   });
+  const servers = () => ({ imap: { host: imap.host.trim(), port: Number(imap.port), security: imap.security }, smtp: { host: smtp.host.trim(), port: Number(smtp.port), security: smtp.security } });
   const addImap = (event: FormEvent) => {
     event.preventDefault();
+    if (method === "oauth") {
+      void run(async () => {
+        const { authorizationUrl } = await mailApi.connectImap({
+          address: form.address.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}), ...(form.user.trim() ? { user: form.user.trim() } : {}), ...servers(),
+        });
+        location.assign(authorizationUrl);
+      });
+      return;
+    }
     void run(async () => {
       const { account } = await mailApi.addImap({
         address: form.address.trim(), ...(form.name.trim() ? { name: form.name.trim() } : {}), ...(form.user.trim() ? { user: form.user.trim() } : {}), password: form.password,
@@ -54,6 +79,12 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
   const addShared = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => { onAdded((await mailApi.addShared(via, shared.trim())).account.address); });
+  };
+  const openFound = (address: string) => void run(async () => { onAdded((await mailApi.addShared(via, address)).account.address); });
+  const choose = (next: "shared" | "delegated") => {
+    setVia((next === "shared" ? microsoft : gmail)[0]?.address ?? "");
+    setShared("");
+    setKind(next);
   };
   const server = (label: string, value: Server, change: (value: Server) => void, ports: [string, string]) => <fieldset className="ml-servers">
     <legend>{label}</legend>
@@ -87,27 +118,45 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
           {!option("imap")?.available && <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
         </div>}
         {!reconnect && microsoft.length > 0 && <div>
-          <button type="button" className="ml-outlined" onClick={() => setKind("shared")}>{t("mail.add.shared")}</button>
+          <button type="button" className="ml-outlined" onClick={() => choose("shared")}>{t("mail.add.shared")}</button>
+        </div>}
+        {!reconnect && gmail.length > 0 && <div>
+          <button type="button" className="ml-outlined" onClick={() => choose("delegated")}>{t("mail.add.delegated")}</button>
         </div>}
       </div>}
       {kind === "imap" && <form className="ml-add-form" onSubmit={addImap} aria-label={t("mail.add.imap")}>
         <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
         {!reconnect && <label className="ml-option"><span>{t("mail.add.name")}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>}
         <label className="ml-option"><span>{t("mail.add.user")}</span><input value={form.user} placeholder={form.address} autoComplete="username" onChange={(event) => setForm({ ...form, user: event.target.value })}/></label>
-        <label className="ml-option"><span>{t("mail.add.password")}</span><input type="password" required autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })}/></label>
-        <p className="ml-why">{t("mail.add.passwordHint")}</p>
+        {oauth && <fieldset className="ml-servers">
+          <legend>{t("mail.add.method")}</legend>
+          <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "password"} onChange={() => setMethod("password")}/> {t("mail.add.methodPassword")}</label>
+          <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "oauth"} onChange={() => setMethod("oauth")}/> {t("mail.add.methodOAuth")}</label>
+        </fieldset>}
+        {method === "password" ? <>
+          <label className="ml-option"><span>{t("mail.add.password")}</span><input type="password" required autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })}/></label>
+          <p className="ml-why">{t("mail.add.passwordHint")}</p>
+        </> : <p className="ml-why">{t("mail.add.oauthHint")}</p>}
         {server(t("mail.add.imapServer"), imap, setImap, ["993", "143"])}
         {server(t("mail.add.smtpServer"), smtp, setSmtp, ["465", "587"])}
         <div className="ml-option-actions">
           {!reconnect && <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>}
-          <button type="submit" className="ml-filled" disabled={busy}>{t(busy ? "mail.add.checking" : reconnect ? "mail.add.reconnect" : "mail.add.add")}</button>
+          <button type="submit" className="ml-filled" disabled={busy}>{t(busy ? "mail.add.checking" : method === "oauth" ? "mail.add.signIn" : reconnect ? "mail.add.reconnect" : "mail.add.add")}</button>
         </div>
       </form>}
-      {kind === "shared" && <form className="ml-add-form" onSubmit={addShared} aria-label={t("mail.add.shared")}>
-        <p className="ml-why">{t("mail.add.sharedHint")}</p>
+      {(kind === "shared" || kind === "delegated") && <form className="ml-add-form" onSubmit={addShared} aria-label={t(kind === "shared" ? "mail.add.shared" : "mail.add.delegated")}>
+        <p className="ml-why">{t(kind === "shared" ? "mail.add.sharedHint" : "mail.add.delegatedHint")}</p>
         <label className="ml-option"><span>{t("mail.add.through")}</span>
-          <select value={via} onChange={(event) => setVia(event.target.value)}>{microsoft.map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</select></label>
-        <label className="ml-option"><span>{t("mail.add.sharedAddress")}</span><input type="email" required value={shared} onChange={(event) => setShared(event.target.value)}/></label>
+          <select value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</select></label>
+        {kind === "shared" && (found === undefined ? <p className="ml-why" role="status">{t("mail.add.finding")}</p>
+          : found.length ? <ul className="ml-found" aria-label={t("mail.add.found")}>
+            {found.map((entry) => <li key={entry.address}>
+              <span><b>{entry.name ?? entry.address}</b>{entry.name && <> <span className="ml-why">{entry.address}</span></>}</span>
+              {entry.opened ? <span className="ml-why">{t("mail.add.opened")}</span>
+                : <button type="button" className="ml-text-button" disabled={busy} aria-label={`${t("mail.add.open")} ${entry.address}`} onClick={() => openFound(entry.address)}>{t("mail.add.open")}</button>}
+            </li>)}
+          </ul> : <p className="ml-why">{t("mail.add.foundNone")}</p>)}
+        <label className="ml-option"><span>{t(kind === "shared" ? "mail.add.sharedAddress" : "mail.add.delegatedAddress")}</span><input type="email" required value={shared} onChange={(event) => setShared(event.target.value)}/></label>
         <div className="ml-option-actions">
           <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>
           <button type="submit" className="ml-filled" disabled={busy}>{t("mail.add.open")}</button>

@@ -84,6 +84,7 @@ Where the `rtc` module is installed, a conversation is the origin of calls (`ser
 - **Leaving the conversation** leaves its call: on `chat.member.removed` and `chat.conversation.deleted` Chat asks RTC to look at the call's participants again, which removes whoever is no longer admitted, down to the media.
 - **In the page** the header's call button and a card's Join open Meet's call page (`#/meet/call/<id>`), where a call is held; Chat draws no call of its own. Ringing reaches the callee through the notifications module and Meet's pages, as for any call.
 - **Without calls** `may.call` of a conversation says so, the button is not drawn and `chat.call.start` is not offered (RAT-01).
+- **Calls turned off by the organization** (R8): `may.call` is refused `callsOff` with the reason the calls port gives, `chat.call.start` is `not_enabled` with it for programs, and the button is drawn disabled with the reason, as the contract says of whatever a conversation refuses. Text goes on (RAT-01).
 
 A missed call is told by the notifications module from RTC's invitation events (RTC-056), not by Chat's own notifications. Not built: a choice between a voice and a video call, which the call itself does not distinguish: each participant turns the camera on or off.
 

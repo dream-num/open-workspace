@@ -30,6 +30,8 @@ Proves: MAT-02; MAT-04's switching.
 
 As built: steps 2 to 6, with the search of step 3 for Stalwart (other providers declare what they cannot answer, E3). Step 1 was not done: Gmail's screens could not be captured where E2 was built, so Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Drafts are kept in the page per mailbox, not in the provider's Drafts (DESIGN.md, "Open").
 
+Then, what the first part left: drafts kept in the provider's Drafts (`mail.draft.*`), each folder's and label's counts, Gmail's labels, Archive, Delete to the Trash and Move to Inbox, and new mail shown in an open Web Mail through the live channel (`mail.mailbox.watch`, `mail.message.arrived`), on Stalwart and Gmail, with Microsoft 365 short of labels and IMAP short of all but new mail (DESIGN.md, "E2's second part as built"). Checked against the stand-ins of tests/support; the browser test (tests/mail-folders.spec.ts) is written and not run where it was built. Step 1 is still not done: Gmail's screens could not be captured there either.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.
@@ -41,7 +43,7 @@ Needs: E2.
 
 Proves: MAT-06, MAT-07, MAT-08.
 
-As built: steps 1 to 3. Gmail's delegated mailboxes are not offered: Gmail's API opens only the signed-in person's own mailbox (DESIGN.md, "Open"). OAuth for IMAP servers is not built: a server by IMAP takes a password for applications. Step 4 is partly done: the same service tests run against the JMAP stand-in and the IMAP and SMTP stand-in, each in its own file (webmail.test.ts, providers.test.ts); one contract suite run against both, and runs against a real Stalwart and a real IMAP server, are left to E5.
+As built: steps 1 to 3. Its second part (DESIGN.md, "E3's second part as built"): Gmail's delegated mailboxes through the organization's service account with domain-wide delegation, once Google says the delegation is accepted; Microsoft 365's shared mailboxes found for a person among those administrators name, by asking Microsoft with the person's sign-in, since no published call lists them; IMAP and SMTP by OAuth (OAUTHBEARER or XOAUTH2) through the organization's sign-in service for its servers, beside the password for applications. Step 4 is partly done: the same service tests run against the JMAP stand-in and the IMAP and SMTP stand-in, each in its own file (webmail.test.ts, providers.test.ts); one contract suite run against both, and runs against a real Stalwart and a real IMAP server, are left to E5.
 
 ## E4: Delivery, original messages, sheet cards, privacy
 
@@ -55,6 +57,8 @@ Needs: E2.
 Proves: MAT-03, MAT-04, MAT-09, MAT-10.
 
 As built: steps 1 to 4, with these limits. Delivery records come from the JMAP submission's delivery status alone; Stalwart's delivery log is not read, since which history the pinned Community release keeps is not known here (DESIGN.md, "Open"). `.msg` is passed on as it is and, with `@kenjiuno/msgreader` added with the owner's approval, previewed as an `.eml` is, read in a worker thread that refuses a damaged, oversized or slow file with why; a body kept only as RTF is not read (DESIGN.md, "Open"). Cards are offered for sheets; other files (MAIL-051, P1) are drawn the same way when a message links to them, but the composer's picker lists sheets only. Gmail's screens were not captured: Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Checked against the JMAP stand-in; the browser test is written and not run where it was built.
+
+Then, what E4 left: a `.msg` whose only body is compressed RTF is decompressed and read in the same worker (MS-OXRTFCP, MS-OXRTFEX); Stalwart's queue (`x:QueuedMessage`, Community) adds its tries, next try and answer to each recipient's record while a message waits in it (migration 224), its history (`x:Trace`) being Enterprise only (DESIGN.md, "Open"); Insert files using Drive puts any Drive file in as a card. Checked against the JMAP stand-in; the browser test is written and not run where it was built.
 
 ## E5: A company's deployment
 

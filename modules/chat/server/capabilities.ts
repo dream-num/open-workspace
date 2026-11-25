@@ -112,6 +112,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
   });
+  /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */
+  const withCalls = (capability: Capability<Input>): Capability<Input> => ({
+    ...capability,
+    async availability(context) {
+      const own = await availability(context);
+      return own.state === "ready" && deps.calls ? deps.calls.available(context) : own;
+    },
+  });
   const administrative = (definition: Omit<CapabilityDefinition, keyof typeof base | "requires" | "channels" | "leftOut" | "administrative">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
@@ -402,11 +410,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
     }, (input, context) => chat.remove(context, id(input), true)),
     // Offered only where calls are installed: without them Chat is text, and says so in each conversation's `may.call`.
-    ...(deps.calls ? [command({
+    // Where the organization turned calls off it is not_enabled with the reason, as programs discover it (R8, RAT-01).
+    ...(deps.calls ? [withCalls(command({
       id: "chat.call.start", idempotent: false,
-      description: "Starts a call from a conversation the caller is in and posts its card in the timeline. A direct message rings the other person; a group conversation or a space rings its members, up to 15, and beyond that the card offers to join. A call that already runs there is answered instead of a second one. Join with rtc.call.join; the others answer with rtc.call.answer.",
+      description: "Starts a call from a conversation the caller is in and posts its card in the timeline. A direct message rings the other person; a group conversation or a space rings its members, up to 15, and beyond that the card offers to join. A call that already runs there is answered instead of a second one. Join with rtc.call.join; the others answer with rtc.call.answer. Refused as not_enabled, with the reason, where the organization turned calls off.",
       input: object({ conversation: conversationId }, ["conversation"]),
       output: { type: "object", required: ["call", "message"], additionalProperties: false, properties: { call: callViewSchema, message: { type: "string", description: "The card's message, as chat.message.get reads it." } } },
-    }, (input, context) => deps.calls!.start(context, id(input)))] : []),
+    }, (input, context) => deps.calls!.start(context, id(input))))] : []),
   ];
 }

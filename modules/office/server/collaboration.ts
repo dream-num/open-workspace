@@ -19,6 +19,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { peopleOf } from "./people.ts";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { token } from "@open-workspace/server-core/module";
 import type { ToolChange, toolChanges } from "./tool-changes.ts";
 import { presentationExportSource } from "./presentation-export.ts";
@@ -95,6 +97,8 @@ export interface CollaborationOptions {
   comments: UniverCommentService;
   documents: Documents | undefined;
   memberships: Memberships | undefined;
+  /** Names a service account where one is in a document, marked as an app (people.ts). */
+  serviceAccounts?: ServiceAccounts;
   runtime: ConstructorParameters<typeof UnitSnapshotMaterializer>[0];
   /** How long after the last change of a document its copy in Drive is written. */
   mirrorDelayMs?: number;
@@ -110,6 +114,7 @@ const denied = (message: string) => new CollabError("PERMISSION_DENIED", message
 
 export function setUpCollaboration(options: CollaborationOptions) {
   const { service, endpoint, history, comments, documents, memberships, log } = options;
+  const people = peopleOf(memberships, options.serviceAccounts);
   const materializer = new UnitSnapshotMaterializer(options.runtime);
   const database = service.dbAdapter;
   const dbContext = (customData: CustomData = {}) => ({ userID: "workspace", customData, request: {} });
@@ -176,7 +181,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   const present = new Map<string, Map<string, { userID: string; context: ExecutionContext; rights: string }>>();
   endpoint.use("connect", async (ctx, next) => {
     const context = contextIn(ctx.session.customData);
-    const [person] = context && memberships ? await memberships.people(context.workspace, [ctx.session.userID]) : [];
+    const [person] = context ? await people(context.workspace, [ctx.session.userID], context.localization) : [];
     ctx.member.name = person?.name ?? context?.actor.name ?? ctx.session.userID;
     if (person?.picture) ctx.member.avatar = person.picture;
     await next();

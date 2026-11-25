@@ -2,7 +2,6 @@ import { appName, messagesOf, type AppPageProps } from "../apps";
 import { translateText, useLocale, useT } from "../i18n";
 import { ProductIcon } from "../shell";
 import { ProductBar } from "./ProductBar";
-import "./home.css";
 
 /**
  * The page of an app that is planned and not built yet (`state: "planned"` in its manifest): the product bar every

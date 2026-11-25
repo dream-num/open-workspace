@@ -143,6 +143,12 @@
 .cal-details-row { display: flex; gap: 24px; padding: 8px 24px 8px 26px; color: #1f1f1f; }
 .cal-details-row > svg { flex: none; color: #444746; }
 .cal-details-row ul { margin: 4px 0 0; padding: 0; list-style: none; }
+/* G7: the answer to an invitation at the foot of its details, as Google Calendar's "Going?" row. Not measured against Google Calendar: the machine had no access to it. */
+.cal-rsvp { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 24px 4px 26px; border-top: 1px solid #e3e3e3; color: #1f1f1f; }
+.cal-rsvp > span { flex: 1; font-weight: 500; }
+.cal-rsvp-choice { height: 36px; padding: 0 16px; border: 1px solid #747775; border-radius: 18px; background: transparent; color: #1f1f1f; font: inherit; cursor: pointer; }
+.cal-rsvp-choice:hover { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
+.cal-rsvp-choice[aria-pressed="true"] { border-color: transparent; background: #c2e7ff; color: #001d35; }
 .cal-pre { white-space: pre-wrap; }
 
 /* Sharing and a new calendar. */

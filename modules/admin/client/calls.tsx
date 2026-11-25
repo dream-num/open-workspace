@@ -8,7 +8,8 @@ import "./regions.css";
  * Apps › Calls (R8; RTC-005, RTC-049, RTC-050): how calls are set up, as Google's console has a page of settings for
  * Google Meet. The RTC module has no page of its own, so its page is here, as the region module's are. It shows the
  * provider calls are bound to with what it declares, and the deployment's checks (`rtc.deployment.check`), each
- * with whether it only changes what people get or stops work. The module's settings, the deployment's shown as they
+ * named, with a line under its name that says what it looks at, as the operations view's checks have, and whether it
+ * only changes what people get or stops work. A check a newer server adds shows its id until it is named here. The module's settings, the deployment's shown as they
  * are and the organization's with their own Change, are drawn by the console under this page.
  */
 
@@ -17,6 +18,12 @@ interface Check { id: string; state: "ok" | "degraded" | "failed"; affects: "dis
 interface Report {
   provider: Provider; checks: Check[];
   node?: { engine: { name: string; version: string }; protocol: number; rooms: number; consumers: number; capacity: { workers: number; consumersPerWorker: number } };
+}
+
+/** A check's name, and under it what it looks at; a check this page does not know yet shows its id. */
+function CheckName({ id }: { id: string }) {
+  const help = translateText(`admin.calls.checkHelp.${id}`, "");
+  return <><span className="ad-check-name">{translateText(`admin.calls.check.${id}`, id)}</span>{help && <p className="ad-hint">{help}</p>}</>;
 }
 
 /** Apps › Calls. */
@@ -58,7 +65,7 @@ export default function Calls() {
         <table className="ad-table" aria-labelledby="calls-checks">
           <thead><tr><th>{t("admin.operations.check")}</th><th>{t("admin.operations.state")}</th><th>{t("admin.operations.affects")}</th><th>{t("admin.operations.says")}</th></tr></thead>
           <tbody>{report.checks.map((check) => <tr key={check.id}>
-            <td>{translateText(`admin.calls.check.${check.id}`, check.id)}</td>
+            <td><CheckName id={check.id}/></td>
             <td><span className={`ad-status rg-${check.state}`}>{t(`admin.operations.state.${check.state}`)}</span></td>
             <td>{t(`admin.operations.affects.${check.affects}`)}</td>
             <td>{check.message}</td>

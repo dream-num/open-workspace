@@ -12,6 +12,7 @@ import type { Identity } from "@open-workspace/server-core/identity";
 import { productLocalization, type LocalizationService } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
 import type { Renderer } from "./render.ts";
@@ -28,11 +29,18 @@ import type { DeviceRevocation, NotificationsRepository, StoredDevice, StoredNot
  *   runs, to every device that is still theirs. A device whose app lost its grant, whose person left, or which its
  *   service no longer knows is revoked and gets nothing. What went to a device is recorded, so a retry or a change of
  *   language sends nothing twice.
+ * - Mailing renders as well (G7, GLB-025): a notification its module asks to send by mail is written, in the task
+ *   `notifications.mail.send`, in its recipient's language, format region and time zone as they are when it runs,
+ *   never the sender's, and sent once to their address. A calendar's iTIP object goes with it as it was handed over.
  */
 
 export const PUSH_QUEUE = "notifications.push";
 export const PUSH_SEND = "notifications.push.send";
 export const PUSH_STOP = "notifications.push.stop";
+export const MAIL_QUEUE = "notifications.mail";
+export const MAIL_SEND = "notifications.mail.send";
+/** What a notification's mail is recorded under among its deliveries, beside the devices: it is sent once. */
+export const MAIL_DELIVERY = "mail";
 
 /** How often an organization's old notifications are looked for. */
 const SWEEP_EVERY_MS = 60 * 60_000;
@@ -76,6 +84,10 @@ export interface ServiceOptions {
   identity?(): Identity | undefined;
   /** Whether the organization has notifications on. */
   isOn?(workspace: string): Promise<boolean>;
+  /** Whatever sends the deployment's mail (OUTBOUND_MAIL), asked when a mail is due: absent, nothing is mailed. */
+  mail?(): OutboundMail | undefined;
+  /** The workspace's own address, which a mail's link starts with. */
+  origin?(): string | undefined;
   /** Addresses of the push services that replace the settings', for the tests' stand-in. */
   endpoints?(): Record<string, string>;
   now?(): number;
@@ -282,6 +294,44 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     },
   });
 
+  tasks.defineQueue({
+    name: MAIL_QUEUE, concurrency: 4, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 100_000, organizationShare: 4,
+    breaker: { failures: 20, cooldownMs: 30_000 },
+  });
+  tasks.define({
+    kind: MAIL_SEND, queue: MAIL_QUEUE, maxAttempts: 8,
+    description: "Sends one notification by mail to its person, written in their language, format region and time zone.",
+    async run(input: { notification: string; calendar?: NonNullable<NotificationRequest["mail"]>["calendar"] }, { context }) {
+      const stored = await repository.get(context.workspace, input.notification);
+      // Taken back before it left, as an invitation to an event cancelled since: there is nothing to send.
+      if (!stored) return { skipped: "The notification is no longer kept." };
+      if (stored.expiresAt !== undefined && stored.expiresAt <= now()) return { skipped: "It expired before it was sent." };
+      if ((await repository.deliveries(stored.id)).some((delivery) => delivery.device === MAIL_DELIVERY)) return { skipped: "It was mailed before." };
+      if (await configuration.value<boolean>("notifications.mail.enabled", placesOf(context.workspace)) === false) return { skipped: "The organization sends no notification mail." };
+      const outbound = options.mail?.();
+      if (!outbound) return { skipped: "This deployment sends no mail." };
+      const address = options.memberships ? (await options.memberships.people(context.workspace, [stored.user]).catch(() => []))[0]?.email : undefined;
+      if (!address) return { skipped: "Its person has no address the workspace knows." };
+      // Written for the recipient as they are now: their language, their format region, their zone (GLB-025).
+      const reader = await options.localization?.resolve({ workspace: context.workspace, user: stored.user }) ?? productLocalization;
+      const [view] = await views(context.workspace, [stored], reader);
+      const origin = options.origin?.()?.replace(/\/+$/, "");
+      const none = new Map<string, string>();
+      const text = [
+        view.title, ...(view.body ? ["", view.body] : []),
+        ...(view.link && origin ? ["", renderer.text({ id: "notifications.mail.open", params: { link: `${origin}${view.link}` } }, reader, none)] : []),
+        "", "--", renderer.text({ id: "notifications.mail.footer" }, reader, none),
+      ].join("\n");
+      try {
+        await outbound.send({ to: address, subject: view.title, text, language: reader.uiLocale, ...(input.calendar ? { calendar: input.calendar } : {}) });
+      } catch (error) {
+        throw new RetryLater(`The mail could not be handed over: ${(error as Error).message}`, 30_000, { unavailable: true });
+      }
+      await repository.putDelivery({ notification: stored.id, device: MAIL_DELIVERY, state: "sent", at: now() });
+      return { sent: 1, language: reader.uiLocale, timeZone: reader.timeZone };
+    },
+  });
+
   /** Removes the ringing entry even if the invitee has read it, and queues a stop for their devices. */
   async function stop(context: ExecutionContext, request: NotificationRequest): Promise<StoredNotification[]> {
     return repository.atomically(async (store) => {
@@ -332,6 +382,11 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           if (preference.push) {
             await tasks.enqueue(PUSH_SEND, { notification: stored.id }, systemContext(context.workspace, context),
               { priority: stored.urgency === "high" ? "interactive" : "batch", idempotencyKey: `${PUSH_SEND}:${stored.id}` });
+          }
+          // By mail too where the module asks and the deployment sends mail: rendered for the recipient when it is sent.
+          if (request.mail && options.mail?.()) {
+            await tasks.enqueue(MAIL_SEND, { notification: stored.id, ...(request.mail.calendar ? { calendar: request.mail.calendar } : {}) }, systemContext(context.workspace, context),
+              { priority: "batch", idempotencyKey: `${MAIL_SEND}:${stored.id}` });
           }
         }
       });

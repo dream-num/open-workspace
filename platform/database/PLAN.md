@@ -52,10 +52,11 @@ Needs: N2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), secti
 4. Read replicas for the reads a repository names `late`, with `WORKSPACE_DATABASE_REPLICA_URL`. Done
 5. Migrations in two releases: `removes` on a step, run once no other machine reads what it removes, and a test that refuses an unmarked one. Done
 6. PostgreSQL with a standby, managed or Patroni, in the installation guide. Done
+7. Finer locks where CAT-27 asks: a store names the part each statement touches (`partOf`), its transactions take the store's lock shared and each part's exclusively; Chat's parts are its organizations. Done
 
-Proves: CL-05 (the database's share: transactions of two releases on one store never overlap; a step that removes waits for the machines that read it) and CL-07 (writes wait and resume; nothing of a transaction cut off is kept; a lease held before a failover is refused once another machine took it) in `src/postgres/cluster-database.test.ts`, and the transaction rules and every repository's contract on PostgreSQL in `src/postgres/postgres.test.ts`.
+Proves: CL-05 (the database's share: transactions of two releases on one store never overlap; a step that removes waits for the machines that read it) and CL-07 (writes wait and resume; nothing of a transaction cut off is kept; a lease held before a failover is refused once another machine took it) in `src/postgres/cluster-database.test.ts`, and the transaction rules and every repository's contract on PostgreSQL in `src/postgres/postgres.test.ts`. Finer locks in `src/postgres/cluster-database.test.ts`: two organizations' Chat transactions do not wait for each other while one organization's take turns and lose no update; a statement that names no part waits for every part and every part for it; another store's transaction that read a part holds up that part's writers and no other's.
 
-Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), and finer locks than a store where a measured load asks ([DESIGN](DESIGN.md#open)).
+Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), the load test of CAT-27 on its reference deployment, and locks finer than an organization if it asks for them ([DESIGN](DESIGN.md#open)).
 
 ## Every step
 

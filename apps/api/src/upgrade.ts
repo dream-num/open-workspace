@@ -1,5 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { UNREACHABLE_MS } from "@open-workspace/core/cluster";
-import type { ClusterRepository, NodeRecord } from "@open-workspace/server-core/cluster/repository";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ClusterRepository, LeaseRecord, NodeRecord } from "@open-workspace/server-core/cluster/repository";
 
 /*
  * Upgrading a cluster one machine at a time (N7; docs/design/cluster.md, section 11; docs/guides/operations.md): before
@@ -7,6 +9,10 @@ import type { ClusterRepository, NodeRecord } from "@open-workspace/server-core/
  * is in the roster again with the new release, heard from and serving. Between the two, `open-workspace upgrade`
  * installs the release and restarts the service, whose process drains on the way out (N5) and says which release it
  * runs on the way in (`Cluster.arrive`). Both read the roster alone and change nothing in it.
+ *
+ * Two machines whose upgrades start at the same moment would both find the others serving. The upgrade's turn is a
+ * lease of the cluster's (`holdUpgradeTurn`): one machine holds it from before its own check until it is back, and the
+ * other waits for it; a holder whose upgrade stopped half way stops renewing it, and once it lapses another takes over.
  */
 
 /** A machine that may be away now: what it is waiting for, said for the operator. */
@@ -62,4 +68,81 @@ export async function waitUntilBack(repository: Pick<ClusterRepository, "node" |
     if (Date.now() >= until) throw new Error(`This machine is not back in its cluster: ${missing}. Look at its log, then run open-workspace status.`);
     await new Promise((resolve) => setTimeout(resolve, options.everyMs ?? 1_000));
   }
+}
+
+/** The lease that is the upgrade's turn. */
+export const UPGRADE_LEASE = "upgrade";
+/**
+ * How long the turn holds without being renewed, and how often its holder renews it and a machine that waits asks
+ * again: the defaults of Kubernetes' leader election (client-go's LeaseDuration of 15 s and RetryPeriod of 2 s).
+ */
+export const LEASE_MS = 15_000;
+export const RENEW_MS = 2_000;
+/** How long a machine waits for another's upgrade before it gives up: a Kubernetes Deployment's progressDeadlineSeconds, 600. */
+export const TURN_WAIT_MS = 600_000;
+
+/** The upgrade's turn, held by this machine until it lets it go. */
+export interface UpgradeTurn {
+  /** Whether it still holds the turn: not once another took it over after a renewal failed for longer than the lease. */
+  held(): boolean;
+  /** Stops renewing it and lets it go. */
+  release(): Promise<void>;
+}
+
+/** The machine that holds the turn, named for the operator. */
+export interface Holder { node: string; name: string; since: number; until: number }
+
+/**
+ * Takes the upgrade's turn for `self`, waiting while another machine holds it, for `waitMs` at most, and keeps it,
+ * renewed every `renewMs`, until it is let go. A holder that stops renewing it (its upgrade stopped, its terminal was
+ * closed) holds it for `leaseMs` more; then the machine that waits takes it over. Times are the database's.
+ */
+export async function holdUpgradeTurn(repository: Pick<ClusterRepository, "takeLease" | "releaseLease" | "node" | "now">, self: string, options: {
+  leaseMs?: number; renewMs?: number; waitMs?: number; everyMs?: number;
+  /** Told when it starts to wait for a holder, and again when the holder changes. */
+  waiting?(holder: Holder): void;
+  /** Told when another took the turn over while this machine held it. */
+  lost?(holder: Holder): void;
+} = {}): Promise<UpgradeTurn> {
+  const leaseMs = options.leaseMs ?? LEASE_MS;
+  const renewMs = options.renewMs ?? RENEW_MS;
+  const until = Date.now() + (options.waitMs ?? TURN_WAIT_MS);
+  const take = async () => {
+    const at = await repository.now();
+    return repository.takeLease(UPGRADE_LEASE, self, at, at + leaseMs);
+  };
+  const holder = async (lease: LeaseRecord): Promise<Holder> => ({
+    node: lease.holder, name: (await repository.node(lease.holder))?.name ?? lease.holder, since: lease.takenAt, until: lease.expiresAt,
+  });
+  let told: string | undefined;
+  for (;;) {
+    const lease = await take();
+    if (lease.holder === self) break;
+    const other = await holder(lease);
+    if (told !== other.node) { told = other.node; options.waiting?.(other); }
+    if (Date.now() >= until) {
+      throw new WorkspaceError("precondition_failed", `${other.name} is being upgraded and holds the upgrade's turn: machines of a cluster are upgraded one at a time. Run it again once ${other.name} is back.`, { retryable: true });
+    }
+    await sleep(options.everyMs ?? renewMs);
+  }
+  let held = true;
+  let renewing: Promise<unknown> = Promise.resolve();
+  const timer = setInterval(() => {
+    renewing = take().then(async (lease) => {
+      if (lease.holder === self || !held) return;
+      held = false;
+      clearInterval(timer);
+      options.lost?.(await holder(lease));
+    }, () => { /* The database did not answer: the next renewal tries again, within the lease. */ });
+  }, renewMs);
+  timer.unref();
+  return {
+    held: () => held,
+    async release() {
+      clearInterval(timer);
+      await renewing;
+      if (held) await repository.releaseLease(UPGRADE_LEASE, self);
+      held = false;
+    },
+  };
 }

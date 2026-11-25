@@ -1,6 +1,7 @@
 import type { ClusterRepository } from "@open-workspace/server-core/cluster/repository";
 import {
-  clusterColumns, clusterRow, clusterValues, endpointRow, nodeColumns, nodeRow, nodeValues, tokenColumns, tokenRow, tokenValues, type ClusterRow, type EndpointRow, type NodeRow, type TokenRow,
+  clusterColumns, clusterRow, clusterValues, endpointRow, leaseRow, nodeColumns, nodeRow, nodeValues, takeLeaseStatement, tokenColumns, tokenRow, tokenValues,
+  type ClusterRow, type EndpointRow, type LeaseRow, type NodeRow, type TokenRow,
 } from "../schema/cluster.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -28,6 +29,10 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
   const tokens = sql("SELECT * FROM cluster_tokens ORDER BY created_at DESC, id DESC LIMIT ?");
   const spend = sql("UPDATE cluster_tokens SET uses_left = uses_left - 1, uses = uses + 1 WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND uses_left > 0");
   const revoke = sql("UPDATE cluster_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
+  const takeLease = sql(takeLeaseStatement(() => "?"));
+  const lease = sql("SELECT * FROM cluster_leases WHERE name = ?");
+  const releaseLease = sql("DELETE FROM cluster_leases WHERE name = ? AND holder = ?");
+  const oneLease = (row: unknown) => row ? leaseRow(row as LeaseRow) : undefined;
   const now = sql("SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS now");
   const oneNode = (row: unknown) => row ? nodeRow(row as NodeRow) : undefined;
   const oneToken = (row: unknown) => row ? tokenRow(row as TokenRow) : undefined;
@@ -69,6 +74,12 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
       revoke.run(at, id);
       return oneToken(token.get(id));
     },
+    takeLease: (name, holder, at, until) => {
+      takeLease.run(name, holder, at, until);
+      return oneLease(lease.get(name))!;
+    },
+    lease: (name) => oneLease(lease.get(name)),
+    releaseLease: (name, holder) => void releaseLease.run(name, holder),
     now: () => (now.get() as { now: number }).now,
   }, { joins: true });
 }

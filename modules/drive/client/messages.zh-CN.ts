@@ -233,6 +233,7 @@ export default {
   "drive.teamDrives.managers": "管理员",
   "drive.teamDrives.memberInactive": "当前无访问权限",
   "drive.teamDrives.members": "成员",
+  "drive.teamDrives.serviceAccount": "服务账号",
   "drive.teamDrives.newRole": "新成员的角色",
   "drive.teamDrives.noManagers": "无管理员",
   "drive.teamDrives.noMatching": "没有符合条件的共享云端硬盘。",

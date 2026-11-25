@@ -73,6 +73,8 @@ export interface DriveFiling {
   /** Who was given access when it was filed, besides its owner: invited colleagues as viewers, the starter as an editor. */
   shared: { user: string; role: "viewer" | "editor" }[];
   at: number;
+  /** The organizer's calendar events it was attached to, where the calendar is installed: those that hold its meeting and were under way when it started. */
+  events?: { calendar: string; event: string }[];
 }
 
 export const inProgress: readonly RecordingState[] = ["requested", "starting", "recording"];

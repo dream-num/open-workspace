@@ -31,9 +31,11 @@ function fileParameter(name: string) {
  * Writes a message as the bytes a provider takes. `bcc` is written only where asked, for a provider that reads it to
  * deliver and takes it off (Gmail); a message given to SMTP never carries it.
  */
-export function writeMessage(message: OutgoingMessage, files: { name: string; type: string; bytes: Uint8Array }[], options: { bcc?: boolean; date?: Date } = {}): Buffer {
+export function writeMessage(message: OutgoingMessage, files: { name: string; type: string; bytes: Uint8Array }[], options: { bcc?: boolean; date?: Date; sender?: string } = {}): Buffer {
   const headers = [
     `From: ${message.from}`,
+    // Who really sent it, where it is not the From's owner: a delegate in Gmail (RFC 5322, 3.6.2).
+    ...(options.sender && options.sender !== message.from ? [`Sender: ${options.sender}`] : []),
     ...(message.to.length ? [`To: ${message.to.join(", ")}`] : []),
     ...(message.cc?.length ? [`Cc: ${message.cc.join(", ")}`] : []),
     ...(options.bcc && message.bcc?.length ? [`Bcc: ${message.bcc.join(", ")}`] : []),

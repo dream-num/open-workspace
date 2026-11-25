@@ -45,6 +45,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A phone's other camera goes out through the same producer (RTC-011): the camera in use is closed first, since a phone opens one at a time, and the new track takes its place without a new negotiation.
 - The device's own connection failing (ICE or DTLS), or staying disconnected, restarts ICE in place with the server's new parameters and fresh TURN credentials (R4). Only a restart that does not bring it back makes the endpoint join again and set everything up anew.
 - **Another device is chosen in the call by the person's own act** (R4, RTC-010): from the settings half beside the microphone or the camera. The one in use is closed first, the chosen one replaces it in the same producer, and a muted microphone stays muted.
+- **The speakers are chosen in the lobby too** (R4, RTC-010), between the microphone and the camera as Google Meet's lobby has them, and the call plays through them from its first sound (`setSinkId`). A browser without `setSinkId` plays through the system's output: the choice is shown disabled, "System default", with the reason. Choosing speakers opens nothing.
 - Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
@@ -65,4 +66,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **A meeting's schedule is kept as instants.** G7 keeps `start` and `end` as instants with the zone, and works the wall clock out from them; a change of the zone rules after a meeting is made keeps its instant, not its local intent (GLB-034 would keep the local time). Storing the local start beside the instant is the change that would settle it.
 - **Choosing the transcription provider by its declared languages** (GLB-050) is the transcription module's (R6): Meet keeps the language asked for and does not check it against an engine.
 - **Not compared on a screen.** The meeting's own time under the reader's on Meet's home follows the list's existing measures (12px, #444746); Google Meet's home was not measured for it.
-- **Choosing a speaker in the lobby.** The call's microphone menu lists the speakers where the browser lets a page choose them (R4); the lobby still offers only the microphone and the camera.
+- **The lobby's speaker choice was not compared on a screen.** It takes the lobby's existing device pills, which are ours (40px, `#747775`), not the measured 179×32 of Google Meet's; the pills were not measured again.

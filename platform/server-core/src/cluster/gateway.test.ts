@@ -3,7 +3,7 @@ import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
 import { test, type TestContext } from "node:test";
 import { balancerConfig, haproxyConfig, nginxConfig } from "./balancers.ts";
-import { collaborationOf, hashRing, startGateway, stickyKey } from "./gateway.ts";
+import { collaborationOf, hashRing, startGateway, stickyKey, type GatewayAnswer } from "./gateway.ts";
 import type { Endpoint, Routes } from "./service.ts";
 
 /*
@@ -144,6 +144,38 @@ test("CL-12: a process that joins is sent requests after a reload, and one that 
   assert.equal((await call(port, "/workspace-api/health/ready")).status, 503);
 });
 
+test("CL-12 with the bus: the gateway reads the roster again as soon as it is told it changed, not at its next reload", async (t) => {
+  const [a, b] = await Promise.all([backend(t, "a"), backend(t, "b")]);
+  let routes: Routes = { api: [a.endpoint], collab: [a.endpoint] };
+  let tell: (() => void) | undefined;
+  let stopped = false;
+  // The roster is read every minute here, so that only a change it is told of can make it read again in time.
+  const gateway = await startGateway({
+    routes: async () => routes, reloadMs: 60_000, passOverMs: 60_000,
+    watch(changed) { tell = changed; return () => { stopped = true; }; },
+  });
+  const port = await gateway.listen(0);
+  t.after(() => gateway.close(1000));
+  const names = async (count: number) => {
+    const seen = new Set<string>();
+    for (let index = 0; index < count; index += 1) seen.add((await call(port, "/workspace-api/session")).body.name);
+    return [...seen].sort();
+  };
+  routes = { api: [a.endpoint, b.endpoint], collab: [a.endpoint, b.endpoint] };
+  assert.deepEqual(await names(4), ["a"], "not read again yet");
+  tell!();
+  for (const deadline = Date.now() + 2_000; gateway.current().api.length < 2 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(await names(4), ["a", "b"], "b joined and is sent requests at once");
+  routes = { api: [b.endpoint], collab: [b.endpoint] };
+  tell!();
+  for (const deadline = Date.now() + 2_000; gateway.current().api.length > 1 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10));
+  const before = a.seen.length;
+  assert.deepEqual(await names(4), ["b"], "a was removed and is sent nothing more");
+  assert.equal(a.seen.length, before);
+  await gateway.close(0);
+  assert.equal(stopped, true, "a gateway that closes stops following the roster");
+});
+
 test("a WebSocket is upgraded at the process its path routes to and joined through", async (t) => {
   const [a, b] = await Promise.all([backend(t, "a"), backend(t, "b")]);
   const { port } = await gatewayFor(t, () => ({ api: [a.endpoint], collab: [b.endpoint] }));
@@ -160,6 +192,32 @@ test("a WebSocket is upgraded at the process its path routes to and joined throu
   assert.match(live, /^HTTP\/1\.1 101/);
   assert.ok(live.endsWith("a:ping"), live);
   assert.ok((await exchange("/universer-api/comb/connect")).endsWith("b:ping"));
+});
+
+test("the gateway tells how each request was answered, and what it holds when asked, for its metrics (N7)", async (t) => {
+  const [a, b, c] = await Promise.all([backend(t, "a"), backend(t, "b"), backend(t, "c")]);
+  const answers: GatewayAnswer[] = [];
+  const gateway = await startGateway({ routes: async () => ({ api: [a.endpoint, b.endpoint], collab: [c.endpoint] }), reloadMs: 60_000, passOverMs: 60_000, onAnswered: (answer) => answers.push(answer) });
+  const port = await gateway.listen(0);
+  t.after(() => gateway.close(1000));
+  assert.ok(gateway.stats().rosterReadAt > 0, "the roster was read as it started");
+  await a.stop();
+  // Two calls: one of them tries the stopped process first and is sent again to the other.
+  for (let index = 0; index < 2; index += 1) assert.equal((await call(port, "/workspace-api/session")).status, 200);
+  await call(port, "/universer-api/snapshot/2/unit/sheet-1/rev/1");
+  await call(port, "/workspace-api/health/live");
+  for (let tries = 0; tries < 50 && answers.length < 4; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(answers.map(({ role, status }) => [role, status]), [["api", 200], ["api", 200], ["collab", 200], ["gateway", 200]]);
+  assert.deepEqual(answers.map((answer) => answer.attempts).slice(0, 2).sort(), [1, 2], "the one that met the stopped process was sent twice");
+  assert.ok(answers.every((answer) => answer.seconds >= 0 && answer.seconds < 5));
+  assert.deepEqual(gateway.stats().routes, { api: { routable: 1, passedOver: 1 }, collab: { routable: 1, passedOver: 0 } });
+  // A WebSocket joined through is counted by its role while it is open.
+  const socket = connect(port, "127.0.0.1", () => socket.write("GET /universer-api/comb/connect?unitID=sheet-1 HTTP/1.1\r\nHost: work.example.com\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n"));
+  await new Promise<void>((resolve) => socket.once("data", () => resolve()));
+  assert.deepEqual(gateway.stats().sockets, { api: 0, collab: 1 });
+  socket.destroy();
+  for (let tries = 0; tries < 50 && gateway.stats().sockets.collab; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual([gateway.stats().sockets.collab, gateway.stats().inFlight, gateway.stats().closing], [0, 0, false]);
 });
 
 test("nginx and HAProxy are given the same routes: round robin, the unit hashed consistently, the next process on failure", () => {

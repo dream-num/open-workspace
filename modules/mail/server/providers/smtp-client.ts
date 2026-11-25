@@ -1,10 +1,11 @@
 import type { Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
 import type { RecipientOutcome } from "@open-workspace/mail-contracts";
-import { openSocket, ServerUnreachable, SignInRefused, type ImapServer } from "./imap-client.ts";
+import { OAuthUnsupported, oauthAbort, oauthMechanism, oauthResponse, openSocket, ServerUnreachable, SignInRefused, type ImapSecret, type ImapServer } from "./imap-client.ts";
 
 /*
- * Submitting a message by SMTP (RFC 5321, RFC 6409; AUTH PLAIN and LOGIN, RFC 4954; STARTTLS, RFC 3207) over node:net
+ * Submitting a message by SMTP (RFC 5321, RFC 6409; AUTH PLAIN and LOGIN, RFC 4954, or with an OAuth token by
+ * OAUTHBEARER, RFC 7628, or XOAUTH2; STARTTLS, RFC 3207) over node:net
  * and node:tls with no library (E3). Each recipient is answered as the server took it, so a send says who was refused
  * and why (MAIL-021). The message is written by mime.ts; Bcc travels only in the envelope.
  */
@@ -60,8 +61,8 @@ const expect = (reply: Reply, ok: (code: number) => boolean, what: string) => {
   return reply;
 };
 
-/** Connects, says hello, secures the connection where asked and signs in. */
-async function signedIn(server: ImapServer, user: string, password: string): Promise<SmtpConversation> {
+/** Connects, says hello, secures the connection where asked and signs in with a password or an OAuth token. */
+async function signedIn(server: ImapServer, user: string, secret: ImapSecret): Promise<SmtpConversation> {
   let conversation: SmtpConversation | undefined;
   const hello = async () => expect(await conversation!.say(`EHLO ${helloName()}`), (code) => code === 250, "EHLO");
   const socket = await openSocket(server, async (plain) => {
@@ -77,17 +78,24 @@ async function signedIn(server: ImapServer, user: string, password: string): Pro
   const offered = await hello();
   const auth = offered.lines.find((line) => /^250[- ]AUTH[ =]/i.test(line))?.toUpperCase() ?? "";
   let answer: Reply;
-  if (auth.includes("PLAIN") || !auth.includes("LOGIN")) {
+  if (typeof secret !== "string") {
+    const mechanism = oauthMechanism(auth.replace(/^250[- ]AUTH[ =]/, "").split(/\s+/));
+    if (!mechanism) { conversation!.destroy(); throw new OAuthUnsupported("The SMTP server offers no OAuth sign-in (AUTH OAUTHBEARER or XOAUTH2)."); }
+    answer = await conversation!.say(`AUTH ${mechanism} ${oauthResponse(mechanism, user, secret.token, server)}`);
+    // A refused token comes back as a challenge with the error, answered so that the server says 535 (RFC 7628, 3.2.3).
+    if (answer.code === 334) answer = await conversation!.say(oauthAbort(mechanism));
+  } else if (auth.includes("PLAIN") || !auth.includes("LOGIN")) {
+    const password = secret;
     answer = await conversation!.say(`AUTH PLAIN ${Buffer.from(`\u0000${user}\u0000${password}`, "utf8").toString("base64")}`);
   } else {
     expect(await conversation!.say("AUTH LOGIN"), (code) => code === 334, "AUTH LOGIN");
     expect(await conversation!.say(Buffer.from(user, "utf8").toString("base64")), (code) => code === 334, "the user name");
-    answer = await conversation!.say(Buffer.from(password, "utf8").toString("base64"));
+    answer = await conversation!.say(Buffer.from(secret, "utf8").toString("base64"));
   }
   if (answer.code !== 235) {
     conversation!.destroy();
     // What the server said about a refused sign-in is not repeated: it may echo what it was given.
-    throw new SignInRefused("The SMTP server refused the user name or the password.");
+    throw new SignInRefused(typeof secret === "string" ? "The SMTP server refused the user name or the password." : "The SMTP server refused the sign-in.");
   }
   return conversation!;
 }
@@ -95,8 +103,8 @@ async function signedIn(server: ImapServer, user: string, password: string): Pro
 const helloName = () => "open-workspace.invalid";
 
 /** Signs in and leaves, to check a mailbox's sending side before it is kept. */
-export async function smtpCheck(server: ImapServer, user: string, password: string): Promise<void> {
-  const conversation = await signedIn(server, user, password);
+export async function smtpCheck(server: ImapServer, user: string, secret: ImapSecret): Promise<void> {
+  const conversation = await signedIn(server, user, secret);
   conversation.quit();
 }
 
@@ -107,8 +115,8 @@ function dotted(message: Buffer): Buffer {
 }
 
 /** Submits a message: each recipient as the server took it; none taken means nothing was sent. */
-export async function smtpSend(server: ImapServer, user: string, password: string, from: string, recipients: string[], message: Buffer): Promise<RecipientOutcome[]> {
-  const conversation = await signedIn(server, user, password);
+export async function smtpSend(server: ImapServer, user: string, secret: ImapSecret, from: string, recipients: string[], message: Buffer): Promise<RecipientOutcome[]> {
+  const conversation = await signedIn(server, user, secret);
   try {
     expect(await conversation.say(`MAIL FROM:<${from}>`), (code) => code === 250, "the sender");
     const outcomes: RecipientOutcome[] = [];

@@ -45,7 +45,8 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     putEvent: (entry) => {
       putEvent.run(...eventValues(entry));
       removeAttendees.run(entry.workspace, entry.id);
-      for (const person of entry.attendees) addAttendee.run(entry.workspace, entry.id, person);
+      // Invited to all of it or to one occurrence (G7): either way their invitations are found by the person.
+      for (const person of [...new Set([...entry.attendees, ...(entry.occurrences ?? []).flatMap((one) => one.attendees)])]) addAttendee.run(entry.workspace, entry.id, person);
     },
     removeEvent: (workspace, id) => { removeAttendees.run(workspace, id); removeEvent.run(workspace, id); },
     businessCalendars: (workspace) => (calendars.all(workspace) as BusinessCalendarRow[]).map(businessCalendarRow),

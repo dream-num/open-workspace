@@ -209,8 +209,37 @@
 .ml-add-form { display: grid; gap: 4px; }
 .ml-servers { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid #e3e3e3; }
 .ml-servers legend { padding: 0; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); }
+.ml-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; color: #1f1f1f; font: 400 14px/20px var(--ow-font-family-body); }
+.ml-found { display: grid; gap: 0; margin: 4px 0; padding: 0; list-style: none; border-top: 1px solid #e3e3e3; }
+.ml-found li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; border-bottom: 1px solid #e3e3e3; }
+.ml-found li > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .ml-option { grid-template-columns: 1fr; } .ml-reconnect { flex-direction: column; align-items: stretch; } }
 
 /* G7: when a message arrived, and below it when it says it was sent, apart (GLB-049). */
 .ml-times { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .ml-sent { font-size: 12px; }
+
+/* E2's second part, after docs/ui/mail.md: counts right-aligned in 12px/20px bold, labels under a heading with a
+   create button, label chips 12px/18px #444746 radius 4px, the conversation's Archive, Delete, Move to Inbox and Labels. */
+.ml-count { margin-left: auto; color: inherit; font: 700 12px/20px var(--ow-font-family-body); }
+.ml-nav a.has-unread { font-weight: 700; }
+.ml-nav-labels { margin-top: 16px; }
+.ml-nav-labels > header { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 26px; }
+.ml-nav-labels > header h2 { margin: 0; color: #1f1f1f; font: 500 16px/24px var(--ow-font-family-display, inherit); }
+.ml-nav-label { position: relative; display: flex; align-items: center; }
+.ml-nav-label > a { flex: 1; }
+.ml-nav-label.chosen > a { background: #d3e3fd; color: #001d35; font-weight: 700; }
+.ml-nav-label > .ml-round { position: absolute; display: none; }
+.ml-nav-label > .ml-round:nth-of-type(1) { right: 40px; }
+.ml-nav-label > .ml-round:nth-of-type(2) { right: 4px; }
+.ml-nav-label:hover > .ml-round, .ml-nav-label:focus-within > .ml-round { display: inline-grid; }
+.ml-nav-label:hover .ml-count, .ml-nav-label:focus-within .ml-count { visibility: hidden; }
+.ml-chip { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: #ddd; color: #444746; font: 12px/18px var(--ow-font-family-body); vertical-align: 1px; }
+.ml-draft-mark { color: #b3261e; font-weight: 400; }
+.ml-labels-menu { position: relative; }
+.ml-label-list { left: 0; right: auto; width: 240px; }
+.ml-label-list button { min-height: 32px; padding: 4px 16px; }
+.ml-menu-title { margin: 4px 16px 8px; color: #444746; font-size: 14px; }
+.ml-check-box { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 2px solid #444746; border-radius: 2px; }
+.ml-label-dialog .ml-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 24px 24px; }
+.ml-saved { margin-right: 8px; font-size: 12px; }

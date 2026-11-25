@@ -1,6 +1,6 @@
 # Product home pages, compared with Google's
 
-The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf`) are one component, [ProductHome](../../platform/client-core/src/home/ProductHome.tsx), laid out like the home pages of Google Docs, Sheets and Slides. Sizes and colors were read from the computed styles of the live pages on 2026-11-19 and are in [home.css](../../platform/client-core/src/home/home.css). Base, Board and PDF have no home page at Google and use the same layout.
+The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf`) are one component, [ProductHome](../../platform/client-core/src/home/ProductHome.tsx), laid out like the home pages of Google Docs, Sheets and Slides. Sizes and colors were read from the computed styles of the live pages on 2026-11-19 and are in [home.css](../../interfaces/google/skin/home.css). Base, Board and PDF have no home page at Google and use the same layout.
 
 ## Layout
 

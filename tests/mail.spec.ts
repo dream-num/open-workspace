@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { writeMsg } from "../modules/mail/server/msg-fixture.ts";
+import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
@@ -290,13 +291,13 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     const composer = ada.getByRole("dialog", { name: "Fwd: Notes" });
     await expect(composer.getByRole("list", { name: "Attached messages" })).toContainText("Notes.eml");
     await composer.getByLabel("To", { exact: true }).fill(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test, carol@outside.example`);
-    await composer.getByRole("button", { name: "Insert a sheet from Drive" }).click();
-    const picker = ada.getByRole("dialog", { name: "Insert a sheet from Drive" });
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
     await picker.getByRole("button", { name: "Budget 2027" }).click();
-    const cards = composer.getByRole("list", { name: "Sheets in this message" });
+    const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText("Budget 2027");
     // The composer says who cannot open it, and that sending outside follows the organization's rules.
-    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this sheet.`);
+    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this file.`);
     await expect(cards).toContainText("carol@outside.example is outside your organization");
     await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
     await composer.getByRole("button", { name: "Send", exact: true }).click();
@@ -308,6 +309,9 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     const delivery = ada.getByRole("region", { name: "Delivery" });
     await expect(delivery.getByRole("listitem").filter({ hasText: BOB })).toContainText("Delivered to a local mailbox");
     await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("Retrying");
+    // The mail server's queue says how many times it tried and when it tries next (MAIL-031).
+    await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("2 tries");
+    await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("Next try");
     await expect(delivery.getByRole("listitem").filter({ hasText: "nobody@openworkspace.test" })).toContainText("Bounced");
 
     // The administrator finds it in Admin › Apps › Mail by its recipient.
@@ -400,6 +404,81 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     sender.close();
     if (sheet) await remove(ada, sheet).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
+    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
+    }
+    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+/*
+ * What E4 left (MAIL-051, MAIL-040): a document put in from the composer as a card, which a reader without access sees
+ * restricted and, once Drive shares it, as the document; and an Outlook .msg whose only body is compressed RTF with
+ * HTML in it, opened in place.
+ */
+test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .msg whose body is only compressed RTF", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  let doc: string | undefined;
+  try {
+    const address = await startStandIn();
+    await setting(hedy, "mail.stalwart.mode", "test");
+    await setting(hedy, "mail.stalwart.url", address);
+    await setting(hedy, "mail.stalwart.secret", SECRET);
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
+    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    const plan = `Plan notes ${Date.now()}`;
+    doc = await make(ada, "doc", plan);
+
+    // Ada puts the document in from Drive: any Drive file, not only a sheet, with its own icon and the same warning.
+    await visit(ada, "#/mail");
+    await ada.getByRole("button", { name: "Compose" }).click();
+    // The composer is named by its subject once one is typed, as Gmail's is.
+    const composer = ada.getByRole("dialog", { name: "The plan" });
+    await ada.getByRole("dialog", { name: "New Message" }).getByLabel("To", { exact: true }).fill(BOB);
+    await ada.getByRole("dialog", { name: "New Message" }).getByPlaceholder("Subject").fill("The plan");
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
+    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(plan);
+    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: plan }).click();
+    const cards = composer.getByRole("list", { name: "Drive files in this message" });
+    await expect(cards).toContainText(plan);
+    await expect(cards).toContainText(`${BOB} can't open this file.`);
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ada.getByRole("status").filter({ hasText: "Message sent" })).toBeVisible();
+
+    // Grace may not open it: restricted, with nothing of it. Shared through Drive, it is the document, in a new tab.
+    await visit(grace, "#/mail");
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
+    const files = grace.getByRole("group", { name: "Files in this message" });
+    await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText(plan);
+    await call(ada, "drive.access.grant", { id: doc, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
+    await grace.reload();
+    const open = files.getByRole("link", { name: `Open ${plan} in a new tab` });
+    await expect(open).toHaveAttribute("data-kind", "doc");
+    await expect(open).toHaveAttribute("target", "_blank");
+    await expect(open).toHaveAttribute("href", new RegExp(`/#/file/${doc}$`));
+
+    // An Outlook .msg with no body but its compressed RTF, which carries HTML, opens in place with that HTML.
+    const rtf = "{\\rtf1\\ansi\\ansicpg1252\\fromhtml1 {\\*\\htmltag64 <p>}Figures from {\\*\\htmltag0 <b>}Outlook RTF{\\*\\htmltag0 </b>}{\\*\\htmltag72 </p>}}";
+    const outlook = await writeMsg({ subject: "RTF figures", from: { address: "dan@outlook.example" }, to: [ALICE], rtf: compressRtf(rtf) });
+    await call(ada, "mail.message.send", { mailbox: ALICE, to: [BOB], subject: "Outlook RTF", text: "Attached.", attachments: [
+      { name: "Figures.msg", type: "application/vnd.ms-outlook", content: Buffer.from(outlook).toString("base64") },
+    ] });
+    await visit(grace, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Outlook RTF/ }).click();
+    await grace.getByRole("button", { name: "Open Figures.msg" }).click();
+    const fromOutlook = grace.getByRole("dialog", { name: "RTF figures" });
+    const body = fromOutlook.frameLocator('iframe[title="Body of the message from dan@outlook.example"]');
+    await expect(body.locator("b")).toHaveText("Outlook RTF");
+    await expect(body.locator("p")).toContainText("Figures from");
+    await fromOutlook.getByRole("button", { name: "Close" }).click();
+  } finally {
+    if (doc) await remove(ada, doc).catch(() => undefined);
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
@@ -536,6 +615,91 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
     if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
     await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
+    await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a shared mailbox Microsoft 365 gives from those found, and one delegated in Gmail", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [hedy, ada] = accounts;
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  try {
+    const stand = await startProviders();
+    await call(hedy, "mailfixture.provider.point", { endpoints: {
+      "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
+      "mail.microsoft.loginEndpoint": `${stand.http}/microsoft`, "mail.microsoft.graphEndpoint": stand.http,
+    } });
+    await setting(hedy, "mail.imap.servers", ["127.0.0.1"]);
+    for (const prefix of ["mail.google", "mail.microsoft", "mail.imap.oauth"]) {
+      await setting(hedy, `${prefix}.clientId`, "org-app");
+      await setting(hedy, `${prefix}.clientSecret`, "org-app-secret");
+    }
+    await setting(hedy, "mail.imap.oauth.authorizeEndpoint", `${stand.http}/imap-oauth/authorize`);
+    await setting(hedy, "mail.imap.oauth.tokenEndpoint", `${stand.http}/imap-oauth/token`);
+    await setting(hedy, "mail.imap.oauth.scope", "imap smtp offline_access");
+    await setting(hedy, "mail.microsoft.sharedMailboxes", ["Team <team@contoso.test>", "board@contoso.test", "payroll@contoso.test"]);
+    await control("service-account", { clientEmail: "mail@org.iam.gserviceaccount.test", publicKey: publicKey.export({ type: "spki", format: "pem" }) });
+    await setting(hedy, "mail.google.serviceAccount", JSON.stringify({ type: "service_account", client_email: "mail@org.iam.gserviceaccount.test", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }));
+    for (const [provider, address] of [["imap", "grace@imap.test"], ["gmail", "ada@gmail.test"], ["microsoft", "ada@contoso.test"]]) await control("next", { provider, address });
+    await control("delegate", { delegator: "boss@gmail.test", delegate: "ada@gmail.test", status: "accepted" });
+    await control("deliver", { provider: "imap", to: "grace@imap.test", from: "carol@example.com", subject: "Signed in by OAuth", text: "No password here." });
+    await control("deliver", { provider: "gmail", to: "boss@gmail.test", from: "client@example.com", subject: "For the boss", text: "Please sign." });
+    const addAnother = async (from: string) => {
+      await ada.getByRole("button", { name: `Mailbox: ${from}` }).click();
+      await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+      return ada.getByRole("dialog", { name: "Add a mailbox" });
+    };
+
+    // MAIL-007: the IMAP server by the organization's sign-in service, with no password asked for.
+    await visit(ada, "#/mail");
+    await ada.getByRole("button", { name: "Add another mailbox" }).click();
+    const dialog = ada.getByRole("dialog", { name: "Add a mailbox" });
+    await dialog.getByRole("button", { name: "Other mail (IMAP)" }).click();
+    await dialog.getByLabel("Email address").fill("grace@imap.test");
+    await dialog.getByRole("radio", { name: "Your account at the mail service" }).check();
+    await expect(dialog.getByLabel("Password for apps", { exact: true }).and(dialog.locator("input[type=password]"))).toHaveCount(0);
+    for (const [group, port] of [["Incoming mail (IMAP)", stand.imap], ["Outgoing mail (SMTP)", stand.smtp]] as const) {
+      const server = dialog.getByRole("group", { name: group });
+      await server.getByLabel("Security").selectOption("none");
+      await server.getByLabel("Server").fill("127.0.0.1");
+      await server.getByLabel("Port").fill(String(port));
+    }
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(ada).toHaveURL(/#\/mail\/grace%40imap\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Signed in by OAuth");
+
+    // MAIL-025: the shared mailboxes Microsoft 365 lets her open are offered; one it does not is not.
+    await (await addAnother("grace@imap.test")).getByRole("button", { name: "Microsoft 365" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40contoso\.test\/inbox$/);
+    const share = await addAnother("ada@contoso.test");
+    await share.getByRole("button", { name: "A mailbox Microsoft 365 shares with you" }).click();
+    const found = share.getByRole("list", { name: "Shared mailboxes you may open" });
+    await expect(found.getByRole("listitem")).toHaveCount(2);
+    await expect(found).toContainText("Team");
+    await expect(found).not.toContainText("payroll@contoso.test");
+    await found.getByRole("button", { name: "Open team@contoso.test" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/team%40contoso\.test\/inbox$/);
+
+    // MAIL-025: a mailbox delegated to her in Gmail, once she has her own Gmail; one whose delegation waits says why.
+    await (await addAnother("team@contoso.test")).getByRole("button", { name: "Gmail" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40gmail\.test\/inbox$/);
+    const delegated = await addAnother("ada@gmail.test");
+    await delegated.getByRole("button", { name: "A mailbox delegated to you in Gmail" }).click();
+    await delegated.getByLabel("Delegated mailbox").fill("ceo@gmail.test");
+    await delegated.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(delegated.getByRole("alert")).toContainText("has not accepted yet");
+    await delegated.getByLabel("Delegated mailbox").fill("boss@gmail.test");
+    await delegated.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(ada).toHaveURL(/#\/mail\/boss%40gmail\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("For the boss");
+  } finally {
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list").catch(() => []);
+    const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
+    if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
+    await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
+    await setting(hedy, "mail.microsoft.sharedMailboxes", []).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     await closeAccounts(accounts);
   }

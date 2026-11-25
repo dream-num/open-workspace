@@ -3,7 +3,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { DstPolicy, Instant, TimeZoneId } from "@open-workspace/core/localization";
-import { exportICalendar, importICalendar, type CalendarEvent, type CalendarProperty } from "@open-workspace/intl/icalendar";
+import { exportICalendar, importICalendar, occurrenceIdOf, readItip, type CalendarEvent, type CalendarProperty } from "@open-workspace/intl/icalendar";
 import { expandSeries, overrideOccurrence, parseRecurrence, splitSeries, type EventOccurrence, type EventSeries, type EventTime } from "@open-workspace/intl/recurrence";
 import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
@@ -15,7 +15,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
 import { calendarEvents, eventOperations, type AccessLevel, type CalendarView, type EventView, type OccurrenceView } from "./definitions.ts";
 import type { InvitationKind, Invitations, Telling } from "./invitations.ts";
-import type { CalendarRecord, CalendarRepository, EventRecord, OrganizationAccess } from "./repository.ts";
+import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRecord, type EventResponse, type OrganizationAccess } from "./repository.ts";
 
 /*
  * Calendars and events on the workspace's own store (L1): what the page and programs both call, under the same
@@ -197,7 +197,7 @@ export function eventCapabilities(options: {
   /* ---- Events as they are shown. ---- */
   async function eventView(context: ExecutionContext, record: EventRecord, reach: { level?: AccessLevel; invited: boolean }): Promise<EventView> {
     const hidden = record.visibility === "private" && reach.level === "read" && !record.attendees.includes(context.actor.id) && !reach.invited;
-    const known = await names(context.workspace, record.attendees);
+    const known = await names(context.workspace, inviteesOf(record));
     const { series } = record;
     const view: EventView = {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
@@ -208,6 +208,12 @@ export function eventCapabilities(options: {
       ...(series.rdates?.length ? { rdates: series.rdates } : {}), ...(series.overrides?.length ? { overrides: series.overrides } : {}),
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
+      ...(!hidden && record.occurrences?.length ? {
+        occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })) })),
+      } : {}),
+      ...(!hidden && record.responses?.length ? {
+        responses: record.responses.map((entry) => ({ person: entry.person, ...(entry.recurrenceId ? { recurrenceId: entry.recurrenceId } : {}), response: entry.response })),
+      } : {}),
     };
     return view;
   }
@@ -228,7 +234,14 @@ export function eventCapabilities(options: {
       recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color, canEdit: atLeast(reach.level, "write"),
       ...(!hidden && record.location ? { location: record.location } : {}), ...(occurrence.changed ? { changed: true as const } : {}),
       ...(occurrence.applied ? { applied: occurrence.applied } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
+      ...responseFor(record, context.actor.id, occurrence.recurrenceId),
     };
+  }
+  /** What a person answered for one occurrence: its own answer, else the one for the whole event (RFC 5546's instance over master). */
+  function responseFor(record: EventRecord, person: string, recurrenceId: string): { response?: EventResponse } {
+    const own = record.responses?.find((entry) => entry.person === person && entry.recurrenceId === recurrenceId)
+      ?? record.responses?.find((entry) => entry.person === person && entry.recurrenceId === undefined);
+    return own ? { response: own.response } : {};
   }
 
   /** The event and what the caller may do with it; refuses as not found when they may not see it. */
@@ -258,14 +271,37 @@ export function eventCapabilities(options: {
     return id;
   }
   const exceptionsOf = (series: EventSeries) => [...series.exdates ?? [], ...(series.overrides ?? []).map((override) => override.recurrenceId)];
+  /** Who is invited to one occurrence only. */
+  const extrasOf = (record: EventRecord, recurrenceId: string) => record.occurrences?.find((entry) => entry.recurrenceId === recurrenceId)?.attendees ?? [];
+  /** Everyone invited to one occurrence: to all of the event, or to that one. */
+  const invitedTo = (record: EventRecord, recurrenceId: string) => [...new Set([...record.attendees, ...extrasOf(record, recurrenceId)])];
+  /** An occurrence's time as it is now: changed apart from its series, or as its rule gives it. */
+  function occurrenceTime(series: EventSeries, recurrenceId: string): EventTime {
+    const around = roughly(recurrenceId);
+    return expandSeries(time, series, { from: instant(around - SLACK), to: instant(around + SLACK), viewerZone: "UTC" }).find((occurrence) => occurrence.recurrenceId === recurrenceId)?.time ?? series.time;
+  }
+  /**
+   * What of single occurrences a record keeps once its series' times change: guests and answers of one occurrence are
+   * named by its old start, so they are dropped and said so, never moved silently. `keep` says which stay.
+   */
+  function narrowed(record: EventRecord, keep: (recurrenceId: string) => boolean): { record: EventRecord; dropped: string[] } {
+    const { occurrences: _occurrences, responses: _responses, ...rest } = record;
+    const occurrences = (record.occurrences ?? []).filter((entry) => keep(entry.recurrenceId));
+    const responses = (record.responses ?? []).filter((entry) => entry.recurrenceId === undefined || keep(entry.recurrenceId));
+    const dropped = (record.occurrences ?? []).filter((entry) => !keep(entry.recurrenceId)).map((entry) => entry.recurrenceId);
+    return { record: { ...rest, ...(occurrences.length ? { occurrences } : {}), ...(responses.length ? { responses } : {}) }, dropped };
+  }
   const publish = (context: ExecutionContext, type: string, record: { calendar: string }, data: object) => events.publish(context, type, { calendar: record.calendar, ...data }, { subject: record.calendar });
   /**
    * What invitees are told of a change, worked out before it is kept and told with it (G7, GAT-12): people newly
    * invited, the time changed, the event cancelled. Nothing is told where no notifications module is installed.
    */
-  const tell = async (context: ExecutionContext, kind: InvitationKind, record: EventRecord, recipients: string[], at = record.series.time): Promise<Telling> =>
+  const tell = async (context: ExecutionContext, kind: InvitationKind, record: EventRecord, recipients: string[], at = record.series.time, recurrenceId?: string): Promise<Telling> =>
     !invitations || !recipients.length ? async () => {} : invitations.prepare(context, kind, {
       id: record.id, title: record.title, time: at, repeats: Boolean(record.series.recurrence || record.series.rdates?.length), version: record.version,
+      // For the iTIP object sent by mail: the series, its organizer and who is invited to what is told (G7).
+      series: record.series, organizer: record.createdBy, attendees: recurrenceId ? invitedTo(record, recurrenceId) : record.attendees,
+      ...(recurrenceId ? { recurrenceId } : {}), ...(record.description ? { description: record.description } : {}), ...(record.location ? { location: record.location } : {}),
     }, recipients);
   const both = (left: string[], right: string[]) => left.filter((person) => right.includes(person));
   const without = (left: string[], right: string[]) => left.filter((person) => !right.includes(person));
@@ -398,7 +434,11 @@ export function eventCapabilities(options: {
         const own = reading.find((entry) => entry.calendar.primary && entry.calendar.owner === context.actor.id)?.calendar.color ?? DEFAULT_COLOR;
         for (const record of await repository.invitations(context.workspace, context.actor.id, from, to)) {
           if (seen.has(record.id)) continue;
-          for (const occurrence of occurrencesOf(record, from, to, viewerZone)) occurrences.push(occurrenceView(context, record, occurrence, own, { level: "read", invited: true }));
+          // Someone invited to one occurrence sees that one and no other (G7).
+          const everyOne = record.attendees.includes(context.actor.id);
+          for (const occurrence of occurrencesOf(record, from, to, viewerZone)) {
+            if (everyOne || extrasOf(record, occurrence.recurrenceId).includes(context.actor.id)) occurrences.push(occurrenceView(context, record, occurrence, own, { level: "read", invited: true }));
+          }
         }
       }
       occurrences.sort((left, right) => left.start.localeCompare(right.start) || left.end.localeCompare(right.end) || left.id.localeCompare(right.id));
@@ -476,26 +516,47 @@ export function eventCapabilities(options: {
         if (scope === "following" && recurrenceId === series.time.start) scope = "all";
       }
       if (scope === "this") {
-        const others = fields.filter((field) => field !== "time");
-        if (others.length) invalid(`One occurrence changes only its time here; ${others.join(", ")} change${others.length === 1 ? "s" : ""} with scope all or following.`);
-        if (!changedTime) invalid("Give the occurrence's new time.");
-        const next: EventRecord = { ...before, series: overrideOccurrence(series, { recurrenceId: recurrenceId!, time: changedTime.time }), version: before.version + 1, updatedAt: at };
+        const others = fields.filter((field) => field !== "time" && field !== "attendees");
+        if (others.length) invalid(`One occurrence changes only its time and its guests here; ${others.join(", ")} change${others.length === 1 ? "s" : ""} with scope all or following.`);
+        if (!changedTime && !attendees) invalid("Give the occurrence's new time, or its guests.");
+        const rid = recurrenceId!;
+        const previous = extrasOf(before, rid);
+        let extras = previous;
+        if (attendees) {
+          // Guests of one occurrence are added to it alone; someone invited to every occurrence is taken off them all, with scope all.
+          const missing = before.attendees.filter((person) => !attendees.includes(person));
+          if (missing.length) invalid(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} invited to every occurrence: take them off with scope all.`);
+          extras = attendees.filter((person) => !before.attendees.includes(person));
+        }
+        const nextSeries = changedTime ? overrideOccurrence(series, { recurrenceId: rid, time: changedTime.time }) : series;
+        const occurrences = [...(before.occurrences ?? []).filter((entry) => entry.recurrenceId !== rid), ...(extras.length ? [{ recurrenceId: rid, attendees: extras }] : [])];
+        const { occurrences: _was, ...rest } = before;
+        const next: EventRecord = { ...rest, ...(occurrences.length ? { occurrences } : {}), series: nextSeries, version: before.version + 1, updatedAt: at };
         Object.assign(next, seriesBounds(next.series));
-        const changed = await tell(context, "changed", next, next.attendees, changedTime.time);
+        const when = changedTime?.time ?? occurrenceTime(nextSeries, rid);
+        // Who had this occurrence hears its new time; whoever is new to it is invited to it alone (RFC 5546, RECURRENCE-ID).
+        const changed = changedTime ? await tell(context, "changed", next, [...before.attendees, ...previous.filter((person) => extras.includes(person))], when, rid) : async () => {};
+        const invite = await tell(context, "new", next, extras.filter((person) => !previous.includes(person)), when, rid);
         await repository.atomically(async (store) => {
           await store.putEvent(next);
-          await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: ["time"] });
+          await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: [...changedTime ? ["time"] : [], ...attendees ? ["attendees"] : []] });
           await changed();
+          await invite();
         });
         return { event: await eventView(context, next, reach) };
       }
       if (scope === "following") {
         const id = randomUUID();
         const parts = splitSeries(series, recurrenceId!, `${id}@open-workspace`);
-        const earlier: EventRecord = { ...before, series: parts.before, ...seriesBounds(parts.before), version: before.version + 1, updatedAt: at };
-        const { series: following, dropped } = retimed(parts.following);
+        // Guests and answers of single occurrences stay with the part their occurrence is in; a new time drops the later ones.
+        const split = recurrenceId!;
+        const earlier: EventRecord = { ...narrowed(before, (rid) => rid < split).record, series: parts.before, ...seriesBounds(parts.before), version: before.version + 1, updatedAt: at };
+        const { series: following, dropped: changedOnes } = retimed(parts.following);
+        const moves = JSON.stringify(following.time) !== JSON.stringify(parts.following.time) || recurrence === null;
+        const { record: carried, dropped: lost } = narrowed(before, (rid) => rid >= split && !moves);
+        const dropped = [...new Set([...changedOnes, ...lost.filter((rid) => rid >= split)])];
         const later: EventRecord = {
-          ...details({ ...before, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
+          ...details({ ...carried, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
         // The following occurrences are a new event: who was invited before hears its time changed, whoever is new is invited.
@@ -512,9 +573,12 @@ export function eventCapabilities(options: {
         });
         return { event: await eventView(context, later, reach), ...(dropped.length ? { dropped } : {}) };
       }
-      const { series: next, dropped } = retimed(series);
+      const { series: next, dropped: changedOnes } = retimed(series);
+      const moves = JSON.stringify(next.time) !== JSON.stringify(series.time) || recurrence === null;
+      const { record: remaining, dropped: lost } = narrowed(before, () => !moves);
+      const dropped = [...new Set([...changedOnes, ...lost])];
       const after: EventRecord = {
-        ...details(before), series: next, ...seriesBounds(next), ...(changedTime ? (changedTime.defaults.length ? { defaults: changedTime.defaults } : {}) : {}),
+        ...details(remaining), series: next, ...seriesBounds(next), ...(changedTime ? (changedTime.defaults.length ? { defaults: changedTime.defaults } : {}) : {}),
         version: before.version + 1, updatedAt: at,
       };
       if (changedTime && !changedTime.defaults.length) delete after.defaults;
@@ -541,12 +605,19 @@ export function eventCapabilities(options: {
       if (scope === "following" && recurrenceId === series.time.start) scope = "all";
       if (scope === "all") {
         const cancelled = await tell(context, "cancelled", record, record.attendees);
+        // Whoever was invited to one occurrence alone hears that occurrence is cancelled.
+        const alone: Telling[] = [];
+        for (const entry of record.occurrences ?? []) {
+          alone.push(await tell(context, "cancelled", record, entry.attendees.filter((person) => !record.attendees.includes(person)), occurrenceTime(series, entry.recurrenceId), entry.recurrenceId));
+        }
         await repository.atomically(async (store) => {
           await store.removeEvent(context.workspace, record.id);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
           // An invitation nobody read yet is taken back; the cancellation is told instead.
           if (invitations && record.attendees.length) await invitations.withdraw(context, record.id);
+          for (const entry of record.occurrences ?? []) await invitations?.withdraw(context, record.id, entry.recurrenceId);
           await cancelled();
+          for (const telling of alone) await telling();
         });
         await access.authorization?.forget(context.workspace, "calendar.event", [record.id]);
         return { deleted: true };
@@ -555,12 +626,62 @@ export function eventCapabilities(options: {
         ? { ...series, exdates: [...new Set([...series.exdates ?? [], recurrenceId!])], overrides: (series.overrides ?? []).filter((override) => override.recurrenceId !== recurrenceId) }
         : splitSeries(series, recurrenceId!, `${randomUUID()}@open-workspace`).before;
       if (next.overrides && !next.overrides.length) delete next.overrides;
-      const after: EventRecord = { ...record, series: next, ...seriesBounds(next), version: record.version + 1, updatedAt: now() };
+      const rid = recurrenceId!;
+      // Guests and answers of the occurrences taken out go with them.
+      const gone = (id: string) => scope === "this" ? id === rid : id >= rid;
+      const after: EventRecord = { ...narrowed(record, (id) => !gone(id)).record, series: next, ...seriesBounds(next), version: record.version + 1, updatedAt: now() };
+      // One occurrence cancelled: everyone invited to it hears of that occurrence alone, with a CANCEL that names it (RFC 5546).
+      const cancelled = scope === "this" ? await tell(context, "cancelled", { ...record, version: after.version }, invitedTo(record, rid), occurrenceTime(series, rid), rid) : async () => {};
       await repository.atomically(async (store) => {
         await store.putEvent(after);
         await publish(context, calendarEvents.eventDeleted.type, after, { event: after.id, version: after.version, scope, recurrenceId });
+        if (scope === "this" && extrasOf(record, rid).length) await invitations?.withdraw(context, record.id, rid);
+        await cancelled();
       });
       return { deleted: false, event: await eventView(context, after, reach) };
+    }),
+    capability<{ event?: string; recurrenceId?: string; response?: EventResponse; ics?: string }>(ops.respond, async (input, context) => {
+      let id = input.event, response = input.response, rid: string | undefined;
+      let itipOccurrence: Parameters<typeof occurrenceIdOf>[1] | undefined;
+      let uid: string | undefined;
+      if (input.ics !== undefined) {
+        // A mail program's answer to the invitation it was sent (RFC 5546 REPLY): its attendee must be the caller.
+        const read = readItip(input.ics);
+        if (read.method !== "REPLY") invalid("ics is a reply to an invitation: METHOD:REPLY.");
+        if (read.events.length !== 1) invalid("A reply answers one event or one occurrence: one VEVENT.");
+        const [answer] = read.events;
+        id ??= answer.uid.endsWith("@open-workspace") ? answer.uid.slice(0, -"@open-workspace".length) : invalid("Name the event: its UID was not made here.");
+        const caller = memberships ? (await memberships.people(context.workspace, [context.actor.id]))[0]?.email?.toLowerCase() : undefined;
+        if (!caller) throw new WorkspaceError("not_configured", "The workspace knows no address of yours, so it cannot tell a reply is yours. Answer with response instead.");
+        const mine = answer.attendees.find((attendee) => attendee.address === caller);
+        if (!mine) throw new WorkspaceError("forbidden", "This reply answers for someone else: its ATTENDEE is not your address.");
+        const partstat = { ACCEPTED: "accepted", DECLINED: "declined", TENTATIVE: "tentative" } as const;
+        response = partstat[mine.partstat as keyof typeof partstat] ?? invalid("A reply says ACCEPTED, DECLINED or TENTATIVE in its attendee's PARTSTAT.");
+        itipOccurrence = answer.recurrenceId;
+        uid = answer.uid;
+      }
+      if (!id) invalid("Name the event, or give the reply as ics.");
+      if (!response) invalid("Give the response: accepted, declined or tentative.");
+      const { record, reach } = await reachEvent(context, id);
+      if (uid !== undefined && record.series.uid !== uid) invalid("The reply's UID is not this event's.");
+      if (itipOccurrence) rid = occurrenceOf(record.series, occurrenceIdOf(record.series, itipOccurrence, time));
+      else if (input.recurrenceId !== undefined) rid = occurrenceOf(record.series, input.recurrenceId);
+      const me = context.actor.id;
+      if (rid === undefined && !record.attendees.includes(me)) {
+        if (inviteesOf(record).includes(me)) invalid("You are invited to one occurrence of this event: name it with recurrenceId.");
+        throw new WorkspaceError("forbidden", "Only someone invited answers an invitation, and you are not invited to this event.");
+      }
+      if (rid !== undefined && !invitedTo(record, rid).includes(me)) throw new WorkspaceError("forbidden", "You are not invited to this occurrence.");
+      const answered = await repository.atomically(async (store) => {
+        // Read again inside the change, so that an organizer's change made meanwhile is kept with the answer.
+        const current = await store.event(context.workspace, record.id) ?? record;
+        const responses = [...(current.responses ?? []).filter((entry) => !(entry.person === me && entry.recurrenceId === rid)), { person: me, ...(rid !== undefined ? { recurrenceId: rid } : {}), response: response!, at: now() }];
+        const next: EventRecord = { ...current, responses };
+        await store.putEvent(next);
+        await publish(context, calendarEvents.eventResponded.type, next, { event: next.id, person: me, ...(rid !== undefined ? { recurrenceId: rid } : {}), response });
+        return next;
+      });
+      return { event: await eventView(context, answered, reach), ...(rid !== undefined ? { recurrenceId: rid } : {}), response };
     }),
     capability<{ calendar?: string; ics: string }>(ops.importEvents, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");

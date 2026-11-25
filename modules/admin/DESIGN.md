@@ -43,6 +43,10 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The page (`client/brand.tsx`) wears its draft: the frame's `applyBrand` is given what is typed, so the preview is the interface itself, and the brand the organization has is put back when the page is left. Admin's manifest is where the frame reads the brand from (`AppManifest.brand`).
 - **The company home** (S4) keeps a name, logo, colors and navigation of its own in `modules/sites`, for one page. The organization's brand is for every page: the company home's bar shows the organization's logo where the home has none of its own (`ProductBar`), and its header colors stay the home's where it set them.
 
+## Why can or cannot (EN3)
+
+`admin.access.explain` (`server/access.ts`, ENT-045) asks the authorization service, as the person would be asked, for open, change, download and share, and adds what other modules register with `ACCESS_REASONS`. The authorization module registers the protection above a file, with its setting, and the person's browsers approved for it, waiting, or none (`modules/authorization/server/protection.ts`). A reason of the kinds `protection` and `browser` that refuses holds back open, change and download, never share: protection only adds where content may be opened from to what sharing allows (AUTH-12, decision 0044). Backup and restore shows what a restore invalidated, browsers' approvals for protected files and credentials bound to their keys among it (decision 0045).
+
 ## Interface
 
 Follows the Google Admin console: the left navigation, the cards of the home page, the list and detail pages. To be measured when built.

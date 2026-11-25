@@ -303,6 +303,7 @@ export default {
   "chat.voice.stop": "停止录音",
   "chat.voice.transcribing": "正在生成转写内容…",
   "chat.voice.viewTranscript": "查看转写内容",
+  "chat.why.callsOff": "你的组织已关闭通话。管理员可以在“管理 › 应用”中开启“通话”。",
   "chat.why.direct": "私信仅限两人之间。",
   "chat.why.guest": "访客无法执行此操作。",
   "chat.why.guestsManagers": "只有聊天室管理员可以添加访客。",

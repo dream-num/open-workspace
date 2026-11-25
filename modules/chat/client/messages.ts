@@ -300,6 +300,7 @@ export default {
   "chat.voice.stop": "Stop recording",
   "chat.voice.transcribing": "Writing the transcript…",
   "chat.voice.viewTranscript": "View transcript",
+  "chat.why.callsOff": "Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.",
   "chat.why.direct": "A direct message is between two people.",
   "chat.why.guest": "Guests can't do this.",
   "chat.why.guestsManagers": "Only the space's managers add guests.",

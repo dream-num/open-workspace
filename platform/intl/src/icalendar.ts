@@ -293,3 +293,150 @@ export function exportICalendar(events: CalendarEvent[], options: { productId: s
   }
   return writeICalendar(calendar);
 }
+
+/*
+ * Scheduling messages (iTIP, RFC 5546) for invitations sent by mail (G7). A request, a cancellation or a reply is one
+ * VCALENDAR with its METHOD; an occurrence of a repeating event is named by RECURRENCE-ID in the series' own terms, so
+ * that a mail program changes, cancels or answers that occurrence only. Times are written in the event's own zone,
+ * as everywhere here, and each program shows them on its reader's clock.
+ */
+
+/** Where someone stands with an invitation (RFC 5545, 3.2.12), for the values a person answers with and the one before. */
+export type ItipPartstat = "NEEDS-ACTION" | "ACCEPTED" | "DECLINED" | "TENTATIVE";
+export interface ItipParty { address: string; name?: string; partstat?: ItipPartstat }
+export interface ItipMessage {
+  method: "REQUEST" | "CANCEL" | "REPLY";
+  productId: string;
+  stamp: Instant;
+  series: EventSeries;
+  /** One occurrence only, by the start its rule gave it, in the series' terms. Absent: the whole event. */
+  recurrenceId?: string;
+  /** The time of that occurrence as it is now, which a changed occurrence no longer has from its rule. */
+  time?: EventTime;
+  /** Increases with each change a recipient should take over an earlier one (RFC 5545, 3.8.7.4). */
+  sequence: number;
+  summary?: string;
+  description?: string;
+  location?: string;
+  organizer: ItipParty;
+  attendees: ItipParty[];
+  sourceTimeZone?: string;
+}
+
+const mailto = (address: string) => `mailto:${address}`;
+const partyParams = (party: ItipParty, attendee: boolean, method: ItipMessage["method"]): Record<string, string> => ({
+  ...(party.name ? { CN: party.name.replace(/"/g, "'") } : {}),
+  ...(attendee ? { ROLE: "REQ-PARTICIPANT", PARTSTAT: party.partstat ?? "NEEDS-ACTION", ...(method === "REQUEST" && !party.partstat ? { RSVP: "TRUE" } : {}) } : {}),
+});
+
+/** One scheduling message as iCalendar text: a request, a cancellation or a reply, for a whole event or one occurrence. */
+export function writeItip(message: ItipMessage): string {
+  const { series } = message;
+  const idProperty = (name: string, id: string): CalendarProperty => {
+    const kind = series.time.kind;
+    if (kind === "allDay") return { name, params: { VALUE: "DATE" }, value: compactDate(id) };
+    if (kind === "instant") return { name, params: {}, value: compactInstant(id) };
+    const zone = series.time.kind === "zoned" ? series.time.timeZone : message.sourceTimeZone;
+    return { name, params: zone ? { TZID: zone } : {}, value: compactLocal(id) };
+  };
+  const common = (): CalendarProperty[] => [
+    ...(message.summary !== undefined ? [{ name: "SUMMARY", params: {}, value: escapeText(message.summary) }] : []),
+    ...(message.description ? [{ name: "DESCRIPTION", params: {}, value: escapeText(message.description) }] : []),
+    ...(message.location ? [{ name: "LOCATION", params: {}, value: escapeText(message.location) }] : []),
+    { name: "ORGANIZER", params: partyParams(message.organizer, false, message.method), value: mailto(message.organizer.address) },
+    ...message.attendees.map((party) => ({ name: "ATTENDEE", params: partyParams(party, true, message.method), value: mailto(party.address) })),
+    ...(message.method === "CANCEL" ? [{ name: "STATUS", params: {}, value: "CANCELLED" }] : []),
+  ];
+  const head = (): CalendarProperty[] => [
+    { name: "UID", params: {}, value: series.uid }, { name: "DTSTAMP", params: {}, value: compactInstant(message.stamp) },
+    { name: "SEQUENCE", params: {}, value: String(Math.max(0, Math.floor(message.sequence))) },
+  ];
+  const components: CalendarComponent[] = [];
+  if (message.recurrenceId !== undefined) {
+    components.push({
+      name: "VEVENT", components: [],
+      properties: [...head(), idProperty("RECURRENCE-ID", message.recurrenceId),
+        ...(message.time ? timeProperties(message.time, message.sourceTimeZone) : [idProperty("DTSTART", message.recurrenceId)]), ...common()],
+    });
+  } else {
+    components.push({
+      name: "VEVENT", components: [],
+      properties: [
+        ...head(), ...timeProperties(message.time ?? series.time, message.sourceTimeZone),
+        ...(series.recurrence ? [{ name: "RRULE", params: {}, value: series.recurrence.replace(/^RRULE:/i, "") }] : []),
+        ...(series.exdates ?? []).map((id) => idProperty("EXDATE", id)), ...(series.rdates ?? []).map((id) => idProperty("RDATE", id)), ...common(),
+      ],
+    });
+    // A request for the whole event carries its occurrences changed one by one, each by its RECURRENCE-ID (RFC 5546, 3.2.2).
+    if (message.method === "REQUEST") {
+      for (const override of series.overrides ?? []) {
+        if (!override.time || override.cancelled) continue;
+        components.push({ name: "VEVENT", components: [], properties: [...head(), idProperty("RECURRENCE-ID", override.recurrenceId), ...timeProperties(override.time, message.sourceTimeZone), ...common()] });
+      }
+    }
+  }
+  return writeICalendar({
+    name: "VCALENDAR", components,
+    properties: [{ name: "VERSION", params: {}, value: "2.0" }, { name: "PRODID", params: {}, value: message.productId }, { name: "METHOD", params: {}, value: message.method }],
+  });
+}
+
+/** A date, an instant, or a local time with the zone it was written in, as a RECURRENCE-ID gives it. */
+export type ItipMoment = { date: PlainDate } | { instant: Instant } | { local: LocalDateTime; timeZone?: string };
+export interface ItipEvent {
+  uid: string;
+  sequence?: number;
+  recurrenceId?: ItipMoment;
+  status?: string;
+  organizer?: string;
+  attendees: { address: string; name?: string; partstat?: string }[];
+}
+
+const addressOf = (value: string) => value.trim().replace(/^mailto:/i, "").toLowerCase();
+
+/** Reads a scheduling message: its method and, for each VEVENT, what names it and who answers what. */
+export function readItip(text: string): { method?: string; events: ItipEvent[] } {
+  const calendars = parseICalendar(text);
+  const method = calendars.find((calendar) => calendar.name === "VCALENDAR")?.properties.find((property) => property.name === "METHOD")?.value.trim().toUpperCase();
+  const events: ItipEvent[] = [];
+  for (const component of calendars.flatMap((calendar) => calendar.name === "VCALENDAR" ? calendar.components : [calendar]).filter((entry) => entry.name === "VEVENT")) {
+    const one = (name: string) => component.properties.find((property) => property.name === name);
+    const uid = one("UID")?.value.trim();
+    if (!uid) invalid("A scheduling message names its event by UID, and this one has none.");
+    const recurrence = one("RECURRENCE-ID");
+    let recurrenceId: ItipMoment | undefined;
+    if (recurrence) {
+      const at = moment(recurrence);
+      recurrenceId = at.kind === "date" ? { date: at.date } : at.kind === "instant" ? { instant: at.instant } : { local: at.local, ...(at.tzid ? { timeZone: at.tzid } : {}) };
+    }
+    const sequence = one("SEQUENCE") ? Number(one("SEQUENCE")!.value) : undefined;
+    events.push({
+      uid, ...(sequence !== undefined && Number.isFinite(sequence) ? { sequence } : {}), ...(recurrenceId ? { recurrenceId } : {}),
+      ...(one("STATUS") ? { status: one("STATUS")!.value.trim().toUpperCase() } : {}), ...(one("ORGANIZER") ? { organizer: addressOf(one("ORGANIZER")!.value) } : {}),
+      attendees: component.properties.filter((property) => property.name === "ATTENDEE").map((property) => ({
+        address: addressOf(property.value), ...(property.params.CN ? { name: property.params.CN } : {}), ...(property.params.PARTSTAT ? { partstat: property.params.PARTSTAT.toUpperCase() } : {}),
+      })),
+    });
+  }
+  return { ...(method ? { method } : {}), events };
+}
+
+/**
+ * The occurrence a RECURRENCE-ID names, in the series' own terms: a date for an all-day series, an instant for one in
+ * UTC, else the local time on the series' wall clock. A time written in another zone is the same moment there.
+ */
+export function occurrenceIdOf(series: EventSeries, at: ItipMoment, time: ITimeService): string {
+  const kind = series.time.kind;
+  const toInstant = (local: LocalDateTime, zone: string) => time.toInstant(local, zone, icalendarDstPolicy).instant ?? invalid(`${local} does not exist in ${zone}.`);
+  if (kind === "allDay") return "date" in at ? at.date : "local" in at ? at.local.slice(0, 10) : at.instant.slice(0, 10);
+  if ("date" in at) return invalid("RECURRENCE-ID names a date, and this event's occurrences have times.");
+  if (kind === "instant") {
+    if ("instant" in at) return instant(epochMilliseconds(at.instant));
+    return at.timeZone && time.isZone(at.timeZone) ? instant(epochMilliseconds(toInstant(at.local, at.timeZone))) : invalid("RECURRENCE-ID names a local time, and this event's occurrences are instants.");
+  }
+  const own = series.time.kind === "zoned" ? series.time.timeZone : undefined;
+  if ("instant" in at) return own ? time.toLocal(at.instant, own) : invalid("RECURRENCE-ID names an instant, and this event is on each reader's own clock.");
+  const local = localDateTime(parseLocalDateTime(at.local));
+  if (!own || !at.timeZone || at.timeZone === own || !time.isZone(at.timeZone)) return local;
+  return time.toLocal(toInstant(local, at.timeZone), own);
+}

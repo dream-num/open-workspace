@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { MetricsSettings } from "@open-workspace/server-core/config";
+import type { GatewayAnswer, GatewayStats } from "@open-workspace/server-core/cluster/gateway";
 
 /*
  * Metrics for Prometheus (N7; docs/guides/operations.md, "Metrics"), in its text exposition format 0.0.4, written with
@@ -211,6 +212,125 @@ export function socketCounter(sockets: Gauge) {
     opened(kind: "live" | "collaboration" | "other", socket: NodeJS.EventEmitter) {
       sockets.inc({ kind });
       socket.once("close", () => sockets.dec({ kind }));
+    },
+  };
+}
+
+/**
+ * The collaboration rooms of this process (N7): a room is a document with at least one editor's WebSocket open here,
+ * named by the unit its connection names (`?unitID=`, which the gateway hashes on); a participant is one such
+ * connection, as the Univer Server SDK counts one member per editor. Counts only, never which document or who.
+ */
+export function collaborationRooms(metrics: Metrics) {
+  const rooms = metrics.gauge("workspace_collaboration_rooms", "Documents with at least one editor connected to this process now: its collaboration rooms.");
+  const participants = metrics.gauge("workspace_collaboration_participants", "Editors connected to a document on this process now; over the rooms, the people per room.");
+  const largest = metrics.gauge("workspace_collaboration_room_participants_max", "The most editors connected to one document on this process now.");
+  const sizes = metrics.gauge("workspace_collaboration_rooms_by_participants", "Rooms of this process by how many editors each has now: 1, 2 to 5, 6 to 20, 21 to 50, more.", ["participants"]);
+  const bands = [[1, "1"], [5, "2-5"], [20, "6-20"], [50, "21-50"], [Infinity, "51+"]] as const;
+  const open = new Map<string, number>();
+  const read = () => {
+    let total = 0;
+    let most = 0;
+    const counted = new Map<string, number>(bands.map(([, band]) => [band, 0]));
+    for (const count of open.values()) {
+      total += count;
+      most = Math.max(most, count);
+      const band = bands.find(([upTo]) => count <= upTo)![1];
+      counted.set(band, counted.get(band)! + 1);
+    }
+    rooms.set(undefined, open.size);
+    participants.set(undefined, total);
+    largest.set(undefined, most);
+    for (const [band, count] of counted) sizes.set({ participants: band }, count);
+  };
+  read();
+  metrics.collect(read);
+  return {
+    /** A WebSocket of collaboration opened for `unit`; one that names none is in no room. */
+    opened(unit: string | undefined, socket: NodeJS.EventEmitter) {
+      if (!unit) return;
+      open.set(unit, (open.get(unit) ?? 0) + 1);
+      socket.once("close", () => {
+        const left = (open.get(unit) ?? 1) - 1;
+        if (left > 0) open.set(unit, left); else open.delete(unit);
+      });
+    },
+    /** For the tests: the rooms by their counts. */
+    rooms: () => new Map(open),
+  };
+}
+
+/** What the Univer Server SDK's store is asked to keep of a change, as `commitChangeset` answers it. */
+type Committed = { status: string };
+interface ChangesetStore { commitChangeset(...input: never[]): Promise<Committed> }
+
+/**
+ * The changes of collaboration this process keeps (N7): each change a document's editors or the programs make is kept
+ * by the Univer Server SDK in the database before it is confirmed to anyone. Counted by outcome (its rate is the
+ * changes per second), timed from the SDK's asking to the database's answer (the persistence lag), and those being
+ * kept now. Wraps the SDK's database adapter and changes nothing it does.
+ */
+export function collaborationChanges<T extends object>(metrics: Metrics, adapter: T): T {
+  const changes = metrics.counter("workspace_collaboration_changes_total", "Changes of documents this process kept, by outcome: committed, conflict (another change came first, the editor sends it again) or failed. Its rate is the changes per second.", ["outcome"]);
+  const lag = metrics.histogram("workspace_collaboration_persist_seconds", "How long the database took to keep a change of a document before it was confirmed: the persistence lag.", [], [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5]);
+  const pending = metrics.gauge("workspace_collaboration_changes_in_flight", "Changes of documents being written to the database now.");
+  for (const outcome of ["committed", "conflict", "failed"]) changes.inc({ outcome }, 0);
+  pending.set(undefined, 0);
+  const target = adapter as unknown as ChangesetStore;
+  if (typeof target.commitChangeset !== "function") return adapter;
+  return new Proxy(adapter, {
+    get(object, property) {
+      const value = Reflect.get(object, property, object) as unknown;
+      if (property !== "commitChangeset") return typeof value === "function" ? (value as (...input: unknown[]) => unknown).bind(object) : value;
+      return async (...input: never[]) => {
+        const started = performance.now();
+        pending.inc();
+        try {
+          const result = await target.commitChangeset.apply(object, input);
+          changes.inc({ outcome: result?.status === "committed" ? "committed" : "conflict" });
+          lag.observe(undefined, (performance.now() - started) / 1000);
+          return result;
+        } catch (error) {
+          changes.inc({ outcome: "failed" });
+          throw error;
+        } finally { pending.dec(); }
+      };
+    },
+  });
+}
+
+/**
+ * The gateway's metrics (N7): what it sent on and how it was answered, by the role it went to, and what it holds when
+ * Prometheus scrapes: the processes it sends to, those passed over after a refusal, the WebSockets it joined, how old
+ * its roster is. The gateway is a process of its own with its own listener, as every role's.
+ */
+export function gatewayMetrics(metrics: Metrics, about: { version: string; node?: string }, stats: () => GatewayStats) {
+  metrics.gauge("workspace_info", "The release this process runs, its roles and its machine's id in the cluster.", ["version", "roles", "node"])
+    .set({ version: about.version, roles: "gateway", node: about.node ?? "" }, 1);
+  const ready = metrics.gauge("workspace_ready", "1 while this process takes new work, 0 once it is stopping or has nowhere to send the API's requests.");
+  const requests = metrics.counter("workspace_gateway_requests_total", "Requests the gateway answered, by the role they went to (gateway for its own health) and status; 0 when the client went away first.", ["role", "status"]);
+  const duration = metrics.histogram("workspace_gateway_request_duration_seconds", "How long requests took through the gateway, from their arrival to the end of their answer, by role.", ["role"]);
+  const retries = metrics.counter("workspace_gateway_retries_total", "Requests sent again to another process after one could not take them, by role.", ["role"]);
+  const inFlight = metrics.gauge("workspace_gateway_requests_in_flight", "Requests being answered through the gateway now.");
+  const sockets = metrics.gauge("workspace_gateway_websocket_connections", "WebSocket connections the gateway joined to a process, open now, by role.", ["role"]);
+  const upstreams = metrics.gauge("workspace_gateway_upstreams", "The processes the gateway sends to, by role, and whether each is routable or passed over for now after a refusal.", ["role", "state"]);
+  const age = metrics.gauge("workspace_gateway_roster_age_seconds", "Seconds since the gateway last read the cluster's roster; it reads it every 2 s.");
+  metrics.collect(() => {
+    const now = stats();
+    ready.set(undefined, !now.closing && now.routes.api.routable + now.routes.api.passedOver > 0 ? 1 : 0);
+    inFlight.set(undefined, now.inFlight);
+    for (const role of ["api", "collab"] as const) {
+      sockets.set({ role }, now.sockets[role]);
+      upstreams.set({ role, state: "routable" }, now.routes[role].routable);
+      upstreams.set({ role, state: "passed_over" }, now.routes[role].passedOver);
+    }
+    age.set(undefined, now.rosterReadAt ? Math.max(0, (Date.now() - now.rosterReadAt) / 1000) : -1);
+  });
+  return {
+    answered(answer: GatewayAnswer) {
+      requests.inc({ role: answer.role, status: String(answer.status) });
+      duration.observe({ role: answer.role }, answer.seconds);
+      if (answer.attempts > 1) retries.inc({ role: answer.role }, answer.attempts - 1);
     },
   };
 }

@@ -16,6 +16,8 @@ export interface MsgFixture {
   text?: string;
   html?: string;
   messageId?: string;
+  /** The body as Outlook keeps it in RTF (PidTagRtfCompressed): the stream's bytes, as compressRtf writes them. */
+  rtf?: Uint8Array;
   files?: { name: string; type: string; bytes: Uint8Array; cid?: string }[];
 }
 
@@ -35,6 +37,44 @@ function fileTime(date: Date) {
   const bytes = Buffer.alloc(8);
   bytes.writeBigUInt64LE(BigInt(date.getTime()) * 10_000n + 116_444_736_000_000_000n, 0);
   return bytes;
+}
+
+/**
+ * RTF as a PidTagRtfCompressed stream ([MS-OXRTFCP]), for the tests: compressed ("LZFu") with literals only and its end
+ * reference, or stored as it is ("MELA"). A checksum can be given to make a damaged stream.
+ */
+export function compressRtf(rtf: string | Uint8Array, options: { stored?: boolean; crc?: number } = {}): Uint8Array {
+  const raw = typeof rtf === "string" ? Buffer.from(rtf, "latin1") : Buffer.from(rtf);
+  let data: Buffer;
+  if (options.stored) data = raw;
+  else {
+    const out: number[] = [];
+    // The dictionary starts written up to 207; each literal moves the write position on by one.
+    let write = 207;
+    for (let at = 0; at <= raw.length; at += 8) {
+      const run = [...raw.subarray(at, at + 8)];
+      const control = run.length < 8 ? 1 << run.length : 0;
+      out.push(control, ...run);
+      write = (write + run.length) & 0xfff;
+      if (run.length < 8) { out.push(write >> 4, (write & 0x0f) << 4); break; }
+    }
+    data = Buffer.from(out);
+  }
+  const header = Buffer.alloc(16);
+  header.writeUInt32LE(data.length + 12, 0);
+  header.writeUInt32LE(raw.length, 4);
+  header.writeUInt32LE(options.stored ? 0x414c454d : 0x75465a4c, 8);
+  header.writeUInt32LE(options.crc ?? (options.stored ? 0 : crcOf(data)), 12);
+  return Buffer.concat([header, data]);
+}
+function crcOf(bytes: Uint8Array) {
+  let crc = 0;
+  for (const byte of bytes) {
+    let value = (crc ^ byte) & 0xff;
+    for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    crc = (value ^ (crc >>> 8)) >>> 0;
+  }
+  return crc >>> 0;
 }
 
 /** Writes the .msg's bytes. */
@@ -64,6 +104,7 @@ export async function writeMsg(message: MsgFixture): Promise<Uint8Array> {
   text(0, "5D01", message.from.address);
   if (message.text !== undefined) text(0, "1000", message.text);
   if (message.html !== undefined) stream(0, "__substg1.0_10130102", Buffer.from(message.html, "utf8"));
+  if (message.rtf) stream(0, "__substg1.0_10090102", message.rtf);
   if (message.messageId) text(0, "1035", `<${message.messageId}>`);
 
   [...to.map((address) => ({ address, kind: 1 })), ...cc.map((address) => ({ address, kind: 2 }))].forEach((recipient, index) => {

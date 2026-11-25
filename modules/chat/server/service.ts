@@ -6,6 +6,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, mentionsFit, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
+import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -39,6 +40,8 @@ export interface ChatDeps {
   events?: Events;
   /** Whether calls are installed, so that a conversation says whether one can be started from it. */
   calls?: boolean;
+  /** Whether calls can be started for the context's organization now (the calls port's `available`): turned off, they are refused with the reason. */
+  callsAvailable?(context: ExecutionContext): Promise<Availability>;
   /** The models, where they are installed: what makes a voice message's transcript (VOI-033). Without them there is none. */
   models?: ModelService;
   /** Told when work that goes on after an answer fails, a transcript among it. */
@@ -118,8 +121,13 @@ export function createChat(deps: ChatDeps) {
   function must(permission: Permission) {
     if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);
   }
+  /** Whether a call can be started here: not installed, installed, or what the calls port says of the organization now. */
+  async function callsFor(context: ExecutionContext): Promise<boolean | Availability> {
+    if (!deps.calls) return false;
+    return await deps.callsAvailable?.(context) ?? true;
+  }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
-    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), Boolean(deps.calls), (await settings.voice(context.workspace)).messages);
+    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), await callsFor(context), (await settings.voice(context.workspace)).messages);
   }
   const room = (conversation: StoredConversation) => {
     if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
@@ -152,7 +160,7 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
-    const [unread, guests, history, voice] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace), settings.voice(workspace)]);
+    const [unread, guests, history, voice, calls] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace), settings.voice(workspace), callsFor(context)]);
     const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
     const everyone = new Set(memberLists.flat());
     const roles = await rolesOf(workspace, [...everyone]);
@@ -184,7 +192,7 @@ export function createChat(deps: ChatDeps) {
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, Boolean(deps.calls), voice.messages), history,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages), history,
         voiceMessageSeconds: voice.maxSeconds,
       });
     }

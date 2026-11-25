@@ -73,6 +73,8 @@ test("one machine keeps the bus in memory; machines that share one name its Valk
   assert.deepEqual(readConfig({ WORKSPACE_BUS: "rediss://:pw@a:7000, rediss://:pw@b:7001" }).bus, { kind: "redis", urls: ["rediss://:pw@a:7000", "rediss://:pw@b:7001"] });
   for (const wrong of ["http://user:secret@valkey:6379", "valkey:6379 secret", "redis://"]) {
     assert.throws(() => readConfig({ WORKSPACE_BUS: wrong }), (error: unknown) => error instanceof Error && /WORKSPACE_BUS/.test(error.message) && !error.message.includes("secret"));
+  }
+});
 
 /* The roles of a process (N5): one process each, or several together, of those the machine joined for. */
 

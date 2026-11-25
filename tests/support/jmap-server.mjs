@@ -32,6 +32,9 @@
 // keeps it until each is done. Its queue says more than the submission: a "defer" recipient was tried twice and
 // failed for now, with the next try due; an "expire" recipient, which the submission still shows as waiting, has
 // failed for good after its tries ran out.
+// For drafts, labels, archive and the Trash (E2's second part) each account keeps its own mailboxes: Inbox, Drafts,
+// Sent, Deleted Items (role trash) and Junk Mail (role junk) as Stalwart makes them, and those Mailbox/set makes,
+// renames and destroys, each with how many messages it holds and how many are unread.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -121,7 +124,10 @@ function session(who) {
   };
 }
 
-const MAILBOXES = [{ id: "inbox", name: "Inbox", role: "inbox" }, { id: "drafts", name: "Drafts", role: "drafts" }, { id: "sent", name: "Sent", role: "sent" }];
+const MAILBOXES = [{ id: "inbox", name: "Inbox", role: "inbox" }, { id: "drafts", name: "Drafts", role: "drafts" }, { id: "sent", name: "Sent", role: "sent" },
+  { id: "trash", name: "Deleted Items", role: "trash" }, { id: "junk", name: "Junk Mail", role: "junk" }];
+/** An account's mailboxes: Stalwart's own, and those made since. */
+const mailboxesOf = (account) => { account.mailboxes ??= MAILBOXES.map((box) => ({ ...box })); return account.mailboxes; };
 const addresses = (list) => (list ?? []).map((entry) => String(entry.email).toLowerCase());
 const domainOf = (address) => address.slice(address.lastIndexOf("@") + 1);
 const relayAllowed = () => state.relay.trim() !== "false";
@@ -343,7 +349,38 @@ function run(name, args, who, responses, created) {
   if (!account) return ["error", { type: "accountNotFound" }];
   const own = account === who.account;
   switch (name) {
-    case "Mailbox/get": return { accountId: account.id, list: MAILBOXES.map((box) => ({ ...box, totalEmails: account.emails.filter((email) => email.mailboxIds[box.id]).length, unreadEmails: account.emails.filter((email) => email.mailboxIds[box.id] && !email.keywords.$seen).length })), notFound: [], state: "1" };
+    case "Mailbox/get": return { accountId: account.id, list: mailboxesOf(account).map((box) => ({ ...box, role: box.role ?? null, totalEmails: account.emails.filter((email) => email.mailboxIds[box.id]).length, unreadEmails: account.emails.filter((email) => email.mailboxIds[box.id] && !email.keywords.$seen).length })), notFound: [], state: "1" };
+    case "Mailbox/set": {
+      // RFC 8621, section 2.5: made with a name and maybe a role, renamed, and destroyed only empty unless asked otherwise.
+      const boxes = mailboxesOf(account);
+      const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {}, destroyed: [], notDestroyed: {} };
+      for (const [key, value] of Object.entries(args.create ?? {})) {
+        const name = String(value.name ?? "").trim();
+        if (!name) { out.notCreated[key] = { type: "invalidProperties", properties: ["name"] }; continue; }
+        if (boxes.some((box) => box.name.toLowerCase() === name.toLowerCase())) { out.notCreated[key] = { type: "invalidProperties", description: "A mailbox of that name exists." }; continue; }
+        if (value.role && boxes.some((box) => box.role === value.role)) { out.notCreated[key] = { type: "invalidProperties", description: "A mailbox has that role." }; continue; }
+        const box = { id: id("x"), name, role: value.role ?? null };
+        boxes.push(box);
+        out.created[key] = { id: box.id };
+      }
+      for (const [boxId, patch] of Object.entries(args.update ?? {})) {
+        const box = boxes.find((entry) => entry.id === boxId);
+        if (!box) { out.notUpdated[boxId] = { type: "notFound" }; continue; }
+        if (patch.name !== undefined) box.name = String(patch.name);
+        out.updated[boxId] = null;
+      }
+      for (const gone of args.destroy ?? []) {
+        const box = boxes.find((entry) => entry.id === gone);
+        if (!box) { out.notDestroyed[gone] = { type: "notFound" }; continue; }
+        const inside = account.emails.filter((email) => email.mailboxIds[gone]);
+        if (inside.length && !args.onDestroyRemoveEmails) { out.notDestroyed[gone] = { type: "mailboxHasEmail" }; continue; }
+        account.emails = account.emails.filter((email) => !email.mailboxIds[gone]);
+        account.mailboxes = boxes.filter((entry) => entry.id !== gone);
+        out.destroyed.push(gone);
+      }
+      save();
+      return out;
+    }
     case "Identity/get": {
       const made = state.identities.filter((identity) => identity.accountId === account.id);
       return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: "1" };

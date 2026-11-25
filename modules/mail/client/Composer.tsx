@@ -21,7 +21,14 @@ import type { Draft } from "./drafts";
  * message carries only its title and link (MAIL-050, MAIL-051), and the composer says which recipients cannot open
  * it, with Share to let them in through Drive. A message forwarded as an
  * attachment is listed as a file and sent whole (MAIL-040).
+ *
+ * E2: where the mailbox's provider keeps drafts, what is written goes into the mailbox's Drafts as one types, a moment
+ * after the last change, as Gmail's does, and the bar says "Saving…" and "Draft saved". A file goes up once and is then
+ * named by its blobId. Sent, the draft leaves the Drafts; discarded, it is thrown away there.
  */
+
+/** How long after the last change a draft is saved: Gmail saves while one writes, a moment after typing stops. */
+const SAVE_AFTER_MS = 1500;
 
 /** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
 function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
@@ -56,6 +63,55 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
   onChange: (draft: Draft) => void; onClose: (keep: boolean) => void; onSent: (outcome: SendOutcome) => void;
   recipients: (text: string) => string[];
 }) {
+  // E2: whether this mailbox's provider keeps drafts, and how the last save went.
+  const keeps = mailbox.abilities?.some((entry) => entry.ability === "drafts" && entry.available) ?? false;
+  const [saved, setSaved] = useState<"saving" | "saved" | { problem: string }>();
+  const latest = useRef(draft);
+  latest.current = draft;
+  const saving = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
+  // Once it is being sent or thrown away, nothing saves it again.
+  const done = useRef(false);
+  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.id);
+  /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
+  const save = () => {
+    saving.current = saving.current.catch(() => undefined).then(async () => {
+      const now = latest.current;
+      if (!keeps || done.current || !written(now)) return now;
+      setSaved("saving");
+      try {
+        const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
+        const answer = await mailApi.saveDraft({
+          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: now.text,
+          attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
+          ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
+        });
+        // The files that went up are named by their blobId from now on, in the order they were given.
+        const kept = new Set(now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []));
+        const fresh = answer.draft.attachments.filter((file) => !kept.has(file.blobId));
+        const current = latest.current;
+        const next: Draft = { ...current, id: answer.draft.id, attachments: current.attachments.map((file) => {
+          const at = pending.indexOf(file);
+          return at >= 0 && fresh[at] ? { ...file, blobId: fresh[at].blobId } : file;
+        }) };
+        latest.current = next;
+        onChange(next);
+        setSaved("saved");
+        return next;
+      } catch (failure) {
+        setSaved({ problem: errorText(failure) });
+        return now;
+      }
+    });
+    return saving.current;
+  };
+  const changed = `${draft.to}|${draft.cc}|${draft.bcc}|${draft.subject}|${draft.text}|${draft.attachments.map((file) => `${file.name}:${file.size}`).join(",")}`;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (!keeps) return;
+    const timer = window.setTimeout(() => void save(), SAVE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [changed, keeps]);
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -106,18 +162,26 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     setProblem("");
     // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
     const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
+    // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
+    // waits for a save under way, so that the draft it names is the one in the Drafts.
+    const kept = draft.mode === "draft" ? await save() : await saving.current.catch(() => undefined);
+    done.current = true;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
       text: links.length ? `${draft.text.replace(/\s+$/, "")}\n\n${links.join("\n\n")}\n` : draft.text,
-      attachments: draft.attachments.map(({ name, type, content }) => ({ name, type, content })),
+      // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
+      attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
       ...(draft.messages?.length ? { messages: draft.messages.map((entry) => entry.id) } : {}),
+      ...(latest.current.id ? { draft: latest.current.id, keep: draft.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
     };
     try {
-      const outcome = draft.mode === "new" ? await mailApi.send(message)
+      const outcome = draft.mode === "draft" && kept?.id ? await mailApi.sendDraft(draft.from, kept.id, draft.send)
+        : draft.mode === "new" || draft.mode === "draft" ? await mailApi.send(message)
         : draft.mode === "forward" ? await mailApi.forward({ ...message, message: draft.message! })
         : await mailApi.reply({ ...message, message: draft.message!, all: draft.mode === "replyAll" });
       onSent(outcome);
     } catch (failure) {
+      done.current = false;
       const code = (failure as { code?: string }).code;
       // Not answered in time: the same send id is kept, so trying again looks for the message before sending it.
       setRetry(code === "unavailable");
@@ -131,7 +195,7 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     <header className="ml-composer-bar">
       <h2>{title}</h2>
       <button type="button" onClick={() => setSmall(!small)} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
-      <button type="button" onClick={() => onClose(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
+      <button type="button" onClick={() => { void save(); onClose(true); }} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output></div>
@@ -186,7 +250,13 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
         <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
         <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
         <span className="ml-toolbar-gap"/>
-        <button type="button" className="ml-round" onClick={() => onClose(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
+        {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
+        <button type="button" className="ml-round" onClick={() => {
+          // Discarded, the draft is thrown away in the Drafts too, once any save under way is done.
+          done.current = true;
+          void saving.current.then(() => latest.current.id ? mailApi.discardDraft(latest.current.from, latest.current.id) : undefined).catch(() => undefined);
+          onClose(false);
+        }} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
       </footer>
     </form>}
     {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {

@@ -30,6 +30,8 @@ Proves: MAT-02; MAT-04's switching.
 
 As built: steps 2 to 6, with the search of step 3 for Stalwart (other providers declare what they cannot answer, E3). Step 1 was not done: Gmail's screens could not be captured where E2 was built, so Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Drafts are kept in the page per mailbox, not in the provider's Drafts (DESIGN.md, "Open").
 
+Then, what the first part left: drafts kept in the provider's Drafts (`mail.draft.*`), each folder's and label's counts, Gmail's labels, Archive, Delete to the Trash and Move to Inbox, and new mail shown in an open Web Mail through the live channel (`mail.mailbox.watch`, `mail.message.arrived`), on Stalwart and Gmail, with Microsoft 365 short of labels and IMAP short of all but new mail (DESIGN.md, "E2's second part as built"). Checked against the stand-ins of tests/support; the browser test (tests/mail-folders.spec.ts) is written and not run where it was built. Step 1 is still not done: Gmail's screens could not be captured there either.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

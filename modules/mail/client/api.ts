@@ -1,6 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress, MailStatus, MailSummary, SendOutcome, SharedMailbox,
+  DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailDraft, MailFolderList, MailLabel, MailMove, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress,
+  MailStatus, MailSummary, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SearchQuery } from "./search";
 
@@ -15,6 +16,14 @@ export interface Outgoing {
   mailbox: string; send: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; attachments: { name: string; type: string; content: string }[];
   /** E4: messages of the mailbox attached whole, as .eml files. */
   messages?: string[];
+  /** E2: the draft kept at the provider it was written in, which goes once it is sent, and which of its files to send. */
+  draft?: string;
+  keep?: string[];
+}
+/** E2: what a draft holds as it is saved; files without content are the draft's own, kept by blobId. */
+export interface DraftSave {
+  mailbox: string; draft?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string;
+  attachments: { name: string; type: string; content: string }[]; keep: string[]; reply?: string;
 }
 /** E4: what became of each recipient of a sent message, or why nothing is known. */
 export interface DeliveryAnswer { mailbox: string; available: boolean; reason?: string; recipients: DeliveryRecord[] }
@@ -25,7 +34,7 @@ export const PAGE_SIZE = 50;
 export const mailApi = {
   status: () => callCapability<MailStatus>("mail.status.get"),
   mailboxes: async () => (await callCapability<{ mailboxes: Mailbox[] }>("mail.mailbox.list")).mailboxes,
-  search: (mailbox: string, query: SearchQuery & { folder?: MailFolder }, position = 0) =>
+  search: (mailbox: string, query: SearchQuery & { folder?: MailFolder; label?: string }, position = 0) =>
     callCapability<MailPageAnswer>("mail.message.search", { mailbox, ...query, limit: PAGE_SIZE, position }),
   thread: (mailbox: string, message: string) => callCapability<ThreadAnswer>("mail.thread.get", { mailbox, message }),
   mark: (mailbox: string, messages: string[], seen: boolean) => callCapability("mail.message.mark", { mailbox, messages, seen }),
@@ -52,6 +61,18 @@ export const mailApi = {
     (await callCapability<{ images: RemoteImage[] }>("mail.remote.get", { mailbox, message, ...(attachment ? { attachment } : {}) })).images,
   delivery: (mailbox: string, message: string) => callCapability<DeliveryAnswer>("mail.delivery.get", { mailbox, message }),
   cardCheck: (mailbox: string, file: string, recipients: string[]) => callCapability<MailCardCheck>("mail.card.check", { mailbox, file, recipients }),
+  // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
+  saveDraft: (input: DraftSave) => callCapability<{ draft: MailDraft }>("mail.draft.save", input),
+  draft: (mailbox: string, draft: string) => callCapability<{ draft: MailDraft }>("mail.draft.get", { mailbox, draft }),
+  sendDraft: (mailbox: string, draft: string, send: string) => callCapability<SendOutcome>("mail.draft.send", { mailbox, draft, send }),
+  discardDraft: (mailbox: string, draft: string) => callCapability("mail.draft.discard", { mailbox, draft }),
+  folders: (mailbox: string) => callCapability<MailFolderList>("mail.folder.list", { mailbox }),
+  createLabel: (mailbox: string, name: string) => callCapability<{ label: MailLabel }>("mail.label.create", { mailbox, name }),
+  renameLabel: (mailbox: string, label: string, name: string) => callCapability<{ label: MailLabel }>("mail.label.rename", { mailbox, label, name }),
+  deleteLabel: (mailbox: string, label: string) => callCapability("mail.label.delete", { mailbox, label }),
+  label: (mailbox: string, messages: string[], change: { add?: string[]; remove?: string[] }) => callCapability("mail.message.label", { mailbox, messages, ...change }),
+  move: (mailbox: string, messages: string[], to: MailMove) => callCapability("mail.message.move", { mailbox, messages, to }),
+  watch: (mailbox: string) => callCapability<{ until: number; every: number }>("mail.mailbox.watch", { mailbox }),
   deliverySearch: (input: { from?: string; recipient?: string; messageId?: string; after?: number; before?: number }) =>
     callCapability<{ sends: MailDelivery[]; keptDays: number }>("mail.admin.delivery.search", input),
 };

@@ -4,7 +4,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
   cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
-  type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
+  type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
+  type MailDraft, type MailFolderList, type MailLabel, type MailMove,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
   type DeliveryRecord, type MailCard, type ReportedDelivery, type MailCardCheck, type MailDelivery, type MailPreview,
 } from "@open-workspace/mail-contracts";
@@ -51,8 +52,24 @@ export interface SendInput {
   attachments?: { name: string; type?: string; content: string }[];
   /** E4: messages of the same mailbox to attach whole, each as an .eml file (MAIL-040). */
   messages?: string[];
+  /** E2: the draft the message was written in: its files are attached (those `keep` names, or all), and it is discarded once sent. */
+  draft?: string;
+  keep?: string[];
 }
 export interface ReplyInput extends SendInput { message: string; all?: boolean }
+/** What a draft holds as a person writes it (MAIL-023): recipients not yet whole addresses are left out of it. */
+export interface DraftInput {
+  mailbox: string;
+  draft?: string;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  text?: string;
+  attachments?: SendInput["attachments"];
+  keep?: string[];
+  reply?: string;
+}
 export interface ForwardInput extends SendInput { message: string }
 
 const normalized = (list: string[] | undefined) => [...new Set((list ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean))];
@@ -80,6 +97,12 @@ interface AttachedMessage {
   attachments: (MailAttachment & { part: string; bytes: Uint8Array })[];
 }
 const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).toLowerCase();
+/** A label's name: 1 to 200 characters, its spaces run together and none at either end. */
+function labelName(name: string) {
+  const clean = name.replace(/\s+/g, " ").trim();
+  if (!clean || clean.length > 200) throw new WorkspaceError("invalid_input", "A label's name is 1 to 200 characters.");
+  return clean;
+}
 
 export function createMail(deps: {
   settings: MailSettings;
@@ -100,6 +123,8 @@ export function createMail(deps: {
   origin?: () => string | undefined;
   /** E4: how the workspace fetches a remote picture a reader asked for (MAIL-060); tests give their own. */
   fetchRemote?: RemoteFetch;
+  /** E2: how often a watched inbox is looked at for new mail; tests give their own. */
+  watchEveryMs?: number;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
@@ -311,9 +336,14 @@ export function createMail(deps: {
       throw error;
     }
     await repository.updateSend({ ...record, state: outcome.state, outcome, updatedAt: now() });
+    // E2: the draft it was written in goes once it went (MAIL-023); one gone already is not an error.
+    const draft = input.draft && outcome.state !== "refused" ? input.draft : undefined;
+    if (draft) await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, draft).catch(() => undefined);
     await deps.events?.publish(context, "mail.message.sent", {
       mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind === "shared",
+      ...(draft ? { draft } : {}),
     }, { subject: from });
+    if (draft) await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft, state: "sent" }, { subject: from });
     // E4: what the mail server said of each recipient, where it says anything (MAIL-030, MAIL-032).
     if (providerFor(target.mailbox.provider).abilities.deliveryStatus) {
       const reported = reportedOf(outcome);
@@ -329,6 +359,80 @@ export function createMail(deps: {
       }).catch(() => undefined);
     }
     return outcome;
+  }
+
+  // --- E2: drafts, labels, archive and the Trash, counts, new mail (MAIL-023) ----------------------------------------
+
+  /** Why a provider cannot do something, as it declares it (COM-08). */
+  const reasonOf = (kind: MailProviderKind, ability: MailAbility) => REASONS[kind]?.[ability] ?? (kind === "stalwart" ? "Stalwart does not offer it." : "This provider does not offer it.");
+  /** What a provider does for an ability, or `unsupported` with why where it does not. */
+  function able<K extends "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
+    const found = providerFor(mailbox.provider);
+    const run = found[method];
+    if (!found.abilities[ability] || !run) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, ability)}`);
+    return (run as (...args: unknown[]) => unknown).bind(found) as NonNullable<MailProvider[K]>;
+  }
+  /** A send given an id that already went answers its outcome again, before anything it names is read (MAIL-021). */
+  async function sentAlready(context: ExecutionContext, send: string | undefined) {
+    const kept = send?.trim() ? await repository.send(context.workspace, send.trim()) : undefined;
+    return kept?.outcome && kept.user === context.actor.id ? kept.outcome : undefined;
+  }
+  /** A draft of the mailbox, read with the caller's right to it; a message that is not a draft is not one. */
+  async function draftOf(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string): Promise<MailDraft> {
+    const message = await original(context, mailbox, access, id);
+    if (!message.draft) throw new WorkspaceError("not_found", `The message ${id} is not a draft. mail.message.search with folder drafts lists the drafts.`);
+    return {
+      id: message.id, from: message.from || mailbox.address, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, text: message.text, attachments: message.attachments,
+      ...(message.inReplyTo[0] ? { inReplyTo: message.inReplyTo[0] } : {}), ...(message.references.length ? { references: message.references } : {}), savedAt: message.receivedAt,
+    };
+  }
+  /** The files of the draft a message is sent from: those `keep` names, or all of them. */
+  async function draftFiles(context: ExecutionContext, target: { mailbox: Mailbox; access: MailboxAccess }, input: SendInput): Promise<MailAttachment[]> {
+    if (!input.draft) return [];
+    const draft = await draftOf(context, target.mailbox, target.access, input.draft);
+    return draft.attachments.filter((file) => !input.keep || input.keep.includes(file.blobId));
+  }
+  const valid = (list: string[] | undefined) => normalized(list).filter((entry) => ADDRESS.test(entry));
+
+  /** Watched inboxes (E2): each looked at for new mail while someone keeps watching it, by workspace and address. */
+  interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; timer?: ReturnType<typeof setInterval> }
+  const watches = new Map<string, Watch>();
+  /** How long one call of mail.mailbox.watch keeps a mailbox watched; Web Mail calls it again before then. */
+  const WATCH_MS = 5 * 60_000;
+  /** How often a watched inbox is looked at (modules/mail/DESIGN.md, "Open"). */
+  const LOOK_MS = deps.watchEveryMs ?? 15_000;
+  function unwatch(key: string) {
+    const watch = watches.get(key);
+    if (watch?.timer) clearInterval(watch.timer);
+    watches.delete(key);
+  }
+  /**
+   * Looks at a watched inbox once: the messages there that were not before and came no earlier than the newest seen
+   * are new, and published as mail.message.arrived. The first look only learns what is there. Whoever watches is
+   * asked again each time whether they may read it, so access taken away stops the watch.
+   */
+  async function look(key: string) {
+    const watch = watches.get(key);
+    if (!watch || watch.busy) return;
+    if (now() > watch.until) return unwatch(key);
+    watch.busy = true;
+    try {
+      const { mailbox, access } = await use(watch.context, watch.address);
+      const page = await providerFor(mailbox.provider).search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
+      if (watch.known) {
+        const fresh = page.messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
+        if (fresh.length) {
+          await deps.events?.publish(watch.context, "mail.message.arrived", { mailbox: mailbox.address, messages: fresh.map((message) => message.id) }, { subject: mailbox.address });
+        }
+      }
+      watch.known = new Set([...page.messages.map((message) => message.id), ...[...watch.known ?? []].slice(-200)]);
+      watch.newest = Math.max(watch.newest, ...page.messages.map((message) => message.receivedAt));
+    } catch (error) {
+      // One who may no longer read it, or a mailbox gone, ends the watch; a mail server that does not answer is asked again.
+      if (error instanceof WorkspaceError && ["forbidden", "not_found", "not_configured", "precondition_failed"].includes(error.code)) unwatch(key);
+    } finally {
+      watch.busy = false;
+    }
   }
 
   // --- E4: delivery records (MAIL-030, MAIL-031) ---------------------------------------------------------------------
@@ -546,6 +650,7 @@ export function createMail(deps: {
       const unavailable = (mailbox.conditions ?? []).filter((state) => !state.available && input[state.condition] !== undefined && input[state.condition] !== "");
       if (unavailable.length) throw new WorkspaceError("unsupported", unavailable.map((state) => `${state.condition}: ${state.reason}`).join(" "));
       if (input.after !== undefined && input.before !== undefined && input.after >= input.before) throw new WorkspaceError("invalid_input", "after comes before before.");
+      if (input.label && !providerFor(mailbox.provider).abilities.labels) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, "labels")}`);
       const { mailbox: _mailbox, ...query } = input;
       // The inbox unless another folder is named, for every provider alike.
       return { mailbox: mailbox.address, ...await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: query.folder ?? "inbox", limit: Math.min(Math.max(input.limit ?? 50, 1), 100) }) };
@@ -697,15 +802,21 @@ export function createMail(deps: {
 
     async send(context: ExecutionContext, input: SendInput): Promise<SendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
+      // A message written in a draft that went already answers its first outcome: its draft is gone by now.
+      const again = input.draft ? await sentAlready(context, input.send) : undefined;
+      if (again) return again;
       return deliver(context, "mail.message.send", "new", target, input, {
         to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
-        attachments: [...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+        attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
 
     /** Answers a message: its sender, or with `all` everyone on it but the mailbox itself, quoting it. */
     async reply(context: ExecutionContext, input: ReplyInput): Promise<SendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
+      // A message written in a draft that went already answers its first outcome: its draft is gone by now.
+      const again = input.draft ? await sentAlready(context, input.send) : undefined;
+      if (again) return again;
       const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
       const message = await original(context, target.mailbox, reading, input.message);
       const self = target.mailbox.address;
@@ -718,22 +829,156 @@ export function createMail(deps: {
         to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
         text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
         ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
-        attachments: [...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+        attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
 
     /** Forwards a message with its files to others, under what the caller writes. */
     async forward(context: ExecutionContext, input: ForwardInput): Promise<SendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
+      // A message written in a draft that went already answers its first outcome: its draft is gone by now.
+      const again = input.draft ? await sentAlready(context, input.send) : undefined;
+      if (again) return again;
       const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
       const message = await original(context, target.mailbox, reading, input.message);
       const header = ["---------- Forwarded message ---------", `From: ${message.from}`, `Date: ${new Date(message.receivedAt).toUTCString()}`, `Subject: ${message.subject}`, `To: ${message.to.join(", ")}`, ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : [])];
       return deliver(context, "mail.message.forward", "forward", target, input, {
         to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
         text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
-        attachments: [...message.attachments as MailAttachment[], ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+        attachments: [...message.attachments as MailAttachment[], ...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
+
+    // --- E2: drafts kept at the provider (MAIL-023) ---------------------------------------------------------------
+
+    /**
+     * Writes a draft into the mailbox's Drafts, a new one or in place of `draft`, which goes. Recipients not yet whole
+     * addresses are left out of it; files given are added, and of the draft's own those `keep` names stay (all when
+     * it names none). `reply` names the message a new draft answers, whose conversation it then keeps.
+     */
+    async draftSave(context: ExecutionContext, input: DraftInput): Promise<{ mailbox: string; draft: MailDraft }> {
+      const { mailbox, access } = await use(context, input.mailbox, "sendAs");
+      const save = able(mailbox, "drafts", "saveDraft");
+      const before = input.draft ? await draftOf(context, mailbox, access, input.draft) : undefined;
+      let inReplyTo = before?.inReplyTo;
+      let references = before?.references;
+      if (!before && input.reply) {
+        const answered = await original(context, mailbox, mailbox.rights.read ? access : (await use(context, input.mailbox, "read")).access, input.reply);
+        if (answered.messageId) { inReplyTo = answered.messageId; references = [...answered.references, answered.messageId]; }
+      }
+      const kept = (before?.attachments ?? []).filter((file) => !input.keep || input.keep.includes(file.blobId));
+      const added = files(input.attachments);
+      checkSize([...kept, ...added]);
+      const from = mailbox.address;
+      const fields = { from, to: valid(input.to), cc: valid(input.cc), bcc: valid(input.bcc), subject: input.subject?.trim() ?? "", text: input.text ?? "" };
+      const messageId = `${randomUUID()}@${domainOf(from)}`;
+      const saved = await save(context.workspace, access, { ...fields, messageId, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
+      await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });
+      return { mailbox: from, draft: { id: saved.id, ...fields, attachments: saved.attachments, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), savedAt: now() } };
+    },
+
+    /** A draft as it is opened again to go on writing it. */
+    async draftGet(context: ExecutionContext, input: { mailbox: string; draft: string }): Promise<{ mailbox: string; draft: MailDraft }> {
+      const { mailbox, access } = await use(context, input.mailbox, "sendAs");
+      able(mailbox, "drafts", "saveDraft");
+      return { mailbox: mailbox.address, draft: await draftOf(context, mailbox, access, input.draft) };
+    },
+
+    /** Sends a draft as it is, once (MAIL-021), and it leaves the Drafts. A reply draft keeps its conversation. */
+    async draftSend(context: ExecutionContext, input: { mailbox: string; draft: string; send?: string }): Promise<SendOutcome> {
+      const target = await use(context, input.mailbox, "sendAs");
+      able(target.mailbox, "drafts", "discardDraft");
+      const again = await sentAlready(context, input.send);
+      if (again) return again;
+      const draft = await draftOf(context, target.mailbox, target.access, input.draft);
+      return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { mailbox: input.mailbox, ...(input.send ? { send: input.send } : {}), draft: draft.id }, {
+        to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, attachments: draft.attachments,
+        ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}), ...(draft.references?.length ? { references: draft.references } : {}),
+      });
+    },
+
+    async draftDiscard(context: ExecutionContext, input: { mailbox: string; draft: string }) {
+      const { mailbox, access } = await use(context, input.mailbox, "sendAs");
+      await able(mailbox, "drafts", "discardDraft")(context.workspace, access, input.draft);
+      await deps.events?.publish(context, "mail.draft.changed", { mailbox: mailbox.address, draft: input.draft, state: "discarded" }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, draft: input.draft, discarded: true };
+    },
+
+    // --- E2: folders, labels, archive and the Trash ------------------------------------------------------------
+
+    /** Each folder and label with how many messages it holds and how many are unread, as Gmail's navigation shows them. */
+    async folders(context: ExecutionContext, input: { mailbox: string }): Promise<MailFolderList & { mailbox: string }> {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const found = providerFor(mailbox.provider);
+      if (!found.folders || (!found.abilities.counts && !found.abilities.labels)) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, "counts")}`);
+      return { mailbox: mailbox.address, ...await found.folders(context.workspace, access) };
+    },
+
+    async labelCreate(context: ExecutionContext, input: { mailbox: string; name: string }): Promise<{ mailbox: string; label: MailLabel }> {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const name = labelName(input.name);
+      const label = await able(mailbox, "labels", "createLabel")(context.workspace, access, name);
+      await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: label.id, name: label.name, state: "created" }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, label };
+    },
+
+    async labelRename(context: ExecutionContext, input: { mailbox: string; label: string; name: string }): Promise<{ mailbox: string; label: MailLabel }> {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const label = await able(mailbox, "labels", "renameLabel")(context.workspace, access, input.label, labelName(input.name));
+      await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: label.id, name: label.name, state: "renamed" }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, label };
+    },
+
+    async labelDelete(context: ExecutionContext, input: { mailbox: string; label: string }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      await able(mailbox, "labels", "deleteLabel")(context.workspace, access, input.label);
+      await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: input.label, state: "deleted" }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, label: input.label, deleted: true };
+    },
+
+    /** Puts labels on messages and takes them off, in one step. */
+    async label(context: ExecutionContext, input: { mailbox: string; messages: string[]; add?: string[]; remove?: string[] }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const add = [...new Set(input.add ?? [])];
+      const remove = [...new Set(input.remove ?? [])].filter((id) => !add.includes(id));
+      if (!add.length && !remove.length) throw new WorkspaceError("invalid_input", "Name a label to put on (add) or to take off (remove).");
+      const messages = [...new Set(input.messages)];
+      await able(mailbox, "labels", "label")(context.workspace, access, messages, add, remove);
+      await deps.events?.publish(context, "mail.message.labeled", { mailbox: mailbox.address, messages, add, remove }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, messages, add, remove };
+    },
+
+    /** Archives messages, moves them to the Trash, or back to the inbox (Gmail's Archive, Delete and Move to Inbox). */
+    async move(context: ExecutionContext, input: { mailbox: string; messages: string[]; to: MailMove }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const messages = [...new Set(input.messages)];
+      const ability = input.to === "inbox" ? (providerFor(mailbox.provider).abilities.archive ? "archive" : "trash") : input.to;
+      await able(mailbox, ability, "move")(context.workspace, access, messages, input.to);
+      await deps.events?.publish(context, "mail.message.moved", { mailbox: mailbox.address, messages, to: input.to }, { subject: mailbox.address });
+      return { mailbox: mailbox.address, messages, to: input.to };
+    },
+
+    /**
+     * Keeps an inbox watched for new mail for the next five minutes, looking at it now and then every so often; new
+     * mail is published as mail.message.arrived, which the live channel brings to an open Web Mail.
+     */
+    async watch(context: ExecutionContext, input: { mailbox: string }) {
+      const { mailbox } = await use(context, input.mailbox);
+      const key = `${context.workspace}\n${mailbox.address}`;
+      const until = now() + WATCH_MS;
+      const watch = watches.get(key);
+      if (watch) Object.assign(watch, { context, until });
+      else {
+        const made: Watch = { context, address: mailbox.address, until, newest: 0, busy: false };
+        made.timer = setInterval(() => void look(key), LOOK_MS);
+        made.timer.unref?.();
+        watches.set(key, made);
+      }
+      await look(key);
+      return { mailbox: mailbox.address, until, every: Math.round(LOOK_MS / 1000) };
+    },
+    /** Stops every watch, as the server goes away. */
+    stopWatching() { for (const key of [...watches.keys()]) unwatch(key); },
 
     /** The shared mailboxes the caller manages: every one for administrators. */
     async sharedList(context: ExecutionContext): Promise<SharedMailbox[]> {

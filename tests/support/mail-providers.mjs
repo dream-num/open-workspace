@@ -8,9 +8,12 @@
 // - Google: GET /google/authorize signs in whoever POST /control/next named for "gmail" (else ada@gmail.test) at once
 //   and sends the browser back with a code; POST /google/token takes the code with its PKCE verifier and the client's
 //   secret (CLIENT_ID, CLIENT_SECRET), and a refresh token unless POST /control/revoke ended the grant. The Gmail API
-//   answers /gmail/v1/users/me/{profile, messages, threads, messages/send, messages/batchModify} for the token's person.
+//   answers /gmail/v1/users/me/{profile, messages, threads, messages/send, messages/batchModify} for the token's person,
+//   and (E2's second part) labels with their counts, a message's trash and untrash, and drafts. Its search leaves the
+//   Trash out unless in:trash asks for it, as Gmail's does; labelIds narrows a list to a label.
 // - Microsoft: /microsoft/<tenant>/oauth2/v2.0/{authorize,token} the same way (else ada@contoso.test). Graph answers
-//   /v1.0/me and /v1.0/{me|users/<address>}/{mailFolders, messages, createReply, send, attachments}. A mailbox shared
+//   /v1.0/me and /v1.0/{me|users/<address>}/{mailFolders, messages, createReply, send, attachments}, and (E2's second
+//   part) each well-known folder's counts and a message's move to deleteditems, archive or inbox. A mailbox shared
 //   with someone is read by them; sent as only where it says so: team@contoso.test lets ada@contoso.test read and send
 //   as it, board@contoso.test lets her read only, and Graph refuses her send with ErrorSendAsDenied.
 // - IMAP and SMTP, without TLS on 127.0.0.1: grace@imap.test signs in with "imap-app-password"; mail sent by SMTP to
@@ -58,7 +61,9 @@ const addresses = (value) => [...(value ?? "").matchAll(/[^\s<>,;"]+@[^\s<>,;"]+
 const bodyText = (raw) => { const text = raw.toString("utf8"); const end = text.search(/\r?\n\r?\n/); return end < 0 ? "" : text.slice(end).trim(); };
 
 // --- Gmail ----------------------------------------------------------------------------------------------------------
-const gmail = new Map(); // address -> messages [{ id, threadId, labelIds, internalDate, raw }]
+const gmail = new Map(); // address -> messages [{ id, threadId, labelIds, internalDate, raw, draftId? }]
+const gmailLabels = new Map(); // address -> the person's own labels [{ id, name }]
+const GMAIL_SYSTEM = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED", "IMPORTANT"];
 const gmailBox = (address) => { if (!gmail.has(address)) gmail.set(address, []); return gmail.get(address); };
 function gmailPut(address, raw, labels, threadId) {
   const message = { id: newId("g"), threadId: threadId ?? newId("t"), labelIds: labels, internalDate: String(Date.now()), raw };
@@ -193,9 +198,67 @@ async function gmailApi(request, response, path, url) {
     ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...(format === "metadata" ? { payload: { headers: headers(message) } } : {}),
   });
   if (path === "/profile") return json(response, 200, { emailAddress: me, messagesTotal: box.length });
+  const labels = gmailLabels.get(me) ?? [];
+  gmailLabels.set(me, labels);
+  const counted = (id, name, type) => ({ id, name, type, messagesTotal: box.filter((message) => message.labelIds.includes(id)).length,
+    messagesUnread: box.filter((message) => message.labelIds.includes(id) && message.labelIds.includes("UNREAD")).length });
+  if (path === "/labels" && request.method === "GET") return json(response, 200, { labels: [...GMAIL_SYSTEM.map((id) => ({ id, name: id, type: "system" })), ...labels.map((label) => ({ ...label, type: "user" }))] });
+  if (path === "/labels" && request.method === "POST") {
+    const body = JSON.parse(await readBody(request));
+    if (labels.some((label) => label.name.toLowerCase() === String(body.name).toLowerCase())) return json(response, 409, { error: { code: 409, message: "Label name exists or conflicts" } });
+    const label = { id: `Label_${counter++}`, name: String(body.name) };
+    labels.push(label);
+    return json(response, 200, { ...label, type: "user" });
+  }
+  const oneLabel = /^\/labels\/([^/]+)$/.exec(path);
+  if (oneLabel) {
+    if (GMAIL_SYSTEM.includes(oneLabel[1]) && request.method === "GET") return json(response, 200, counted(oneLabel[1], oneLabel[1], "system"));
+    const label = labels.find((entry) => entry.id === oneLabel[1]);
+    if (!label) return json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
+    if (request.method === "GET") return json(response, 200, counted(label.id, label.name, "user"));
+    if (request.method === "PATCH") {
+      const body = JSON.parse(await readBody(request));
+      if (labels.some((entry) => entry !== label && entry.name.toLowerCase() === String(body.name).toLowerCase())) return json(response, 409, { error: { code: 409, message: "Label name exists or conflicts" } });
+      label.name = String(body.name);
+      return json(response, 200, counted(label.id, label.name, "user"));
+    }
+    if (request.method === "DELETE") {
+      labels.splice(labels.indexOf(label), 1);
+      for (const message of box) message.labelIds = message.labelIds.filter((id) => id !== label.id);
+      return json(response, 204);
+    }
+  }
+  const toTrash = /^\/messages\/([^/]+)\/(trash|untrash)$/.exec(path);
+  if (toTrash && request.method === "POST") {
+    const message = box.find((entry) => entry.id === toTrash[1]);
+    if (!message) return json(response, 404, { error: { code: 404 } });
+    message.labelIds = toTrash[2] === "trash" ? [...new Set([...message.labelIds.filter((id) => id !== "INBOX"), "TRASH"])] : message.labelIds.filter((id) => id !== "TRASH");
+    return json(response, 200, view(message, "minimal"));
+  }
+  if (path === "/drafts" && request.method === "GET") {
+    return json(response, 200, { drafts: box.filter((message) => message.draftId).map((message) => ({ id: message.draftId, message: { id: message.id, threadId: message.threadId } })) });
+  }
+  const oneDraft = /^\/drafts(?:\/([^/]+))?$/.exec(path);
+  if (oneDraft && (request.method === "POST" || request.method === "PUT")) {
+    const body = JSON.parse(await readBody(request));
+    const before = oneDraft[1] && box.find((message) => message.draftId === oneDraft[1]);
+    if (oneDraft[1] && !before) return json(response, 404, { error: { code: 404 } });
+    if (before) box.splice(box.indexOf(before), 1);
+    const message = gmailPut(me, Buffer.from(body.message.raw, "base64url"), ["DRAFT"], body.message.threadId);
+    message.draftId = before ? before.draftId : newId("r");
+    return json(response, 200, { id: message.draftId, message: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } });
+  }
+  if (oneDraft && oneDraft[1] && request.method === "DELETE") {
+    const draft = box.find((message) => message.draftId === oneDraft[1]);
+    if (!draft) return json(response, 404, { error: { code: 404 } });
+    box.splice(box.indexOf(draft), 1);
+    return json(response, 204);
+  }
   if (path === "/messages" && request.method === "GET") {
     const q = url.searchParams.get("q") ?? "";
-    const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT"))).sort((left, right) => Number(right.internalDate) - Number(left.internalDate));
+    const label = url.searchParams.get("labelIds");
+    const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT")) && (q.includes("in:trash") || !message.labelIds.includes("TRASH"))
+      && (!label || message.labelIds.includes(label))).sort((left, right) => Number(right.internalDate) - Number(left.internalDate));
     const start = Number(url.searchParams.get("pageToken") ?? 0);
     const size = Number(url.searchParams.get("maxResults") ?? 100);
     const page = found.slice(start, start + size);
@@ -241,9 +304,12 @@ async function graphApi(request, response, path, url) {
   const rest = scoped[2];
   if (mailbox !== me && !SHARED[mailbox]?.readers.includes(me)) return json(response, 403, { error: { code: "ErrorAccessDenied", message: "Access is denied. Check credentials and try again." } });
   const box = outlookBox(mailbox);
-  const folderOf = (name) => ({ inbox: "inbox", sentitems: "sentitems", drafts: "drafts" })[name];
+  const folderOf = (name) => ({ inbox: "inbox", sentitems: "sentitems", drafts: "drafts", deleteditems: "deleteditems", archive: "archive" })[name];
   const folder = /^\/mailFolders\/([a-z]+)$/.exec(rest);
-  if (folder && folderOf(folder[1])) return json(response, 200, { id: folderId(mailbox, folderOf(folder[1])), displayName: folder[1] });
+  if (folder && folderOf(folder[1])) {
+    const inside = box.filter((message) => message.parentFolderId === folderId(mailbox, folderOf(folder[1])));
+    return json(response, 200, { id: folderId(mailbox, folderOf(folder[1])), displayName: folder[1], totalItemCount: inside.length, unreadItemCount: inside.filter((message) => message.isRead === false).length });
+  }
   const list = /^\/(?:mailFolders\/([a-z]+)\/)?messages$/.exec(rest);
   if (list && request.method === "GET") {
     let found = box.filter((message) => !list[1] || message.parentFolderId === folderId(mailbox, folderOf(list[1])));
@@ -270,7 +336,7 @@ async function graphApi(request, response, path, url) {
     }, "drafts");
     return json(response, 201, shown(draft));
   }
-  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments|\$value)(?:\/([^/]+))?)?$/.exec(rest);
+  const action = /^\/messages\/([^/]+)(?:\/(createReply|send|attachments|move|\$value)(?:\/([^/]+))?)?$/.exec(rest);
   const message = action && box.find((entry) => entry.id === action[1]);
   if (!action || !message) return json(response, 404, { error: { code: "ErrorItemNotFound", message: "The specified object was not found in the store." } });
   if (!action[2]) {
@@ -290,6 +356,13 @@ async function graphApi(request, response, path, url) {
       messageId: (message.internetMessageId ?? `${message.id}@stand-in.test`).replace(/^<|>$/g, ""), date: new Date(message.receivedDateTime ?? Date.now()) });
     response.writeHead(200, { "content-type": "message/rfc822" });
     return response.end(raw);
+  }
+  if (action[2] === "move" && request.method === "POST") {
+    // Graph moves a message to a folder by its id or well-known name, and answers it as it is there now.
+    const body = JSON.parse(await readBody(request));
+    const target = folderOf(String(body.destinationId)) ?? String(body.destinationId).split(":").pop();
+    message.parentFolderId = folderId(mailbox, target);
+    return json(response, 201, shown(message));
   }
   if (action[2] === "createReply" && request.method === "POST") {
     const draft = outlookPut(mailbox, { from: who(mailbox), toRecipients: [message.from], subject: `RE: ${message.subject}`, conversationId: message.conversationId }, "drafts");

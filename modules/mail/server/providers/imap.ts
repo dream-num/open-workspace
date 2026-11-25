@@ -20,19 +20,26 @@ import { smtpCheck, smtpSend } from "./smtp-client.ts";
 
 export const imapAbilities: MailAbilities = {
   sharedMailboxes: false, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
+  drafts: false, labels: false, archive: false, trash: false, counts: false,
 };
 export const imapReasons: Partial<Record<keyof MailAbilities, string>> = {
   sharedMailboxes: "A server reached by IMAP has no shared mailboxes the workspace can find.",
   sendAs: "The SMTP server decides which addresses a mailbox sends as.",
   deliveryStatus: "SMTP says only that the server took a message, not what became of it.",
-  push: "New mail is seen when the list is read again.",
+  push: "The workspace looks at the inbox for new mail every few seconds while Web Mail is open; IMAP's IDLE is not used.",
   manageAccounts: "The server's accounts are managed by whoever runs it.",
+  labels: "IMAP keeps a message in one folder at a time, so it has no labels a message carries beside its folder.",
+  drafts: "Drafts are not yet written to an IMAP server's Drafts folder: Web Mail keeps them in the page.",
+  archive: "Archiving is not yet offered for a mailbox reached by IMAP.",
+  trash: "Moving to the Trash is not yet offered for a mailbox reached by IMAP.",
+  counts: "Counting a folder's messages is not yet offered for a mailbox reached by IMAP.",
 };
 export const imapUnsupported = { hasAttachment: "IMAP's SEARCH has no condition on attachments (RFC 3501)." };
 
-const USUAL: Record<"sent" | "drafts", RegExp> = {
+const USUAL: Record<"sent" | "drafts" | "trash", RegExp> = {
   sent: /^(?:.*[/.])?(sent|sent items|sent mail|sent messages)$/i,
   drafts: /^(?:.*[/.])?drafts?$/i,
+  trash: /^(?:.*[/.])?(trash|deleted items|deleted messages|bin)$/i,
 };
 /** How much of a message a list reads, for its headers and the start of its text. */
 const START = 8192;
@@ -53,9 +60,9 @@ const attached = (value: ImapValue | undefined): boolean => Array.isArray(value)
 
 /** The folders a role is found in. */
 function rolesOf(folders: ImapFolder[]) {
-  const find = (role: "sent" | "drafts" | "all") => folders.find((folder) => folder.flags.includes(`\\${role}`))?.name
+  const find = (role: "sent" | "drafts" | "trash" | "all") => folders.find((folder) => folder.flags.includes(`\\${role}`))?.name
     ?? (role === "all" ? undefined : folders.find((folder) => USUAL[role].test(folder.name))?.name);
-  return { inbox: folders.find((folder) => folder.name.toUpperCase() === "INBOX")?.name ?? "INBOX", sent: find("sent"), drafts: find("drafts"), all: find("all") };
+  return { inbox: folders.find((folder) => folder.name.toUpperCase() === "INBOX")?.name ?? "INBOX", sent: find("sent"), drafts: find("drafts"), trash: find("trash"), all: find("all") };
 }
 
 export function imapProvider(credentials: MailCredentials) {

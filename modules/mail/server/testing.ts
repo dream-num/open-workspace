@@ -80,6 +80,11 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.deepEqual((await store.bindings("default", "ada"))[1], { workspace: "default", user: "ada", address: "team@example.org", provider: "microsoft", state: "active", createdAt: 120, kind: "shared", via: "ada@example.org", name: "Team" });
     await store.putBinding({ workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "reconnect", createdAt: 900, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", server: imap, reason: "The server refused the password." });
     assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "reconnect", createdAt: 100, secret: "secret:00000000-0000-0000-0000-000000000001", kind: "personal", server: imap, reason: "The server refused the password." });
+    // E3's second part: servers signed in to with a token say so, and a mailbox delegated in Gmail keeps no credential of its own.
+    await store.putBinding({ workspace: "default", user: "ada", address: "ada@example.com", provider: "imap", state: "active", createdAt: 950, secret: "secret:00000000-0000-0000-0000-000000000002", kind: "personal", server: { ...imap, auth: "oauth" } });
+    assert.deepEqual((await store.bindings("default", "ada"))[0].server, { ...imap, auth: "oauth" });
+    await store.putBinding({ workspace: "default", user: "ada", address: "boss@example.net", provider: "gmail", state: "active", createdAt: 130, kind: "delegated", via: "ada@example.net", name: "boss@example.net" });
+    assert.deepEqual((await store.bindings("default", "ada"))[2], { workspace: "default", user: "ada", address: "boss@example.net", provider: "gmail", state: "active", createdAt: 130, kind: "delegated", via: "ada@example.net", name: "boss@example.net" });
   });
 
   test(`${name}: a sign-in at a provider is taken once by its state's hash, and expired ones are removed`, async () => {
@@ -91,6 +96,9 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.takeSignIn("h1"), undefined);
     assert.deepEqual((await store.expiredSignIns(500)).map((entry) => entry.id), ["h2"]);
     assert.equal(await store.takeSignIn("h2"), undefined);
+    // E3's second part: a sign-in at an IMAP server's sign-in service is kept the same way.
+    await store.addSignIn({ ...signIn("h3", 900), provider: "imap" });
+    assert.deepEqual(await store.takeSignIn("h3"), { ...signIn("h3", 900), provider: "imap" });
   });
 
   test(`${name}: a send's delivery records are kept per recipient, found with their send, and forgotten with it`, async () => {

@@ -6,12 +6,13 @@ import type { MailCredentials } from "../accounts.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
 import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 import type { MailBindingRecord } from "../repository.ts";
-import { astring, imapSession, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSession, type ImapValue } from "./imap-client.ts";
+import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSecret, type ImapSession, type ImapValue } from "./imap-client.ts";
 import { smtpCheck, smtpSend } from "./smtp-client.ts";
 
 /*
- * Any mailbox by IMAP and SMTP (E3; MAIL-007, MAT-08), with the password for applications its person gave, sealed. A
- * call opens a connection, does its work and leaves. Folders are found by their special-use marks (RFC 6154) or their
+ * Any mailbox by IMAP and SMTP (E3; MAIL-007, MAT-08), with the password for applications its person gave, sealed, or
+ * with an OAuth token from the sign-in service the organization set for its servers (OAUTHBEARER or XOAUTH2), renewed
+ * once when a server refuses it. A call opens a connection, does its work and leaves. Folders are found by their special-use marks (RFC 6154) or their
  * usual names; a message is named by its folder, the folder's UIDVALIDITY and its UID. IMAP keeps no conversations
  * without its THREAD extension, so a conversation here is the message alone. A sent message is submitted by SMTP and
  * then appended to the sent folder, which most servers do not do themselves. Checked against the IMAP and SMTP stand-in
@@ -66,19 +67,38 @@ function rolesOf(folders: ImapFolder[]) {
 }
 
 export function imapProvider(credentials: MailCredentials) {
-  /** Opens the mailbox with its person's password; a password the server no longer takes marks it `reconnect`. */
-  async function within<T>(workspace: string, access: MailboxAccess, work: (session: ImapSession, binding: MailBindingRecord) => Promise<T>): Promise<T> {
-    const { binding, password } = await credentials.password(workspace, access);
-    if (!binding.server) throw await credentials.lapse(workspace, binding, "its servers are not known.");
-    let session: ImapSession;
-    try {
-      session = await imapSession(binding.server.imap, binding.server.user, password);
-    } catch (error) {
-      if (error instanceof SignInRefused) throw await credentials.lapse(workspace, binding, "the IMAP server no longer takes the password.");
-      throw new WorkspaceError("unavailable", (error as Error).message, { retryable: true });
+  type Login = Awaited<ReturnType<MailCredentials["imap"]>>;
+  const refusedWhat = (secret: ImapSecret) => typeof secret === "string" ? "the password" : "the sign-in";
+
+  /**
+   * Signs in to one of the mailbox's servers: a token the server refuses is renewed once and tried again; a password
+   * or a token it still refuses marks the mailbox `reconnect`. The secret that worked is answered, for the next server.
+   */
+  async function signedIn<T>(workspace: string, login: Login, what: "IMAP" | "SMTP", open: (secret: ImapSecret) => Promise<T>): Promise<{ value: T; secret: ImapSecret }> {
+    let secret = login.secret;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return { value: await open(secret), secret };
+      } catch (error) {
+        if (error instanceof SignInRefused) {
+          if (attempt === 0 && login.renew) { secret = await login.renew(); continue; }
+          throw await credentials.lapse(workspace, login.binding, `the ${what} server no longer takes ${refusedWhat(secret)}.`);
+        }
+        if (error instanceof OAuthUnsupported) throw await credentials.lapse(workspace, login.binding, error.message);
+        throw new WorkspaceError("unavailable", (error as Error).message, { retryable: true });
+      }
     }
+  }
+
+  /** Opens the mailbox with its person's password or token; one the server no longer takes marks it `reconnect`. */
+  async function within<T>(workspace: string, access: MailboxAccess, work: (session: ImapSession, binding: MailBindingRecord, login: Login) => Promise<T>): Promise<T> {
+    const login = await credentials.imap(workspace, access);
+    const { binding } = login;
+    if (!binding.server) throw await credentials.lapse(workspace, binding, "its servers are not known.");
+    const { value: session, secret } = await signedIn(workspace, login, "IMAP", (secret) => imapSession(binding.server!.imap, binding.server!.user, secret));
     try {
-      return await work(session, binding);
+      // The SMTP server is given what the IMAP server took: a token renewed there is not renewed again.
+      return await work(session, binding, { ...login, secret });
     } catch (error) {
       if (error instanceof ServerUnreachable) throw new WorkspaceError("unavailable", error.message, { retryable: true });
       throw error;
@@ -141,7 +161,7 @@ export function imapProvider(credentials: MailCredentials) {
 
   const unsupported = () => { throw new WorkspaceError("unsupported", imapReasons.sharedMailboxes!); };
 
-  const provider: MailProvider & { check(server: NonNullable<MailBindingRecord["server"]>, password: string): Promise<void> } = {
+  const provider: MailProvider & { check(server: NonNullable<MailBindingRecord["server"]>, secret: ImapSecret): Promise<void> } = {
     kind: "imap",
     abilities: imapAbilities,
     // An IMAP server may be the organization's or an outside one; the workspace cannot tell, so it is declared outside.
@@ -219,7 +239,7 @@ export function imapProvider(credentials: MailCredentials) {
     async send(workspace, mailbox, message: OutgoingMessage, sendOptions): Promise<SendOutcome> {
       const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
       const everyone = [...message.to, ...message.cc ?? [], ...message.bcc ?? []];
-      return within(workspace, access, async (session, binding) => {
+      return within(workspace, access, async (session, binding, login) => {
         const roles = rolesOf(await session.list());
         if (sendOptions?.retry && roles.sent) {
           await session.select(roles.sent);
@@ -236,14 +256,7 @@ export function imapProvider(credentials: MailCredentials) {
           files.push({ name: file.name, type: file.type, bytes: part.bytes });
         }
         const raw = writeMessage(message, files);
-        const { password } = await credentials.password(workspace, access);
-        let recipients;
-        try {
-          recipients = await smtpSend(binding.server!.smtp, binding.server!.user, password, binding.address, everyone, raw);
-        } catch (error) {
-          if (error instanceof SignInRefused) throw await credentials.lapse(workspace, binding, "the SMTP server no longer takes the password.");
-          throw new WorkspaceError("unavailable", (error as Error).message, { retryable: true });
-        }
+        const { value: recipients } = await signedIn(workspace, login, "SMTP", (secret) => smtpSend(binding.server!.smtp, binding.server!.user, secret, binding.address, everyone, raw));
         const accepted = recipients.filter((outcome) => outcome.state === "accepted").length;
         if (accepted && roles.sent) await session.append(roles.sent, "\\Seen", raw).catch(() => undefined);
         return { send: message.send, messageId: message.messageId, state: accepted === recipients.length ? "submitted" : accepted ? "partial" : "refused", recipients };
@@ -259,11 +272,11 @@ export function imapProvider(credentials: MailCredentials) {
         return new Uint8Array(found.raw);
       });
     },
-    /** Signs in to both servers with the password, as a mailbox is added: nothing is kept when either refuses. */
-    async check(server, password) {
-      const session = await imapSession(server.imap, server.user, password);
+    /** Signs in to both servers with the password or token, as a mailbox is added: nothing is kept when either refuses. */
+    async check(server, secret) {
+      const session = await imapSession(server.imap, server.user, secret);
       await session.logout();
-      await smtpCheck(server.smtp, server.user, password);
+      await smtpCheck(server.smtp, server.user, secret);
     },
   };
   return provider;

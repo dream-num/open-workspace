@@ -9,17 +9,18 @@ import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from
 
 /*
  * Gmail through its API (E3; MAIL-007, MAT-06), as the person who signed in through the organization's application,
- * with their token and no one else's. Messages are read whole in Gmail's raw format and parsed by mime.ts, so a file is
+ * with their token and no one else's. A mailbox delegated to them in Gmail (MAIL-025) is reached at /users/<address>
+ * with the token the organization's service account is given for it, once Google says the delegation holds (accounts.ts);
+ * what they send there carries their own address as its Sender, as Gmail's "sent by" does. Messages are read whole in Gmail's raw format and parsed by mime.ts, so a file is
  * named by its place among the parts. Written against Gmail API v1's reference and checked against the stand-in in
  * tests/support/mail-providers.mjs only, not against Google.
  */
 
 export const gmailAbilities: MailAbilities = {
-  sharedMailboxes: false, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
+  sharedMailboxes: true, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
   drafts: true, labels: true, archive: true, trash: true, counts: true,
 };
 export const gmailReasons: Partial<Record<keyof MailAbilities, string>> = {
-  sharedMailboxes: "Gmail's API opens only the signed-in person's own mailbox; a mailbox delegated in Gmail is not reached through it.",
   sendAs: "Sending as another address is set up in Gmail itself.",
   deliveryStatus: "Gmail does not say what became of a message after it took it.",
   push: "The workspace looks at the inbox for new mail every few seconds while Web Mail is open; Gmail's push through Cloud Pub/Sub is not used.",
@@ -59,7 +60,8 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
   const fetcher = options.fetch ?? fetch;
 
   async function api<T>(workspace: string, access: MailboxAccess, path: string, init: RequestInit = {}): Promise<T> {
-    const base = `${(await credentials.endpoints(workspace)).gmail}/gmail/v1/users/me`;
+    // One's own mailbox is "me"; a delegated one is named, with the token the service account was given for it.
+    const base = `${(await credentials.endpoints(workspace)).gmail}/gmail/v1/users/${access.via ? encodeURIComponent(access.address) : "me"}`;
     const credential = await credentials.oauth(workspace, access);
     const ask = async (token: string) => {
       try {
@@ -182,7 +184,10 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       if (!file) throw new WorkspaceError("not_found", "The message has no such file.");
       return file.bytes;
     },
-    /** Sends as the person's own address. Tried again, the message is looked for in the sent mail by its Message-ID first. */
+    /**
+     * Sends as the mailbox's address: the person's own, or one delegated to them, with their own as its Sender. Tried
+     * again, the message is looked for in the sent mail by its Message-ID first.
+     */
     async send(workspace, mailbox, message: OutgoingMessage, sendOptions): Promise<SendOutcome> {
       const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
       const recipients = [...message.to, ...message.cc ?? [], ...message.bcc ?? []];
@@ -191,7 +196,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
         if (found.found.length) return { send: message.send, messageId: message.messageId, submission: found.found[0], state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })), found: true };
       }
       const files = await Promise.all((message.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
-      const raw = writeMessage(message, files, { bcc: true });
+      const raw = writeMessage(message, files, { bcc: true, ...(access.via ? { sender: access.via } : {}) });
       let threadId: string | undefined;
       if (message.inReplyTo) threadId = (await ids(workspace, access, `rfc822msgid:${message.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined));
       const sent = await api<{ id: string }>(workspace, access, "/messages/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) }) });
@@ -237,7 +242,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       const before = replaces ? await draftWith(workspace, access, replaces) : undefined;
       if (replaces && !before) throw new WorkspaceError("invalid_input", `The message ${replaces} is not a draft.`);
       const files = await Promise.all((draft.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
-      const raw = writeMessage({ ...draft, send: "", to: draft.to }, files, { bcc: true });
+      const raw = writeMessage({ ...draft, send: "", to: draft.to }, files, { bcc: true, ...(access.via ? { sender: access.via } : {}) });
       let threadId: string | undefined;
       if (draft.inReplyTo) threadId = await ids(workspace, access, `rfc822msgid:${draft.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined);
       const message = { raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) };

@@ -40,6 +40,21 @@ export const mailSettings: ConfigDefinition[] = [
     description: "The Microsoft Entra tenant people sign in from: its id or domain, or organizations for any work account." }),
   setting({ key: "mail.microsoft.clientSecret", type: "secret", label: "Microsoft application's client secret",
     description: "A client secret of that app registration. Kept sealed on the server; it never reaches the page or a log." }),
+  // E3's second part: Gmail's delegated mailboxes, Microsoft 365's shared ones found for a person, OAuth for IMAP.
+  setting({ key: "mail.google.serviceAccount", type: "secret", label: "Google service account's key, for delegated mailboxes",
+    description: "The JSON key of a service account to which the organization's Google Workspace administrators gave domain-wide delegation for the scope https://www.googleapis.com/auth/gmail.modify (Google Admin console › Security › API controls). With it, a person opens a Gmail mailbox delegated to them in Gmail: the workspace checks with Google that the delegation is accepted, then acts in that mailbox for them alone. Without it, delegated mailboxes are not offered. Kept sealed on the server; it never reaches the page or a log." }),
+  setting({ key: "mail.microsoft.sharedMailboxes", type: "list", default: [], label: "Microsoft 365 shared mailboxes people may find",
+    description: "The organization's shared mailboxes in Microsoft 365, by address, or as Name <address>. Microsoft Graph lists no mailbox shared with a person, so when someone looks for theirs, Microsoft 365 is asked with their own sign-in about each one named here, and only those it lets them open are offered. One not named here can still be opened by its address." }),
+  setting({ key: "mail.imap.oauth.authorizeEndpoint", type: "url", label: "IMAP servers' OAuth sign-in address",
+    description: "The OAuth 2.0 authorization endpoint of the organization's IMAP and SMTP servers, such as https://sso.example.com/oauth2/authorize. Set with the token address and the application's id, people sign in there instead of giving a password for applications, and the servers are signed in to with OAUTHBEARER (RFC 7628) or XOAUTH2. HTTPS, or an address on this machine." }),
+  setting({ key: "mail.imap.oauth.tokenEndpoint", type: "url", label: "IMAP servers' OAuth token address",
+    description: "The OAuth 2.0 token endpoint of the same authorization server. HTTPS, or an address on this machine." }),
+  setting({ key: "mail.imap.oauth.clientId", type: "string", label: "IMAP servers' OAuth client id",
+    description: "The client id of the organization's application at that authorization server, with the redirect URI Admin › Apps › Mail shows." }),
+  setting({ key: "mail.imap.oauth.clientSecret", type: "secret", label: "IMAP servers' OAuth client secret",
+    description: "The client secret of that application, where it has one. Kept sealed on the server; it never reaches the page or a log." }),
+  setting({ key: "mail.imap.oauth.scope", type: "string", label: "IMAP servers' OAuth scopes",
+    description: "The scopes that let a token sign in to the IMAP and SMTP servers, separated by spaces, such as https://mail.google.com/ for Gmail's or https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access for Exchange Online's. Ask for a refresh token too where the server needs it named (offline_access)." }),
   // G7: where each outside provider keeps the organization's mail, as a region the deployment registered (G9; GLB-054).
   ...(["google", "microsoft", "imap"] as const).map((provider) => setting({
     key: `mail.${provider}.region`, type: "string", label: `Region of ${provider === "google" ? "Gmail" : provider === "microsoft" ? "Microsoft 365" : "the IMAP servers"}`,
@@ -99,8 +114,35 @@ export function hostAllowed(host: string, allowed: string[]): boolean {
 }
 export const isLoopback = (host: string) => LOOPBACK.has(host.trim().toLowerCase());
 
-/** An organization's application at Google or Microsoft (E3), with its secret: only the server reads it. */
-export interface MailApplication { provider: "gmail" | "microsoft"; clientId: string; clientSecret: string; tenant?: string }
+/**
+ * An organization's application at Google or Microsoft (E3), with its secret: only the server reads it. For IMAP, the
+ * application at the authorization server of its IMAP and SMTP servers, with its two addresses and scopes.
+ */
+export interface MailApplication {
+  provider: "gmail" | "microsoft" | "imap"; clientId: string; clientSecret?: string; tenant?: string;
+  authorizeEndpoint?: string; tokenEndpoint?: string; scope?: string;
+}
+
+/** A Google service account's key, as Google gives it to download (developers.google.com/identity/protocols/oauth2/service-account). */
+export interface ServiceAccountKey { clientEmail: string; privateKey: string; keyId?: string }
+
+/** Why an OAuth address of an IMAP server may not be used: it carries a client's secret and a person's code. */
+export function oauthAddressProblem(url: string | undefined): string | undefined {
+  if (!url) return "it is not set";
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return `${url} is not an address`; }
+  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK.has(parsed.hostname))) return undefined;
+  return `${url} is not HTTPS`;
+}
+
+/** A shared mailbox as administrators name it: an address, or Name <address>. */
+export function namedAddress(entry: string): { address: string; name?: string } | undefined {
+  const match = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(entry);
+  const address = (match ? match[2] : entry).trim().toLowerCase();
+  if (!/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(address)) return undefined;
+  const name = match?.[1].replace(/^"|"$/g, "").trim();
+  return { address, ...(name ? { name } : {}) };
+}
 
 export function mailSettingsOf(reader: SettingsReader) {
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
@@ -121,13 +163,44 @@ export function mailSettingsOf(reader: SettingsReader) {
     region: async (workspace: string, provider: MailConnectKind): Promise<string | undefined> =>
       (await value<string>(workspace, `mail.${provider === "gmail" ? "google" : provider}.region`))?.trim() || undefined,
     /** The organization's application at a provider, or nothing until both its id and its secret are set. */
-    async application(workspace: string, provider: "gmail" | "microsoft"): Promise<MailApplication | undefined> {
+    async application(workspace: string, provider: "gmail" | "microsoft" | "imap"): Promise<MailApplication | undefined> {
+      if (provider === "imap") {
+        // An authorization server's application may be public (PKCE alone), so its secret is optional.
+        const clientId = (await value<string>(workspace, "mail.imap.oauth.clientId"))?.trim();
+        const authorizeEndpoint = (await value<string>(workspace, "mail.imap.oauth.authorizeEndpoint"))?.trim();
+        const tokenEndpoint = (await value<string>(workspace, "mail.imap.oauth.tokenEndpoint"))?.trim();
+        const scope = (await value<string>(workspace, "mail.imap.oauth.scope"))?.trim();
+        if (!clientId || !scope || oauthAddressProblem(authorizeEndpoint) || oauthAddressProblem(tokenEndpoint)) return undefined;
+        const clientSecret = await reader.secret("mail.imap.oauth.clientSecret", { organization: workspace });
+        return { provider, clientId, ...(clientSecret ? { clientSecret } : {}), authorizeEndpoint, tokenEndpoint, scope };
+      }
       const prefix = provider === "gmail" ? "mail.google" : "mail.microsoft";
       const clientId = (await value<string>(workspace, `${prefix}.clientId`))?.trim();
       const clientSecret = await reader.secret(`${prefix}.clientSecret`, { organization: workspace });
       if (!clientId || !clientSecret) return undefined;
       return { provider, clientId, clientSecret, ...(provider === "microsoft" ? { tenant: (await value<string>(workspace, "mail.microsoft.tenant"))?.trim() || "organizations" } : {}) };
     },
+    /** Why the IMAP servers' OAuth application is not usable, for the administrators, or nothing when it is. */
+    async imapOAuthProblem(workspace: string): Promise<string | undefined> {
+      const clientId = (await value<string>(workspace, "mail.imap.oauth.clientId"))?.trim();
+      if (!clientId) return "its client id is not set";
+      if (!(await value<string>(workspace, "mail.imap.oauth.scope"))?.trim()) return "its scopes are not set";
+      return oauthAddressProblem(await value<string>(workspace, "mail.imap.oauth.authorizeEndpoint"))
+        ?? oauthAddressProblem(await value<string>(workspace, "mail.imap.oauth.tokenEndpoint"));
+    },
+    /** The Google service account that opens delegated mailboxes, or nothing when none is set or it cannot be read. */
+    async serviceAccount(workspace: string): Promise<ServiceAccountKey | undefined> {
+      const text = await reader.secret("mail.google.serviceAccount", { organization: workspace });
+      if (!text) return undefined;
+      try {
+        const key = JSON.parse(text) as { client_email?: string; private_key?: string; private_key_id?: string };
+        if (!key.client_email || !key.private_key) return undefined;
+        return { clientEmail: key.client_email, privateKey: key.private_key, ...(key.private_key_id ? { keyId: key.private_key_id } : {}) };
+      } catch { return undefined; }
+    },
+    /** The shared mailboxes of Microsoft 365 the organization's administrators named, for people to find theirs among. */
+    microsoftShared: async (workspace: string) => ((await value<string[]>(workspace, "mail.microsoft.sharedMailboxes")) ?? [])
+      .map(namedAddress).filter((entry): entry is { address: string; name?: string } => Boolean(entry)),
     /** Where Google's and Microsoft's services are reached. */
     endpoints: async (workspace: string) => ({
       googleAuthorize: await endpointOf(workspace, "mail.google.authorizeEndpoint"), googleToken: await endpointOf(workspace, "mail.google.tokenEndpoint"),

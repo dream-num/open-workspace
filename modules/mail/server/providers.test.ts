@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
@@ -53,13 +54,13 @@ function memorySecrets(): SecretStore & { values: Map<string, string> } {
   };
 }
 
-function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> = {}) {
+function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> = {}, secretValues: Record<string, string> = {}, now?: () => number) {
   const values: Record<string, ConfigValue> = {
     "mail.imap.servers": ["127.0.0.1"], "mail.google.clientId": "org-app", "mail.microsoft.clientId": "org-app", "mail.microsoft.tenant": "contoso.test",
     "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
     "mail.microsoft.loginEndpoint": `${stand.http}/microsoft`, "mail.microsoft.graphEndpoint": stand.http, ...overrides,
   };
-  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async (key) => key.endsWith("clientSecret") ? "org-app-secret" : undefined });
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async (key) => secretValues[key] ?? (key.endsWith("clientSecret") ? "org-app-secret" : undefined) });
   const repository = memoryMail();
   const secrets = memorySecrets();
   const audit = memoryAudit();
@@ -68,8 +69,8 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
   let imap: ReturnType<typeof imapProvider> | undefined;
   let microsoft: ReturnType<typeof microsoftProvider> | undefined;
   const accounts = createAccounts({
-    settings, repository, secrets, events, audit, origin: () => "http://127.0.0.1:4382",
-    checkImap: (server, password) => imap!.check(server, password), probeShared: (workspace, access) => microsoft!.probe(workspace, access),
+    settings, repository, secrets, events, audit, origin: () => "http://127.0.0.1:4382", ...(now ? { now } : {}),
+    checkImap: (server, secret) => imap!.check(server, secret), probeShared: (workspace, access) => microsoft!.probe(workspace, access),
   });
   imap = imapProvider(accounts.credentials);
   microsoft = microsoftProvider(accounts.credentials);
@@ -217,8 +218,8 @@ test("MAT-06: a Gmail mailbox bound through the organization's application, read
   await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "gmail" })).authorizationUrl));
   assert.equal((await mail.mailboxes(ada))[0].state, "active");
   assert.equal((await mail.search(ada, { mailbox: "ada@gmail.test" })).messages.length, 1);
-  // A mailbox Gmail delegates cannot be opened through its API, and says why.
-  await assert.rejects(accounts.addShared(ada, { mailbox: "ada@gmail.test", address: "boss@gmail.test" }), (error: WorkspaceError) => error.code === "unsupported");
+  // A mailbox Gmail delegates is opened only through the organization's service account, which is not set here, and says so.
+  await assert.rejects(accounts.addShared(ada, { mailbox: "ada@gmail.test", address: "boss@gmail.test" }), (error: WorkspaceError) => error.code === "not_configured" && /service account/.test(error.message));
 });
 
 test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as where Microsoft allows and refused where it does not", async (t) => {
@@ -352,4 +353,143 @@ test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and 
   await mail.draftSend(ada, { mailbox: OUTLOOK, draft: again.draft.id, send: "outlook-draft-1" });
   assert.equal((await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).total, 0);
   assert.deepEqual((await mail.search(ada, { mailbox: OUTLOOK, folder: "sent" })).messages.map((message) => message.subject), ["Answer"]);
+});
+
+// --- E3's second part: OAuth for IMAP, Gmail's delegated mailboxes, Microsoft 365's shared mailboxes found -----------
+
+const imapOAuth = (stand: { http: string }) => ({
+  "mail.imap.oauth.authorizeEndpoint": `${stand.http}/imap-oauth/authorize`, "mail.imap.oauth.tokenEndpoint": `${stand.http}/imap-oauth/token`,
+  "mail.imap.oauth.clientId": "org-app", "mail.imap.oauth.scope": "imap smtp offline_access",
+});
+
+test("MAIL-007: a mailbox on an allowed IMAP server connected by OAuth, signed in to by OAUTHBEARER and XOAUTH2; a token for another account and one taken back are refused", async (t) => {
+  const stand = await launch(t);
+  // Without the organization's application for its IMAP servers, a password is the only way, and the page is told.
+  const plain = setUp(stand);
+  assert.equal((await plain.accounts.options("default")).find((option) => option.provider === "imap")?.oauth, undefined);
+  await assert.rejects(plain.accounts.connectImap(as("grace"), { address: GRACE, ...imapServer(stand) }), (error: WorkspaceError) => error.code === "not_configured" && /client id is not set/.test(error.message));
+  // An address that is not HTTPS, other than this machine's, is not an application.
+  const insecure = setUp(stand, { ...imapOAuth(stand), "mail.imap.oauth.tokenEndpoint": "http://sso.example.com/token" });
+  assert.equal((await insecure.accounts.options("default")).find((option) => option.provider === "imap")?.oauth, undefined);
+
+  const { mail, accounts, secrets, published, repository } = setUp(stand, imapOAuth(stand));
+  const grace = as("grace");
+  assert.equal((await accounts.options("default")).find((option) => option.provider === "imap")?.oauth, true);
+  // A server the organization does not allow is refused before anyone signs in.
+  await assert.rejects(accounts.connectImap(grace, { address: GRACE, ...imapServer(stand), imap: { host: "imap.elsewhere.test", port: 993, security: "tls" } }), (error: WorkspaceError) => error.code === "forbidden");
+
+  // The person signs in at the servers' sign-in service, with PKCE and the account to sign in as offered first.
+  const started = await accounts.connectImap(grace, { address: GRACE, name: "Grace (OAuth)", ...imapServer(stand) });
+  const asked = new URL(started.authorizationUrl);
+  assert.equal(`${asked.origin}${asked.pathname}`, `${stand.http}/imap-oauth/authorize`);
+  assert.deepEqual([asked.searchParams.get("scope"), asked.searchParams.get("login_hint"), asked.searchParams.get("code_challenge_method")], ["imap smtp offline_access", GRACE, "S256"]);
+  const { account } = await accounts.finish(grace, await signIn(started.authorizationUrl));
+  assert.deepEqual([account.address, account.provider, account.auth, account.name], [GRACE, "imap", "oauth", "Grace (OAuth)"]);
+
+  // Read by IMAP (OAUTHBEARER) and sent by SMTP (XOAUTH2, the only one it offers), with the sent copy kept.
+  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "carol@example.com", subject: "By OAuth", text: "Signed in with a token." });
+  assert.deepEqual((await mail.search(grace, { mailbox: GRACE })).messages.map((message) => message.subject), ["By OAuth"]);
+  const sent = await mail.send(grace, { mailbox: GRACE, to: ["carol@imap.test"], subject: "Token mail", text: "Sent with XOAUTH2." });
+  assert.equal(sent.state, "submitted");
+  const kept = await (await fetch(`${stand.http}/control/mailbox?provider=imap&address=${GRACE}`)).json() as { folder: string; subject: string }[];
+  assert.deepEqual(kept.filter((message) => message.folder === "Sent").map((message) => message.subject), ["Token mail"]);
+
+  // The token is sealed and in no answer or event.
+  const binding = (await repository.bindings("default", "grace"))[0];
+  const grant = JSON.parse(secrets.values.get(binding.secret!)!) as { access: string; refresh: string };
+  for (const said of [JSON.stringify(await accounts.list(grace)), JSON.stringify(published), JSON.stringify(binding)]) {
+    assert.ok(!said.includes(grant.access) && !said.includes(grant.refresh));
+  }
+
+  // A sign-in as another account is refused by the servers, and nothing is kept for it.
+  await control(stand, "next", { provider: "imap", address: "carol@imap.test" });
+  const other = await accounts.connectImap(grace, { address: "grace2@imap.test", user: "grace2@imap.test", ...imapServer(stand) });
+  await assert.rejects(accounts.finish(grace, await signIn(other.authorizationUrl)), (error: WorkspaceError) => error.code === "precondition_failed" && /refused the sign-in/.test(error.message));
+  assert.deepEqual((await repository.bindings("default", "grace")).map((entry) => entry.address), [GRACE]);
+
+  // Taken back at the sign-in service: the server refuses the token, it cannot be renewed, and the mailbox says reconnect.
+  await control(stand, "revoke", { provider: "imap", address: GRACE });
+  await assert.rejects(mail.search(grace, { mailbox: GRACE }), (error: WorkspaceError) => error.code === "precondition_failed" && /no longer accepts the sign-in/.test(error.message));
+  assert.equal((await mail.mailboxes(grace))[0].state, "reconnect");
+  assert.ok(published.some((event) => event.type === "mail.account.changed" && event.data.state === "reconnect" && event.data.address === GRACE));
+  // Signing in again brings it back.
+  await control(stand, "next", { provider: "imap", address: GRACE });
+  const again = await accounts.connectImap(grace, { address: GRACE, ...imapServer(stand) });
+  await accounts.finish(grace, await signIn(again.authorizationUrl));
+  assert.equal((await mail.mailboxes(grace))[0].state, "active");
+  assert.equal((await mail.search(grace, { mailbox: GRACE, subject: "By OAuth" })).messages.length, 1);
+});
+
+test("MAIL-025: a Gmail mailbox delegated to the person, opened through the organization's service account only while Google says the delegation is accepted", async (t) => {
+  const stand = await launch(t);
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const serviceKey = JSON.stringify({ type: "service_account", client_email: "mail@org.iam.gserviceaccount.test", private_key_id: "key-1", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
+  const secretValues: Record<string, string> = {};
+  let clock = Date.now();
+  const { mail, accounts, audit, published } = setUp(stand, {}, secretValues, () => clock);
+  const ada = as("ada");
+  const started = await accounts.connect(ada, { provider: "gmail" });
+  await accounts.finish(ada, await signIn(started.authorizationUrl));
+  const open = (address: string) => accounts.addShared(ada, { mailbox: "ada@gmail.test", address });
+
+  // Gmail's API opens only the signed-in person's own mailbox: without the organization's service account, none is offered.
+  await assert.rejects(open("boss@gmail.test"), (error: WorkspaceError) => error.code === "not_configured" && /service account/.test(error.message));
+  // A key Google does not know is refused with Google's answer.
+  secretValues["mail.google.serviceAccount"] = serviceKey;
+  await assert.rejects(open("boss@gmail.test"), (error: WorkspaceError) => error.code === "forbidden" && /invalid_grant/.test(error.message));
+  await control(stand, "service-account", { clientEmail: "mail@org.iam.gserviceaccount.test", publicKey: publicKey.export({ type: "spki", format: "pem" }) });
+
+  // Google says whether the mailbox's owner delegated it to her and she accepted.
+  await assert.rejects(open("ceo@gmail.test"), (error: WorkspaceError) => error.code === "forbidden" && /has not accepted yet/.test(error.message));
+  await assert.rejects(open("dave@gmail.test"), (error: WorkspaceError) => error.code === "forbidden" && /does not delegate their mailbox to ada@gmail\.test/.test(error.message));
+  const { account } = await open("boss@gmail.test");
+  assert.deepEqual([account.kind, account.via, account.provider], ["delegated", "ada@gmail.test", "gmail"]);
+  const delegated = (await mail.mailboxes(ada)).find((mailbox) => mailbox.address === "boss@gmail.test");
+  assert.deepEqual([delegated?.kind, delegated?.rights], ["delegated", { read: true, sendAs: true, manage: false }]);
+
+  // She reads it and sends from it; her own address is the message's Sender, and the audit names her.
+  await control(stand, "deliver", { provider: "gmail", to: "boss@gmail.test", from: "client@example.com", subject: "Contract", text: "Please sign." });
+  const inbox = await mail.search(ada, { mailbox: "boss@gmail.test" });
+  assert.deepEqual(inbox.messages.map((message) => message.subject), ["Contract"]);
+  assert.equal((await mail.thread(ada, { mailbox: "boss@gmail.test", message: inbox.messages[0].id })).messages[0].text, "Please sign.");
+  assert.equal((await mail.send(ada, { mailbox: "boss@gmail.test", send: "delegated-1", to: ["client@example.com"], subject: "Signed", text: "Done." })).state, "submitted");
+  const boss = await (await fetch(`${stand.http}/control/mailbox?provider=gmail&address=boss@gmail.test`)).json() as { labels: string[]; subject: string; from: string; sender?: string }[];
+  assert.deepEqual(boss.filter((message) => message.labels.includes("SENT")).map((message) => [message.from, message.sender, message.subject]), [["boss@gmail.test", "ada@gmail.test", "Signed"]]);
+  assert.ok((await audit.list({ workspace: "default" } as never)).some((entry) => entry.operation?.onBehalfOf === "boss@gmail.test" && entry.actor.id === "ada"));
+  // Gmail's search of it is hers to use; Microsoft's finding of shared mailboxes is not Gmail's.
+  await assert.rejects(accounts.findShared(ada, { mailbox: "ada@gmail.test" }), (error: WorkspaceError) => error.code === "unsupported");
+
+  // Taken back in Gmail: within the hour of its token nothing is asked; the next token asks Google, and the mailbox waits with why.
+  await control(stand, "delegate", { delegator: "boss@gmail.test", delegate: "ada@gmail.test", status: null });
+  clock += 2 * 60 * 60_000;
+  await assert.rejects(mail.search(ada, { mailbox: "boss@gmail.test" }), (error: WorkspaceError) => error.code === "precondition_failed" && /does not delegate their mailbox to ada@gmail\.test/.test(error.message));
+  assert.equal((await mail.mailboxes(ada)).find((mailbox) => mailbox.address === "boss@gmail.test")?.state, "reconnect");
+  assert.ok(published.some((event) => event.type === "mail.account.changed" && event.data.address === "boss@gmail.test" && event.data.kind === "delegated" && event.data.state === "reconnect"));
+  // Delegated again and opened again, it works; removing her own Gmail takes it away with it.
+  await control(stand, "delegate", { delegator: "boss@gmail.test", delegate: "ada@gmail.test", status: "accepted" });
+  await open("boss@gmail.test");
+  assert.equal((await mail.search(ada, { mailbox: "boss@gmail.test" })).messages.length, 1);
+  await accounts.remove(ada, { address: "ada@gmail.test" });
+  assert.deepEqual(await mail.mailboxes(ada), []);
+});
+
+test("MAIL-025: the shared mailboxes Microsoft 365 lets a person open are found among those the organization's administrators named, without typing an address", async (t) => {
+  const stand = await launch(t);
+  const { accounts, mail } = setUp(stand, { "mail.microsoft.sharedMailboxes": ["Team <team@contoso.test>", "board@contoso.test", "payroll@contoso.test", "ada@contoso.test", "not an address"] });
+  const ada = as("ada");
+  const started = await accounts.connect(ada, { provider: "microsoft" });
+  await accounts.finish(ada, await signIn(started.authorizationUrl));
+
+  // Microsoft is asked about each with her own sign-in: payroll@ is not hers, her own is not a shared one.
+  const found = await accounts.findShared(ada, { mailbox: "ada@contoso.test" });
+  assert.deepEqual(found, { mailbox: "ada@contoso.test", mailboxes: [{ address: "team@contoso.test", name: "Team", opened: false }, { address: "board@contoso.test", opened: false }], asked: 3, named: 3 });
+  // Opened from what was found, it takes the name the administrators gave it, and is found as opened.
+  assert.equal((await accounts.addShared(ada, { mailbox: "ada@contoso.test", address: "team@contoso.test" })).account.name, "Team");
+  assert.deepEqual((await accounts.findShared(ada, { mailbox: "ada@contoso.test" })).mailboxes.map((entry) => [entry.address, entry.opened]), [["team@contoso.test", true], ["board@contoso.test", false]]);
+  assert.deepEqual((await mail.mailboxes(ada)).map((mailbox) => mailbox.address), ["ada@contoso.test", "team@contoso.test"]);
+  // Not through a mailbox that is not hers.
+  await assert.rejects(accounts.findShared(as("grace"), { mailbox: "ada@contoso.test" }), (error: WorkspaceError) => error.code === "forbidden");
+  // Her sign-in taken back at Microsoft: finding says reconnect rather than finding nothing.
+  await control(stand, "revoke", { provider: "microsoft", address: "ada@contoso.test" });
+  await assert.rejects(accounts.findShared(ada, { mailbox: "ada@contoso.test" }), (error: WorkspaceError) => error.code === "precondition_failed" && /Reconnect ada@contoso\.test/.test(error.message));
 });

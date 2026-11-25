@@ -69,10 +69,14 @@ export function serveJoin(app: FastifyInstance, cluster: Cluster) {
  * listener at its address. A machine may run its roles in several processes; the one that runs the first of the
  * machine's roles that hold the stores runs the control listener. `removed` is told when it was removed, `state` the
  * machine's state at each heartbeat, and `load` adds what the process counts of itself to each heartbeat.
+ *
+ * First the machine says which release it runs (N7): the cluster refuses one that would make three releases run side
+ * by side, and follows the last machine of an upgrade to the new one.
  */
 export async function joinRoster(config: Config, cluster: Cluster, removed: () => void, onError: (error: unknown) => void, state?: (state: NodeState) => void, load?: () => NodeLoad) {
   const node = config.node;
   if (!node || !holdsStores(node.roles)) return undefined;
+  await cluster.arrive();
   const split = (address: string) => {
     const at = address.lastIndexOf(":");
     return { host: address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(address.slice(at + 1)) };

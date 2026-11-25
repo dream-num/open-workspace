@@ -74,6 +74,13 @@ export interface EventRecord {
   location?: string;
   /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
   attendees: string[];
+  /**
+   * G7: people invited to one occurrence only, beside those invited to all of it, by the occurrence's `recurrenceId`.
+   * They see and answer that occurrence and no other.
+   */
+  occurrences?: { recurrenceId: string; attendees: string[] }[];
+  /** G7: what invitees answered, for the whole event, or for one occurrence when `recurrenceId` names it, which then holds there. */
+  responses?: EventResponseRecord[];
   /** Files it links, by their resource. Whoever opens one needs their own access to it. */
   attachments: { type: string; id: string }[];
   /** Whether it counts as busy time in free and busy. */
@@ -93,6 +100,14 @@ export interface EventRecord {
   createdAt: number;
   updatedAt: number;
 }
+
+/** How an invitee answered: going, not going, maybe (RFC 5545's ACCEPTED, DECLINED, TENTATIVE). */
+export type EventResponse = "accepted" | "declined" | "tentative";
+export interface EventResponseRecord { person: string; recurrenceId?: string; response: EventResponse; at: number }
+
+/** Everyone an event invites: to all of it, or to one of its occurrences. Kept as its attendees so their invitations are found. */
+export const inviteesOf = (event: Pick<EventRecord, "attendees" | "occurrences">): string[] =>
+  [...new Set([...event.attendees, ...(event.occurrences ?? []).flatMap((entry) => entry.attendees)])];
 
 export interface CalendarRepository {
   /** The calendars a person owns, their own first, then by when they were made. */

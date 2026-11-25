@@ -4,8 +4,8 @@ import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts"
 /*
  * Calendar (L1), as Google Calendar lays it out (docs/ui/calendar.md): the week grid and its measures, making,
  * opening, changing and deleting an event, a repeating one by its occurrences, a time the clocks skip, the month, a
- * phone, and a calendar shared for free and busy only (AT-36). Events are kept on the server between cases, so each
- * case starts by clearing the days it uses.
+ * phone, a calendar shared for free and busy only (AT-36), and a guest of one occurrence who answers for it (G7).
+ * Events are kept on the server between cases, so each case starts by clearing the days it uses.
  */
 
 type Occurrence = { event: string; title: string; recurring: boolean };
@@ -195,6 +195,58 @@ test.describe("with accounts", () => {
       } finally {
         await call(grace, "calendar.event.delete", { event: made.id });
         await call(grace, "calendar.access.remove", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id } });
+      }
+    } finally {
+      await closeAccounts(pages);
+    }
+  });
+});
+
+test.describe("with accounts, one occurrence", () => {
+  test("a guest invited to one occurrence of a repeating event sees that one alone and answers for it alone (G7)", async ({ browser }) => {
+    const pages = await prepareAccounts(browser, "Grace Hopper");
+    const [hedy, grace] = pages;
+    try {
+      const title = `Design review ${Date.now().toString(36)}`;
+      const named = new RegExp(`^${title}, `);
+      const made = await call<{ id: string }>(hedy, "calendar.event.create", {
+        title, time: { kind: "zoned", start: "2027-04-01T10:00", end: "2027-04-01T11:00", timeZone: "UTC" }, recurrence: "FREQ=WEEKLY;COUNT=3",
+      });
+      try {
+        // Hedy adds Grace to the second occurrence only, as Google Calendar does with This event.
+        await visit(hedy, "#/calendar/week/2027-04-08");
+        await hedy.getByRole("button", { name: named }).click();
+        await dialog(hedy, title).getByRole("button", { name: "Edit event" }).click();
+        const editing = dialog(hedy, "Edit event");
+        await editing.getByLabel("Add guests").fill("Grace Hopper");
+        await editing.getByLabel("Add guests").press("Enter");
+        await expect(editing.getByRole("list", { name: "Guests" })).toContainText("Grace Hopper");
+        await editing.getByRole("button", { name: "Save", exact: true }).click();
+        const scope = dialog(hedy, "Edit recurring event");
+        await scope.getByRole("radio", { name: "This event" }).check();
+        await scope.getByRole("button", { name: "OK" }).click();
+        await expect(snackbar(hedy, "Event saved")).toBeVisible();
+
+        // Grace has that occurrence in her calendar, and answers it without being asked about the others.
+        await visit(grace, "#/calendar/week/2027-04-08");
+        const hers = grace.getByRole("button", { name: named });
+        await expect(hers).toBeVisible();
+        await hers.click();
+        const details = dialog(grace, title);
+        await expect(details.getByRole("list", { name: "Guests" })).toContainText("Grace Hopper");
+        const going = details.getByRole("group", { name: "Going?" });
+        await going.getByRole("button", { name: "Yes", exact: true }).click();
+        await expect(going.getByRole("button", { name: "Yes", exact: true })).toHaveAttribute("aria-pressed", "true");
+        await expect(grace.getByRole("dialog", { name: "RSVP to recurring event" })).toHaveCount(0);
+        const listed = await call<{ occurrences: { event: string; recurrenceId: string; response?: string }[] }>(grace, "calendar.event.list",
+          { from: "2027-03-29T00:00:00.000Z", to: "2027-04-26T00:00:00.000Z", timeZone: "UTC" });
+        expect(listed.occurrences.filter((entry) => entry.event === made.id).map((entry) => [entry.recurrenceId, entry.response])).toEqual([["2027-04-08T10:00:00", "accepted"]]);
+        // The week before holds nothing of it for her.
+        await visit(grace, "#/calendar/week/2027-04-01");
+        await expect(grace.getByRole("button", { name: "Next week" })).toBeVisible();
+        await expect(grace.getByRole("button", { name: named })).toHaveCount(0);
+      } finally {
+        await call(hedy, "calendar.event.delete", { event: made.id });
       }
     } finally {
       await closeAccounts(pages);

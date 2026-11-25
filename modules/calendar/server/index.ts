@@ -357,7 +357,11 @@ export const calendar: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("calendar", invitationTexts);
     const localization = services.find(LOCALIZATION);
-    const invitations = notifications && createInvitations({ notifications, time, ...(localization ? { resolve: localization.resolve } : {}) });
+    const invitations = notifications && createInvitations({
+      notifications, time, ...(localization ? { resolve: localization.resolve } : {}),
+      // Addresses for the iTIP object an invitation carries by mail (RFC 5546).
+      ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
+    });
     return {
       capabilities: [
         ...calendarCapabilities(repository, services.get(EVENTS), time),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { automationDstPolicy } from "@open-workspace/core/localization";
-import { exportICalendar, importICalendar, parseICalendar, writeICalendar } from "./icalendar.ts";
+import { exportICalendar, importICalendar, occurrenceIdOf, parseICalendar, readItip, writeICalendar, writeItip } from "./icalendar.ts";
 import { expandSeries } from "./recurrence.ts";
 import { createTimeService, fixedClock } from "./time.ts";
 
@@ -143,4 +143,48 @@ test("lines are unfolded when read and folded at 75 octets when written, without
   for (const wrong of ["BEGIN:VEVENT\r\nno colon here\r\nEND:VEVENT", "BEGIN:VEVENT\r\nSUMMARY:x", "END:VEVENT"]) {
     assert.throws(() => parseICalendar(wrong), (error: unknown) => error instanceof WorkspaceError && error.code === "invalid_input", wrong);
   }
+});
+
+test("G7: an invitation to one occurrence names it by RECURRENCE-ID in the event's own zone, and its reply names the same occurrence", () => {
+  const series = {
+    uid: "review@open-workspace", recurrence: "FREQ=WEEKLY;BYDAY=TH",
+    time: { kind: "zoned" as const, start: "2026-12-03T09:00:00", end: "2026-12-03T10:00:00", timeZone: "Europe/London", dst: { skipped: "shiftForward" as const, repeated: "earlier" as const } },
+  };
+  const request = writeItip({
+    method: "REQUEST", ...written, series, recurrenceId: "2026-12-10T09:00:00", sequence: 3, summary: "Review, weekly",
+    time: { ...series.time, start: "2026-12-10T14:00:00", end: "2026-12-10T15:00:00" },
+    organizer: { address: "ada@example.test", name: "Ada Lovelace" }, attendees: [{ address: "dan@example.test", name: "Dan" }],
+  });
+  const text = request.replace(/\r\n /g, "");
+  assert.match(text, /^BEGIN:VCALENDAR\r\nVERSION:2\.0\r\nPRODID:[^\r]+\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n/);
+  assert.match(text, /\r\nRECURRENCE-ID;TZID=Europe\/London:20261210T090000\r\nDTSTART;TZID=Europe\/London:20261210T140000\r\nDTEND;TZID=Europe\/London:20261210T150000\r\n/);
+  assert.match(text, /\r\nSEQUENCE:3\r\n/);
+  assert.match(text, /\r\nSUMMARY:Review\\, weekly\r\n/);
+  assert.match(text, /\r\nORGANIZER;CN=Ada Lovelace:mailto:ada@example\.test\r\n/);
+  assert.match(text, /\r\nATTENDEE;CN=Dan;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:dan@example\.test\r\n/);
+  assert.equal(/RRULE/.test(text), false, "one occurrence carries no rule: the rest of the series is not offered");
+  assert.equal(text.match(/BEGIN:VEVENT/g)?.length, 1);
+
+  // A cancellation of the occurrence is the same occurrence, cancelled.
+  const cancel = writeItip({ method: "CANCEL", ...written, series, recurrenceId: "2026-12-10T09:00:00", sequence: 4, organizer: { address: "ada@example.test" }, attendees: [{ address: "dan@example.test" }] });
+  assert.match(cancel, /METHOD:CANCEL\r\n/);
+  assert.match(cancel, /RECURRENCE-ID;TZID=Europe\/London:20261210T090000\r\n/);
+  assert.match(cancel, /STATUS:CANCELLED\r\n/);
+
+  // The whole event, with its rule; its changed occurrences go with it.
+  const whole = writeItip({ method: "REQUEST", ...written, series: { ...series, overrides: [{ recurrenceId: "2026-12-17T09:00:00", time: { ...series.time, start: "2026-12-17T11:00:00", end: "2026-12-17T12:00:00" } }] },
+    sequence: 1, organizer: { address: "ada@example.test" }, attendees: [{ address: "dan@example.test" }] });
+  assert.match(whole, /RRULE:FREQ=WEEKLY;BYDAY=TH\r\n/);
+  assert.equal(whole.match(/BEGIN:VEVENT/g)?.length, 2);
+
+  // Dan's mail program answers for that occurrence: his answer, in whatever zone it wrote it, names the same one.
+  const reply = lines("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mail//EN", "METHOD:REPLY", "BEGIN:VEVENT", "UID:review@open-workspace", "DTSTAMP:20261201T000000Z",
+    "RECURRENCE-ID;TZID=Asia/Tokyo:20261210T180000", "SEQUENCE:3", "ATTENDEE;PARTSTAT=accepted;CN=Dan:MAILTO:Dan@Example.test", "END:VEVENT", "END:VCALENDAR");
+  const read = readItip(reply);
+  assert.equal(read.method, "REPLY");
+  assert.deepEqual(read.events, [{ uid: "review@open-workspace", sequence: 3, recurrenceId: { local: "2026-12-10T18:00:00", timeZone: "Asia/Tokyo" }, attendees: [{ address: "dan@example.test", name: "Dan", partstat: "ACCEPTED" }] }]);
+  assert.equal(occurrenceIdOf(series, read.events[0].recurrenceId!, time), "2026-12-10T09:00:00");
+  assert.equal(occurrenceIdOf(series, { instant: "2026-12-10T09:00:00.000Z" }, time), "2026-12-10T09:00:00");
+  assert.equal(occurrenceIdOf({ ...series, time: { kind: "allDay", start: "2026-12-03", end: "2026-12-04" } }, { date: "2026-12-10" }, time), "2026-12-10");
+  assert.throws(() => occurrenceIdOf(series, { date: "2026-12-10" }, time), WorkspaceError);
 });

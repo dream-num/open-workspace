@@ -1,9 +1,11 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import type { NotificationParam, NotificationRequest } from "@open-workspace/core/notification";
-import type { EventTime } from "@open-workspace/intl/recurrence";
-import { epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
+import type { NotificationMail, NotificationParam, NotificationRequest } from "@open-workspace/core/notification";
+import { writeItip, type ItipParty } from "@open-workspace/intl/icalendar";
+import type { EventSeries, EventTime } from "@open-workspace/intl/recurrence";
+import { epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { LocalizationResolver } from "@open-workspace/server-core/localization";
+import type { Person } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 
 /*
@@ -20,6 +22,12 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
  * A time with a zone, or an instant, is one instant for everyone and is rendered for each reader. A date has no zone
  * (GLB-029) and a floating time is on each reader's own clock, so for those the recipients are grouped by the zone
  * their settings resolve to, and each group is given the moment that reads as that date or that wall clock there.
+ *
+ * Each goes by mail too (G7), which the notifications module writes for each recipient in their own terms, with the
+ * iTIP object a mail program adds and answers (RFC 5546): a request, or a cancellation, of the whole event or of one
+ * occurrence named by RECURRENCE-ID. Someone invited to one occurrence, and the change or the cancellation of one,
+ * are told of that occurrence only, under keys of their own: `calendar:<event>:invited:<occurrence>`,
+ * `calendar:<event>:cancelled:<occurrence>`.
  */
 
 /** What the calendar tells, by language: English complete and Chinese beside it (GLB-021). */
@@ -29,12 +37,18 @@ export const invitationTexts = {
     "calendar.invitation.changed": "{actor} changed the time of {hasTitle, select, yes {“{title}”} other {an event}}",
     "calendar.invitation.cancelled": "{actor} cancelled {hasTitle, select, yes {“{title}”} other {an event}}",
     "calendar.invitation.when": "{allDay, select, yes {{start}, all day} other {{start}}}{repeats, select, yes {, repeating} other {}}",
+    "calendar.invitation.newOccurrence": "{actor} invited you to one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
+    "calendar.invitation.changedOccurrence": "{actor} changed the time of one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
+    "calendar.invitation.cancelledOccurrence": "{actor} cancelled one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
   },
   "zh-CN": {
     "calendar.invitation.new": "{actor}邀请您参加{hasTitle, select, yes {“{title}”} other {一个活动}}",
     "calendar.invitation.changed": "{actor}更改了{hasTitle, select, yes {“{title}”} other {一个活动}}的时间",
     "calendar.invitation.cancelled": "{actor}取消了{hasTitle, select, yes {“{title}”} other {一个活动}}",
     "calendar.invitation.when": "{allDay, select, yes {{start}，全天} other {{start}}}{repeats, select, yes {，重复} other {}}",
+    "calendar.invitation.newOccurrence": "{actor}邀请您参加{hasTitle, select, yes {“{title}”} other {一个活动}}中的一次",
+    "calendar.invitation.changedOccurrence": "{actor}更改了{hasTitle, select, yes {“{title}”} other {一个活动}}中一次的时间",
+    "calendar.invitation.cancelledOccurrence": "{actor}取消了{hasTitle, select, yes {“{title}”} other {一个活动}}中的一次",
   },
 };
 
@@ -48,6 +62,14 @@ export interface InvitedEvent {
   time: EventTime;
   repeats: boolean;
   version: number;
+  /** One occurrence only, by the start its rule gave it: the invitation, the change or the cancellation is of that one. */
+  recurrenceId?: string;
+  /** For the iTIP object sent by mail: the series, who organizes it and who is invited to what is told. */
+  series?: EventSeries;
+  organizer?: string;
+  attendees?: string[];
+  description?: string;
+  location?: string;
 }
 
 /** Tells, inside the change's own transaction, what `prepare` worked out before it. */
@@ -60,14 +82,18 @@ export interface Invitations {
    * not at all.
    */
   prepare(context: ExecutionContext, kind: InvitationKind, event: InvitedEvent, recipients: string[]): Promise<Telling>;
-  /** Takes back the invitations to an event nobody has read yet, as when it is cancelled. */
-  withdraw(context: ExecutionContext, event: string): Promise<void>;
+  /** Takes back the invitations to an event, or to one occurrence of it, that nobody has read yet, as when it is cancelled. */
+  withdraw(context: ExecutionContext, event: string, recurrenceId?: string): Promise<void>;
 }
 
 const NOON = "T12:00:00";
 const LENIENT = { skipped: "shiftForward", repeated: "earlier" } as const;
 
-export function createInvitations(options: { notifications: Notifications; time: ITimeService; resolve?: LocalizationResolver }): Invitations {
+export function createInvitations(options: {
+  notifications: Notifications; time: ITimeService; resolve?: LocalizationResolver;
+  /** Who people are, with their addresses, for the iTIP object's organizer and attendees. Without it, mail carries the text alone. */
+  people?: (workspace: string, ids: string[]) => Promise<Person[]>;
+}): Invitations {
   const { notifications, time } = options;
 
   /** The zone each person reads in, as their settings resolve it; UTC for someone nothing resolves for. */
@@ -96,14 +122,41 @@ export function createInvitations(options: { notifications: Notifications; time:
     return { start: { instant: time.toInstant(at.start + NOON, zone, LENIENT).instant!, style: "date" }, date: at.start };
   }
 
+  const occurrence = (event: InvitedEvent) => event.recurrenceId ? `:${event.recurrenceId}` : "";
   const keyOf = (kind: InvitationKind, event: InvitedEvent) =>
-    kind === "new" ? `calendar:${event.id}:invited` : kind === "changed" ? `calendar:${event.id}:changed:${event.version}` : `calendar:${event.id}:cancelled`;
+    kind === "new" ? `calendar:${event.id}:invited${occurrence(event)}` : kind === "changed" ? `calendar:${event.id}:changed:${event.version}` : `calendar:${event.id}:cancelled${occurrence(event)}`;
+
+  /** The iTIP object every recipient's mail carries: the same for all, in the event's own zone (RFC 5546). */
+  async function itipOf(context: ExecutionContext, kind: InvitationKind, event: InvitedEvent, recipients: string[]): Promise<NotificationMail["calendar"]> {
+    if (!event.series || !options.people) return undefined;
+    const organizer = event.organizer ?? context.actor.id;
+    const invited = [...new Set([...event.attendees ?? [], ...recipients])].filter((person) => person !== organizer);
+    const known = new Map((await options.people(context.workspace, [organizer, ...invited]).catch(() => [])).map((person) => [person.id, person]));
+    const party = (id: string): ItipParty | undefined => {
+      const person = known.get(id);
+      return person?.email ? { address: person.email, name: person.name } : undefined;
+    };
+    const from = party(organizer);
+    if (!from) return undefined;
+    const method = kind === "cancelled" ? "CANCEL" : "REQUEST";
+    return {
+      method,
+      content: writeItip({
+        method, productId: "-//Open Workspace//Calendar//EN", stamp: instant(epochMilliseconds(time.now())), series: event.series,
+        ...(event.recurrenceId ? { recurrenceId: event.recurrenceId, time: event.time } : {}), sequence: event.version,
+        summary: event.title, ...(event.description ? { description: event.description } : {}), ...(event.location ? { location: event.location } : {}),
+        organizer: from, attendees: invited.flatMap((id) => party(id) ?? []),
+      }),
+    };
+  }
 
   return {
     async prepare(context, kind, event, recipients) {
       const people = [...new Set(recipients)].filter((person) => person !== context.actor.id);
       if (!people.length) return async () => {};
       const groups = await zonesOf(context.workspace, people);
+      const calendar = await itipOf(context, kind, event, people);
+      const title = event.recurrenceId ? `calendar.invitation.${kind}Occurrence` : `calendar.invitation.${kind}`;
       // Everyone reads one instant when the event has one; only dates and floating times need a group per zone.
       const shared = event.time.kind === "zoned" || event.time.kind === "instant";
       const requests: NotificationRequest[] = [];
@@ -112,14 +165,15 @@ export function createInvitations(options: { notifications: Notifications; time:
         requests.push({
           recipients: [...group], app: "calendar", category: "invitation", key: keyOf(kind, event), actor: context.actor.id,
           resource: { type: "calendar.event", id: event.id }, link: `/#/calendar/day/${date}`,
-          title: { id: `calendar.invitation.${kind}`, params: { actor: { person: context.actor.id }, title: event.title, hasTitle: event.title ? "yes" : "no" } },
-          body: { id: "calendar.invitation.when", params: { start, allDay: event.time.kind === "allDay" ? "yes" : "no", repeats: event.repeats ? "yes" : "no" } },
+          title: { id: title, params: { actor: { person: context.actor.id }, title: event.title, hasTitle: event.title ? "yes" : "no" } },
+          body: { id: "calendar.invitation.when", params: { start, allDay: event.time.kind === "allDay" ? "yes" : "no", repeats: event.repeats && !event.recurrenceId ? "yes" : "no" } },
           // Nothing is pushed to a phone about an event that is already over.
           ...(event.time.kind === "instant" ? { expiresAt: epochMilliseconds(event.time.end) } : {}),
+          mail: calendar ? { calendar } : {},
         });
       }
       return async () => { for (const request of requests) await notifications.notify(context, request); };
     },
-    withdraw: (context, event) => notifications.withdraw(context, `calendar:${event}:invited`),
+    withdraw: (context, event, recurrenceId) => notifications.withdraw(context, `calendar:${event}:invited${recurrenceId ? `:${recurrenceId}` : ""}`),
   };
 }

@@ -16,7 +16,7 @@ import { createInvitations, invitationTexts } from "./invitations.ts";
 
 const ada: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["write"], channel: "http", requestId: "r" };
 const zones: Record<string, string> = { bob: "Asia/Shanghai", cleo: "America/New_York", dan: "Pacific/Auckland" };
-function setup() {
+function setup(withPeople = false) {
   const told: NotificationRequest[] = [];
   const withdrawn: string[] = [];
   const notifications = {
@@ -24,7 +24,8 @@ function setup() {
     async withdraw(_context: ExecutionContext, key: string) { withdrawn.push(key); },
   } as Notifications;
   const resolve = async ({ user }: { user?: string }) => ({ timeZone: zones[user ?? ""] ?? "UTC" }) as LocalizationContext;
-  return { told, withdrawn, invitations: createInvitations({ notifications, time: createTimeService(), resolve }) };
+  const people = async (_workspace: string, ids: string[]) => ids.map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), email: `${id}@example.test` }));
+  return { told, withdrawn, invitations: createInvitations({ notifications, time: createTimeService(), resolve, ...(withPeople ? { people } : {}) }) };
 }
 
 test("an event in its own zone is one instant for every invitee, with its zone to name, told under a key that holds for good", async () => {
@@ -67,6 +68,33 @@ test("nobody to tell tells nothing, and a cancellation takes back what was not r
   assert.equal(told.length, 0);
   await invitations.withdraw(ada, "e3");
   assert.deepEqual(withdrawn, ["calendar:e3:invited"]);
+});
+
+test("one occurrence is told on its own: its own keys and texts, and an iTIP object by mail that names it by RECURRENCE-ID (RFC 5546)", async () => {
+  const { told, withdrawn, invitations } = setup(true);
+  const zoned = { kind: "zoned" as const, start: "2026-12-03T09:00:00", end: "2026-12-03T10:00:00", timeZone: "Europe/London", dst: { skipped: "shiftForward" as const, repeated: "earlier" as const } };
+  const series = { uid: "e5@open-workspace", time: zoned, recurrence: "FREQ=WEEKLY;BYDAY=TH" };
+  const event = {
+    id: "e5", title: "Review", time: { ...zoned, start: "2026-12-10T09:00:00", end: "2026-12-10T10:00:00" }, repeats: true, version: 2,
+    recurrenceId: "2026-12-10T09:00:00", series, organizer: "ada", attendees: ["bob", "dan"],
+  };
+  await (await invitations.prepare(ada, "new", event, ["dan"]))();
+  await (await invitations.prepare(ada, "cancelled", { ...event, version: 3 }, ["bob", "dan"]))();
+  assert.deepEqual(told.map((entry) => entry.key), ["calendar:e5:invited:2026-12-10T09:00:00", "calendar:e5:cancelled:2026-12-10T09:00:00"]);
+  assert.deepEqual(told.map((entry) => entry.title.id), ["calendar.invitation.newOccurrence", "calendar.invitation.cancelledOccurrence"]);
+  assert.equal(told[0].body!.params!.repeats, "no", "one occurrence does not repeat");
+  const [invite, cancel] = told.map((entry) => entry.mail?.calendar && { ...entry.mail.calendar, content: entry.mail.calendar.content.replace(/\r\n /g, "") });
+  assert.equal(invite?.method, "REQUEST");
+  assert.match(invite!.content, /METHOD:REQUEST\r\n/);
+  assert.match(invite!.content, /RECURRENCE-ID;TZID=Europe\/London:20261210T090000\r\n/);
+  assert.match(invite!.content, /ORGANIZER;CN=Ada:mailto:ada@example\.test\r\n/);
+  assert.match(invite!.content, /ATTENDEE;CN=Dan;[^\r]*:mailto:dan@example\.test\r\n/);
+  assert.match(invite!.content, /ATTENDEE;CN=Bob;[^\r]*:mailto:bob@example\.test\r\n/, "the occurrence's other guests are listed too");
+  assert.equal(/RRULE/.test(invite!.content), false, "nothing of the other occurrences is offered");
+  assert.equal(cancel?.method, "CANCEL");
+  assert.match(cancel!.content, /STATUS:CANCELLED\r\n/);
+  await invitations.withdraw(ada, "e5", "2026-12-10T09:00:00");
+  assert.deepEqual(withdrawn, ["calendar:e5:invited:2026-12-10T09:00:00"]);
 });
 
 test("the invitation texts have Chinese for every English message, with the same arguments (GLB-021)", async () => {

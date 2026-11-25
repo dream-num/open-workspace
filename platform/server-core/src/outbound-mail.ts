@@ -11,7 +11,21 @@ export interface OutboundMail {
    * Sends one message to one address. `text` is plain text. A message may carry a single-use link, so neither the
    * provider nor whoever calls logs its body.
    */
-  send(message: { to: string; subject: string; text: string }): Promise<void>;
+  send(message: OutboundMessage): Promise<void>;
+}
+
+/** One message the workspace sends. Everything but the first three was added by G7 and may be ignored by an older provider. */
+export interface OutboundMessage {
+  to: string;
+  subject: string;
+  text: string;
+  /** The language the text is written in, for Content-Language (RFC 3282): the recipient's, as the message was rendered for them. */
+  language?: string;
+  /**
+   * An iCalendar object with its iTIP method (RFC 5545, RFC 5546), sent as a `text/calendar; method=…` part beside the
+   * text, as mail programs expect an invitation, a change or a cancellation.
+   */
+  calendar?: { method: "REQUEST" | "CANCEL" | "REPLY"; content: string };
 }
 
 export const OUTBOUND_MAIL = token<OutboundMail>("workspace.outbound-mail", "mail the workspace sends of its own accord");

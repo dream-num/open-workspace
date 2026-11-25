@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import type { AccessLevel } from "./definitions.ts";
-import type { CalendarRecord, CalendarRepository, EventRecord } from "./repository.ts";
+import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRecord } from "./repository.ts";
 
 /*
  * Who may do what with a calendar (COM-07, AUTH-13), answered by the authorization service as Drive's files are.
@@ -110,7 +110,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
           const event = await repository.event(workspace, id);
           if (!event) continue;
           let role = context.actor.kind === "system" ? undefined : await roleOn(context, CALENDAR, event.calendar);
-          if (!role && event.attendees.includes(context.actor.id)) role = "viewer";
+          if (!role && inviteesOf(event).includes(context.actor.id)) role = "viewer";
           placed.set(id, { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false, share: false } } });
         }
         return placed;
@@ -145,7 +145,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       return { calendar: found, level: reached };
     },
     async event(context, event) {
-      const invited = event.attendees.includes(context.actor.id);
+      const invited = inviteesOf(event).includes(context.actor.id);
       if (authorization) {
         const reach = await authorization.check(context, ref(context.workspace, EVENT, event.id), "read").catch(() => undefined);
         if (!reach) return { invited };

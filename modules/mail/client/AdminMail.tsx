@@ -122,7 +122,7 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
       {connected.providers.map((option) => <li key={option.provider}>
         <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
-        {t(`mail.provider.${option.provider}`)}{option.reason ? `: ${option.reason}` : ""}
+        {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{option.reason ? `: ${option.reason}` : ""}
       </li>)}
     </ul>
     <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>

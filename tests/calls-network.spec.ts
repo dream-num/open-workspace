@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
+// Chromium's fake devices for the calls below: launch options apply to the whole file, never to one group.
+test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
+
 /*
  * Network and recovery as a person sees them (R4; RAT-06, RAT-17; RTC-010, RTC-033, RTC-034, RTC-050).
  *
@@ -46,7 +49,6 @@ test("Admin › Apps › Calls says what a network that blocks UDP needs, and ha
 test.describe("with the media service", () => {
   test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready",
     "Needs the media service beside the workspace: start services/media, give the workspace WORKSPACE_RTC_MEDIA_URL, and set WORKSPACE_TEST_EXPECT_MEDIA=ready.");
-  test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
   test.setTimeout(180_000);
 
   test("devices are chosen in the call, one that is unplugged is said, and a dropped connection shows as reconnecting (RAT-06, RAT-17)", async ({ browser }) => {

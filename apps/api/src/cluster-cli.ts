@@ -22,7 +22,7 @@ import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { handOver } from "./cluster.ts";
-import { upgradeTurn, waitUntilBack } from "./upgrade.ts";
+import { holdUpgradeTurn, TURN_WAIT_MS, UPGRADE_LEASE, upgradeTurn, waitUntilBack } from "./upgrade.ts";
 import { installed } from "./modules.ts";
 import { version } from "./server.ts";
 
@@ -222,6 +222,12 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     try {
       const turn = await upgradeTurn(opened.database.cluster, settings.node.node);
       for (const away of turn.away) terminal.err(away.reason);
+      // Another machine's upgrade under way holds the turn: this one's waits for it, or takes it over once it lapses.
+      const lease = await opened.database.cluster.lease(UPGRADE_LEASE);
+      if (lease && lease.holder !== settings.node.node && lease.expiresAt > await opened.database.cluster.now()) {
+        const holder = (await opened.database.cluster.node(lease.holder))?.name ?? lease.holder;
+        terminal.err(`${holder} holds the upgrade's turn: an upgrade of this machine waits until ${holder} is back, or until the turn lapses.`);
+      }
       terminal.out(turn.ok ? `${settings.node.name} may be upgraded now: every other machine is serving.` : `${settings.node.name} waits: ${turn.away.length} other machine${turn.away.length === 1 ? " is" : "s are"} away.`);
       return turn.ok ? 0 : 3;
     } finally { await opened.close(); }
@@ -284,8 +290,16 @@ export async function main(args: string[]) {
  * time, has `install` put the new release in place and restart the service, whose process drains first (N5), then
  * waits until the machine is back in the roster with that release and serving. `install` answers the release it put
  * in place. `force` upgrades without waiting for the others, for a machine that must be upgraded now.
+ *
+ * The turn is a lease (`holdUpgradeTurn`), taken once the others were found serving and held, renewed, until the machine
+ * is back: of two machines whose upgrades start together, one waits for the other's, `turnWaitMs` at most, and takes the
+ * turn over if the other's upgrade stopped half way and let it lapse. Holding it, it looks at the others again.
  */
-export async function upgradeMember(install: () => Promise<string>, options: { env?: NodeJS.ProcessEnv; terminal?: Terminal; force?: boolean; timeoutMs?: number; everyMs?: number } = {}) {
+export async function upgradeMember(install: () => Promise<string>, options: {
+  env?: NodeJS.ProcessEnv; terminal?: Terminal; force?: boolean; timeoutMs?: number; everyMs?: number;
+  /** The upgrade's turn: how long it holds unrenewed, how often it is renewed, how long to wait for another's. */
+  leaseMs?: number; renewMs?: number; turnWaitMs?: number;
+} = {}) {
   const terminal = options.terminal ?? standard;
   const settings = readConfig(options.env ?? process.env);
   const node = settings.node;
@@ -293,17 +307,34 @@ export async function upgradeMember(install: () => Promise<string>, options: { e
   const opened = await openCluster(settings);
   try {
     const repository = opened.database.cluster;
-    const turn = await upgradeTurn(repository, node.node);
-    if (!turn.ok && !options.force) {
+    const check = async () => {
+      const turn = await upgradeTurn(repository, node.node);
+      if (turn.ok || options.force) return;
       for (const away of turn.away) terminal.err(away.reason);
       throw new WorkspaceError("precondition_failed", `${node.name} is not upgraded now: machines of a cluster are upgraded one at a time, and ${turn.away.map((away) => away.name).join(", ")} ${turn.away.length === 1 ? "is" : "are"} away. Run it again once ${turn.away.length === 1 ? "it is" : "they are"} back, or with --force.`);
-    }
-    const since = await repository.now();
-    terminal.out(`Upgrading ${node.name}: it drains, restarts with the new release and rejoins.`);
-    const release = await install();
-    const back = await waitUntilBack(repository, node.node, release, { since, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.everyMs ? { everyMs: options.everyMs } : {}) });
-    terminal.out(`${node.name} is back in the cluster with ${release}${back.ready ? `, serving from ${back.ready} process${back.ready === 1 ? "" : "es"}` : ""}. Upgrade the next machine.`);
-    return { release, member: true };
+    };
+    await check();
+    const turn = await holdUpgradeTurn(repository, node.node, {
+      leaseMs: options.leaseMs, renewMs: options.renewMs, everyMs: options.everyMs,
+      // Forced, it does not wait for another's upgrade either; it takes the turn only if it is free.
+      waitMs: options.force ? 0 : options.turnWaitMs ?? TURN_WAIT_MS,
+      waiting: (holder) => terminal.out(`${holder.name} is being upgraded: ${node.name} waits for its turn.`),
+      lost: (holder) => terminal.err(`${node.name} could not renew the upgrade's turn in time, and ${holder.name} took it over.`),
+    }).catch((error: unknown) => {
+      if (!options.force) throw error;
+      terminal.err(error instanceof Error ? error.message : String(error));
+      return undefined;
+    });
+    try {
+      // While it waited, another machine went away and came back: whose turn it is is asked again, holding it.
+      await check();
+      const since = await repository.now();
+      terminal.out(`Upgrading ${node.name}: it drains, restarts with the new release and rejoins.`);
+      const release = await install();
+      const back = await waitUntilBack(repository, node.node, release, { since, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.everyMs ? { everyMs: options.everyMs } : {}) });
+      terminal.out(`${node.name} is back in the cluster with ${release}${back.ready ? `, serving from ${back.ready} process${back.ready === 1 ? "" : "es"}` : ""}. Upgrade the next machine.`);
+      return { release, member: true };
+    } finally { await turn?.release().catch(() => {}); }
   } finally { await opened.close(); }
 }
 

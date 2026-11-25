@@ -87,10 +87,13 @@ Needs: W6, W14, N1; N0 for the published package. Design: [docs/design/cluster.m
 4. Removing a machine gives back its tasks (`TaskRepository.releaseHeld`, leases under the machine's id): done
 5. The control listener, the agent and calls between machines over TLS with certificates on both sides (`cluster/control.ts`): done
 6. The node file and `config.ts` reading it beneath the environment: done
+7. A task whose worker dies taken by another worker once its lease lapses, exactly once: done (the task repository's contract, `tasks/testing.ts`)
+8. The roster's changes told on the bus (`noticeTopics.roster`, `Cluster.watch` and `changes`): a member hears its own removal at once and stops; the control listener answers `/cluster/changes` when the roster changed, which an agent follows to refuse a removed caller at once and a gateway to read its routes again (`watchRoster`, `GatewayOptions.watch`); `open-workspace lb --watch` follows it on the bus: done
+9. `workspace.cluster.enable` and `open-workspace cluster enable` (`apps/api/src/enable.ts`): a one-machine installation moved to PostgreSQL, an object store and the bus, and made the roster's first: done
 
-Proves: CL-02, CL-03, CL-08 in `cluster/service.test.ts` and `apps/api/src/cluster.test.ts`; CL-03's call and CL-04 over TLS in `cluster/control.test.ts`; CL-04 and the roster side of CL-12 in `apps/api/src/cluster.test.ts` on PostgreSQL.
+Proves: CL-02, CL-03, CL-08 in `cluster/service.test.ts` and `apps/api/src/cluster.test.ts`; CL-03's call and CL-04 over TLS in `cluster/control.test.ts`, with the bus too; CL-04 and the roster side of CL-12 in `apps/api/src/cluster.test.ts` on PostgreSQL, the removed machine stopping at once on a shared bus; CL-04's tasks taken by another worker in `tasks/testing.ts` on memory, SQLite and PostgreSQL; the gateway reading the roster as it is told in `cluster/gateway.test.ts` and `apps/api/src/roles.test.ts`; CL-13's share (one machine becomes the first, a second joins) in `apps/api/src/enable.test.ts`.
 
-Leaves to: N3 (the bus wakes the roster's readers and tells the other machines of a removal), N5 (the gateway that routes from `routable`, roles as processes, draining), N7 (upgrades one machine at a time, rotation of secrets).
+Leaves to: N4 (editing one document across machines, which waits on a Univer license for several nodes), N7 (rotation of secrets).
 
 ## N3: The bus between machines
 

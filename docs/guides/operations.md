@@ -1,10 +1,10 @@
-# Running a workspace alone: backing up, restoring, and why someone can or cannot
+# Operating a workspace: backing up, restoring, watching, upgrading, and why someone can or cannot
 
-For the IT team that runs a workspace server for its company (ENT-040 to ENT-045, [decision 0045](../decisions/0045-restore-keeps-revocations.md)). Each section is a list of steps to follow on the server's machine, with what you should see after each. Installing and upgrading are in [installation.md](installation.md), signing in with the company's provider in [accounts.md](accounts.md).
+For the IT team that runs a workspace server for its company, on one machine or as a cluster of several (ENT-040 to ENT-045, NFR-04, NFR-06, NFR-08, [decision 0045](../decisions/0045-restore-keeps-revocations.md), [cluster design](../design/cluster.md)). Each section is a list of steps to follow on the server's machines, with what you should see after each. Installing is in [installation.md](installation.md), signing in with the company's provider in [accounts.md](accounts.md). Sections 1 to 5 hold for any deployment; sections 6 to 10 are what Prometheus, a log collector and a cluster add.
 
 `open-workspace` is the installed command ([apps/server](../../apps/server/README.md)); in a copy of the repository the same commands are `pnpm cli <command>`. The backup and restore commands read the deployment's settings from the environment, as the server does: run them as the service's account, with the same `WORKSPACE_DATA`, `WORKSPACE_DATABASE`, `WORKSPACE_DATABASE_URL`, `WORKSPACE_STORAGE`, `WORKSPACE_S3_*`, `WORKSPACE_SECRET_KEY` and `WORKSPACE_JOURNAL` (for example with `set -a; . /etc/workspace/production.env; set +a`).
 
-Every step here was written for SQLite and PostgreSQL alike; where the two differ, it says so. The tests that follow these steps are `apps/cli/src/operations.test.ts` (the commands, on SQLite), `platform/database/src/operations.test.ts` and `apps/api/src/operations.test.ts` (backup, restore and the hold, on both databases), and `tests/operations.spec.ts` (the Admin pages).
+Every step here was written for SQLite and PostgreSQL alike; where the two differ, it says so. The tests that follow these steps are `apps/cli/src/operations.test.ts` (the commands, on SQLite), `platform/database/src/operations.test.ts` and `apps/api/src/operations.test.ts` (backup, restore and the hold, on both databases), `tests/operations.spec.ts` (the Admin pages), `apps/api/src/observability.test.ts` (metrics and logs, on both databases), `apps/api/src/upgrade.test.ts` (upgrading a cluster one machine at a time, CL-05, and adding machines under load, CL-09) and `apps/api/src/drill.test.ts` (a cluster's backup of PostgreSQL and the object store together, restored apart).
 
 ## 1. Keep a journal of revocations outside the machine
 
@@ -107,7 +107,112 @@ open-workspace admin access explain --user grace --file 5Kp2…
 
 It answers the same, as JSON. Nothing of the file's content is read for it.
 
-## 6. Troubleshooting
+## 6. Metrics for Prometheus
+
+Every process of the workspace server, of any role, the worker alone among them, can be read by Prometheus. It is off until you choose where.
+
+1. Choose an address on the machine's internal network for each process and set it: `WORKSPACE_METRICS=10.0.0.5:9464` (a port alone, `9464`, listens on 127.0.0.1). It is a listener of its own that serves only `/metrics`: the load balancer and the gateway never reach it, so do not open it to the internet. Processes of one machine each take their own port, so it is never handed to a machine that joins.
+2. Optionally set `WORKSPACE_METRICS_TOKEN` to a long random value; Prometheus then brings it as a bearer, and anyone else is answered 401.
+3. Restart the process. It prints `Metrics for Prometheus at http://10.0.0.5:9464/metrics.`
+4. Add it to Prometheus:
+
+   ```yaml
+   scrape_configs:
+     - job_name: open-workspace
+       authorization: { credentials_file: /etc/prometheus/workspace-token }
+       static_configs:
+         - targets: ["10.0.0.5:9464", "10.0.0.6:9464", "10.0.0.7:9464"]
+   ```
+
+   You should see the targets up in Prometheus' **Status › Targets** within a scrape.
+
+What each process reports, in Prometheus' text format 0.0.4:
+
+| Metric | Type | Labels | Tells |
+| --- | --- | --- | --- |
+| `workspace_info` | gauge, always 1 | `version`, `roles`, `node` | The release the process runs, its roles, its machine's id in the cluster |
+| `workspace_ready` | gauge | | 1 while it takes new work; 0 while it stops or its machine drains |
+| `workspace_http_requests_total` | counter | `method`, `route`, `status` | Requests answered. `route` is the route's pattern, such as `/workspace-api/capabilities/drive.file.list`; collaboration's are `/universer-api/*`; `status` 0 is a client that went away first |
+| `workspace_http_request_duration_seconds` | histogram | `method`, `route` | How long requests took, in Prometheus' default buckets |
+| `workspace_http_requests_in_flight` | gauge | | Requests being answered now |
+| `workspace_websocket_connections` | gauge | `kind`: `live`, `collaboration`, `other` | WebSocket connections open now |
+| `workspace_capability_calls_total` | counter | `capability`, `channel`, `outcome` | Capabilities called over HTTP, MCP, the command line and flows; `outcome` is `done` or the error's code |
+| `workspace_tasks` | gauge | `queue`, `state` | The cluster's tasks by queue and state, read from the database when scraped: `queued` and `retrying` are the queues' length. Every process reports the same; aggregate with `max` |
+| `workspace_tasks_ended_total` | counter | `queue`, `kind`, `state` | Tasks this process ended: `done`, `failed`, `cancelled` |
+| `workspace_task_run_seconds` | histogram | `queue` | How long those tasks ran |
+| `workspace_database_pool_connections` | gauge | `state`: `open`, `idle`, `waiting`, `max` | This process's PostgreSQL connections; none on SQLite |
+| `workspace_bus_up` | gauge | | 1 while the bus between machines answers |
+| `workspace_module_measure` | gauge | `module`, `measure` | What modules count of themselves in this process: `workspace`'s `live` connections, and each module's own, such as collaboration's rooms once Office reports them |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_start_time_seconds`, `nodejs_heap_used_bytes`, `nodejs_eventloop_lag_seconds` | | `quantile` for the last | The process itself |
+
+A label is never a person, an organization, a file or an address that was asked for, and no metric carries a secret or anything a person wrote.
+
+The signals for adding machines ([cluster design, section 10](../design/cluster.md#10-load-balancing-and-scale)):
+
+| Role | Add a machine when |
+| --- | --- |
+| `api` | `histogram_quantile(0.95, sum by (le) (rate(workspace_http_request_duration_seconds_bucket[5m])))` stays above what people accept, or the processor is busy |
+| `collab` | `workspace_websocket_connections{kind="collaboration"}` and the processor of `collab` machines grow |
+| `worker` | `max(workspace_tasks{state=~"queued|retrying"}) by (queue)` keeps growing |
+| Any | `workspace_database_pool_connections{state="waiting"}` stays above 0: raise `WORKSPACE_DATABASE_POOL` within the database's `max_connections`, or add a pooler |
+
+## 7. Logs
+
+The server writes one line for each request it answered, each capability called, and each thing that went wrong. With `WORKSPACE_LOG=json` each line is one JSON object, for a collector such as Fluent Bit, Vector or a cloud's agent; without it, text for a person. `WORKSPACE_LOG_LEVEL` keeps `error`, `warn`, `info` (the default) or `debug`. Errors and warnings go to standard error, the rest to standard output; under systemd both are in the journal (`journalctl -u open-workspace -o cat`).
+
+A request's line, and the line of a capability it called:
+
+```json
+{"time":"2026-11-25T09:30:00.123Z","level":"info","msg":"request","node":"5f0c…","roles":"api,collab","requestId":"7d1e…","method":"POST","route":"/workspace-api/capabilities/drive.file.trash","status":200,"ms":18}
+{"time":"2026-11-25T09:30:00.118Z","level":"info","msg":"capability","node":"5f0c…","roles":"api,collab","requestId":"7d1e…","capability":"drive.file.trash","channel":"http","outcome":"done","workspace":"default","actor":"ada"}
+```
+
+| Field | On | Holds |
+| --- | --- | --- |
+| `time`, `level`, `msg` | every line | When, how important, and what: `request`, `capability`, or a sentence |
+| `node`, `roles` | every line | The machine's id in its cluster, when it is a member, and the process's roles |
+| `requestId` | every line written while a request is handled | The request's id: the one a proxy in front sent in `x-request-id`, or one the server made. The answer gives it back in `x-request-id`, and the audit record of each capability it called keeps it, so one id finds a request in the log of every machine it crossed and in Admin › Reporting › Audit |
+| `method`, `route`, `status`, `ms` | `request` | The route's pattern, never the address asked for; status 0 when the client went away first. Health checks are written at `debug`, answers of 500 and more and requests a client left at `warn` |
+| `capability`, `channel`, `outcome`, `workspace`, `actor` | `capability` | The capability's id, how it was called, `done` or the error's code, and the ids of the organization and of who called |
+| `error` | lines about a failure | Its `type`, `code`, `message` and `stack` |
+
+What a line never holds: a request's query or body, its headers or cookies, the caller's network address, a person's name or address, a file's name or content, a message, a token or a password. Ids stand for people and things; a password in an address or a bearer token that an error message would repeat is masked as `***`. With `WORKSPACE_LOG=json`, what a module writes to the console becomes a line of the log too.
+
+## 8. Upgrading a cluster one machine at a time
+
+The machines of a cluster are upgraded one after the other while people work and tasks run. For a while two releases run side by side, which the database's steps allow ([installation](installation.md#postgresql-with-a-standby)); never three.
+
+1. Read the release notes for a step that asks for something first.
+2. Take a backup (section 10).
+3. On the first machine, as root, with the deployment's settings where they come from the environment (the cluster's first machine, which `init` made):
+
+   ```sh
+   sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; open-workspace upgrade'
+   ```
+
+   It checks that it is this machine's turn: every other machine of the cluster heard from within 30 seconds, none leaving, none with a process stopping, and each that serves `api` or `collab` serving. Otherwise it stops and names what it waits for, and changes nothing. `open-workspace upgrade check` asks the same without upgrading. Then it installs the new release beside the old one, restarts the service, whose process stops taking new requests, lets those under way and the tasks in hand finish within `WORKSPACE_DRAIN_SECONDS` and gives back the rest, then starts with the new release, and waits until the machine is back in the roster with it and serving. It prints `<machine> is back in the cluster with <release>, serving from 1 process. Upgrade the next machine.` A new release that does not become ready is replaced by the old one.
+4. Run the same on the next machine, and so on. `open-workspace status` lists each machine's release.
+5. When the last machine that holds the stores (`api`, `collab`, `worker`) runs the new release, the cluster's own release becomes it: Admin › Account › Cluster says so, and a machine that joins from then on runs it. A gateway or an optional service is upgraded the same way and does not hold the cluster's release back.
+
+People notice at most a retry: a request in flight on a machine that stops is finished there, a new one goes to another machine, and a client that sends a command again with the same idempotency key has it done once. A machine started with a third release is refused with the machines to upgrade first. `--force` upgrades a machine without waiting for its turn: for a machine that must be fixed now, knowing that two may be away at once.
+
+## 9. Adding and removing machines under load
+
+1. Make a token for the role on a machine of the cluster: `open-workspace token create --roles api --expires 1h`.
+2. On the new machine: `npm install -g @open-workspace/server`, `open-workspace join https://work.example.com --token owj_… --roles api --address 10.0.0.8:3011`, `open-workspace service install`.
+3. Within ten seconds the gateway sends it requests, or `open-workspace lb nginx --out … --watch` writes it into your balancer's configuration. People stay signed in: sessions are in the database, and every machine reads them.
+4. Watch `sum(rate(workspace_http_requests_total[1m]))` rise with the machines, and the latency fall.
+5. To take a machine away: `open-workspace leave` on it, which drains it first, or remove it from Admin › Account › Cluster.
+
+## 10. Backing up a cluster
+
+A cluster keeps its data in PostgreSQL and the bytes of files in the object store, and the two are backed up together, so that every file the database names has its bytes.
+
+1. On any machine that holds the stores, with the deployment's settings (`WORKSPACE_DATABASE=postgres`, `WORKSPACE_STORAGE=s3` and the rest): `open-workspace backup --to … --key-file …`, as in section 2. The set holds `database/workspace.dump`, made by `pg_dump` from one snapshot, and then `objects/`, the originals and the collaboration files of the bucket, copied after it. The bus holds nothing to back up.
+2. For recovery to a point in time besides these sets, keep PostgreSQL's continuous archiving (a managed database's point-in-time recovery, or pgBackRest or WAL-G with Patroni) and turn on versioning of the bucket; to restore that way, restore the database to the time and the bucket's versions to the same time, then start the servers held, as section 3 says.
+3. Rehearse it, as section 4 says, into an empty database and an empty place in the object store (another bucket, or another `WORKSPACE_S3_PREFIX`), at least every quarter: open a few files, check who may read them, and time it.
+
+## 11. Troubleshooting
 
 | What you see | What it means, and what to do |
 | --- | --- |
@@ -119,3 +224,8 @@ It answers the same, as JSON. Nothing of the file's content is read for it.
 | People cannot sign in after a restore | The server is held: release it in Admin › Reporting › Backup and restore |
 | No deliveries after the release on a deployment whose worker runs apart | Each process looks again every 15 seconds; a worker started with `WORKSPACE_WORKER=only` starts its work then |
 | Someone cannot open a file they should | Ask **Why can or cannot**: it names the rule that refuses |
+| `open-workspace upgrade` says a machine is away | Another machine is restarting, leaving or silent. Wait for it, or remove a machine that is gone for good with `open-workspace node remove <id>`; `--force` upgrades anyway |
+| A machine does not start after an upgrade, saying three releases would run | Bring the machines of the oldest release named to one of the others first |
+| `upgrade` says the machine is not back in the cluster | Look at its log (`journalctl -u open-workspace`), then `open-workspace status` |
+| Prometheus reads 401 | Its token is not `WORKSPACE_METRICS_TOKEN` |
+| No metrics listener | `WORKSPACE_METRICS` is not set for that process, or its port is taken: the process says so as it stops |

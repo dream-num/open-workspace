@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { productLocalization } from "../localization.ts";
+import { createTasks } from "./queue.ts";
 import type { TaskRecord, TaskRepository } from "./repository.ts";
 
 /* What every task repository does, run against each (memory here, both databases in platform/database). */
@@ -52,6 +53,70 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     await store.take("held", "node-b/host:2:y:2", 1600, 10_000);
     assert.equal(await store.finish("held", "node-b/host:2:y:2", { state: "done", at: 1700 }), true, "and another machine does it");
     assert.equal(await store.releaseHeld("node-a/", 1800), 0);
+  });
+
+  test(`${name}: a task whose worker died is taken by another worker once its lease lapses, and done once (N2, CL-04)`, async () => {
+    const store = await make();
+    let clock = 1_000;
+    const now = () => clock;
+    // The first worker's machine is cut off while it runs the task: it stands for a machine that died. It comes back
+    // after the other worker did the task, and finds that everything it would still do is refused.
+    let cut = false;
+    const dying = new Proxy(store, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target) as unknown;
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => cut ? Promise.reject(new Error("The database is out of reach.")) : (value as (...given: unknown[]) => unknown).apply(target, args);
+      },
+    });
+    const queue = { name: "test", concurrency: 1, timeoutMs: 60_000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 10 };
+    const ended: { state: string; output?: unknown }[] = [];
+    const made: string[] = [];
+    let wake!: () => void;
+    const comesBack = new Promise<void>((resolve) => { wake = resolve; });
+    const worker = (repository: TaskRepository, node: string) => {
+      const tasks = createTasks({ repository, now, leaseMs: 300, leasePrefix: `${node}/`, onEnded: (task) => ended.push({ state: task.state, output: task.output }) });
+      tasks.defineQueue(queue);
+      tasks.define({
+        kind: "test.thing.do", queue: "test", description: "Makes one thing.",
+        async run(_input, run) {
+          if (node === "node-a") await comesBack;
+          // What the task makes is kept only under the lease that holds it, as an artifact kept with its task's checkpoint.
+          await run.saveCheckpoint({ madeBy: node });
+          made.push(node);
+          return { madeBy: node };
+        },
+      });
+      return tasks;
+    };
+    const first = worker(dying, "node-a");
+    const second = worker(store, "node-b");
+    const task = await second.enqueue("test.thing.do", {}, { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r-takeover" });
+    await first.tick();
+    const held = (await store.get(task.id))!;
+    assert.deepEqual([held.state, held.attempts, held.leaseOwner?.startsWith("node-a/")], ["running", 1, true]);
+    cut = true;
+
+    // While its lease holds, the other worker leaves the task alone.
+    clock += 100;
+    await second.tick();
+    await second.idle();
+    assert.deepEqual([(await store.get(task.id))!.state, made], ["running", []]);
+    // Once it lapses, the other worker takes it and does it.
+    clock += 300;
+    await second.tick();
+    await second.idle();
+    const done = (await store.get(task.id))!;
+    assert.deepEqual([done.state, done.attempts, done.output, done.checkpoint], ["done", 2, { madeBy: "node-b" }, { madeBy: "node-b" }]);
+
+    // The first machine comes back: it can neither keep what it made nor end the task again.
+    cut = false;
+    wake();
+    await first.idle();
+    const after = (await store.get(task.id))!;
+    assert.deepEqual([after.state, after.attempts, after.output, after.checkpoint], ["done", 2, { madeBy: "node-b" }, { madeBy: "node-b" }]);
+    assert.deepEqual(made, ["node-b"], "made once");
+    assert.deepEqual(ended, [{ state: "done", output: { madeBy: "node-b" } }], "ended once");
   });
 
   test(`${name}: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost`, async () => {

@@ -232,10 +232,11 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   assert.equal(account.address, "ada@contoso.test");
 
   // Shared mailboxes Microsoft 365 gives her open; one it does not is refused as Microsoft's answer.
-  await accounts.addShared(ada, { mailbox: "ada@contoso.test", address: "team@contoso.test", name: "Team" });
+  // Added in the order of their addresses, which also breaks a tie when both are added within one millisecond.
   await accounts.addShared(ada, { mailbox: "ada@contoso.test", address: "board@contoso.test" });
+  await accounts.addShared(ada, { mailbox: "ada@contoso.test", address: "team@contoso.test", name: "Team" });
   await assert.rejects(accounts.addShared(ada, { mailbox: "ada@contoso.test", address: "payroll@contoso.test" }), (error: WorkspaceError) => error.code === "forbidden" && /Microsoft 365 does not let you open/.test(error.message));
-  assert.deepEqual((await mail.mailboxes(ada)).map((mailbox) => [mailbox.address, mailbox.kind]), [["ada@contoso.test", "personal"], ["team@contoso.test", "shared"], ["board@contoso.test", "shared"]]);
+  assert.deepEqual((await mail.mailboxes(ada)).map((mailbox) => [mailbox.address, mailbox.kind]), [["ada@contoso.test", "personal"], ["board@contoso.test", "shared"], ["team@contoso.test", "shared"]]);
 
   await control(stand, "deliver", { provider: "microsoft", to: "team@contoso.test", from: "customer@example.com", subject: "Order 42", text: "Where is my order?" });
   const inbox = await mail.search(ada, { mailbox: "team@contoso.test" });

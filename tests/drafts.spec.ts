@@ -43,7 +43,8 @@ test.describe("one person", () => {
     // The other tab restores the version before the program's: the first tab cannot follow with its change waiting.
     await other.getByRole("button", { name: "Version history", exact: true }).click();
     await expect(other.getByText("Edit History").first()).toBeVisible({ timeout: 20_000 });
-    await other.getByText("Cells edited", { exact: true }).last().click();
+    // The version before the program's is the workbook as made; the program's is the current one, which cannot be restored.
+    await other.getByText("Workbook created", { exact: true }).last().click();
     await other.getByRole("button", { name: "Restore this version" }).first().click();
     await other.getByRole("button", { name: "Confirm", exact: true }).click();
 

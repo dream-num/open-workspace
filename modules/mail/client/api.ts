@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailDraft, MailFolderList, MailLabel, MailMove, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress,
+  DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailDraft, MailFolderList, MailLabel, MailMove, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SearchQuery } from "./search";
@@ -51,6 +51,9 @@ export const mailApi = {
   addImap: (input: { address: string; name?: string; user?: string; password: string; imap: MailServerAddress; smtp: MailServerAddress }) =>
     callCapability<{ account: MailAccount }>("mail.account.imap.add", input),
   addShared: (mailbox: string, address: string) => callCapability<{ account: MailAccount }>("mail.account.shared.add", { mailbox, address }),
+  findShared: (mailbox: string) => callCapability<{ mailboxes: MailSharedCandidate[] }>("mail.account.shared.find", { mailbox }),
+  connectImap: (input: { address: string; name?: string; user?: string; imap: MailServerAddress; smtp: MailServerAddress }) =>
+    callCapability<{ authorizationUrl: string }>("mail.account.imap.connect", input),
   removeAccount: (address: string) => callCapability("mail.account.remove", { address }),
   // E4: messages as files, cleaned HTML's pictures, delivery, and the cards of the workspace's files.
   original: (mailbox: string, message: string) => callCapability<{ name: string; type: string; content: string }>("mail.message.original.get", { mailbox, message }),

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
@@ -612,6 +613,91 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
     if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
     await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
+    await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a shared mailbox Microsoft 365 gives from those found, and one delegated in Gmail", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [hedy, ada] = accounts;
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  try {
+    const stand = await startProviders();
+    await call(hedy, "mailfixture.provider.point", { endpoints: {
+      "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
+      "mail.microsoft.loginEndpoint": `${stand.http}/microsoft`, "mail.microsoft.graphEndpoint": stand.http,
+    } });
+    await setting(hedy, "mail.imap.servers", ["127.0.0.1"]);
+    for (const prefix of ["mail.google", "mail.microsoft", "mail.imap.oauth"]) {
+      await setting(hedy, `${prefix}.clientId`, "org-app");
+      await setting(hedy, `${prefix}.clientSecret`, "org-app-secret");
+    }
+    await setting(hedy, "mail.imap.oauth.authorizeEndpoint", `${stand.http}/imap-oauth/authorize`);
+    await setting(hedy, "mail.imap.oauth.tokenEndpoint", `${stand.http}/imap-oauth/token`);
+    await setting(hedy, "mail.imap.oauth.scope", "imap smtp offline_access");
+    await setting(hedy, "mail.microsoft.sharedMailboxes", ["Team <team@contoso.test>", "board@contoso.test", "payroll@contoso.test"]);
+    await control("service-account", { clientEmail: "mail@org.iam.gserviceaccount.test", publicKey: publicKey.export({ type: "spki", format: "pem" }) });
+    await setting(hedy, "mail.google.serviceAccount", JSON.stringify({ type: "service_account", client_email: "mail@org.iam.gserviceaccount.test", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }));
+    for (const [provider, address] of [["imap", "grace@imap.test"], ["gmail", "ada@gmail.test"], ["microsoft", "ada@contoso.test"]]) await control("next", { provider, address });
+    await control("delegate", { delegator: "boss@gmail.test", delegate: "ada@gmail.test", status: "accepted" });
+    await control("deliver", { provider: "imap", to: "grace@imap.test", from: "carol@example.com", subject: "Signed in by OAuth", text: "No password here." });
+    await control("deliver", { provider: "gmail", to: "boss@gmail.test", from: "client@example.com", subject: "For the boss", text: "Please sign." });
+    const addAnother = async (from: string) => {
+      await ada.getByRole("button", { name: `Mailbox: ${from}` }).click();
+      await ada.getByRole("menu", { name: "Mailboxes" }).getByRole("menuitem", { name: "Add another mailbox" }).click();
+      return ada.getByRole("dialog", { name: "Add a mailbox" });
+    };
+
+    // MAIL-007: the IMAP server by the organization's sign-in service, with no password asked for.
+    await visit(ada, "#/mail");
+    await ada.getByRole("button", { name: "Add another mailbox" }).click();
+    const dialog = ada.getByRole("dialog", { name: "Add a mailbox" });
+    await dialog.getByRole("button", { name: "Other mail (IMAP)" }).click();
+    await dialog.getByLabel("Email address").fill("grace@imap.test");
+    await dialog.getByRole("radio", { name: "Your account at the mail service" }).check();
+    await expect(dialog.getByLabel("Password for apps")).toHaveCount(0);
+    for (const [group, port] of [["Incoming mail (IMAP)", stand.imap], ["Outgoing mail (SMTP)", stand.smtp]] as const) {
+      const server = dialog.getByRole("group", { name: group });
+      await server.getByLabel("Security").selectOption("none");
+      await server.getByLabel("Server").fill("127.0.0.1");
+      await server.getByLabel("Port").fill(String(port));
+    }
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(ada).toHaveURL(/#\/mail\/grace%40imap\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Signed in by OAuth");
+
+    // MAIL-025: the shared mailboxes Microsoft 365 lets her open are offered; one it does not is not.
+    await (await addAnother("grace@imap.test")).getByRole("button", { name: "Microsoft 365" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40contoso\.test\/inbox$/);
+    const share = await addAnother("ada@contoso.test");
+    await share.getByRole("button", { name: "A mailbox Microsoft 365 shares with you" }).click();
+    const found = share.getByRole("list", { name: "Shared mailboxes you may open" });
+    await expect(found.getByRole("listitem")).toHaveCount(2);
+    await expect(found).toContainText("Team");
+    await expect(found).not.toContainText("payroll@contoso.test");
+    await found.getByRole("button", { name: "Open team@contoso.test" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/team%40contoso\.test\/inbox$/);
+
+    // MAIL-025: a mailbox delegated to her in Gmail, once she has her own Gmail; one whose delegation waits says why.
+    await (await addAnother("team@contoso.test")).getByRole("button", { name: "Gmail" }).click();
+    await expect(ada).toHaveURL(/#\/mail\/ada%40gmail\.test\/inbox$/);
+    const delegated = await addAnother("ada@gmail.test");
+    await delegated.getByRole("button", { name: "A mailbox delegated to you in Gmail" }).click();
+    await delegated.getByLabel("Delegated mailbox").fill("ceo@gmail.test");
+    await delegated.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(delegated.getByRole("alert")).toContainText("has not accepted yet");
+    await delegated.getByLabel("Delegated mailbox").fill("boss@gmail.test");
+    await delegated.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(ada).toHaveURL(/#\/mail\/boss%40gmail\.test\/inbox$/);
+    await expect(ada.getByRole("list", { name: "Messages" })).toContainText("For the boss");
+  } finally {
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list").catch(() => []);
+    const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
+    if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
+    await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
+    await setting(hedy, "mail.microsoft.sharedMailboxes", []).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     await closeAccounts(accounts);
   }

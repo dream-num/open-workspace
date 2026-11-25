@@ -209,6 +209,10 @@
 .ml-add-form { display: grid; gap: 4px; }
 .ml-servers { display: grid; gap: 4px; margin: 8px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid #e3e3e3; }
 .ml-servers legend { padding: 0; color: #1f1f1f; font: 500 14px/20px var(--ow-font-family-display); }
+.ml-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; color: #1f1f1f; font: 400 14px/20px var(--ow-font-family-body); }
+.ml-found { display: grid; gap: 0; margin: 4px 0; padding: 0; list-style: none; border-top: 1px solid #e3e3e3; }
+.ml-found li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; border-bottom: 1px solid #e3e3e3; }
+.ml-found li > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .ml-option { grid-template-columns: 1fr; } .ml-reconnect { flex-direction: column; align-items: stretch; } }
 
 /* G7: when a message arrived, and below it when it says it was sent, apart (GLB-049). */

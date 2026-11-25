@@ -94,6 +94,7 @@ Decisions so far:
 | [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) | Chat's load test (CAT-27) and Knowledge's ten million passages (KNO-050) are measured, missed on the reference runner, and left to the second phase with what they need |
 | [0065](decisions/0065-the-second-phase-has-one-list.md) | What is left to the second phase is kept in one list in the roadmap; shared storage's run on a cloud store joins it, and N1 is done without it |
 | [0067](decisions/0067-postgresql-locks-per-store.md) | PostgreSQL's transactions take turns by the stores they touch, two releases never overlap, and the outbox's readers wait behind events still being published |
+| [0068](decisions/0068-chat-locks-per-organization-taken-at-start.md) | Chat's transactions take turns by organization; every lock, an organization's too, is taken when a transaction begins, in one fixed order, and a statement that reaches an organization its transaction did not name is refused |
 
 ## Rules
 

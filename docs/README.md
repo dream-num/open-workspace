@@ -17,6 +17,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How does a portal embed a file picker or an editor | [guides/embedding.md](guides/embedding.md) | Session grants, portal integration and saved changes |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
 | How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
+| How does the workspace send its own mail, and how is a domain set up for it | [guides/workspace-mail.md](guides/workspace-mail.md) | How the code works today |
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | How is a deployment backed up, restored, watched in its logs and metrics and upgraded | [guides/operations.md](guides/operations.md) | How the code works today |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |

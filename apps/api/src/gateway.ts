@@ -10,7 +10,8 @@ import { SettingError } from "@open-workspace/server-core/module";
  * A process that runs the `gateway` role (N5; docs/design/cluster.md, section 9): `open-workspace start --roles gateway`
  * on a machine that joined for it. It has no database: it keeps its row in the roster through a control listener of the
  * machines that hold the stores, as the optional services do, reads the routes from the same listeners every few
- * seconds, and sends people's requests on (server-core/src/cluster/gateway.ts).
+ * seconds and at once when they tell it the roster changed, and sends people's requests on
+ * (server-core/src/cluster/gateway.ts).
  */
 
 /**
@@ -45,15 +46,24 @@ export async function startGatewayProcess(config: Config, log: { error(error: un
   if (!node.control.length) throw new SettingError("This machine's node file names no control listener of its cluster to read the roster from. Join it again.");
   const at = node.address.lastIndexOf(":");
   let gateway: Gateway | undefined;
+  // The agent follows the roster's changes through the control listeners, which hear them on the bus (N3).
+  const changes = new Set<() => void>();
   const agent = await startAgent({
     identity: node, listen: { host: node.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(node.address.slice(at + 1)) }, handlers: {},
     removed() {
       log.warn("This machine was removed from the cluster: the gateway stopped.");
       void gateway?.close(0);
     },
+    changed() { for (const changed of changes) changed(); },
   });
   try {
-    gateway = await startGateway({ routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error) });
+    gateway = await startGateway({
+      routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error),
+      watch(changed) {
+        changes.add(changed);
+        return () => { changes.delete(changed); };
+      },
+    });
     const port = await gateway.listen(config.port, config.host);
     return {
       gateway, port,

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { kindOfSource, trackSources, type TrackSource } from "@open-workspace/core/call";
 import {
-  MEDIA_LEASE_LIMIT, MEDIA_RPC, mediaRpcMethods,
+  DEFAULT_EXIT_ADDRESSES, MEDIA_LEASE_LIMIT, MEDIA_RPC, exitAddressAllowed, loopbackAddress, mediaRpcMethods, mediaSrtpSuites,
   type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
 } from "@open-workspace/core/media-service";
-import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The service's registry (RTC-015, RTC-019, RTC-020, RTC-024): every room, and every transport, producer and consumer
@@ -24,6 +24,9 @@ import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoo
  *   transport, then as long as `lease.renew` names it. When it runs out, everything of the endpoint is closed and
  *   each of its transports reported closed with `lease_expired`, whether or not the workspace is there to say so:
  *   a revocation that never arrived, or a workspace that went away, stops the media within the lease.
+ * - An exit (R5; RTC-038) sends one producer to a recorder. It belongs to the recorder session named as its
+ *   endpoint, is leased as an endpoint is, closes with its producer, and goes only to an address the deployment
+ *   allows (`exitAddresses`): a request naming any other is `forbidden`, and one that leaves the host without SRTP too.
  */
 
 type Subject = NonNullable<MediaRpcErrorBody["error"]["subject"]>;
@@ -41,7 +44,8 @@ const lasting: readonly MediaRpcErrorCode[] = ["invalid_request", "not_found", "
 type Entry =
   | { kind: "transport"; handle: string; endpointId: string; direction: "send" | "recv"; connected: boolean; engine: EngineTransport }
   | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer }
-  | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer };
+  | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer }
+  | { kind: "exit"; handle: string; endpointId: string; producer: string; engine: EngineExit };
 interface Room {
   callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry>;
   /** How long an endpoint's media goes on without a renewal, where the room was made with a lease. */
@@ -63,11 +67,16 @@ export interface MediaServiceOptions {
   now?: () => number;
   /** How often leases are looked at, in milliseconds; 0 for a test that calls `expire` itself. */
   leaseCheckMs?: number;
+  /**
+   * Where exits may send tracks (R5; RTC-038): addresses and IPv4 networks. Default: the host itself, where a recorder
+   * beside the service listens. An empty list makes no exits.
+   */
+  exitAddresses?: readonly string[];
 }
 
 const KEPT_OPERATIONS = 4096, KEPT_EVENTS = 2048, OPERATION_MS = 10 * 60_000;
 
-export function createMediaService({ engine, nodeId, consumersPerWorker = 500, now = Date.now, leaseCheckMs = 1000 }: MediaServiceOptions) {
+export function createMediaService({ engine, nodeId, consumersPerWorker = 500, now = Date.now, leaseCheckMs = 1000, exitAddresses = DEFAULT_EXIT_ADDRESSES }: MediaServiceOptions) {
   const bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const operations = new Map<string, Operation>();
@@ -100,8 +109,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
     if (!room.objects.delete(entry.handle)) return 0;
     let count = 1;
     for (const other of [...room.objects.values()]) {
-      const hangs = entry.kind === "transport" ? other.kind !== "transport" && other.transport === entry.handle
-        : entry.kind === "producer" && other.kind === "consumer" && other.producer === entry.handle;
+      const hangs = entry.kind === "transport" ? (other.kind === "producer" || other.kind === "consumer") && other.transport === entry.handle
+        : entry.kind === "producer" && (other.kind === "consumer" || other.kind === "exit") && other.producer === entry.handle;
       if (hangs) count += drop(room, other);
     }
     try { entry.engine.close(); } catch { /* It is out of the registry either way; the engine closes with its room at the latest. */ }
@@ -127,7 +136,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
     return entry as Extract<Entry, { kind: Kind }>;
   }
   const consumersOn = (worker: number) => [...rooms.values()].filter((room) => room.worker === worker)
-    .reduce((sum, room) => sum + [...room.objects.values()].filter((entry) => entry.kind === "consumer").length, 0);
+    .reduce((sum, room) => sum + [...room.objects.values()].filter((entry) => entry.kind === "consumer" || entry.kind === "exit").length, 0);
   const ofEngine = async <T>(work: () => Promise<T>) => {
     try { return await work(); } catch (error) {
       if (error instanceof MediaRpcError) throw error;
@@ -167,7 +176,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
     async "node.describe"() {
       const consumers = Array.from({ length: engine.workers }, (_, worker) => consumersOn(worker)).reduce((sum, count) => sum + count, 0);
       return { protocol: MEDIA_RPC.version, nodeId, bootId, engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
-        capacity: { workers: engine.workers, consumersPerWorker }, leases: true, ...(engine.network ? { network: engine.network } : {}) };
+        capacity: { workers: engine.workers, consumersPerWorker }, leases: true, ...(engine.network ? { network: engine.network } : {}),
+        ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] } } : {}) };
     },
     "room.create"(request) {
       const callId = text(request.callId, "callId"), epoch = whole(request.epoch, "epoch"), workspace = text(request.workspace, "workspace");
@@ -332,6 +342,47 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
       return { paused: false };
     },
     async "consumer.close"(request) { return { closed: closeOwn(request, "consumerHandle", "consumer") }; },
+    "exit.create"(request) {
+      const endpointId = text(request.endpointId, "endpointId"), producerHandle = text(request.producerHandle, "producerHandle");
+      const target = record(request.target, "target");
+      const ip = text(target.ip, "target.ip", 64), port = whole(target.port, "target.port");
+      const rtcpPort = target.rtcpPort === undefined ? undefined : whole(target.rtcpPort, "target.rtcpPort");
+      if (port < 1 || port > 65535 || (rtcpPort !== undefined && (rtcpPort < 1 || rtcpPort > 65535))) throw invalid("A target's ports are from 1 to 65535.");
+      const srtp = request.srtp === undefined ? undefined : record(request.srtp, "srtp");
+      if (srtp && (!(mediaSrtpSuites as readonly string[]).includes(String(srtp.cryptoSuite)) || typeof srtp.keyBase64 !== "string" || !/^[A-Za-z0-9+/]{40,64}={0,2}$/.test(srtp.keyBase64))) {
+        throw invalid("srtp is a crypto suite of " + mediaSrtpSuites.join(", ") + " and its key in base64.");
+      }
+      // The scheduler assigned this address and checked it; the service checks it again, so that a workspace that was
+      // misled, or a secret that leaked, still sends nothing anywhere the deployment did not allow (RTC-038).
+      if (!exitAddressAllowed(ip, exitAddresses)) throw new MediaRpcError("forbidden", "This service sends tracks only to the recorder addresses its deployment allows.");
+      if (!loopbackAddress(ip) && !srtp) throw new MediaRpcError("forbidden", "A track that leaves this host is sent with SRTP only.");
+      return once(text(request.operationId, "operationId"), "exit.create", JSON.stringify([request.callId, request.epoch, endpointId, producerHandle, ip, port, rtcpPort ?? null]), async () => {
+        const room = roomOf(request);
+        if (!room.engine.createExit) throw new MediaRpcError("unavailable", "This media engine makes no exits.");
+        const producer = room.objects.get(producerHandle);
+        if (!producer || producer.kind !== "producer") throw missing("producer");
+        const exporting = () => [...room.objects.values()].some((entry) => entry.kind === "exit" && entry.endpointId === endpointId && entry.producer === producer.handle);
+        if (exporting()) throw new MediaRpcError("conflict", "This recorder session already receives that producer.");
+        // An exit is a consumer to the worker that forwards it: recording is planned for with the call (RTC-032).
+        if (consumersOn(room.worker) >= consumersPerWorker) throw new MediaRpcError("capacity", "This room's media worker is full.");
+        const made = await ofEngine(() => room.engine.createExit!({ producer: producer.engine, target: { ip, port, ...(rtcpPort ? { rtcpPort } : {}) },
+          ...(srtp ? { srtp: { cryptoSuite: srtp.cryptoSuite as (typeof mediaSrtpSuites)[number], keyBase64: String(srtp.keyBase64) } } : {}) }));
+        if (rooms.get(room.callId) !== room || room.objects.get(producer.handle) !== producer || exporting()) {
+          try { made.close(); } catch { /* Never entered the registry. */ }
+          throw missing(room.objects.get(producer.handle) !== producer ? "producer" : "room");
+        }
+        room.objects.set(made.id, { kind: "exit", handle: made.id, endpointId, producer: producer.handle, engine: made });
+        // A recorder session is leased from its first exit, as a device from its first transport.
+        if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
+        return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true };
+      });
+    },
+    async "exit.resume"(request) {
+      const room = roomOf(request), exit = own(room, request, "exitHandle", "exit");
+      await ofEngine(() => exit.engine.resume());
+      return { paused: false };
+    },
+    async "exit.close"(request) { return { closed: closeOwn(request, "exitHandle", "exit") }; },
     async "endpoint.close"(request) {
       const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
       let count = 0;
@@ -385,9 +436,10 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, n
         room.leases.delete(endpointId);
         ended++;
         const transports = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "transport");
+        const exits = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "exit");
         for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) drop(room, entry);
-        for (const entry of transports) {
-          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: "transport", handle: entry.handle, reason: "lease_expired" });
+        for (const entry of [...transports, ...exits]) {
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit", handle: entry.handle, reason: "lease_expired" });
         }
       }
     }

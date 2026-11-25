@@ -1,5 +1,5 @@
 import { availableParallelism, hostname } from "node:os";
-import { MEDIA_RPC } from "@open-workspace/core/media-service";
+import { DEFAULT_EXIT_ADDRESSES, MEDIA_RPC, exitAddressEntry } from "@open-workspace/core/media-service";
 import { createMediasoupEngine } from "./mediasoup.ts";
 import { createMediaService } from "./registry.ts";
 import { serveMedia } from "./server.ts";
@@ -29,6 +29,15 @@ function ports(): number | [number, number] {
   return last === undefined ? first : [first, last];
 }
 
+/** Where exits may send tracks to a recorder (R5; RTC-038): addresses and IPv4 networks, by commas. `none` makes no exits. */
+function exitAddresses(): string[] {
+  const text = env.WORKSPACE_RTC_EXIT_ADDRESSES?.trim();
+  if (!text) return [...DEFAULT_EXIT_ADDRESSES];
+  if (text === "none") return [];
+  const entries = text.split(",").map((entry) => entry.trim()).filter(Boolean);
+  return entries.every(exitAddressEntry) ? entries : fail("WORKSPACE_RTC_EXIT_ADDRESSES lists IP addresses and IPv4 networks such as 10.0.0.0/8, by commas, or is none.");
+}
+
 const log = (line: string) => console.error(line);
 const engine = await createMediasoupEngine({
   workers: whole("WORKSPACE_RTC_WORKERS", availableParallelism()),
@@ -38,7 +47,7 @@ const engine = await createMediasoupEngine({
 });
 const service = createMediaService({
   engine, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
-  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500),
+  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), exitAddresses: exitAddresses(),
 });
 const app = serveMedia({ service, secret, log });
 const port = await app.listen(whole("PORT", 3030, 0), env.HOST ?? "127.0.0.1");

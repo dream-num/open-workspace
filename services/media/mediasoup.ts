@@ -1,6 +1,6 @@
 import * as mediasoup from "mediasoup";
 import type { types } from "mediasoup";
-import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The engine on mediasoup (RTC-003, RTC-030 to RTC-033), written against the pinned version's own declarations. A
@@ -13,6 +13,9 @@ import { EngineRefusal, type EngineConsumer, type EngineProducer, type EngineRoo
  *   a few fixed ports, which is what most firewalls and containers need (RTC-033). With a range, every transport
  *   takes a port of its own from it.
  * - A consumer is made paused and is resumed by the receiver (RTC-030).
+ * - An exit to a recorder (R5; RTC-038) is a PlainTransport bound to `listenIp`, connected to the recorder's address
+ *   without comedia, RTCP on its own port as FFmpeg's RTP input expects, with SRTP when a key is given, and a paused
+ *   consumer on it with the Router's own capabilities: what the producer sends, untranscoded.
  */
 
 export interface MediasoupOptions {
@@ -113,6 +116,27 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
           // The peer ended its DTLS: the transport is of no use, and the workspace is told (RTC-015).
           made.on("dtlsstatechange", (state) => { if (state === "closed" || state === "failed") closed("dtls_" + state); });
           return transportOf(made);
+        },
+        async createExit({ producer, target, srtp }) {
+          const plain = await router.createPlainTransport({
+            listenInfo: { protocol: "udp", ip: options.listenIp === "0.0.0.0" || options.listenIp === "::" ? "127.0.0.1" : options.listenIp },
+            rtcpMux: target.rtcpPort === undefined, comedia: false,
+            ...(srtp ? { enableSrtp: true, srtpCryptoSuite: srtp.cryptoSuite } : {}),
+          });
+          try {
+            await asked(() => plain.connect({ ip: target.ip, port: target.port, ...(target.rtcpPort ? { rtcpPort: target.rtcpPort } : {}),
+              ...(srtp ? { srtpParameters: { cryptoSuite: srtp.cryptoSuite, keyBase64: srtp.keyBase64 } } : {}) }));
+            const consumer = await asked(() => plain.consume({ producerId: producer.id, rtpCapabilities: router.rtpCapabilities, paused: true }));
+            const exit: EngineExit = {
+              id: consumer.id, kind: consumer.kind, rtpParameters: consumer.rtpParameters as EngineExit["rtpParameters"],
+              async resume() { await consumer.resume(); if (consumer.kind === "video") await consumer.requestKeyFrame(); },
+              close() { plain.close(); },
+            };
+            return exit;
+          } catch (error) {
+            plain.close();
+            throw error;
+          }
         },
         canConsume(producer, rtpCapabilities) {
           try { return router.canConsume({ producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities }); } catch { return false; }

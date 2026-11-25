@@ -19,6 +19,7 @@ export function fakeEngine(workers = 1) {
   const lost = new Map<string, (reason: string) => void>();
   const transports = new Map<string, (reason: string) => void>();
   const sent = new Map<string, MediaRtpParameters>();
+  const exits = new Map<string, { producer: string; resumed: boolean }>();
   let slow: Promise<void> | undefined;
   const make = (kind: string) => { const id = `${kind}-${randomUUID()}`; open.add(id); return id; };
   const engine: MediaEngine = {
@@ -55,6 +56,11 @@ export function fakeEngine(workers = 1) {
             close: () => void open.delete(id),
           };
         },
+        async createExit({ producer }) {
+          const exit = make("exit");
+          exits.set(exit, { producer: producer.id, resumed: false });
+          return { id: exit, kind: producer.kind, rtpParameters: sent.get(producer.id) ?? {}, async resume() { exits.get(exit)!.resumed = true; }, close: () => { open.delete(exit); exits.delete(exit); } };
+        },
         canConsume: (producer: EngineProducer, capabilities: MediaRtpCapabilities) =>
           mimes(sent.get(producer.id)?.codecs).some((mime) => mimes(capabilities.codecs).includes(mime)),
         close: () => void open.delete(room),
@@ -64,6 +70,8 @@ export function fakeEngine(workers = 1) {
   };
   return {
     engine,
+    /** The exits the engine holds, with whether each sends. */
+    exits: () => new Map(exits),
     /** The ids of what the engine still holds open. */
     open: () => [...open],
     /** Makes the next rooms wait until the answer's function is called. */

@@ -1,4 +1,4 @@
-import type { MediaDtlsParameters, MediaIceCandidate, MediaIceParameters, MediaNodeNetwork, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import type { MediaDtlsParameters, MediaExitTarget, MediaIceCandidate, MediaIceParameters, MediaNodeNetwork, MediaRtpCapabilities, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
 
 /*
  * What the service needs of a media engine (RTC-005): rooms that forward media between transports. mediasoup.ts
@@ -33,12 +33,26 @@ export interface EngineTransport {
   consume(options: { producer: EngineProducer; rtpCapabilities: MediaRtpCapabilities }): Promise<EngineConsumer>;
   close(): void;
 }
+/** A track sent out of the room to a recorder (R5; RTC-038): a plain transport and a consumer, paused when made. */
+export interface EngineExit {
+  readonly id: string;
+  readonly kind: "audio" | "video";
+  readonly rtpParameters: MediaRtpParameters;
+  /** Starts sending; a video exit asks the sender for a key frame, so that the recorder's file starts with a picture. */
+  resume(): Promise<void>;
+  close(): void;
+}
 export interface EngineRoom {
   readonly rtpCapabilities: MediaRtpCapabilities;
   /** `closed` is called when the transport ends without the service asking: the peer's DTLS closed. */
   createTransport(closed: (reason: string) => void): Promise<EngineTransport>;
   /** Whether a receiver with these capabilities can use what the producer sends. Nothing transcodes (RTC-031). */
   canConsume(producer: EngineProducer, rtpCapabilities: MediaRtpCapabilities): boolean;
+  /**
+   * Sends a producer's RTP to `target` from a plain transport, without comedia: nothing has to come back for it to
+   * send (RTC-038). With `srtp`, encrypted with that key. Optional: an engine without it makes no exits.
+   */
+  createExit?(options: { producer: EngineProducer; target: MediaExitTarget; srtp?: MediaSrtpParameters }): Promise<EngineExit>;
   close(): void;
 }
 export interface MediaEngine {

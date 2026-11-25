@@ -245,13 +245,10 @@ for (const engine of engines) {
         assert.match(refused.body.message, /no such file, or it has not been shared with you/i);
       }
       // A shared drive: it is made a member with a role, as Google Drive takes a service account, and reaches the
-      // drive by that role. It has a guest's standing, so a drive that keeps guests out keeps it out too.
-      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settingsVersion: number };
+      // drive by that role. It is one of the organization's own, so a drive that keeps guests out takes it all the same.
+      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settings: { allowGuests: boolean }; settingsVersion: number };
+      assert.equal(drive.settings.allowGuests, false);
       const ledgers = (await capability("drive.folder.create", { name: "Ledgers", folder: drive.id }, grace)).body.id as string;
-      const keptOut = await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, grace);
-      assert.equal(keptOut.status, 403, JSON.stringify(keptOut.body));
-      assert.match(keptOut.body.message, /guest's standing/);
-      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
       assert.equal((await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, ada)).status, 404, "only the drive's manager adds members");
       const asMember = await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, grace);
       assert.equal(asMember.status, 200, JSON.stringify(asMember.body));
@@ -267,6 +264,23 @@ for (const engine of engines) {
       assert.equal(notHere.refused, true);
       assert.match(notHere.text, /needs an editor's access/);
       assert.equal((await capability("drive.folder.create", { name: "Not here", folder: drive.id }, it)).status, 403);
+      // Its manager may give it more on one folder there, as to any member of the organization, though guests are kept out.
+      const granted = await capability("drive.access.grant", { id: ledgers, subject: { kind: "user", id }, role: "editor" }, grace);
+      assert.equal(granted.status, 200, JSON.stringify(granted.body));
+      const byGrant = await tool(server, it, "drive_folder_create", { name: "February", folder: ledgers });
+      assert.equal(byGrant.refused, false, byGrant.text);
+      assert.equal((await capability("drive.access.revoke", { id: ledgers, subject: { kind: "user", id } }, grace)).status, 200);
+      // Letting guests in and keeping them out again leaves it where it was: a member of the drive.
+      let settingsVersion = drive.settingsVersion;
+      for (const allowGuests of [true, false]) {
+        const changed = await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests }, expectedVersion: settingsVersion }, grace);
+        assert.equal(changed.status, 200, JSON.stringify(changed.body));
+        settingsVersion = changed.body.settingsVersion;
+      }
+      assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).body.role, "viewer");
+      assert.deepEqual(((await tool(server, it, "drive_drive_list")).value as { id: string }[]).map((entry) => entry.id), [drive.id]);
+      const roster = (await capability("drive.admin.drive.get", { id: drive.id }, grace)).body as { members: { userId: string; inactive?: boolean }[] };
+      assert.equal(roster.members.find((member) => member.userId === id)?.inactive, undefined, "Admin shows it active");
       // Made a contributor, it adds files there; the drive's manager stays in charge of the drive itself. What it
       // changes in the editors is named in their version history: the next test.
       assert.equal((await capability(teamDriveOperations.updateMember.id, { id: drive.id, userId: id, role: "contributor" }, grace)).status, 200);
@@ -357,8 +371,8 @@ for (const engine of engines) {
       const grace = await person("grace", "admin", "default", 3 * 24 * 60 * 60 * 1000);
       const issue = (await capability(ops.create.id, { name: "Invoices import", purpose: "Brings the invoices in every night", responsible: "grace" }, grace)).body as ServiceAccountIssue;
       const id = issue.account.id;
-      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settingsVersion: number };
-      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
+      // A drive that keeps guests out: the organization's own service account is a member all the same.
+      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string };
       assert.equal((await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "contributor" }, grace)).status, 200);
       const it = bearer((await credentials(server, id, issue.credential.secret!)).body.access_token);
 
@@ -428,6 +442,12 @@ for (const engine of engines) {
       assert.equal((await capability(ops.revoke.id, { id }, hedy)).status, 404);
       assert.equal((await capability(ops.update.id, { id, expectedVersion: 1, state: "disabled" }, hedy)).status, 404);
       assert.equal((await capability("drive.access.grant", { id: theirs, subject: { kind: "user", id }, role: "viewer" }, hedy)).status, 400);
+      // Nor take it into a shared drive: to another organization it is an outsider, whatever the drive lets in.
+      const books = (await capability(teamDriveOperations.create.id, { name: "Acme books" }, hedy)).body as { id: string; settingsVersion: number };
+      assert.equal((await capability(teamDriveOperations.update.id, { id: books.id, settings: { allowGuests: true }, expectedVersion: books.settingsVersion }, hedy)).status, 200);
+      const outside = await capability(teamDriveOperations.addMember.id, { id: books.id, userId: id, role: "viewer" }, hedy);
+      assert.equal(outside.status, 400, JSON.stringify(outside.body));
+      assert.match(outside.body.message, /service account of this organization/);
       assert.equal((await capability("drive.file.list", {}, it)).status, 200, "nothing the other organization tried touched it");
 
       // Given administration by name, it still administers nothing until its organization opens administration to
@@ -457,7 +477,7 @@ for (const engine of engines) {
       assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
       assert.equal((await capability(ops.list.id, {}, plain.headers)).status, 403);
       assert.equal((await capability("admin.audit.list", {}, plain.headers)).status, 403);
-      assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name), ["Acme's ledger"]);
+      assert.deepEqual(((await capability("drive.file.list", {}, plain.headers)).body as { name: string }[]).map((entry) => entry.name).sort(), ["Acme books", "Acme's ledger"]);
       assert.equal((await capability("drive.access.explain", { id: ours }, plain.headers)).status, 404);
       const acrossOverMcp = await tool(server, plain.headers, "drive_file_read", { id: ours });
       assert.equal(acrossOverMcp.refused, true);

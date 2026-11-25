@@ -131,7 +131,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
-    "recording_permission_check", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_permission_check",
+    // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
+    // Starting one is listed once a recorder is configured, which this workspace has not.
+    "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
+    "recording_recording_share", "recording_recording_delete", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",

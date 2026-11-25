@@ -268,3 +268,88 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   await accounts.remove(ada, { address: "ada@contoso.test" });
   assert.deepEqual(await mail.mailboxes(ada), []);
 });
+
+test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its folders and labels; IMAP says what it does not do", async (t) => {
+  const stand = await launch(t);
+  const { mail, accounts } = setUp(stand);
+  const ada = as("ada");
+  const GMAIL = "ada@gmail.test";
+  await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "gmail" })).authorizationUrl));
+  await control(stand, "deliver", { provider: "gmail", to: GMAIL, from: "carol@example.com", subject: "Budget", text: "Numbers inside." });
+  await control(stand, "deliver", { provider: "gmail", to: GMAIL, from: "dave@example.com", subject: "Lunch", text: "Friday?" });
+  const [lunch, budget] = (await mail.search(ada, { mailbox: GMAIL })).messages;
+  assert.deepEqual((await mail.folders(ada, { mailbox: GMAIL })).folders.find((entry) => entry.folder === "inbox"), { folder: "inbox", total: 2, unread: 2 });
+
+  // Labels are Gmail's own: made, put on, found by, renamed and deleted with their messages kept.
+  const label = (await mail.labelCreate(ada, { mailbox: GMAIL, name: "Finance" })).label;
+  await assert.rejects(mail.labelCreate(ada, { mailbox: GMAIL, name: "finance" }), (error: WorkspaceError) => error.code === "conflict");
+  await mail.label(ada, { mailbox: GMAIL, messages: [budget.id], add: [label.id] });
+  const found = await mail.search(ada, { mailbox: GMAIL, label: label.id });
+  assert.deepEqual(found.messages.map((message) => [message.subject, message.labels]), [["Budget", [label.id]]]);
+  assert.equal((await mail.labelRename(ada, { mailbox: GMAIL, label: label.id, name: "Money" })).label.name, "Money");
+  assert.deepEqual((await mail.folders(ada, { mailbox: GMAIL })).labels.map((entry) => [entry.name, entry.total]), [["Money", 1]]);
+
+  // Archive leaves All Mail; Delete is Gmail's Trash, which Move to Inbox undoes.
+  await mail.move(ada, { mailbox: GMAIL, messages: [budget.id], to: "archive" });
+  assert.deepEqual((await mail.search(ada, { mailbox: GMAIL })).messages.map((message) => message.subject), ["Lunch"]);
+  assert.ok((await mail.search(ada, { mailbox: GMAIL, folder: "all" })).messages.some((message) => message.id === budget.id));
+  await mail.move(ada, { mailbox: GMAIL, messages: [lunch.id], to: "trash" });
+  assert.deepEqual((await mail.search(ada, { mailbox: GMAIL, folder: "trash" })).messages.map((message) => message.id), [lunch.id]);
+  assert.ok(!(await mail.search(ada, { mailbox: GMAIL, folder: "all" })).messages.some((message) => message.id === lunch.id));
+  await mail.move(ada, { mailbox: GMAIL, messages: [lunch.id, budget.id], to: "inbox" });
+  assert.equal((await mail.search(ada, { mailbox: GMAIL })).total, 2);
+  await mail.labelDelete(ada, { mailbox: GMAIL, label: label.id });
+  assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "all" })).total, 2);
+
+  // A draft at Gmail: saved, saved again in its place with its file, reopened and sent once, then gone.
+  const first = await mail.draftSave(ada, { mailbox: GMAIL, to: ["carol@example.com"], subject: "Draft", text: "One", attachments: [{ name: "a.txt", type: "text/plain", content: Buffer.from("A").toString("base64") }] });
+  const second = await mail.draftSave(ada, { mailbox: GMAIL, draft: first.draft.id, to: ["carol@example.com"], subject: "Draft", text: "One and two" });
+  assert.deepEqual((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).messages.map((message) => message.id), [second.draft.id]);
+  const opened = (await mail.draftGet(ada, { mailbox: GMAIL, draft: second.draft.id })).draft;
+  assert.deepEqual([opened.text, opened.attachments.map((file) => file.name)], ["One and two", ["a.txt"]]);
+  const sent = await mail.draftSend(ada, { mailbox: GMAIL, draft: second.draft.id, send: "gmail-draft-1" });
+  assert.equal(sent.state, "submitted");
+  assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).total, 0);
+  assert.deepEqual((await mail.search(ada, { mailbox: GMAIL, folder: "sent" })).messages.map((message) => message.subject), ["Draft"]);
+  const scrap = await mail.draftSave(ada, { mailbox: GMAIL, subject: "Scrap" });
+  await mail.draftDiscard(ada, { mailbox: GMAIL, draft: scrap.draft.id });
+  assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).total, 0);
+
+  // IMAP has no labels, and says so; what is not built for it yet says that too.
+  const grace = as("grace");
+  await accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
+  const imapBox = (await mail.mailboxes(grace)).find((mailbox) => mailbox.address === GRACE)!;
+  assert.match(imapBox.abilities!.find((entry) => entry.ability === "labels")!.reason!, /one folder at a time/);
+  await assert.rejects(mail.labelCreate(grace, { mailbox: GRACE, name: "Work" }), (error: WorkspaceError) => error.code === "unsupported" && /one folder at a time/.test(error.message));
+  await assert.rejects(mail.search(grace, { mailbox: GRACE, label: "x" }), (error: WorkspaceError) => error.code === "unsupported");
+  await assert.rejects(mail.draftSave(grace, { mailbox: GRACE, subject: "Draft" }), (error: WorkspaceError) => error.code === "unsupported");
+});
+
+test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and keeps drafts; it has no labels here", async (t) => {
+  const stand = await launch(t);
+  const { mail, accounts } = setUp(stand);
+  const ada = as("ada");
+  const OUTLOOK = "ada@contoso.test";
+  await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "microsoft" })).authorizationUrl));
+  await control(stand, "deliver", { provider: "microsoft", to: OUTLOOK, from: "carol@example.com", subject: "Report", text: "Attached soon." });
+  const [report] = (await mail.search(ada, { mailbox: OUTLOOK })).messages;
+  assert.deepEqual((await mail.folders(ada, { mailbox: OUTLOOK })).folders.find((entry) => entry.folder === "inbox"), { folder: "inbox", total: 1, unread: 1 });
+
+  await mail.move(ada, { mailbox: OUTLOOK, messages: [report.id], to: "trash" });
+  assert.equal((await mail.search(ada, { mailbox: OUTLOOK })).total, 0);
+  assert.equal((await mail.folders(ada, { mailbox: OUTLOOK })).folders.find((entry) => entry.folder === "trash")?.total, 1);
+  await mail.move(ada, { mailbox: OUTLOOK, messages: [report.id], to: "inbox" });
+  assert.equal((await mail.search(ada, { mailbox: OUTLOOK })).total, 1);
+  await mail.move(ada, { mailbox: OUTLOOK, messages: [report.id], to: "archive" });
+  assert.equal((await mail.search(ada, { mailbox: OUTLOOK })).total, 0);
+
+  await assert.rejects(mail.labelCreate(ada, { mailbox: OUTLOOK, name: "Work" }), (error: WorkspaceError) => error.code === "unsupported" && /categories/.test(error.message));
+
+  const draft = await mail.draftSave(ada, { mailbox: OUTLOOK, to: ["carol@example.com"], subject: "Answer", text: "Soon", attachments: [{ name: "b.txt", type: "text/plain", content: Buffer.from("B").toString("base64") }] });
+  const again = await mail.draftSave(ada, { mailbox: OUTLOOK, draft: draft.draft.id, to: ["carol@example.com"], subject: "Answer", text: "Now" });
+  assert.deepEqual((await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).messages.map((message) => message.id), [again.draft.id]);
+  assert.deepEqual(again.draft.attachments.map((file) => file.name), ["b.txt"]);
+  await mail.draftSend(ada, { mailbox: OUTLOOK, draft: again.draft.id, send: "outlook-draft-1" });
+  assert.equal((await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).total, 0);
+  assert.deepEqual((await mail.search(ada, { mailbox: OUTLOOK, folder: "sent" })).messages.map((message) => message.subject), ["Answer"]);
+});

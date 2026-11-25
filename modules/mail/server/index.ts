@@ -1,6 +1,7 @@
 import { mailEvents } from "@open-workspace/mail-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -15,7 +16,7 @@ import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
-import { createMail } from "./service.ts";
+import { createMail, MAILBOX_RESOURCE } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 
 /*
@@ -28,11 +29,14 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK). E4 adds
  * each recipient's delivery, messages as .eml files, cleaned HTML with remote pictures fetched by the workspace on
  * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
+ * E2's second part adds drafts kept at the provider, labels, archive and the Trash, counts, and new mail told to an
+ * open Web Mail: a mailbox is a resource the authorization service asks Mail about (AUTHORIZATION), so that the live
+ * channel sends its events only to those who may read it.
  */
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -59,6 +63,17 @@ export const mail: ServerModule = {
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
     const capabilities = mailCapabilities(service, accounts);
+
+    // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
+    // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.
+    services.find(AUTHORIZATION)?.register({
+      type: MAILBOX_RESOURCE,
+      async resolve(workspace, ids, asked) {
+        const readable = new Set((await service.mailboxes({ ...asked, workspace }).catch(() => [])).filter((mailbox) => mailbox.rights.read).map((mailbox) => mailbox.address));
+        return new Map(ids.map((id): [string, Placement] => [id, readable.has(id.trim().toLowerCase()) && asked.actor.kind !== "system"
+          ? { owner: asked.actor.id, parents: [], boundary: { id, role: "viewer" } } : { owner: "", parents: [], boundary: { id, hidden: true } }]));
+      },
+    });
     const registry = services.find(CAPABILITIES);
 
     // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the

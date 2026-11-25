@@ -12,6 +12,11 @@ export interface Worker {
   /** One round, as a pass of the loop does it: events handed on, tasks started. */
   round(): Promise<void>;
   stop(): Promise<void>;
+  /**
+   * Stops as a machine that is asked to stop does (N5): no more events handed on and no task taken; the tasks in hand
+   * finish within `graceMs`, and those that do not are given back for another worker. Answers how many were given back.
+   */
+  drain(graceMs: number): Promise<number>;
 }
 
 export function startWorker(options: {
@@ -53,6 +58,12 @@ export function startWorker(options: {
       clearInterval(timer);
       await running.catch(() => undefined);
       await tasks.stop();
+    },
+    async drain(graceMs) {
+      stopped = true;
+      clearInterval(timer);
+      await running.catch(() => undefined);
+      return await tasks.drain(graceMs);
     },
   };
 }

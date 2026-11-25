@@ -213,3 +213,35 @@ test("a context that can no longer be made ends the task with the reason, and th
   const ended = (await tasks.get(asked.id))!;
   assert.deepEqual([ended.state, ended.error, runs], ["failed", { code: "forbidden", message: "The access of the app that asked for it was taken back." }, 0]);
 });
+
+test("a worker asked to stop takes nothing new, lets what it holds finish in time, and gives back the rest at once (N5, CL-10)", async () => {
+  const { tasks, repository, at } = setup({ concurrency: 3 });
+  const ran: string[] = [];
+  let finishQuick!: () => void;
+  const quick = new Promise<void>((resolve) => { finishQuick = resolve; });
+  tasks.define(kind(async (input: { name: string }, { signal }) => {
+    ran.push(input.name);
+    if (input.name === "quick") return await quick;
+    // A slow one runs past the grace, until it is told to stop.
+    await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }));
+  const quickTask = await tasks.enqueue("test.thing.do", { name: "quick" }, ada);
+  const slowTask = await tasks.enqueue("test.thing.do", { name: "slow" }, ada);
+  await tasks.tick();
+  const later = await tasks.enqueue("test.thing.do", { name: "later" }, ada);
+  setTimeout(finishQuick, 20);
+  assert.equal(await tasks.drain(200), 1, "the slow one was given back");
+  assert.deepEqual(ran.sort(), ["quick", "slow"], "nothing new was taken");
+  assert.equal((await tasks.get(quickTask.id))?.state, "done");
+  assert.equal((await tasks.get(later.id))?.state, "queued");
+  // Another worker takes the slow one at once, not after its lease would have run out.
+  const other = createTasks({ repository, now: at, leaseMs: 300 });
+  other.defineQueue(queue({ concurrency: 3 }));
+  const again: string[] = [];
+  other.define(kind(async (input: { name: string }) => { again.push(input.name); }));
+  await other.tick();
+  await other.idle();
+  assert.deepEqual(again.sort(), ["later", "slow"]);
+  const slow = (await tasks.get(slowTask.id))!;
+  assert.deepEqual([slow.state, slow.attempts], ["done", 2]);
+});

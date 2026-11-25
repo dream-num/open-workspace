@@ -1,0 +1,68 @@
+# Recorder
+
+The optional service that writes calls' recordings ([requirements](../../docs/requirements-rtc-meet.md), RTC-038 to RTC-040, RTC-061, section 7.1; [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)). It receives each track a media service's exit sends it over RTP, writes it with [FFmpeg](https://ffmpeg.org/) in segments without transcoding (Opus in Ogg, VP8 in WebM, H.264 in Matroska), and when asked joins each track's playable segments into one file and probes it. The workspace's main install carries none of it. A deployment may use any service that speaks the protocol below instead; which one is the workspace's setting `recording.recorderUrl`.
+
+The workspace decides who may record, which tracks, and where they may be sent ([modules/recording](../../modules/recording/DESIGN.md)); it keeps the recording's manifest and copies the finished files into its own store. This service keeps nothing once the workspace discarded a session.
+
+## What it needs
+
+- Node.js 22 or later, and nothing from npm but the workspace's own `@open-workspace/core`, linked.
+- `ffmpeg` and `ffprobe` on the path, or named by `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE`, with libopus and libvpx, and an RTP input with SRTP. The image ships an **LGPL** build: configured without `--enable-gpl` and `--enable-nonfree` (RTC-054, [decision 0019](../../docs/decisions/0019-licenses.md)). The Dockerfile takes the build's address and SHA-256 as build arguments and refuses to build without them, or with a GPL build; the build chosen is recorded in [licenses.md](../../docs/licenses.md).
+- UDP ports the media service can reach: two a track, from `WORKSPACE_RECORDING_PORTS`.
+- Disk for the segments of the sessions it records at once, until the workspace has copied and discarded them.
+
+## Run beside the workspace
+
+```sh
+cd services/recorder
+pnpm install --ignore-workspace --frozen-lockfile
+WORKSPACE_RECORDING_SECRET=… pnpm start
+```
+
+Start the workspace with the same secret and the recorder's private address, and the media service with the recorder's receiving address allowed (it is `127.0.0.1` by default on both sides, a recorder on the media service's host):
+
+```sh
+WORKSPACE_RECORDING_URL=http://127.0.0.1:3040 WORKSPACE_RECORDING_SECRET=… WORKSPACE_RECORDING_ALLOWED=true pnpm serve
+```
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `WORKSPACE_RECORDING_SECRET` | The secret shared with the workspace, at least 32 bytes. Never printed | Required |
+| `HOST`, `PORT` | Where the control endpoint listens. Only the workspace reaches it | `127.0.0.1`, `3040` |
+| `WORKSPACE_RECORDING_RECEIVE_IP` | The address tracks are received at, as the media service is told to send them there. It must be in the workspace's `recording.exitAddresses` and the media service's `WORKSPACE_RTC_EXIT_ADDRESSES`; off the media service's host, tracks come with SRTP | `127.0.0.1` |
+| `WORKSPACE_RECORDING_PORTS` | The UDP ports tracks are received on, two a track | `52000-52999` |
+| `WORKSPACE_RECORDING_DIRECTORY` | Where sessions write | The system's temporary folder |
+| `WORKSPACE_RECORDING_SEGMENT_SECONDS` | How long a segment is | `600` |
+| `WORKSPACE_RECORDING_SESSIONS`, `WORKSPACE_RECORDING_TRACKS` | The most sessions and tracks at once | `16`, `256` |
+| `WORKSPACE_FFMPEG`, `WORKSPACE_FFPROBE` | The programs | `ffmpeg`, `ffprobe` |
+
+In a container, from the repository root: `docker build -f services/recorder/Dockerfile --build-arg FFMPEG_URL=… --build-arg FFMPEG_SHA256=… -t open-workspace-recorder .`, then run it with the secret, the control port on the private network and the RTP ports reachable from the media service only.
+
+## Protocol
+
+The contract is [`platform/core/src/recorder-service.ts`](../../platform/core/src/recorder-service.ts), version 1. Requests are signed as the media service's are, with the recorder's own signing text; a finished file is read with a signed `GET /objects/<recording>/<name>`, and the workspace believes its bytes only when their SHA-256 is the one the signed manifest named.
+
+| Rule | How it holds |
+| --- | --- |
+| Only the workspace is answered | Every request signed with the secret, its timestamp within 60 seconds, its nonce once; the answer signed over the nonce |
+| A track is received where the workspace allowed | The recorder answers the address and ports; the workspace checks them against `recording.exitAddresses` before it asks the media service for an exit, and the media service checks them again |
+| Media starts when the recorder can take it | `track.start` answers once FFmpeg runs with the track's SDP, a quarter of a second after it started; only then is the exit resumed |
+| Nothing is transcoded | FFmpeg copies the codec it receives into its container |
+| A cut is a cut | An FFmpeg that stops while its track records closes that segment, which finalizing reports `interrupted`; capture goes on in a new segment on the same ports |
+| Finalizing is checked | Every segment is probed; the playable ones are joined; the joined file is probed again. A track whose joining failed says why, and its playable segments are still delivered |
+| Things are made once | `session.open`, `track.add` and `session.finalize` answer the same work when asked again |
+
+## Tests
+
+```sh
+node --experimental-strip-types --test recorder.test.ts
+```
+
+It sends three seconds of Opus over RTP with a second FFmpeg to the ports the recorder answered, and checks the segments, the joined file, its digest and the signed read. It is skipped where FFmpeg with libopus is not installed. No media service and no browser take part. The workspace's own tests of recording run against a stand-in, [`tests/support/recorder.ts`](../../tests/support/recorder.ts), which speaks the same protocol and writes no media.
+
+## Not here yet
+
+- SRTP is passed to FFmpeg as the SDP's `a=crypto` line and has not been tried against a media service's SRTP exit.
+- A composed layout of several tracks (RTC-037: shown only once it is delivered).
+- Readiness by FFmpeg's bound socket rather than by a short wait after it started.
+- Capacity measured on the target hardware (RTC-036, R9).

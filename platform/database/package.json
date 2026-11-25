@@ -55,6 +55,7 @@
     "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/recording-server": "workspace:*",
     "@open-workspace/region-server": "workspace:*",
     "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",

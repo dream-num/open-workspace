@@ -55,6 +55,8 @@ Drive and SDK file bytes use the selected store with either database. SQLite kee
 | `WORKSPACE_DRAIN_SECONDS` | How long a process asked to stop lets requests and tasks in hand finish before it gives back the tasks left to other workers: 30 by default |
 | `WORKSPACE_GATEWAY_TLS_CERT`, `WORKSPACE_GATEWAY_TLS_KEY` | The PEM files the `gateway` role serves TLS with; without them it serves plain HTTP behind something that serves TLS |
 | `WORKSPACE_WORKER_INTERVAL` | How often, in milliseconds, the worker looks for work nobody told it of: 1000 by default |
+| `WORKSPACE_LOG`, `WORKSPACE_LOG_LEVEL` | The log: `text`, the default, or `json`, one object a line for a collector; and the least level kept, `error`, `warn`, `info` (the default) or `debug` ([operations](operations.md#7-logs)) |
+| `WORKSPACE_METRICS`, `WORKSPACE_METRICS_TOKEN` | Where this process answers Prometheus at `/metrics`: `host:port` of a listener of its own, off by default; and a token Prometheus brings as a bearer ([operations](operations.md#6-metrics-for-prometheus)). The token is a secret |
 | `HOST`, `PORT` | Where the server listens: `127.0.0.1:3010` by default. A server reached from other machines listens on `0.0.0.0`, behind a proxy that holds the TLS certificate |
 | `UNIVER_LICENSE`, `UNIVER_LICENSE_KEY` | The deployment's own Univer license pair, both or neither. Without them the server uses the development license that comes with the repository ([decision 0007](../decisions/0007-development-license.md)) |
 | `WORKSPACE_APPLE_APPS`, `WORKSPACE_ANDROID_APPS` | The iOS and Android apps that open the workspace's links, as `TEAMID.bundle.id` and `package@SHA-256 fingerprint`, comma-separated. The server then answers the files Apple and Android read for them; without them it answers 404 |
@@ -143,7 +145,7 @@ Whatever runs the server asks it, without signing in:
 
 The image's own health check asks `/health/ready`. On `SIGTERM` the server answers `/health/ready` with 503, stops taking new requests, finishes those under way, closes its modules and database, and exits with 0.
 
-Every answer carries `x-request-id`: the one a proxy in front sent, when it is up to 128 letters, digits and `.`, `_`, `:` or `-`, or else one the server made. Capabilities see it as the request's id, so what they record can be found from the request.
+Every answer carries `x-request-id`: the one a proxy in front sent, when it is up to 128 letters, digits and `.`, `_`, `:` or `-`, or else one the server made. Capabilities see it as the request's id, so what they record can be found from the request, and every line of the log written while the request is handled carries it ([operations](operations.md#7-logs)). Prometheus reads each process at a listener of its own once `WORKSPACE_METRICS` says where ([operations](operations.md#6-metrics-for-prometheus)).
 
 ## Links to files
 
@@ -186,7 +188,7 @@ What the workspace does while the primary fails over:
 
 **Read replicas.** `WORKSPACE_DATABASE_REPLICA_URL` names a replica, such as one of Patroni's replicas behind HAProxy's `/replica` check or a managed read replica. Only reads that may be a little late go there: the audit's list and the models' usage reports today. Everything else reads the primary, so a person always reads what they just wrote. A replica that does not answer is left alone for 30 seconds and the primary answers meanwhile.
 
-**Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first.
+**Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first. `open-workspace upgrade` takes the machines in turn ([operations](operations.md#8-upgrading-a-cluster-one-machine-at-a-time)).
 
 ## The bus between machines
 

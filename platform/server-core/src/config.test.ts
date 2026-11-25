@@ -122,3 +122,17 @@ test("a machine that joined runs the roles it joined for, and only those", async
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+test("the log is text at info unless told, and metrics are off unless given a listener of their own", () => {
+  assert.deepEqual(readConfig({}).log, { format: "text", level: "info" });
+  assert.deepEqual(readConfig({ WORKSPACE_LOG: "json", WORKSPACE_LOG_LEVEL: "debug" }).log, { format: "json", level: "debug" });
+  assert.throws(() => readConfig({ WORKSPACE_LOG: "xml" }), /not one of text and json/);
+  assert.throws(() => readConfig({ WORKSPACE_LOG_LEVEL: "loud" }), /not one of error, warn, info and debug/);
+  assert.equal(readConfig({}).metrics, undefined);
+  assert.equal(readConfig({ WORKSPACE_METRICS: "off" }).metrics, undefined);
+  assert.deepEqual(readConfig({ WORKSPACE_METRICS: "9464" }).metrics, { host: "127.0.0.1", port: 9464 });
+  assert.deepEqual(readConfig({ WORKSPACE_METRICS: "10.0.0.5:9464", WORKSPACE_METRICS_TOKEN: " scrape " }).metrics, { host: "10.0.0.5", port: 9464, token: "scrape" });
+  assert.deepEqual(readConfig({ WORKSPACE_METRICS: "[::1]:9464" }).metrics, { host: "::1", port: 9464 });
+  assert.throws(() => readConfig({ WORKSPACE_METRICS: "on" }), /is not host:port/);
+  assert.throws(() => readConfig({ WORKSPACE_METRICS: "127.0.0.1:99999" }), /is not host:port/);
+});

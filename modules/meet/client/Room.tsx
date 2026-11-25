@@ -13,6 +13,7 @@ import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaSta
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
+import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
 
@@ -34,7 +35,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"people" | "chat" | "info" | "host">();
+  const [panel, setPanel] = useState<"people" | "chat" | "info" | "host" | "recording">();
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -70,6 +71,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   useEffect(() => { if (kind === "call") void enter(); }, [kind, enter]);
 
   const call = joined?.call.id;
+  // Whether the call is recorded, for everyone in it, where the recording module is installed (R5; RTC-037).
+  const recording = useCallRecording(joined?.admission.outcome === "admit" ? call : undefined);
   const refresh = useCallback(async () => {
     if (!call || ended) return;
     try {
@@ -161,7 +164,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
-  const panels = host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const;
+  const panels = [...(host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const), ...(recording.status ? ["recording"] as const : [])];
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const notice = joined.media.state === "not_configured" ? "meet.call.mediaUnavailable" : joined.media.state === "unavailable" ? "meet.call.mediaUnreachable"
@@ -216,6 +219,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </div>;
   });
   return <div className="mc">
+    <RecordingPill status={recording.status}/>
     {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
     {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}
     {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
@@ -240,6 +244,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "chat" && <Chat call={snapshot.call.id}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot}/>}
+      {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
@@ -594,6 +599,7 @@ function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
     <button type="button" className="mi-copy" onClick={() => void navigator.clipboard?.writeText(link)}><Copy size={20}/>{t("meet.info.copy")}</button>
     {meeting && <p className="mi-code">{t("meet.info.code", { code: meeting.code })}</p>}
     <p className="mi-note">{t("meet.info.files")}</p>
+    <MeetingRecordings origin={call.origin} call={call.id}/>
   </div>;
 }
 

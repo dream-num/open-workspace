@@ -40,7 +40,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
-  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected);
+  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected, file.id);
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));

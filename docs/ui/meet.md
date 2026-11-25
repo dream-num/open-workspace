@@ -94,3 +94,15 @@ Still apart from Google Meet in the call: the side panels are light where Google
 ## Not measured
 
 A call with several cameras on, screen sharing by someone else, a breakout room that is open, live streaming, the notes and recording as they arrive in Drive, and a narrow window.
+
+## Recordings
+
+R5, 2026-11-25. Not measured: no Google account was opened for this package, so what is built takes the values already recorded above for Recording (the "Record your video call" panel, the 560×220 dialog on `#e9eef6` with a 28px radius, the 48px "Start recording" button on `#a8c7fa`, the "Make sure everyone is ready" and "Stop recording?" dialogs, and the "Recording" pill at the top). What follows are this build's own values, to be compared with Google Meet at 1440×900 and 390×844 before the package is done.
+
+| Part | Built as | Differs from Google Meet |
+| --- | --- | --- |
+| The pill | 32px high, radius 16px, `#3c4043` with `#e8eaed` text, a 10px `#ea4335` dot, 12px from the top and 16px from the left of the stage | Its colors and position are not measured; Google folds pills into icons when space is short, which this does not |
+| The panel | A side panel of the call, 360px, titled "Recording"; the text says what is recorded (each microphone a track), that the recording is its starter's until shared, and that calls are encrypted in transit, not end to end | Google's panel has an illustration, where the file is saved, a captions language link and the checkboxes for captions, a transcript and Gemini's notes; none of those exist here, and none is shown |
+| Starting and stopping | One 48px button, then the dialog, whose confirming button is 40px on `#0b57d0` | Google's dialog offers "Also stop transcription" and "Also stop taking notes"; there is no transcription to stop yet (R6) |
+| Not allowed | The button disabled, its title and a line under it giving the reason: the organization's setting, not a host, no recorder, no media service, end-to-end encrypted media | Google hides recording where it is not allowed |
+| A meeting's recordings | In Meeting details, under "Recordings": each recording one may open, its start, its state, a note for a partial one, and an audio player that reads through the workspace | Google links recordings from the Calendar event and plays them in Drive's player, with video |

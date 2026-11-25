@@ -16,6 +16,8 @@ import { token } from "../module.ts";
  *   a channel lives on one shard. A message published goes to every machine subscribed, the publisher's included.
  * - Presence is a sorted set of members scored by when each expires, with their values in a hash beside it, under
  *   one hash tag so that both are on one shard: `put` is ZADD and HSET, `list` drops what expired and reads the rest.
+ * - A value read once is a key with an expiry: `put` is SET with PX, `take` is GETDEL, so that of two machines that
+ *   take it at once only one gets it (N4: the collaboration service's session tickets, which any machine may redeem).
  */
 
 /** Whether messages reach the other machines now. */
@@ -32,6 +34,17 @@ export interface Presence {
   remove(group: string, member: string): Promise<void>;
   /** Who is present in `group` now, by member. Refused while the bus is down. */
   list(group: string): Promise<PresenceEntry[]>;
+}
+
+/**
+ * Values any machine may take, once, before they run out: a ticket one machine hands out and another redeems. Not
+ * authoritative, and lost with the bus.
+ */
+export interface OnceValues {
+  /** Keeps `value` under `key` for `ttlMs`, replacing what was there. Refused while the bus is down. */
+  put(key: string, value: string, ttlMs: number): Promise<void>;
+  /** The value under `key`, removed in the same step, or `undefined` when it ran out or was taken. Refused while the bus is down. */
+  take(key: string): Promise<string | undefined>;
 }
 
 export interface Bus {
@@ -56,6 +69,7 @@ export interface Bus {
    */
   onResume(listener: (since: number) => void): () => void;
   presence: Presence;
+  once: OnceValues;
   close(): Promise<void>;
 }
 
@@ -85,6 +99,7 @@ export function createBusNetwork(options: { now?: () => number } = {}) {
   const now = options.now ?? Date.now;
   const handlers = new Map<string, Set<(message: string) => void>>();
   const groups = new Map<string, Map<string, PresenceEntry>>();
+  const values = new Map<string, { value: string; expiresAt: number }>();
   const resumeListeners = new Set<(since: number) => void>();
   let down: number | undefined;
 
@@ -151,6 +166,18 @@ export function createBusNetwork(options: { now?: () => number } = {}) {
         async list(group) {
           usable();
           return live(group).map((entry) => ({ ...entry }));
+        },
+      },
+      once: {
+        async put(key, value, ttlMs) {
+          usable();
+          values.set(key, { value, expiresAt: now() + ttlMs });
+        },
+        async take(key) {
+          usable();
+          const entry = values.get(key);
+          values.delete(key);
+          return entry && entry.expiresAt > now() ? entry.value : undefined;
         },
       },
       async close() {

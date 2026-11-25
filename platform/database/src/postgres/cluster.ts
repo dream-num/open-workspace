@@ -31,6 +31,10 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
       await on.query("UPDATE cluster_nodes SET heartbeat_at = $1, load = $2 WHERE id = $3 AND state IN ('active', 'draining')", [at, JSON.stringify(load), id]);
       return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);
     },
+    async setNodeRelease(on, id, release) {
+      await on.query("UPDATE cluster_nodes SET version = $1, features = $2 WHERE id = $3 AND state IN ('active', 'draining')", [release.version, JSON.stringify([...release.features].sort()), id]);
+      return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);
+    },
     async setNodeState(on, id, state, at) {
       await on.query("UPDATE cluster_nodes SET state = $1, changed_at = $2 WHERE id = $3 AND state <> 'removed'", [state, at, id]);
       return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);

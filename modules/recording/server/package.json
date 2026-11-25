@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Recordings of calls on the server: who may start, stop, read, export and share each one",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./repository": "./repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

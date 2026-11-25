@@ -1,12 +1,12 @@
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { officePassages } from "./knowledge.ts";
 import { mkdir } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
 import type { IBoardData } from "@univerjs-pro/boards";
 import { UniverCommentEndpoint } from "@univerjs-pro/collaboration-comment-endpoint";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
-import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverHistoryEndpoint } from "@univerjs-pro/collaboration-history-endpoint";
 import { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
 import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
@@ -23,6 +23,7 @@ import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { BUS } from "@open-workspace/server-core/bus";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
@@ -36,6 +37,7 @@ import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
+import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
 
 /**
  * Where the collaboration service works on open documents. Worker threads keep a heavy document from holding up the
@@ -62,7 +64,7 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS, PASSAGE_SOURCES],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS, PASSAGE_SOURCES, BUS],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
@@ -71,6 +73,7 @@ export const exchange: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     const tasks = services.find(TASKS);
     const events = services.find(EVENTS);
+    const bus = services.find(BUS);
     const configuration = services.get(CONFIGURATION);
     const workers = await configuration.value<number>("exchange.unitWorkers") ?? 0;
     const runtime = await configuration.value<string>("exchange.unitRuntime") === "in-process"
@@ -109,6 +112,8 @@ export const exchange: ServerModule = {
     };
     const historyService = new UniverHistoryService({ collabService: service, dbAdapter: storage.history, userProvider });
     const commentService = new UniverCommentService({ database: storage.comments, userProvider });
+    // On several machines the endpoint shares its rooms and session tickets through the bus (N4, cluster.ts).
+    const nodes = collaborationNodes(service, bus, { log: (message) => app.log.warn(message) });
     const transport = createNodeTransport();
     // The SDK's routes are told who is asking the same way the workspace's own are, and in which organization:
     // every check behind them asks the workspace with that context (collaboration.ts).
@@ -124,17 +129,35 @@ export const exchange: ServerModule = {
         context.response.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ code: "not_enabled", message: turnedOffReason("exchange") }));
         return;
       }
+      // A session begun while the bus is down would not hear what the other machines commit (CL-06).
+      const busy = nodes.refusal(context.incomingMessage.url);
+      if (busy) {
+        context.response.writeHead(503, { "Content-Type": "application/json", "Retry-After": String(busy.retryAfter), "Cache-Control": "no-store" }).end(JSON.stringify(busy.body));
+        return;
+      }
       context.userID = principal.user.id;
       context.customData.context = contextFor(principal, "page");
       // Snapshots, changesets, history and tickets are kept by no cache, the browser's included (ENT-025).
       context.response.setHeader("Cache-Control", "private, no-store");
       await next();
     });
+    // A process that stops ends its collaboration sessions first: the server would wait on them otherwise, and their
+    // editors reconnect, through the way in, to a collab process that stays, from the revision they had (N4).
+    const upgraded = new Set<Socket>();
     transport.useUpgrade(async (context, next) => {
       if (!await identify(context.incomingMessage)) return context.reject(401, "Sign in to use the workspace.");
+      const busy = nodes.refusal(context.incomingMessage.url);
+      if (busy) return context.reject(503, busy.body.message);
+      const socket = context.incomingMessage.socket;
+      upgraded.add(socket);
+      socket.once("close", () => upgraded.delete(socket));
       await next();
     });
-    const endpoint = new UniverCollabEndpoint(service);
+    app.addHook("preClose", async () => {
+      for (const socket of upgraded) socket.destroy();
+      upgraded.clear();
+    });
+    const endpoint = nodes.endpoint;
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
@@ -242,6 +265,7 @@ export const exchange: ServerModule = {
     });
 
     return {
+      capabilities: collaborationCapabilities(nodes),
       // The editors ask this before they offer import and export. The license itself never leaves the server.
       async status(): Promise<ModuleStatus["exchange"]> {
         const quota = await getExportQuota().catch(() => undefined);
@@ -250,9 +274,9 @@ export const exchange: ServerModule = {
       // A license that is in order needs no word.
       notes() {
         const { status, expiresAt } = service.license;
-        if (!refused && status === "valid") return storage.notes ?? [];
+        if (!refused && status === "valid") return [...storage.notes ?? [], ...nodes.notes()];
         const state = refused ? `not accepted (${refused})` : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
-        return [...storage.notes ?? [], development
+        return [...storage.notes ?? [], ...nodes.notes(), development
           ? `The Univer development license that comes with the repository is ${state}, so exports run on the free tier. Run \`pnpm license:sync\` for the current one and start the server again.`
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
@@ -260,6 +284,7 @@ export const exchange: ServerModule = {
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
         // is closed after the modules.
         await transport.dispose();
+        await nodes.dispose();
         await historyService.dispose();
         await commentService.dispose();
         await exchangeService.dispose();

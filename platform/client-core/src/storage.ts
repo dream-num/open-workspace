@@ -1,4 +1,6 @@
+import { draftOperations, type DraftReason, type FileDraft } from "@open-workspace/core/files";
 import { describe } from "./apps";
+import { callCapability } from "./capabilities";
 import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
@@ -163,4 +165,25 @@ export async function createFromUpload(id: string, kind: Kind) {
 export async function deleteFile(id: string) {
   await dropCovers(await (await store()).remove(id));
   notify();
+}
+
+/*
+ * Drafts kept on a conflict (EN1; ENT-001, ENT-002): what an editor held when its save was refused or kept failing,
+ * kept by the workspace server beside the file for the person alone (modules/drive/server/drafts.ts). Never in the
+ * browser's storage: a protected file keeps none anywhere (ENT-025), and an ordinary one is kept where every browser of
+ * the person finds it. Without a server there is nowhere else to keep one, and the page offers to download it instead.
+ */
+export const keepDraft = (id: string, content: unknown, preview: string, reason: DraftReason, base?: number) =>
+  callCapability<FileDraft>(draftOperations.keep, { id, content, preview: preview.slice(0, 1000), reason, ...(base === undefined ? {} : { base }) });
+/** The person's draft of a file, without its content, or `undefined`. */
+export async function draftOf(id: string): Promise<FileDraft | undefined> {
+  if (!onServer) return undefined;
+  return (await callCapability<FileDraft[]>(draftOperations.list, { id }))[0];
+}
+export const readDraft = (id: string) => callCapability<FileDraft>(draftOperations.get, { id });
+export const discardDraft = (id: string) => callCapability<{ removed: boolean }>(draftOperations.discard, { id });
+export async function draftAsCopy(id: string, name?: string) {
+  const copy = await callCapability<WorkspaceFile>(draftOperations.copy, { id, ...(name ? { name } : {}) });
+  notify();
+  return copy;
 }

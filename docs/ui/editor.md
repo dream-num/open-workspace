@@ -176,3 +176,9 @@ What the page does with Chinese, Japanese, Korean and Arabic text, as built with
 | A name in another direction | Isolated in a `<bdi>`: it reads in its own direction inside its own box, and the columns beside it stay |
 | A right-to-left interface | Sides are named logically in the stylesheets of the shell, the editor shell and Drive, so the layout turns; the arrows for back, into a folder and into a submenu are mirrored and no other icon. Not offered to anyone yet, and not looked at on a screen |
 | The editors' content | Univer's. Its rendering does not follow a right-to-left direction in the release in use ([decision 0009](../decisions/0009-globalization-baseline.md)); that and the editors' font menu come with G6 |
+
+## A draft kept on a conflict
+
+EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps failing, or the editor meets a conflict with changes the server had not taken, a dialog over the editor says why and where the changes are: "Your changes are kept as a draft" once the server has them, "Your changes could not be saved" while the tab still holds them, for a protected file (kept nowhere) and without a server. It offers Compare (a table of Where, In the file now and In your draft: cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`), Download my changes (disabled with the reason when the file's settings do not let the person download it), Keep mine as a copy (a new file "<name> (my changes)" next to the original, which opens), Later and Keep theirs. A draft found when the file opens is offered in a bar under the toolbar with Review and Discard.
+
+The dialog uses the shell's own dialog, buttons and table styles (`platform/client-core/src/ui/ui.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.

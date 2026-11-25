@@ -68,6 +68,17 @@ Needs: G2, G4, G5.
 
 Proves: GAT-19 to GAT-22 in `apps/api/src/office-locale.test.ts` (HTTP and MCP, SQLite and PostgreSQL), `server/locale/csv.test.ts`, `server/locale/date-systems.test.ts`, `platform/database/src/office.test.ts` and `tests/office-locale.spec.ts`.
 
+## N4: Collaboration on several machines (in progress)
+
+Needs: N3, N5, W8.
+
+1. The SDK's pub/sub and session tickets on the bus (`server/cluster.ts`), and `Bus.once` in `platform/server-core` for the tickets (done)
+2. Without a license for several nodes: the endpoint without the pub/sub, `exchange.collaboration.get`, Admin › Apps › Office import and export and the start notes (done)
+3. Sessions named by unit; the bus's 503 for a new session while it is down; sessions ended on stop (done)
+4. Changes heard across machines as they happen: with the owner's license for several nodes
+
+Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/cluster.test.ts`, `tests/collaboration-nodes.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

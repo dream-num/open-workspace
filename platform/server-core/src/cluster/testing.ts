@@ -50,6 +50,19 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
     assert.equal(await store.heartbeat("none", 1, {}), undefined);
   });
 
+  test(`${name}: a machine upgraded says which release and features it runs, unless it was removed (N7)`, async () => {
+    const store = await make();
+    await store.createCluster(clusterRecord());
+    await store.addNode(nodeRecord("n1"));
+    await store.addNode(nodeRecord("n2", { joinedAt: 2 }));
+    const upgraded = await store.setNodeRelease("n1", { version: "1.1.0", features: ["office", "drive", "chat"] });
+    assert.deepEqual([upgraded?.version, upgraded?.features], ["1.1.0", ["chat", "drive", "office"]]);
+    assert.equal((await store.node("n2"))?.version, "1.0.0", "the others stay as they are");
+    await store.setNodeState("n2", "removed", 5);
+    assert.equal((await store.setNodeRelease("n2", { version: "1.1.0", features: [] }))?.version, "1.0.0", "a removed machine is not written");
+    assert.equal(await store.setNodeRelease("none", { version: "1.1.0", features: [] }), undefined);
+  });
+
   test(`${name}: each process keeps what it serves, drains it, withdraws it, and what a silent process left is forgotten (N5)`, async () => {
     const store = await make();
     await store.createCluster(clusterRecord());

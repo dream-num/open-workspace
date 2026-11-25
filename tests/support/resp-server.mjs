@@ -9,6 +9,7 @@
 //   SPUBLISH, SSUBSCRIBE, SUNSUBSCRIBE                          sharded pub/sub, apart from the other, as on Valkey
 //   ZADD, ZREM, ZREMRANGEBYSCORE, ZRANGE … [WITHSCORES]         sorted sets, by index
 //   HSET, HDEL, HGETALL                                         hashes
+//   SET … [PX ms], GET, GETDEL                                  strings, as the bus's values read once
 //   PEXPIRE [NX|XX|GT|LT], PTTL, DEL, EXISTS, FLUSHALL          keys, which expire when they are next touched
 //   MULTI, EXEC, DISCARD                                        transactions
 //
@@ -84,7 +85,7 @@ function bound(text, low) {
 const formatScore = (score) => String(score);
 
 export async function startRespServer(options = {}) {
-  /** key → { type: "zset" | "hash", value: Map, expiresAt?: number } */
+  /** key → { type: "zset" | "hash", value: Map, expiresAt?: number } or { type: "string", value: string, expiresAt?: number } */
   const keys = new Map();
   const channels = { plain: new Map(), sharded: new Map() };
   const sockets = new Set();
@@ -210,6 +211,23 @@ export async function startRespServer(options = {}) {
       case "HGETALL": {
         const entry = of(args[0], "hash", false);
         return encode.array([...entry?.value ?? []].flatMap(([field, value]) => [encode.bulk(field), encode.bulk(value)]));
+      }
+      case "SET": {
+        const [key, value, ...rest] = args;
+        if (value === undefined) throw new Failure("ERR wrong number of arguments for 'set' command");
+        let expiresAt;
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i].toUpperCase() !== "PX" || !(Number(rest[i + 1]) > 0)) throw new Failure("ERR syntax error");
+          expiresAt = now() + Number(rest[++i]);
+        }
+        keys.set(key, { type: "string", value, ...(expiresAt === undefined ? {} : { expiresAt }) });
+        return encode.simple("OK");
+      }
+      case "GET": case "GETDEL": {
+        const entry = live(args[0]);
+        if (entry && entry.type !== "string") throw new Failure("WRONGTYPE Operation against a key holding the wrong kind of value");
+        if (entry && name === "GETDEL") keys.delete(args[0]);
+        return encode.bulk(entry?.value ?? null);
       }
       default: throw new Failure(`ERR unknown command '${name.toLowerCase()}'`);
     }

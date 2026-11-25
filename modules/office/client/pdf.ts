@@ -48,7 +48,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
   const { locale } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected);
+  const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected, file.id);
   const mobile = await phoneFor(options.formFactor, () => import("./phone.pdf"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together));
   try {

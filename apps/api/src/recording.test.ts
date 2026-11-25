@@ -1,0 +1,331 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { CallRecordingStatus, RecordingView } from "@open-workspace/core/call-artifacts";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CALLS, type Calls } from "@open-workspace/server-core/calls";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
+import { accountsServer, type Headers } from "./testing.ts";
+import { installed } from "./server.ts";
+
+/*
+ * Recording a call through the server as it is put together (R5; docs/requirements-rtc-meet.md: RAT-19 to RAT-22, and
+ * RAT-18's label), on both databases: the capabilities over HTTP and MCP, the playback route, the media service's
+ * RPC against the stand-in of rtc-media.testing.ts, which now makes exits, and the recorder's protocol against the
+ * stand-in of tests/support/recorder.ts, started as a process of its own as a recorder would be. Neither forwards or
+ * writes media: what is shown is the order of things, who may do what, the timeline and the states, not that a file
+ * plays. Drive and Office are not installed: the recording's files are delivered all the same (RAT-22).
+ */
+
+const recorderScript = fileURLToPath(new URL("../../../tests/support/recorder.ts", import.meta.url));
+const context = (id: string, workspace = "default"): ExecutionContext => ({
+  workspace, actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: randomUUID(),
+});
+const people = ["ada", "bob", "cho", "dee"] as const;
+
+async function recorderStandIn(t: TestContext, secret: string) {
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", recorderScript], {
+    env: { ...process.env, PORT: "0", WORKSPACE_RECORDING_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => new Promise<void>((resolve) => { if (child.exitCode !== null) return resolve(); child.once("exit", () => resolve()); child.kill(); }));
+  const url = await new Promise<string>((resolve, reject) => {
+    child.stdout.on("data", (chunk: Buffer) => { const found = /listens on port (\d+)/.exec(chunk.toString()); if (found) resolve(`http://127.0.0.1:${found[1]}`); });
+    child.once("exit", (code) => reject(new Error(`The recorder stand-in stopped with ${code}.`)));
+  });
+  return {
+    url,
+    async fault(fault?: string) { await fetch(`${url}/test/fault`, { method: "POST", body: JSON.stringify(fault ? { fault } : {}) }); },
+    async sessions() { return await (await fetch(`${url}/test/sessions`, { method: "POST" })).json() as { recordingId: string; tracks: { trackId: string; state: string; rtpParameters?: unknown; srtp: boolean }[] }[]; },
+  };
+}
+
+async function recording(t: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}) {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const mediaSecret = randomBytes(32).toString("hex"), recorderSecret = randomBytes(32).toString("hex");
+  const media = await mediaStandIn(t, mediaSecret);
+  const recorder = await recorderStandIn(t, recorderSecret);
+  let calls!: Calls;
+  const roster = new Map<string, Set<string>>();
+  // A room its people are in; its first is its host, and owns it, so that a recording of it can be shared.
+  const fixture: ServerModule = {
+    manifest: { id: "recfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, AUTHORIZATION] },
+    start(_ctx, services) {
+      calls = services.get(CALLS);
+      calls.origin({ type: "recfixture.room", async admit(ctx, origin) {
+        const members = roster.get(`${ctx.workspace}/${origin.id}`);
+        return { outcome: members?.has(ctx.actor.id) ? "admit" : "deny", role: [...members ?? []][0] === ctx.actor.id ? "host" : "participant", source: "room.member", reason: "A member of the room" };
+      } });
+      services.get(AUTHORIZATION).register({ type: "recfixture.room", async resolve(workspace, ids) {
+        return new Map(ids.filter((id) => roster.has(`${workspace}/${id}`)).map((id) => [id, { owner: [...roster.get(`${workspace}/${id}`)!][0], parents: [] }]));
+      } });
+      return {};
+    },
+  };
+  const app = await accountsServer(t, {
+    WORKSPACE_TESTING: "1", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-recording-tests",
+    WORKSPACE_MODULES: "organization,authorization,rtc,recording,recfixture",
+    WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: mediaSecret, WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
+    WORKSPACE_RECORDING_URL: recorder.url, WORKSPACE_RECORDING_SECRET: recorderSecret, WORKSPACE_RECORDING_ALLOWED: "true",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }), ...variables,
+  }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  await app.server.app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.app.server.address() as AddressInfo;
+  const who = {} as Record<(typeof people)[number], Headers>;
+  for (const id of people) who[id] = await app.person(id, "member");
+  async function start(members: string[]) {
+    const room = randomUUID();
+    roster.set(`default/${room}`, new Set(members));
+    return calls.start(context(members[0]), { mode: "meeting", origin: { type: "recfixture.room", id: room }, operationId: randomUUID() });
+  }
+  /** Joins, opens the signaling session and its transports, as a device does. */
+  async function enter(headers: Headers, call: string) {
+    const joined = (await app.capability("rtc.call.join", { call }, headers)).body;
+    assert.equal(joined.media?.state, "ready", JSON.stringify(joined));
+    const client = await signalingClient(t, port, headers, { callId: call, endpointId: joined.endpoint, mediaEpoch: joined.call.mediaEpoch });
+    await client.ok("session.open", { grant: joined.grant });
+    const transports = await client.transports(device(opus, vp8));
+    const publish = async (source: "microphone" | "camera") =>
+      (await client.ok("producer.create", { transport: transports.send, source, rtpParameters: track(source === "microphone" ? opus : vp8) })).producer;
+    return { client, transports, publish, endpoint: joined.endpoint as string };
+  }
+  async function eventually<T>(read: () => Promise<T> | T, holds: (value: T) => boolean, what: string, ms = 15_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const value = await read();
+      if (holds(value)) return value;
+      assert.ok(Date.now() < end, `${what}: ${JSON.stringify(value)}`);
+      await wait(50);
+    }
+  }
+  const capability = async (id: string, input: object, headers: Headers) => app.capability(id, input, headers);
+  const status = async (call: string, headers: Headers) => (await capability("recording.call.get", { call }, headers)).body as CallRecordingStatus;
+  const view = async (id: string, headers: Headers) => (await capability("recording.recording.get", { recording: id }, headers)).body as RecordingView;
+  /** Waits until the call's recording reaches a state, read as its owner. */
+  const reaches = (id: string, headers: Headers, states: string[]) => eventually(() => view(id, headers), (found) => states.includes(found.state), `the recording reaches ${states.join(" or ")}`, 30_000);
+  const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
+  return { app, media, recorder, who, start, enter, eventually, capability, status, view, reaches, events, repository: app.database.recordings };
+}
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording started twice is one recording, everyone sees it, a late track reaches the recorder once it is ready, and an arbitrary exit is refused (RAT-19, RAT-18's label)`, async (t) => {
+  const { app, media, recorder, who, start, enter, eventually, capability, status, reaches, repository } = await recording(t, engine);
+  const call = await start(["ada", "bob", "cho", "dee"]);
+  const ada = await enter(who.ada, call.id);
+  const mic = await ada.publish("microphone");
+  await ada.publish("camera");
+  const bob = await enter(who.bob, call.id);
+
+  // A participant who is not a host may not record; the host may, once, however often she asks.
+  assert.equal((await capability("recording.recording.start", { call: call.id }, who.bob)).status, 403);
+  assert.deepEqual((await status(call.id, who.bob)).start, { allowed: false, reason: "Only the meeting's hosts can record." });
+  const asked = await Promise.all([capability("recording.recording.start", { call: call.id }, who.ada), capability("recording.recording.start", { call: call.id }, who.ada)]);
+  assert.deepEqual(asked.map((answer) => answer.status), [200, 200], JSON.stringify(asked.map((answer) => answer.body)));
+  assert.equal(asked[0].body.recording.id, asked[1].body.recording.id);
+  assert.equal((await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id, asked[0].body.recording.id);
+  assert.equal((await repository.ofCalls("default", [call.id], 10)).length, 1, "one recording");
+  const id = asked[0].body.recording.id as string;
+
+  // Everyone in the call sees that it is recorded, with how its media is protected: in transit, not end to end (RAT-18).
+  const seen = await eventually(() => status(call.id, who.bob), (found) => found.recording?.state === "recording", "bob sees the recording");
+  assert.deepEqual([seen.encryption, seen.recording?.startedBy.id, seen.start.allowed, seen.stop.allowed], ["transport", "ada", false, false]);
+  assert.equal(JSON.stringify(seen).toLowerCase().includes("end-to-end"), false);
+
+  // Audio mode: ada's microphone reaches the recorder, her camera does not. The exit is resumed only after the recorder said it is ready.
+  await eventually(() => media.objects(call.id, "exit"), (exits) => exits.length === 1 && exits[0].paused === false, "the microphone's exit sends");
+  const order = media.calls.map((entry) => entry.method).filter((method) => method.startsWith("exit."));
+  assert.deepEqual(order.slice(0, 2), ["exit.create", "exit.resume"]);
+  const session = (await recorder.sessions()).find((entry) => entry.recordingId === id)!;
+  assert.deepEqual(session.tracks.map((entry) => [entry.trackId, entry.state, entry.srtp]), [[mic, "receiving", false]]);
+  assert.ok(session.tracks[0].rtpParameters, "the recorder was told what it receives");
+  assert.deepEqual(media.objects(call.id, "exit")[0].target?.ip, "127.0.0.1");
+
+  // Someone joins later: they see the recording, and their microphone is recorded too.
+  const cho = await enter(who.cho, call.id);
+  assert.equal((await status(call.id, who.cho)).recording?.id, id);
+  const choMic = await cho.publish("microphone");
+  await eventually(() => media.objects(call.id, "exit"), (exits) => exits.length === 2, "the late microphone gets its exit");
+
+  // The recorder asks for a track at an address no deployment allows: nothing is sent there, and the track says why.
+  await recorder.fault("foreign-address");
+  const bobMic = await bob.publish("microphone");
+  const refused = await eventually(() => repository.get("default", id), (found) => found?.tracks.find((entry) => entry.sourceTrack === bobMic)?.state === "failed", "bob's track is refused");
+  assert.match(refused!.tracks.find((entry) => entry.sourceTrack === bobMic)!.reason!, /does not allow/);
+  assert.equal(media.count("exit.create", (request) => request.producerHandle === media.objects(call.id, "producer").find((entry) => entry.endpointId === bob.endpoint)?.handle), 0);
+  await recorder.fault();
+  // And the media service itself refuses a target its deployment does not allow, whoever asks.
+  const producerHandle = media.objects(call.id, "producer")[0].handle;
+  for (const ip of ["203.0.113.7", "10.0.0.1", "169.254.169.254"]) {
+    const direct = await media.direct("exit.create", { callId: call.id, epoch: 1, endpointId: "recording:forged", operationId: randomUUID(), producerHandle, target: { ip, port: 9 } });
+    assert.deepEqual([direct.status, direct.body.error?.code], [403, "forbidden"], ip);
+  }
+  // No capability or tool takes a target: the input schema has no such field.
+  assert.equal((await capability("recording.recording.start", { call: call.id, target: { ip: "203.0.113.7", port: 9 } }, who.ada)).status, 400);
+  assert.equal(choMic.length > 0, true);
+
+  // Stopping is the host's too; the recording is finished in the queue and is ready.
+  assert.equal((await capability("recording.recording.stop", { call: call.id }, who.bob)).status, 403);
+  const stopped = await capability("recording.recording.stop", { call: call.id }, who.ada);
+  assert.equal(stopped.status, 200);
+  assert.ok([undefined, "finalizing"].includes(stopped.body.recording?.state), "stopped, it is being finished, or finished already");
+  await eventually(() => media.objects(call.id, "exit"), (exits) => exits.length === 0, "stopping closes the exits");
+  const done = await reaches(id, who.ada, ["ready", "partial", "failed"]);
+  assert.equal(done.state, "partial", "bob's refused track makes the recording partial, never ready");
+  assert.equal(app.server.app.server.listening, true);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: muting, leaving, media placed again and an interrupted segment keep separate tracks on one timeline (RAT-20)`, async (t) => {
+  const { media, recorder, who, start, enter, eventually, capability, view, reaches, repository } = await recording(t, engine);
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id), bob = await enter(who.bob, call.id);
+  const adaMic = await ada.publish("microphone"), bobMic = await bob.publish("microphone");
+  const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id as string;
+  await eventually(() => media.objects(call.id, "exit"), (exits) => exits.filter((exit) => !exit.paused).length === 2, "both microphones are recorded");
+
+  // Bob mutes and unmutes; then he leaves.
+  await bob.client.ok("producer.pause", { producer: bobMic });
+  await eventually(() => repository.get("default", id), (found) => !!found?.marks.some((mark) => mark.kind === "muted" && mark.track === bobMic), "the mute is marked");
+  await bob.client.ok("producer.resume", { producer: bobMic });
+  await eventually(() => repository.get("default", id), (found) => !!found?.marks.some((mark) => mark.kind === "unmuted" && mark.track === bobMic), "unmuting is marked");
+  await capability("rtc.call.leave", { call: call.id }, who.bob);
+  await eventually(() => repository.get("default", id), (found) => found?.tracks.find((entry) => entry.id === bobMic)?.state === "ended", "bob's track ends when he leaves");
+
+  // The recorder's input of a track stops for a moment: the segment is closed, and that is marked.
+  await recorder.fault("interrupt");
+  await eventually(() => repository.get("default", id), (found) => !!found?.marks.some((mark) => mark.kind === "interrupted"), "the interruption is marked");
+  await recorder.fault();
+
+  // The room is lost: the call's media is placed again, and ada's microphone, published again, is a new track at the new epoch.
+  media.lose(call.id);
+  await ada.client.change("media.epoch");
+  ada.client.at.mediaEpoch = 2;
+  await ada.client.ok("session.sync", {});
+  const again = await ada.client.transports(device(opus, vp8));
+  const adaMicAgain = (await ada.client.ok("producer.create", { transport: again.send, source: "microphone", rtpParameters: track(opus) })).producer;
+  const moved = await eventually(() => repository.get("default", id), (found) => found?.tracks.some((entry) => entry.sourceTrack === adaMicAgain && entry.state === "receiving") === true, "the new track is recorded");
+  assert.ok(moved!.marks.some((mark) => mark.kind === "epoch" && mark.epoch === 2), "the new epoch is marked");
+
+  await capability("recording.recording.stop", { call: call.id }, who.ada);
+  const done = await reaches(id, who.ada, ["ready", "partial", "failed"]);
+  const byId = new Map(done.tracks.map((entry) => [entry.sourceTrack, entry]));
+  assert.deepEqual([byId.get(adaMic)?.mediaEpoch, byId.get(adaMicAgain)?.mediaEpoch, byId.get(bobMic)?.mediaEpoch], [1, 2, 1]);
+  assert.deepEqual([byId.get(adaMic)?.state, byId.get(bobMic)?.state, byId.get(adaMicAgain)?.state], ["ended", "ended", "ended"]);
+  assert.deepEqual([byId.get(adaMic)?.user.id, byId.get(bobMic)?.user.id, byId.get(bobMic)?.source], ["ada", "bob", "microphone"], "each track keeps its device's account and source");
+  for (const entry of done.tracks) {
+    assert.ok(entry.offsetMs !== undefined && entry.endMs !== undefined && entry.offsetMs <= entry.endMs, JSON.stringify(entry));
+    assert.ok(entry.segments.length >= 1);
+  }
+  // Bob's track ends where he left: the rest of the meeting is a gap of his track, not time of his.
+  assert.ok(byId.get(bobMic)!.endMs! < done.timeline.durationMs!);
+  assert.deepEqual(done.marks.map((mark) => mark.kind).filter((kind, index, all) => all.indexOf(kind) === index).sort(),
+    ["epoch", "interrupted", "joined", "left", "muted", "started", "stopped", "unmuted"]);
+  assert.deepEqual(done.marks.map((mark) => mark.atMs), [...done.marks.map((mark) => mark.atMs)].sort((a, b) => a - b), "the marks are in the order of the timeline");
+  assert.equal(done.encryption, "transport");
+  assert.equal((await view(id, who.bob)).state === undefined, true, "bob reads nothing of it without a share");
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finished upload whose muxing failed, or with only some segments, is never ready; partial and failed are distinct; whether a transcript follows is configuration (RAT-21)`, async (t) => {
+  const { app, recorder, who, start, enter, eventually, capability, view, reaches, events } = await recording(t, engine, { WORKSPACE_RECORDING_TRANSCRIPTION: "ready" });
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id);
+  await ada.publish("microphone");
+  const round = async (fault: string | undefined) => {
+    await recorder.fault(fault);
+    const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id as string;
+    await eventually(() => capability("recording.call.get", { call: call.id }, who.ada), (answer) => answer.body.recording?.state === "recording", "recording");
+    await wait(300);
+    await capability("recording.recording.stop", { call: call.id }, who.ada);
+    const done = await reaches(id, who.ada, ["ready", "partial", "failed"]).catch(async (error) => {
+      const task = await app.database.work.tasks.get((await view(id, who.ada)).task!);
+      throw new Error(`${fault}: ${JSON.stringify(task)} ${error}`);
+    });
+    await recorder.fault();
+    return done;
+  };
+  const muxFailed = await round("mux-fail");
+  assert.equal(muxFailed.state, "partial", "the segments were uploaded and are valid, but no track was joined: not ready");
+  assert.equal(muxFailed.transcription, "not_for_partial");
+  assert.ok(muxFailed.objects.length >= 1, "the valid segments are kept and delivered");
+  assert.match(muxFailed.tracks[0].reason!, /could not be joined/);
+
+  const lostSegment = await round("lose-segment");
+  assert.equal(lostSegment.state, "partial");
+  assert.deepEqual(lostSegment.tracks[0].segments.map((segment) => segment.state), ["valid", "interrupted"]);
+  assert.equal(lostSegment.tracks[0].gaps.length, 1, "the lost segment is a gap of its track");
+
+  const nothing = await round("no-media");
+  assert.deepEqual([nothing.state, nothing.objects.length, nothing.transcription], ["failed", 0, undefined]);
+  const forged = await round("bad-digest");
+  assert.equal(forged.state, "failed", "bytes that are not the ones the signed manifest names are not kept");
+
+  const slow = await round("slow-finalize");
+  assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
+  assert.equal(slow.transcription, "follows");
+  const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
+  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready"]);
+  assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "follows");
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: playing, ranges, downloading, sharing and an old address are each limited by the recording's current access, without Drive or Office (RAT-22)`, async (t) => {
+  const { app, who, start, enter, eventually, capability, reaches } = await recording(t, engine);
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id);
+  await ada.publish("microphone");
+  const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id as string;
+  await eventually(() => capability("recording.call.get", { call: call.id }, who.ada), (answer) => answer.body.recording?.state === "recording", "recording");
+  await wait(300);
+  await capability("recording.recording.stop", { call: call.id }, who.ada);
+  const ready = await reaches(id, who.ada, ["ready"]);
+  assert.deepEqual(ready.you, { role: "owner", read: true, export: true, share: true, delete: true });
+  const object = ready.objects[0];
+  const address = `/workspace-api/recording/recordings/${id}/objects/${encodeURIComponent(object.name)}`;
+  const get = (headers: Headers, url = address, more: Record<string, string> = {}) => app.call("GET", url, undefined, { ...headers, ...more });
+
+  // The owner plays it, whole and in ranges, as a player seeks.
+  const whole = await get(who.ada);
+  assert.deepEqual([whole.status, whole.headers["content-type"], whole.headers["cache-control"]], [200, object.mediaType, "private, no-store"]);
+  const part = await get(who.ada, address, { range: "bytes=4-9" });
+  assert.deepEqual([part.status, part.headers["content-range"], String(part.body).length], [206, `bytes 4-9/${object.size}`, 6]);
+  assert.equal((await get(who.ada, address, { range: `bytes=${object.size + 5}-` })).status, 416);
+
+  // Having been in the call gives nothing: bob neither reads, plays, nor exports it, by address or by capability.
+  assert.equal((await capability("recording.recording.get", { recording: id }, who.bob)).status, 404);
+  assert.equal((await get(who.bob)).status, 404);
+  assert.equal((await get(who.bob, address + "?download=1")).status, 404);
+  assert.equal((await capability("recording.recording.export", { recording: id }, who.bob)).status, 404);
+  assert.deepEqual((await capability("recording.recording.list", { call: call.id }, who.bob)).body, { recordings: [] });
+
+  // Shared to read: he plays it, but downloading is exporting, which a viewer may not.
+  const shared = await capability("recording.recording.share", { recording: id, user: "bob", role: "viewer" }, who.ada);
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  assert.deepEqual((await capability("recording.recording.get", { recording: id }, who.bob)).body.you, { role: "viewer", read: true, export: false, share: false, delete: false });
+  assert.equal((await get(who.bob)).status, 200);
+  assert.equal((await get(who.bob, address + "?download=1")).status, 403);
+  assert.equal((await capability("recording.recording.export", { recording: id }, who.bob)).status, 403);
+  assert.equal((await capability("recording.recording.share", { recording: id, user: "cho", role: "viewer" }, who.bob)).status, 403);
+  assert.equal((await capability("recording.recording.delete", { recording: id }, who.bob)).status, 403);
+  // The owner exports: each file with its digest, and an address that asks for the right again.
+  const exported = await capability("recording.recording.export", { recording: id }, who.ada);
+  assert.equal(exported.status, 200);
+  assert.deepEqual(exported.body.objects.map((entry: { name: string; sha256: string; url: string }) => [entry.name, entry.sha256, entry.url]), ready.objects.map((entry) => [entry.name, entry.sha256, address + "?download=1"]));
+  const downloaded = await get(who.ada, address + "?download=1");
+  assert.deepEqual([downloaded.status, String(downloaded.headers["content-disposition"]).startsWith("attachment;")], [200, true]);
+  // The same through MCP, the same rules.
+  const tool = async (name: string, input: object, headers: Headers) => (await app.mcp("tools/call", { name: name.replaceAll(".", "_"), arguments: input }, headers)).body.result;
+  assert.equal(JSON.parse((await tool("recording.recording.get", { recording: id }, who.ada)).content[0].text).id, id);
+  assert.equal((await tool("recording.recording.export", { recording: id }, who.bob)).isError, true);
+  // Programs see no handle, address or key of the store or of the services.
+  assert.equal(/recording:|"key"|exitOperation|127\.0\.0\.1/.test(JSON.stringify(ready)), false);
+
+  // Deleted, every address of it is gone at once, the owner's and the one bob was given.
+  assert.equal((await capability("recording.recording.delete", { recording: id }, who.ada)).status, 200);
+  assert.equal((await get(who.ada)).status, 404);
+  assert.equal((await get(who.bob)).status, 404);
+  assert.equal((await capability("recording.recording.get", { recording: id }, who.ada)).status, 404);
+});

@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
-import fastify from "fastify";
+import fastify, { type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { openBlobStores, s3BlobStores, s3Client } from "@open-workspace/connector-storage";
@@ -36,6 +36,7 @@ import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-p
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
+import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
 import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
@@ -84,6 +85,9 @@ import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
+import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
+import { createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
+import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
 import { installed, serviceLabels } from "./modules.ts";
 
 /*
@@ -109,9 +113,6 @@ const DAY = 24 * 60 * 60 * 1000;
 /** The kind of task that runs a capability declared `execution: "task"`. */
 const CAPABILITY_RUN = "workspace.capability.run";
 
-/** The ids a request may bring in `x-request-id`: short, and nothing a log or a header could be confused by. */
-const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
-
 /** Stops taking connections and lets the requests in hand finish within `graceMs`; then ends what is still open. */
 async function closeHttp(app: ReturnType<typeof fastify>, graceMs: number) {
   let wait: NodeJS.Timeout | undefined;
@@ -130,8 +131,17 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean },
-  /** The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share. */
-  machine: { bus?: Bus } = {}): Promise<WorkspaceServer> {
+  /**
+   * The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share.
+   * The release this machine runs, `version` unless given, as the tests of upgrades give one (N7); the log, which
+   * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
+   */
+  machine: { bus?: Bus; version?: string; log?: Logger } = {}): Promise<WorkspaceServer> {
+  const release = machine.version ?? version;
+  const log = machine.log ?? silent;
+  // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
+  const metrics = createMetrics();
+  const gauges = workspaceMetrics(metrics, { version: release, roles: config.roles, ...(config.node ? { node: config.node.node } : {}) });
   // The cluster's features are the modules this copy has, whatever extensions a data directory adds (N2).
   const features = available.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
   const installations = await extensionInstallations(config.data);
@@ -234,7 +244,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       })
     : createMemoryBus());
   if (!machine.bus) ownBus = machines;
-  const notices = createNotices(machines, { node, log: (error) => app.log.error(error) });
+  const notices = createNotices(machines, { node, log: (error) => log.error("A notice between machines failed.", errorFields(error)) });
   let configuration;
   try {
     configuration = createConfiguration({
@@ -272,6 +282,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     repository: database.work.tasks, modulesOff, localize,
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
     ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
+    // Counted once the end is committed (N7).
+    onEnded: (task) => {
+      gauges.ended.inc({ queue: task.queue, kind: task.kind, state: task.state });
+      if (task.startedAt !== undefined && task.endedAt !== undefined) gauges.taskSeconds.observe({ queue: task.queue }, Math.max(0, task.endedAt - task.startedAt) / 1000);
+    },
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
@@ -288,7 +303,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return there && { ...context, role: there.role };
     },
   });
-  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => app.log.error(error) } });
+  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
@@ -296,7 +311,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
   const cluster = createClusterService({
-    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version, features,
+    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version: release, features,
     stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node,
     handOver: handOver(config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
     release: async (node, at) => await database.work.tasks.releaseHeld(`${node}/`, at),
@@ -318,6 +333,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
     checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
+    // Each call counted, and written to the log with its request id, which its audit record keeps too (N7).
+    onExecuted(record) {
+      gauges.capabilities.inc({ capability: record.capability, channel: record.channel, outcome: record.outcome });
+      log.info("capability", { requestId: record.requestId, capability: record.capability, channel: record.channel, outcome: record.outcome, workspace: record.workspace, actor: record.actor.id });
+    },
     // Each audit record also goes to the journal, which keeps those of calls that took access away.
     audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
     gate: (id, definition) => holdGate(hold, id, definition.kind),
@@ -387,6 +407,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
     .bind(TRANSLATION_REPOSITORY, database.translations)
+    .bind(RECORDING_REPOSITORY, database.recordings)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)
@@ -417,26 +438,47 @@ export async function compose(config: Config, available: ServerModule[] = instal
       const given = request.headers["x-request-id"];
       return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
     },
+    // Fastify writes to the server's log; one line per request is written below instead of its own two (N7).
+    loggerInstance: fastifyLogger(log) as unknown as FastifyBaseLogger, disableRequestLogging: true,
   });
   // A process that runs api or collab apart answers only what its role is sent (N5), whoever handles it.
   keepToRoles(app, config.roles);
+  // Every request and upgrade, the Univer Server SDK's among them, is given its id, counted and written to the log
+  // once answered (N7); WebSocket connections are counted while they are open.
+  const sockets = socketCounter(gauges.sockets);
+  observeRequests(app.server, {
+    routeOf: (request: Routed) => request[ROUTE] ?? (collaborationOf(request.url ?? "/") ? "/universer-api/*" : "unmatched"),
+    started: () => gauges.inFlight.inc(),
+    ended(end) {
+      gauges.inFlight.dec();
+      gauges.requests.inc({ method: end.method, route: end.route, status: String(end.status) });
+      gauges.duration.observe({ method: end.method, route: end.route }, end.seconds);
+      const level = end.status >= 500 || end.status === 0 ? "warn" : end.route.startsWith("/workspace-api/health/") ? "debug" : "info";
+      log[level]("request", { requestId: end.requestId, method: end.method, route: end.route, status: end.status, ms: Math.round(end.seconds * 1000) });
+    },
+    upgraded: (request, socket) => sockets.opened(collaborationOf(request.url ?? "/") ? "collaboration" : request.url?.startsWith(API) ? "live" : "other", socket),
+  });
   // A browser may open a TCP connection before it chooses a resource. Node's HTTP
   // keep-alive cleanup starts only after a request and can leave that connection open.
-  const sockets = new Set<Socket>();
+  const connections = new Set<Socket>();
   let drainingHttp = false;
   app.server.on("connection", (socket) => {
     if (drainingHttp) {
       socket.destroy();
       return;
     }
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
   });
   app.addHook("preClose", async () => {
     drainingHttp = true;
-    for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
+    for (const socket of connections) if (socket.bytesRead === 0) socket.destroy();
   });
-  app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("x-request-id", request.id);
+    // The route's pattern, for the request's line in the log and its metrics: never the address asked for.
+    if (request.routeOptions.url) (request.raw as Routed)[ROUTE] = request.routeOptions.url;
+  });
   // Keep the content hostname reserved even when this installation omits the Sites module.
   const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
     ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
@@ -665,7 +707,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
   const runWorker = () => startWorker({
-      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => app.log.error(error),
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
@@ -678,19 +720,60 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const holding = hold.held() ? setInterval(() => void hold.load().then(() => { if (!hold.held()) { clearInterval(holding); startWork(); } }).catch(() => undefined), 15_000) : undefined;
   holding?.unref();
 
+  // What the modules count of themselves (N7), by `module.measure`: for Prometheus, and with the heartbeat as load.
+  const measures = () => {
+    const counted: Record<string, number> = { "workspace.live": live.hub.size() };
+    for (const { module, running } of host.started) {
+      try {
+        for (const [name, value] of Object.entries(running.measures?.() ?? {})) if (Number.isFinite(value)) counted[`${module.manifest.id}.${name}`] = value;
+      } catch { /* A module that cannot count now is left out of this reading. */ }
+    }
+    return counted;
+  };
   // A machine removed while it runs stops serving and taking tasks; the others refuse it already (CL-04).
   const member = await joinRoster(config, cluster, () => {
     removedFromCluster = true;
     closing = true;
     void worker?.stop();
-    app.log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
-  }, (error) => app.log.error(error), (state) => { machineDraining = state === "draining"; }).catch(async (error: unknown) => {
+    log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
+  }, (error) => log.error("The machine's heartbeat failed.", errorFields(error)), (state) => { machineDraining = state === "draining"; }, measures).catch(async (error: unknown) => {
     await live.close();
     await worker?.stop();
     await host.close();
     await closeData();
-    throw new SettingError(`This machine's control listener could not start at ${config.node?.address}: ${error instanceof Error ? error.message : String(error)}`);
+    // A release the cluster cannot run beside the others is said as it is (N7); anything else is the listener's.
+    throw new SettingError(error instanceof WorkspaceError && error.code === "conflict" ? error.message
+      : `This machine's control listener could not start at ${config.node?.address}: ${error instanceof Error ? error.message : String(error)}`);
   });
+
+  // Prometheus' listener, where WORKSPACE_METRICS puts it (N7). What is read when it scrapes is read here.
+  metrics.collect(() => gauges.ready.set(undefined, closing || machineDraining ? 0 : 1));
+  metrics.collect(() => gauges.bus.set(undefined, machines.state() === "up" ? 1 : 0));
+  metrics.collect(async () => {
+    gauges.tasks.reset();
+    for (const { queue, state, count } of await database.work.tasks.counts()) gauges.tasks.set({ queue, state }, count);
+  });
+  metrics.collect(() => {
+    const pool = database.pool();
+    if (pool) for (const [state, count] of Object.entries(pool)) gauges.pool.set({ state }, count);
+  });
+  metrics.collect(() => {
+    gauges.measures.reset();
+    for (const [key, value] of Object.entries(measures())) {
+      const at = key.indexOf(".");
+      gauges.measures.set({ module: key.slice(0, at), measure: key.slice(at + 1) }, value);
+    }
+  });
+  const processGauges = processMetrics(metrics);
+  const scraped = config.metrics ? await serveMetrics(config.metrics, metrics).catch(async (error: unknown) => {
+    processGauges.stop();
+    await member?.close();
+    await live.close();
+    await worker?.stop();
+    await host.close();
+    await closeData();
+    throw new SettingError(`The metrics listener could not start at ${config.metrics!.host}:${config.metrics!.port} (WORKSPACE_METRICS): ${error instanceof Error ? error.message : String(error)}`);
+  }) : undefined;
 
   // Asked to stop twice, it stops once.
   let stopping: Promise<void> | undefined;
@@ -698,7 +781,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     app,
     notes: async () => [...setup?.note ? [setup.note] : [],
       ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `open-workspace workspace restore release`."] : [],
-      ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
+      ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [],
+      ...scraped ? [`Metrics for Prometheus at http://${config.metrics!.host.includes(":") ? `[${config.metrics!.host}]` : config.metrics!.host}:${scraped.port}/metrics.`] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     close: () => stopping ??= (async () => {
       // A clean stop (N5): not ready from here on, and listed as draining in the roster, so that a load balancer and the
       // gateway send nothing new while what is under way finishes, for WORKSPACE_DRAIN_SECONDS at most.
@@ -719,6 +803,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
       await host.close();
       servicesOff.close();
       notices.close();
+      // Prometheus reads this process until the end, its draining included.
+      await scraped?.close();
+      processGauges.stop();
       // A bus the tests gave is theirs to close; closeData closes the server's own.
       await closeData();
     })(),

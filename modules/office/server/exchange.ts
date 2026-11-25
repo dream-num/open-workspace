@@ -30,6 +30,8 @@ import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documen
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { peopleOf } from "./people.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { UnitAction } from "@univerjs/protocol";
@@ -64,13 +66,16 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS, PASSAGE_SOURCES, BUS],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
     const documents = services.find(DOCUMENTS);
     const memberships = services.find(MEMBERSHIPS);
+    const serviceAccounts = services.find(SERVICE_ACCOUNTS);
+    // People as the directory shows them, and a service account by its name, marked as an app (K6, people.ts).
+    const peopleIn = peopleOf(memberships, serviceAccounts);
     const tasks = services.find(TASKS);
     const events = services.find(EVENTS);
     const bus = services.find(BUS);
@@ -103,7 +108,7 @@ export const exchange: ServerModule = {
     const userProvider = {
       async getUsers(userIDs: string[], { customData }: { customData: Record<string, unknown> }) {
         const context = customData.context as ExecutionContext | undefined;
-        const people = context && memberships ? await memberships.people(context.workspace, userIDs) : [];
+        const people = context ? await peopleIn(context.workspace, userIDs, context.localization) : [];
         return userIDs.map((userID) => {
           const person = people.find((each) => each.id === userID);
           return { userID, name: person?.name ?? "", avatar: person?.picture ?? "", anonymous: false, canBindAnonymous: false, phone: "", email: person?.email ?? "", createTimestamp: 0 };
@@ -159,7 +164,7 @@ export const exchange: ServerModule = {
     });
     const endpoint = nodes.endpoint;
     const collaborating = setUpCollaboration({
-      service, endpoint, history: historyService, comments: commentService, documents, memberships,
+      service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
     });
@@ -212,7 +217,7 @@ export const exchange: ServerModule = {
     // The people named beside comments, as their organization shows them.
     app.get<{ Querystring: { userIDs?: string | string[] } }>("/universer-api/user/list", { preHandler: allow("read"), schema: { hide: true } }, async (request) => {
       const ids = [request.query.userIDs ?? []].flat().flatMap((value) => value.split(",")).filter(Boolean);
-      const people = memberships ? await memberships.people(request.principal!.workspace!.id, ids) : [];
+      const people = await peopleIn(request.principal!.workspace!.id, ids, asked(request).localization);
       return { users: people.map((person) => ({ userID: person.id, name: person.name, avatar: person.picture ?? "" })) };
     });
     // The collaboration unit of a file, made when its editor first opens it (W8).

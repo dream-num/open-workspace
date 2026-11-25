@@ -20,6 +20,12 @@ export interface TeamDriveMember {
   userId: string;
   role: TeamDriveRole;
   name?: string;
+  /**
+   * Set for a service account of the organization (decision 0056), which a shared drive takes as a member as Google
+   * Drive does: by name, with a role, and only where the drive lets in people from outside its members' standing,
+   * since a service account has a guest's. Absent for a person.
+   */
+  kind?: "service";
 }
 
 export interface TeamDrive {
@@ -63,7 +69,7 @@ export const teamDriveSchema = shape({
   locks: shape(Object.fromEntries(teamDriveSettingKeys.map((key) => [key, settingLock])), []),
   role: roleSchema,
   memberCount: { type: "integer", minimum: 0 },
-  members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: { type: "string" } }, ["userId", "role"]) },
+  members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: { type: "string" }, kind: { const: "service" } }, ["userId", "role"]) },
 }, ["id", "name", "settings", "settingsVersion", "locks"]);
 
 const byId = shape({ id: idSchema }, ["id"]);
@@ -92,7 +98,8 @@ export const teamDriveEvents = {
   created: event("drive.drive.created", "An organization created a shared drive.", byId),
   changed: event("drive.drive.changed", "The settings, name, membership role, or trash state of a shared drive changed.",
     shape({ id: idSchema, fields: { type: "array", items: { enum: ["name", "settings", "members", "trashedAt"] }, minItems: 1, uniqueItems: true } }, ["id", "fields"])),
-  memberAdded: event("drive.drive.member.added", "A person joined a shared drive, with the role they were given in it.", member),
-  memberRemoved: event("drive.drive.member.removed", "A person's membership of a shared drive ended.",
+  memberAdded: event("drive.drive.member.added", "A person or a service account joined a shared drive, with the role they were given in it. kind is service for a service account.",
+    shape({ id: idSchema, userId: idSchema, role: roleSchema, kind: { const: "service" } }, ["id", "userId", "role"])),
+  memberRemoved: event("drive.drive.member.removed", "A person's or a service account's membership of a shared drive ended.",
     shape({ id: idSchema, userId: idSchema }, ["id", "userId"])),
 } as const satisfies Record<string, EventDefinition>;

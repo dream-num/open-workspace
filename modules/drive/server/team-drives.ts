@@ -2,7 +2,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
-import { administers } from "@open-workspace/core/organization";
+import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import {
   teamDriveEvents, teamDriveOperations, teamDriveRoles, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
   type TeamDriveMember, type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
@@ -10,6 +10,7 @@ import {
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { Announce } from "./documents.ts";
 import type { FilesRepository, StoredTeamDrive } from "./repository.ts";
 
@@ -17,6 +18,8 @@ interface TeamDriveOptions {
   repository: FilesRepository;
   announce: Announce;
   memberships?: Memberships;
+  /** Which ids are service accounts of the organization (decision 0056), which a shared drive takes as members too. */
+  serviceAccounts?: ServiceAccounts;
   create(caller: Caller, name: string): Promise<WorkspaceFile>;
 }
 
@@ -45,7 +48,7 @@ const adminDriveSchema = {
         type: "object", additionalProperties: false, required: ["userId", "role"],
         properties: {
           userId: { type: "string", minLength: 1 }, role: { enum: [...teamDriveRoles] },
-          name: { type: "string" }, inactive: { const: true },
+          name: { type: "string" }, kind: { const: "service" }, inactive: { const: true },
         },
       },
     },
@@ -72,7 +75,7 @@ function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRol
 }
 
 /** Root membership and policy changes use the catalog transaction and never pass through a file-content operation. */
-export function teamDriveCapabilities({ repository, announce, memberships, create }: TeamDriveOptions): Capability[] {
+export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, create }: TeamDriveOptions): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
     definition, run,
     availability: () => definition.kind === "command" && repository.readOnly
@@ -98,6 +101,19 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     return (await memberships?.of(userId))?.find((organization) => organization.id === workspace)?.role;
   }
 
+  /**
+   * Who an id is in the organization: a member with their role, or one of its service accounts (decision 0056).
+   * A service account stands as a guest does, which is what its token gives it everywhere else, so a shared drive
+   * takes it only where it lets in guests, as Google Drive takes a service account only where people outside the
+   * organization may be let in. A disabled one is answered as no one: it keeps its place and reaches nothing.
+   */
+  async function standingOf(workspace: string, userId: string): Promise<{ role: WorkspaceRole; service?: true } | undefined> {
+    const role = await workspaceRole(workspace, userId);
+    if (role) return { role };
+    const account = await serviceAccounts?.of(userId);
+    return account?.workspace === workspace && account.active ? { role: "guest", service: true } : undefined;
+  }
+
   /** Administrators can revoke dormant memberships without restoring the person's access first. */
   async function withMembers(context: ExecutionContext, drives: StoredTeamDrive[], fromAdmin = false) {
     const members = await Promise.all(drives.map(({ id }) => repository.teamDriveMembers(context.workspace, id)));
@@ -105,14 +121,24 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     const roles = memberships?.roles
       ? await memberships.roles(context.workspace, users)
       : new Map(await Promise.all(users.map(async (userId) => [userId, await workspaceRole(context.workspace, userId)] as const)));
+    // Those the directory does not know may be the organization's service accounts, named and marked as such.
+    const unknown = users.filter((userId) => roles.get(userId) === undefined);
+    const accounts = new Map(serviceAccounts && unknown.length
+      ? (await Promise.all(unknown.map((userId) => serviceAccounts.of(userId))))
+        .filter((account) => account?.workspace === context.workspace).map((account) => [account!.id, account!] as const)
+      : []);
     const active = (member: TeamDriveMember, drive: StoredTeamDrive) => {
+      const account = accounts.get(member.userId);
+      if (account) return account.active && drive.settings.allowGuests;
       if (!memberships) return true;
       const role = roles.get(member.userId);
       return role !== undefined && (role !== "guest" || drive.settings.allowGuests);
     };
     return drives.map((drive, index) => ({
       ...summary(context, drive, fromAdmin),
-      members: members[index].flatMap((member) => {
+      members: members[index].flatMap((listed) => {
+        const account = accounts.get(listed.userId);
+        const member: TeamDriveMember = account ? { ...listed, name: account.name, kind: "service" } : listed;
         if (active(member, drive)) return [member];
         return fromAdmin ? [{ ...member, inactive: true as const }] : [];
       }),
@@ -197,12 +223,15 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     // Check membership outside the catalog transaction. A suspension also blocks the account when it tries to use a grant.
     if (fromAdmin) requireAdmin(context);
     if (fromAdmin && userId === context.actor.id) throw new WorkspaceError("forbidden", "An administrator cannot grant themselves access from Admin.");
-    const inWorkspace = await workspaceRole(context.workspace, userId);
+    const standing = await standingOf(context.workspace, userId);
     const drive = await repository.atomically(async (store) => {
       const current = await findDrive(store, context, id, { fromAdmin });
       if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
-      if (!inWorkspace) throw new WorkspaceError("invalid_input", "Choose an active member of this organization.");
-      if (inWorkspace === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
+      if (!standing) throw new WorkspaceError("invalid_input", "Choose an active member or an active service account of this organization.");
+      if (standing.service && !current.settings.allowGuests) {
+        throw new WorkspaceError("forbidden", "A service account has a guest's standing, and the settings do not allow organization guests. Turn on access for guests to add it.");
+      }
+      if (standing.role === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
       const previous = (await store.teamDriveMembers(context.workspace, id)).find((entry) => entry.userId === userId);
       if (previous?.role === role) return current;
       if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member. Change their role instead.");
@@ -211,7 +240,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       if (previous) {
         await notifyChange(context, id, ["members"]);
       } else {
-        await announce(callerOf(context), teamDriveEvents.memberAdded.type, { id, userId, role }, id);
+        await announce(callerOf(context), teamDriveEvents.memberAdded.type, { id, userId, role, ...(standing.service ? { kind: "service" } : {}) }, id);
       }
       return userId === context.actor.id ? { ...current, role } : current;
     });
@@ -269,7 +298,8 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       description: "Moves a shared drive the caller manages into Trash, keeping its files and membership for restoration.",
     }, ({ id }, context) => archive(context, id)),
     capability<TeamDriveMemberChange>({
-      ...command, ...teamDriveOperations.addMember, description: "Adds a person to a shared drive the caller manages, with the role they get in it, and answers the shared drive with its members.",
+      ...command, ...teamDriveOperations.addMember,
+      description: "Adds a person, or a service account of the organization, to a shared drive the caller manages, with the role they get in it, and answers the shared drive with its members. A service account is added by its id and only where the drive allows organization guests, whose standing it has.",
     }, (input, context) => setMember(input, context, "add")),
     capability<TeamDriveMemberChange>({
       ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a shared drive the caller manages, and answers the shared drive with its members and their roles.",
@@ -288,7 +318,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     }, ({ id }, context) => detail(context, id, true)),
     capability<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.addMember, id: "drive.admin.drive.member.add", output: adminDriveSchema,
-      description: "Adds a member from Admin, including appointing a manager to a shared drive that has none.",
+      description: "Adds a member or a service account of the organization from Admin, including appointing a manager to a shared drive that has none.",
     }, (input, context) => setMember(input, context, "add", true)),
     capability<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.updateMember, id: "drive.admin.drive.member.update", output: adminDriveSchema,

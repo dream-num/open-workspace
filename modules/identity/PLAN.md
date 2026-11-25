@@ -48,7 +48,7 @@ Needs: K1, W4. [Decision 0056](../../docs/decisions/0056-service-accounts-and-co
 
 Proves: AGT-24, AGT-25, AGT-26.
 
-Left for others: a service account as a member of a shared drive (`modules/drive`), its name in the editors' version history (`modules/office`), the organization's name in MCP's server information (`protocols/mcp`).
+Done by others since: a service account as a member of a shared drive (`modules/drive`) and its name in the editors' version history (`modules/office`). Left for others: the organization's name in MCP's server information (`protocols/mcp`).
 
 ## K7: Accounts of the workspace's own
 

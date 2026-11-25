@@ -56,6 +56,7 @@ Proves: Meet's part of RAT-01, in `apps/api/src/rtc-platform.test.ts` on both da
 Needs: the recording, transcription and minutes modules.
 
 1. The entry to a meeting's recordings, transcripts and minutes, each with its own state and permission
+2. R5: the meeting's schedule for its recording (`CALL_SCHEDULES`: the host organizes, co-hosts and invitees are invited, the occurrence a time belongs to), and a recording saved in Drive opened from there (`client/RecordingFile.tsx`). Done; `server/service.test.ts`
 
 Proves: RAT-22, RAT-26, for what Meet shows.
 

@@ -203,6 +203,7 @@ export default {
   "mail.admin.connected.title": "Mailboxes people connect",
   "mail.admin.connected.hint": "Mailboxes people already have at Gmail, Microsoft 365 or on servers reached by IMAP and SMTP. Set the organization's applications and the servers allowed in the settings below.",
   "mail.admin.redirectUri": "Redirect URI to register at Google and Microsoft:",
+  "mail.admin.region": "mail kept in {region}",
   "mail.admin.providers": "Where people may connect a mailbox",
   "mail.admin.offered": "Offered",
   "mail.admin.notOfferedYet": "Not offered",

@@ -206,6 +206,7 @@ export default {
   "mail.admin.connected.title": "成员连接的邮箱",
   "mail.admin.connected.hint": "成员在 Gmail、Microsoft 365 或可通过 IMAP 和 SMTP 访问的服务器上已有的邮箱。请在下方设置中配置组织的应用和允许的服务器。",
   "mail.admin.redirectUri": "需在 Google 和 Microsoft 注册的重定向 URI：",
+  "mail.admin.region": "邮件存放于{region}",
   "mail.admin.providers": "成员可以连接邮箱的服务",
   "mail.admin.offered": "已提供",
   "mail.admin.notOfferedYet": "未提供",

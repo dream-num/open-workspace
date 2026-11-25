@@ -56,6 +56,8 @@ Proves: MAT-03, MAT-04, MAT-09, MAT-10.
 
 As built: steps 1 to 4, with these limits. Delivery records come from the JMAP submission's delivery status alone; Stalwart's delivery log is not read, since which history the pinned Community release keeps is not known here (DESIGN.md, "Open"). `.msg` is passed on as it is and, with `@kenjiuno/msgreader` added with the owner's approval, previewed as an `.eml` is, read in a worker thread that refuses a damaged, oversized or slow file with why; a body kept only as RTF is not read (DESIGN.md, "Open"). Cards are offered for sheets; other files (MAIL-051, P1) are drawn the same way when a message links to them, but the composer's picker lists sheets only. Gmail's screens were not captured: Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Checked against the JMAP stand-in; the browser test is written and not run where it was built.
 
+Then, what E4 left: a `.msg` whose only body is compressed RTF is decompressed and read in the same worker (MS-OXRTFCP, MS-OXRTFEX); Stalwart's queue (`x:QueuedMessage`, Community) adds its tries, next try and answer to each recipient's record while a message waits in it (migration 224), its history (`x:Trace`) being Enterprise only (DESIGN.md, "Open"); Insert files using Drive puts any Drive file in as a card. Checked against the JMAP stand-in; the browser test is written and not run where it was built.
+
 ## E5: A company's deployment
 
 Needs: E1 to E4.

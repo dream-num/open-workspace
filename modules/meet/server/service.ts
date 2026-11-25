@@ -7,7 +7,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addLocal, createTimeService, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
-import type { CallOriginRules, Calls } from "@open-workspace/server-core/calls";
+import type { CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
@@ -85,6 +85,12 @@ export interface MeetService {
   callPeople(context: ExecutionContext, invitees: string[]): Promise<CallView>;
   post(context: ExecutionContext, call: string, text: string): Promise<MessageView>;
   messages(context: ExecutionContext, call: string): Promise<MessageView[]>;
+  /**
+   * Who organizes a meeting, whom it invites and the occurrence `at` belongs to, for what a recording of it does (R5,
+   * CALL_SCHEDULES): the host organizes it, as Google Meet's organizer is whoever made the meeting; its co-hosts and
+   * invitees are invited by name.
+   */
+  schedule(workspace: string, meeting: string, at: number): Promise<OriginSchedule | undefined>;
 }
 
 const letters = "abcdefghijklmnopqrstuvwxyz";
@@ -137,7 +143,7 @@ export function createMeetService(options: {
    * first occurrence of its rule, read on its own zone's wall clock, that has not ended (GLB-030: a start the clocks
    * skip is moved forward, a repeated one is the earlier, as iCalendar reads them).
    */
-  function occurrenceOf(meeting: MeetingRecord): MeetingView["occurrence"] {
+  function occurrenceOf(meeting: MeetingRecord, at = now()): MeetingView["occurrence"] {
     if (meeting.start === undefined) return undefined;
     const local = (at: number) => time.toLocal(instant(at), meeting.timeZone);
     if (!meeting.recurrence) {
@@ -145,7 +151,6 @@ export function createMeetService(options: {
     }
     const length = meeting.end !== undefined ? meeting.end - meeting.start : 0;
     const start = local(meeting.start);
-    const at = now();
     try {
       const [next] = expandSeries(time, {
         uid: meeting.id, recurrence: meeting.recurrence,
@@ -331,6 +336,13 @@ export function createMeetService(options: {
     async sessions(context, id, limit) {
       const meeting = await find(context, { meeting: id });
       return calls.history(meeting.workspace, origin(meeting), limit);
+    },
+    async schedule(workspace, id, at) {
+      const meeting = await repository.meeting(workspace, id);
+      if (!meeting) return undefined;
+      const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
+      const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
+      return { organizer: meeting.host, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
     },
     async callPeople(context, invitees) {
       const people = [...new Set(invitees)].filter((user) => user !== context.actor.id);

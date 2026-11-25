@@ -332,10 +332,10 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.get",
-        description: "Reads a file attached to a message of one of the caller's mailboxes, checked against the message each time (MAIL-061): its name, media type, size and bytes in base64. With part, reads a file of an attached .eml message instead, by its place as mail.attachment.preview names it.",
+        description: "Reads a file attached to a message of one of the caller's mailboxes, checked against the message each time (MAIL-061): its name, media type, size and bytes in base64. With part, reads a file of an attached .eml or Outlook .msg message instead, by its place as mail.attachment.preview names it.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: {
           mailbox: mailboxField, message: messageField, attachment: attachmentField,
-          part: { type: "string", minLength: 1, maxLength: 64, description: "For an attached .eml message: the place of one of its own files, as mail.attachment.preview answers it." },
+          part: { type: "string", minLength: 1, maxLength: 64, description: "For an attached .eml or Outlook .msg message: the place of one of its own files, as mail.attachment.preview answers it." },
         } },
         output: { type: "object", required: ["blobId", "name", "type", "size", "content"], properties: { ...(attachmentSchema.properties as Record<string, JsonSchema>), part: { type: "string" }, content: { type: "string", description: "The file's bytes in base64." } } },
       },
@@ -355,11 +355,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.preview",
-        description: "Opens a message attached to a message (an .eml file) in place, under the same cleaning as any message (MAIL-040, MAIL-060): its sender, recipients, subject, date and text, its HTML cleaned with its inline pictures given in place and its remote pictures held back, and its own files by their place, which mail.attachment.get reads with part. An Outlook .msg file is not read: it is refused with unsupported and passed on as it is.",
+        description: "Opens a message attached to a message (an .eml or an Outlook .msg file) in place, under the same cleaning as any message (MAIL-040, MAIL-060): its sender, recipients, subject, date and text, its HTML cleaned with its inline pictures given in place and its remote pictures held back, and its own files by their place, which mail.attachment.get reads with part. Nothing the file names outside itself is fetched. A .msg larger than 25 MB, damaged, or taking longer than the workspace allows to read is refused with unsupported and why; it is still passed on and downloaded as it is.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: { mailbox: mailboxField, message: messageField, attachment: attachmentField } },
         output: { type: "object", required: ["mailbox", "from", "to", "cc", "subject", "text", "remote", "attachments"], properties: {
           mailbox: { type: "string" }, from: { type: "string" }, to: { type: "array", items: { type: "string" } }, cc: { type: "array", items: { type: "string" } },
-          subject: { type: "string" }, date: { type: "integer", description: "When it was written, in milliseconds since 1970, from its Date header." }, text: { type: "string" },
+          subject: { type: "string" }, date: { type: "integer", description: "When it was written, in milliseconds since 1970, from its Date header (an .msg's submit time)." }, text: { type: "string" },
           html: { type: "string", description: "Its HTML, cleaned, with inline pictures in place as data addresses and remote ones held back as data-remote placeholders." },
           remote: { type: "integer", description: "How many remote pictures are held back; mail.remote.get with attachment fetches them." },
           attachments: { type: "array", items: { type: "object", required: ["part", "name", "type", "size"], properties: { part: { type: "string" }, name: { type: "string" }, type: { type: "string" }, size: { type: "integer" } } } },
@@ -372,7 +372,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["read"] }, id: "mail.remote.get",
         description: "Fetches the remote pictures of a message of one of the caller's mailboxes, or of a message attached to it, through the workspace, for a reader who asked to see them (MAIL-060, MAT-10): the sender's server sees the workspace's address and not the reader's, and nothing of the reader's browser. Only the pictures the message's HTML names are fetched, in the order of its data-remote placeholders; never from this machine or a private network; only pictures, each up to 5 MB. Answers each by its place, as a media type and base64, or why it could not be had.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: {
-          mailbox: mailboxField, message: messageField, attachment: { ...attachmentField, description: "For the pictures of an attached .eml message: its blobId." },
+          mailbox: mailboxField, message: messageField, attachment: { ...attachmentField, description: "For the pictures of an attached .eml or Outlook .msg message: its blobId." },
         } },
         output: { type: "object", required: ["mailbox", "images"], properties: {
           mailbox: { type: "string" },

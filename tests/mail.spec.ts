@@ -3,6 +3,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import { writeMsg } from "../modules/mail/server/msg-fixture.ts";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
@@ -371,6 +372,30 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
       expect(request.headers["user-agent"]).toBe("Open Workspace image proxy");
       expect(request.headers.cookie).toBeUndefined();
     }
+
+    // An Outlook .msg attached to a message opens in place as an .eml does, with its people, its text and its file (MAIL-040).
+    const outlook = await writeMsg({
+      subject: "Outlook figures", from: { address: "dan@outlook.example" }, to: [ALICE], date: new Date("2026-11-20T10:00:00Z"),
+      text: "The figures, from Outlook.", files: [{ name: "figures.csv", type: "text/csv", bytes: Buffer.from("a,b\n1,2") }],
+    });
+    await call(ada, "mail.message.send", { mailbox: ALICE, to: [BOB], subject: "From Outlook", text: "Attached.", attachments: [
+      { name: "Figures.msg", type: "application/vnd.ms-outlook", content: Buffer.from(outlook).toString("base64") },
+      { name: "Broken.msg", type: "application/vnd.ms-outlook", content: Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 1, 2, 3]).toString("base64") },
+    ] });
+    await visit(grace, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /From Outlook/ }).click();
+    await grace.getByRole("button", { name: "Open Figures.msg" }).click();
+    const fromOutlook = grace.getByRole("dialog", { name: "Outlook figures" });
+    await expect(fromOutlook.getByText("dan@outlook.example")).toBeVisible();
+    await expect(fromOutlook.getByText("The figures, from Outlook.")).toBeVisible();
+    await expect(fromOutlook.getByRole("list", { name: "Attachments" })).toContainText("figures.csv");
+    await fromOutlook.getByRole("button", { name: "Close" }).click();
+    // A damaged one says why it cannot be opened, and can still be downloaded.
+    await grace.getByRole("button", { name: "Open Broken.msg" }).click();
+    const damaged = grace.getByRole("dialog", { name: "Broken.msg" });
+    await expect(damaged.getByRole("alert")).toContainText("This Outlook .msg file cannot be opened in place");
+    await damaged.getByRole("button", { name: "Close" }).click();
+    await expect(grace.getByRole("button", { name: "Download Broken.msg" })).toBeVisible();
   } finally {
     sender.close();
     if (sheet) await remove(ada, sheet).catch(() => undefined);

@@ -56,6 +56,23 @@ export interface RecordingRecord {
   transcription?: RecordingView["transcription"];
   /** Deleted: its bytes are gone and nobody reads it again. The row stays so that a retried task finds it gone. */
   deletedAt?: number;
+  /** Where it was filed in Drive, once it was (migration 222): its access is then the Drive file's. */
+  drive?: DriveFiling;
+}
+
+/**
+ * A recording filed in Drive, as Google Meet files one: a file in its organizer's "Meet Recordings" folder, owned by
+ * the organizer, and the people it was shared with when it was filed. The bytes stay in the recording's own store.
+ */
+export interface DriveFiling {
+  file: string;
+  folder: string;
+  owner: string;
+  /** Whether it started within its meeting's scheduled time, which is what shares it with the organizer's invited colleagues. */
+  scheduled: boolean;
+  /** Who was given access when it was filed, besides its owner: invited colleagues as viewers, the starter as an editor. */
+  shared: { user: string; role: "viewer" | "editor" }[];
+  at: number;
 }
 
 export const inProgress: readonly RecordingState[] = ["requested", "starting", "recording"];

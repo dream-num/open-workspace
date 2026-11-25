@@ -44,6 +44,9 @@ export function RecordingPill({ status }: { status?: CallRecordingStatus }) {
 
 export function RecordingPanel({ status, refresh }: { status: CallRecordingStatus; refresh(): Promise<void> }) {
   const t = useT();
+  // With Drive, a recording is saved in the organizer's Drive as Google Meet saves one (R5); without it, it stays its starter's.
+  const [drive, setDrive] = useState(false);
+  useEffect(() => { void serverStatus().then((server) => setDrive(!!server?.modules && "files" in server.modules)); }, []);
   const [asking, setAsking] = useState<"start" | "stop">();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -55,7 +58,7 @@ export function RecordingPanel({ status, refresh }: { status: CallRecordingStatu
   return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
     <p>{t("meet.recording.tracks")}</p>
-    <p>{t("meet.recording.private")}</p>
+    <p>{t(drive ? "meet.recording.drive" : "meet.recording.private")}</p>
     <p className="mr-note">{t("meet.recording.encryption")}</p>
     {status.recording?.state === "finalizing" && <p role="status">{t("meet.recording.saving")}</p>}
     {problem && <p role="alert" className="mr-problem">{problem}</p>}

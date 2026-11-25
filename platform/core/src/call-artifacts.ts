@@ -152,6 +152,12 @@ export interface RecordingView extends Recording {
   task?: string;
   /** Whether a transcript follows by the organization's configuration, decided when it ended (RTC-040, RTC-048). */
   transcription?: "follows" | "not_configured" | "not_for_partial";
+  /**
+   * Where it is in Drive, once filed there (R5): as Google Meet does, in its organizer's "Meet Recordings" folder,
+   * owned by the organizer, and shared as viewers with the people invited from the organizer's organization when it
+   * started within the meeting's scheduled time (`scheduled`). Its access is then the Drive file's. Absent without Drive.
+   */
+  drive?: { file: string; owner: string; scheduled: boolean };
   /** What the caller may do with it. */
   you: { role?: ArtifactRole | "owner"; read: boolean; export: boolean; share: boolean; delete: boolean };
 }
@@ -180,6 +186,7 @@ export const recordingViewSchema = object({
   marks: array(object({ atMs: number, kind: { enum: recordingMarkKinds }, track: id, epoch: number, detail: text }, ["atMs", "kind"])),
   objects: array(object({ name: id, track: id, mediaType: id, size: number, sha256: id, durationMs: number }, ["name", "mediaType", "size", "sha256", "durationMs"])),
   task: id, transcription: { enum: ["follows", "not_configured", "not_for_partial"] },
+  drive: object({ file: id, owner: id, scheduled: { type: "boolean" } }, ["file", "owner", "scheduled"]),
   you: object({ role: { enum: ["viewer", "editor", "manager", "owner"] }, read: { type: "boolean" }, export: { type: "boolean" }, share: { type: "boolean" }, delete: { type: "boolean" } }, ["read", "export", "share", "delete"]),
 }, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);
 const permission = object({ allowed: { type: "boolean" }, reason: text }, ["allowed"]);

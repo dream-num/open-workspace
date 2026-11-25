@@ -79,3 +79,36 @@ export interface Calls {
 }
 
 export const CALLS = token<Calls>("rtc.calls", "calls, their participants, admission and media");
+
+/*
+ * When an origin is held and for whom (R5): a recording follows Google Meet, which saves a meeting's recording in its
+ * organizer's Drive and, when it starts within the scheduled time, shares it with the people invited who are in the
+ * organizer's organization. The recording module cannot read a meeting, and Meet does not know recordings, so the
+ * recording module provides this registry and each module whose origins are scheduled registers how to read one, as
+ * sources register with BUSY_TIME. An origin nobody answers for is unscheduled: whoever started its call organized it.
+ */
+
+/** What an origin says of itself when a call held from it is recorded, as it is now. */
+export interface OriginSchedule {
+  /** Who organizes it now, by user id; absent when nobody does any more. */
+  organizer?: string;
+  /** The people it invites by name, members and guests alike, by user id; the organizer is not among them. */
+  invitees: string[];
+  /** The time it is scheduled at that `at` belongs to, in milliseconds since 1970, with the zone it was planned in; absent when it is not scheduled. */
+  scheduled?: { start: number; end: number; timeZone?: string };
+}
+
+/** How one module's origins are read. */
+export interface OriginScheduleSource {
+  /** The origin type it answers for, as its calls name it: `meet.meeting`. */
+  type: string;
+  /** The origin's schedule around the instant `at`, or `undefined` for an origin that no longer exists. */
+  schedule(workspace: string, origin: CallOrigin, at: number): Promise<OriginSchedule | undefined>;
+}
+
+export interface OriginSchedules {
+  register(source: OriginScheduleSource): void;
+}
+
+/** The recording module provides it; a module names it under `optional` and registers its origins while it starts. */
+export const CALL_SCHEDULES = token<OriginSchedules>("calls.schedules", "who organizes a call's origin, whom it invites and when it is scheduled");

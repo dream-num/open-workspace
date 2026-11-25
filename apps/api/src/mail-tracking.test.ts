@@ -6,13 +6,14 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { writeMsg } from "@open-workspace/mail-server/msg-fixture";
 import { accountsServer, PAGE, type Headers } from "./testing.ts";
 
 /*
  * E4 through the server's ways in, on both databases, over HTTP and MCP (MAIL-030, MAIL-040, MAIL-050, MAIL-060;
  * MAT-03, MAT-04, MAT-09, MAT-10): Ada (alice@) puts a sheet in a message to Grace (bob@), a temporary and a permanent
- * failure, with an earlier message attached whole; the composer's check says Grace cannot open the sheet; Grace sees a
- * restricted card, opens the attached message in place and reads its file; once Ada shares the sheet the card opens,
+ * failure, with an earlier message attached whole and an Outlook .msg; the composer's check says Grace cannot open the
+ * sheet; Grace sees a restricted card, opens the attached message and the .msg in place and reads their files; once Ada shares the sheet the card opens,
  * and once she takes it back it is restricted again. Ada sees each recipient's delivery, the administrator finds it in
  * the Admin search, a member may not. The mail server is the JMAP stand-in of tests/support, not Stalwart.
  */
@@ -92,8 +93,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const eml = await tool<{ name: string; type: string; content: string }>("mail_message_original_get", { mailbox: ALICE, message: notes.id }, ada);
     assert.equal(eml.name, "Notes.eml");
     assert.match(Buffer.from(eml.content, "base64").toString(), /^Subject: /m);
+    const outlook = Buffer.from(await writeMsg({
+      subject: "Outlook figures", from: { address: "dan@outlook.example" }, to: [ALICE], date: new Date("2026-11-20T10:00:00Z"), text: "The figures.",
+      html: "<p>The <i>figures</i><script>alert(1)</script></p>", files: [{ name: "figures.csv", type: "text/csv", bytes: Buffer.from("a,b\n1,2") }],
+    })).toString("base64");
     const sent = await tool<{ recipients: { address: string; status?: string }[] }>("mail_message_send", {
       mailbox: ALICE, to: [BOB, "defer@openworkspace.test", "nobody@openworkspace.test"], subject: "The budget", text: `Here.\n\nBudget 2027\n${link}\n`, messages: [notes.id],
+      attachments: [{ name: "Figures.msg", type: "application/vnd.ms-outlook", content: outlook }],
     }, ada);
     assert.deepEqual(sent.recipients.map((recipient) => recipient.status), ["delivered", "retrying", "bounced"]);
 
@@ -109,6 +115,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([preview.subject, preview.text, preview.attachments.map((file) => file.name)], ["Notes", "The notes.", ["notes.txt"]]);
     const inner = await ok<{ content: string }>("mail.attachment.get", { mailbox: BOB, message: received.id, attachment: attached.blobId, part: preview.attachments[0].part }, grace);
     assert.equal(Buffer.from(inner.content, "base64").toString(), "step one");
+    // The Outlook .msg is passed on as it is and opened in place the same way, over HTTP and MCP; Ada may not read Bob's.
+    const msg = message.attachments.find((file) => file.name === "Figures.msg")!;
+    assert.equal((await ok<{ content: string }>("mail.attachment.get", { mailbox: BOB, message: received.id, attachment: msg.blobId }, grace)).content, outlook);
+    type Preview = { from: string; to: string[]; subject: string; date?: number; text: string; html?: string; attachments: { part: string; name: string }[] };
+    const opened = await ok<Preview>("mail.attachment.preview", { mailbox: BOB, message: received.id, attachment: msg.blobId }, grace);
+    assert.deepEqual([opened.from, opened.to, opened.subject, opened.date, opened.text, opened.attachments.map((file) => file.name)],
+      ["dan@outlook.example", [ALICE], "Outlook figures", Date.parse("2026-11-20T10:00:00Z"), "The figures.", ["figures.csv"]]);
+    assert.match(opened.html!, /<p>The <i>figures<\/i><\/p>/);
+    assert.deepEqual(await tool<Preview>("mail_attachment_preview", { mailbox: BOB, message: received.id, attachment: msg.blobId }, grace), opened);
+    assert.doesNotMatch(opened.html!, /script|alert/);
+    const figures = await tool<{ name: string; content: string }>("mail_attachment_get", { mailbox: BOB, message: received.id, attachment: msg.blobId, part: opened.attachments[0].part }, grace);
+    assert.deepEqual([figures.name, Buffer.from(figures.content, "base64").toString()], ["figures.csv", "a,b\n1,2"]);
+    assert.equal((await capability("mail.attachment.preview", { mailbox: BOB, message: received.id, attachment: msg.blobId }, ada)).status, 403);
     assert.deepEqual(await ok("mail.remote.get", { mailbox: BOB, message: received.id }, grace), { mailbox: BOB, images: [] });
     assert.deepEqual((await tool<{ images: unknown[] }>("mail_remote_get", { mailbox: BOB, message: received.id }, grace)).images, []);
     // The message's source holds the title and the link, and nothing else of the sheet.

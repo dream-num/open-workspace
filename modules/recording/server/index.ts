@@ -3,15 +3,18 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { ARTIFACT_PERMISSIONS, RTC_PERMISSIONS } from "@open-workspace/server-core/call-permissions";
-import { CALLS } from "@open-workspace/server-core/calls";
+import { CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { recordingCapabilities } from "./capabilities.ts";
+import { originSchedules } from "./drive.ts";
 import { recordingEvents } from "./events.ts";
 import { createArtifactPermissions } from "./permissions.ts";
 import { byteRange } from "./range.ts";
@@ -21,21 +24,39 @@ import { recordingSettings } from "./settings.ts";
 
 /** How often recordings past their organization's retention are removed, in milliseconds. */
 const RETENTION_MS = 60 * 60_000;
+/** What the module tells a recording's owner and starter once it is in Drive, rendered in each reader's language (K3). */
+const notificationTexts = {
+  "en-US": {
+    "recording.notify.filed": "The recording of {title} is in {owner}'s Drive, in Meet Recordings",
+    "recording.notify.filedUntitled": "A meeting's recording is in {owner}'s Drive, in Meet Recordings",
+  },
+  "zh-CN": {
+    "recording.notify.filed": "{title} 的录制已保存在 {owner} 的云端硬盘中的 Meet Recordings 文件夹",
+    "recording.notify.filedUntitled": "一场会议的录制已保存在 {owner} 的云端硬盘中的 Meet Recordings 文件夹",
+  },
+};
 const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unauthenticated: 401, conflict: 409, not_configured: 503, unavailable: 503 };
 
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
     requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE], provides: [ARTIFACT_PERMISSIONS] },
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS], provides: [ARTIFACT_PERMISSIONS, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
-    const permissions = createArtifactPermissions(services.get(RTC_PERMISSIONS), authorization, configuration, services.get(AUDIT_LOG), services.get(MEMBERSHIPS));
+    // With Drive installed, a finished recording is filed in its organizer's Drive and its access is the file's (R5).
+    const documents = services.find(DOCUMENTS), notifications = services.find(NOTIFICATIONS), memberships = services.get(MEMBERSHIPS);
+    const permissions = createArtifactPermissions(services.get(RTC_PERMISSIONS), authorization, configuration, services.get(AUDIT_LOG), memberships, documents);
     services.provide(ARTIFACT_PERMISSIONS, permissions);
+    // Who organizes a call's origin and whom it invites: the modules whose origins are scheduled register them, Meet first.
+    const schedules = originSchedules();
+    services.provide(CALL_SCHEDULES, schedules.registry);
+    notifications?.catalog("recording", notificationTexts);
     const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE);
     const recordings = createRecordings({
       repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
       events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording") } : {}),
+      ...(documents ? { documents } : {}), ...(notifications ? { notifications } : {}), memberships, schedule: schedules.of,
       log: (error, message) => app.log.error(error, message),
     });
     // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.

@@ -275,3 +275,14 @@
 .mr-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid #e3e3e3; }
 .mr-item audio { width: 100%; }
 .mr-state-failed { color: #b3261e; }
+
+/* A recording opened from Drive (R5): the bar of the app, then the file's name with the way back, and its player. */
+.mr-file { display: flex; flex-direction: column; min-height: 100%; }
+.mr-file-body { display: flex; flex-direction: column; gap: 8px; width: min(960px, 100% - 32px); margin: 16px auto; }
+.mr-file-head { display: flex; align-items: center; gap: 8px; }
+.mr-file-head h1 { margin: 0; font: 400 22px/28px var(--ow-font-family-body); color: #1f1f1f; overflow-wrap: anywhere; }
+.mr-file-back { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; color: #444746; }
+.mr-file-back:hover { background: rgba(68, 71, 70, .08); }
+.mr-player { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+audio.mr-player { background: transparent; }
+.mr-file .mr-action { display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; padding: 0 24px; text-decoration: none; }

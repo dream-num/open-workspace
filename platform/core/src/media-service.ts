@@ -29,6 +29,13 @@ import type { TrackSource } from "./call.ts";
  *   `object.closed` with the reason `lease_expired`: when the workspace is gone, or a revocation never reached the
  *   service, publishing and subscribing stop within the lease all the same.
  *
+ * - A recorder gets media only through an exit (R5; RTC-038): a plain RTP transport and a paused consumer of one
+ *   producer, sending to the address the workspace's scheduler assigned and checked. The service sends only to the
+ *   addresses its deployment allows (`MediaNode.exits`), never with comedia, and resumes the exit once the workspace
+ *   says the recorder is ready. An exit belongs to its recorder session the way an object belongs to an endpoint,
+ *   and is leased as an endpoint is: the workspace renews it with `lease.renew` while the recording runs. It closes
+ *   with its producer and its room.
+ *
  * The RTP, ICE and DTLS shapes are what WebRTC and the media engine define; this contract carries them as they are
  * and names only the fields the workspace reads.
  */
@@ -56,14 +63,16 @@ export const mediaServiceRoutes = { ready: "health/ready", rpc: (method: MediaRp
 export const mediaRpcSigningText = (part: { direction: "request" | "response"; method: string; timestamp: string; nonce: string; bodySha256: string }) =>
   ["open-workspace-media-rpc-v1", part.direction, part.method, part.timestamp, part.nonce, part.bodySha256].join("\n");
 
-export const mediaRpcErrors = ["unauthenticated", "invalid_request", "not_found", "stale_epoch", "conflict", "out_of_order", "unsupported_codec", "capacity", "unavailable"] as const;
+export const mediaRpcErrors = ["unauthenticated", "invalid_request", "not_found", "stale_epoch", "conflict", "out_of_order", "unsupported_codec", "capacity", "unavailable", "forbidden"] as const;
 export type MediaRpcErrorCode = (typeof mediaRpcErrors)[number];
 /** The HTTP status each error is answered with. */
 export const mediaRpcStatus: Record<MediaRpcErrorCode, number> = {
   unauthenticated: 401, invalid_request: 400, not_found: 404, stale_epoch: 409, conflict: 409, out_of_order: 409, unsupported_codec: 422, capacity: 503, unavailable: 503,
+  // An exit to an address the deployment does not allow (R5; RTC-038).
+  forbidden: 403,
 };
 /** `subject` says what a `not_found` did not find: a missing room means the call has to be placed again, a missing object only that it is gone. */
-export interface MediaRpcErrorBody { error: { code: MediaRpcErrorCode; message: string; subject?: "room" | "transport" | "producer" | "consumer" } }
+export interface MediaRpcErrorBody { error: { code: MediaRpcErrorCode; message: string; subject?: "room" | "transport" | "producer" | "consumer" | "exit" } }
 
 export interface MediaRtpCodec { kind?: "audio" | "video"; mimeType: string; clockRate?: number; channels?: number; parameters?: Record<string, unknown>; [field: string]: unknown }
 export interface MediaRtpCapabilities { codecs?: MediaRtpCodec[]; headerExtensions?: unknown[]; [field: string]: unknown }
@@ -92,6 +101,11 @@ export interface MediaNode {
   leases?: boolean;
   /** Where browsers reach its media ports, as it announces them, for the deployment's checks (RTC-033, RTC-050). */
   network?: MediaNodeNetwork;
+  /**
+   * Whether it sends tracks to a recorder (R5; RTC-038), and to which addresses its deployment lets it: addresses and
+   * networks as `127.0.0.1` or `10.0.0.0/8`. A service that does not say so makes no exit.
+   */
+  exits?: { addresses: string[] };
 }
 /**
  * The media ports as browsers are told of them. `addresses`: the announced addresses, or the address bound when none
@@ -101,11 +115,23 @@ export interface MediaNodeNetwork { addresses: string[]; protocols: ("udp" | "tc
 export interface MediaRoom { roomHandle: string; nodeId: string; bootId: string; epoch: number; routerRtpCapabilities: MediaRtpCapabilities }
 export interface MediaTransport { transportHandle: string; iceParameters: MediaIceParameters; iceCandidates: MediaIceCandidate[]; dtlsParameters: MediaDtlsParameters }
 export interface MediaConsumer { consumerHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true }
+/**
+ * Where an exit sends one track (R5; RTC-038): an address and the ports the recorder opened for it, assigned by the
+ * workspace's scheduler from the recorder's answer and checked against the deployment's allowlist. Never named by a
+ * person or a program. `rtcpPort` absent: RTCP goes to `port` with the RTP.
+ */
+export interface MediaExitTarget { ip: string; port: number; rtcpPort?: number }
+/** The crypto suites an exit's SRTP may use, as mediasoup and FFmpeg both name them. */
+export const mediaSrtpSuites = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"] as const;
+/** Keying for an exit that leaves its host: the recorder decrypts with the same key (RTC-038). */
+export interface MediaSrtpParameters { cryptoSuite: (typeof mediaSrtpSuites)[number]; keyBase64: string }
+/** An exit as made: paused until `exit.resume`, sending what the producer sends, untranscoded (section 7.1). */
+export interface MediaExit { exitHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true }
 
 /** What the service reports on its own. `sequence` rises by one within a `bootId`. */
 export type MediaEvent = { sequence: number; at: number } & (
   /** An object closed without being asked: its transport's connection ended, its producer did, or its endpoint's lease ran out (`lease_expired`). */
-  | { type: "object.closed"; workspace: string; callId: string; epoch: number; endpointId: string; kind: "transport" | "producer" | "consumer"; handle: string; reason: string }
+  | { type: "object.closed"; workspace: string; callId: string; epoch: number; endpointId: string; kind: "transport" | "producer" | "consumer" | "exit"; handle: string; reason: string }
   /** A room is gone with everything in it: its worker died. The workspace places the call again under a new epoch. */
   | { type: "room.lost"; workspace: string; callId: string; epoch: number; reason: string }
 );
@@ -141,6 +167,15 @@ export interface MediaRpc {
    * does not hold at that epoch, which the workspace places again.
    */
   "lease.renew": { request: { seconds: number; rooms: MediaLease[] }; response: { renewed: number; missing: MediaRoomRef[] } };
+  /**
+   * Makes an exit (R5; RTC-038): a plain RTP transport connected to `target`, without comedia, and a paused consumer
+   * of the producer on it. `endpointId` is the recorder session the exit belongs to, which `lease.renew` names to keep
+   * it going. A target outside the deployment's allowed addresses is `forbidden`; an exit across hosts carries `srtp`.
+   */
+  "exit.create": { request: MediaEndpointRef & { operationId: string; producerHandle: string; target: MediaExitTarget; srtp?: MediaSrtpParameters }; response: MediaExit };
+  /** Starts sending, once the recorder said it is ready to receive; a video exit asks the sender for a key frame. */
+  "exit.resume": { request: MediaEndpointRef & { exitHandle: string }; response: { paused: false } };
+  "exit.close": { request: MediaEndpointRef & { exitHandle: string }; response: { closed: boolean } };
 }
 /** The endpoints of one room whose media may go on. */
 export interface MediaLease extends MediaRoomRef { endpoints: string[] }
@@ -150,5 +185,53 @@ export type MediaRpcMethod = keyof MediaRpc;
 export const mediaRpcMethods = [
   "node.describe", "room.create", "room.close", "operation.get", "transport.create", "transport.connect", "transport.restartIce", "transport.close",
   "producer.create", "producer.pause", "producer.resume", "producer.close", "consumer.create", "consumer.resume", "consumer.close",
-  "endpoint.close", "events.read", "lease.renew",
+  "endpoint.close", "events.read", "lease.renew", "exit.create", "exit.resume", "exit.close",
 ] as const satisfies readonly MediaRpcMethod[];
+
+/*
+ * The allowlist of exit addresses (RTC-038), read the same way by the workspace, which checks the address a recorder
+ * answers before it asks for an exit, and by the media service, which checks it again before it sends. An entry is an
+ * IPv4 address, an IPv4 network as `10.0.0.0/8`, or an IPv6 address written in full or with `::`. Host names are not
+ * entries: a name can be pointed anywhere after it was allowed.
+ */
+const ipv4 = (text: string) => {
+  const parts = text.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return undefined;
+  return parts.reduce((value, part) => value * 256 + Number(part), 0);
+};
+const ipv6 = (text: string) => {
+  if (!/^[0-9a-f:]+$/i.test(text) || (text.match(/::/g)?.length ?? 0) > 1) return undefined;
+  const [head, tail] = text.includes("::") ? text.split("::") : [text, undefined];
+  const left = head ? head.split(":") : [], right = tail ? tail.split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if (tail === undefined ? left.length !== 8 : missing < 1) return undefined;
+  const groups = [...left, ...Array<string>(tail === undefined ? 0 : missing).fill("0"), ...right];
+  if (groups.some((group) => !/^[0-9a-f]{1,4}$/i.test(group))) return undefined;
+  return groups.map((group) => group.padStart(4, "0").toLowerCase()).join(":");
+};
+/** Whether one entry of an exit allowlist is well formed. */
+export function exitAddressEntry(entry: string): boolean {
+  const [address, bits, more] = entry.trim().split("/");
+  if (more !== undefined) return false;
+  if (ipv4(address) !== undefined) return bits === undefined || (/^\d{1,2}$/.test(bits) && Number(bits) <= 32);
+  return bits === undefined && ipv6(address) !== undefined;
+}
+/** Whether an exit may send to `ip` under these entries. An address that is not an IP address is never allowed. */
+export function exitAddressAllowed(ip: string, entries: readonly string[]): boolean {
+  const v4 = ipv4(ip), v6 = v4 === undefined ? ipv6(ip) : undefined;
+  if (v4 === undefined && v6 === undefined) return false;
+  return entries.some((entry) => {
+    const [address, bits] = entry.trim().split("/");
+    if (v6 !== undefined) return bits === undefined && ipv6(address) === v6;
+    const network = ipv4(address);
+    if (network === undefined) return false;
+    const size = bits === undefined ? 32 : Number(bits);
+    if (!Number.isInteger(size) || size < 0 || size > 32) return false;
+    // Arithmetic, not bit operators: they work on signed 32-bit numbers, and an address above 127.255.255.255 is not one.
+    return Math.floor(v4! / 2 ** (32 - size)) === Math.floor(network / 2 ** (32 - size));
+  });
+}
+/** Where an exit may go when the deployment names nothing: the recorder on the media service's own host. */
+export const DEFAULT_EXIT_ADDRESSES = ["127.0.0.1", "::1"] as const;
+/** Whether an address is on the host itself, where an exit needs no SRTP (RTC-038: across hosts it does). */
+export const loopbackAddress = (ip: string) => exitAddressAllowed(ip, ["127.0.0.0/8", "::1"]);

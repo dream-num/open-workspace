@@ -70,7 +70,6 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
 | The models of the optional local speech service for Chinese and English, among those whose license allows commercial use ([licenses.md](licenses.md#models)) | R6 | The evaluation in R6 |
 | Patents on the codecs a recording is exported in (H.264, AAC), apart from their software licenses | R5's export | The owner, before an export other than WebM is offered |
-| The project's own license: the repository has none yet | Publishing (N0) | The owner ([decision 0019](decisions/0019-licenses.md#open)) |
 | The entry inside Nextcloud, a Nextcloud app under AGPLv3 in a repository of its own | W11 | W11, with the owner ([decision 0019](decisions/0019-licenses.md#open)) |
 | Whether `api` and `collab` stay one role in a cluster or are split from the start | N5 | Measurements, with the owner ([design/cluster.md](design/cluster.md#open)) |
 | The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |

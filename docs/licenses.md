@@ -1,10 +1,14 @@
 # Licenses
 
+The original Open Workspace code and documentation use the [MIT License](../LICENSE). This inventory covers third-party components, including the Univer SDK packages, under their own terms.
+
 What the project uses from others, under which license, and what it plans to. The rule is [decision 0019](decisions/0019-licenses.md): nothing under terms that forbid commercial use or are only source-available, no copyleft in the workspace's code or images, Univer's packages under Univer's own terms. `pnpm check` runs `scripts/licenses.mjs`, which refuses a package whose license is not allowed, and `pnpm build` writes the notices of every package a deployment runs with to `dist/third-party-licenses.txt`, which the server hands out at `/third-party-licenses.txt`.
 
 Keep this page true: a new dependency, service, image, model catalog or font is added here, with its license, in the change that brings it.
 
 ## Installed
+
+The default client uses [Material Symbols](https://fonts.google.com/icons) (Apache-2.0) and [Lucide](https://lucide.dev) glyphs (ISC). Its favicon is the Univer mark from the [Univer repository](https://github.com/dream-num/univer). The Drive mark, New button and Smart Docs and Whiteboard glyphs were drawn for Open Workspace.
 
 The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.
 

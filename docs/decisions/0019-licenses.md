@@ -1,6 +1,6 @@
 # 0019 Licenses: nothing that forbids commercial use
 
-Date: 2026-11-21. Status: accepted. Narrows [0006](0006-chat-and-meet-built-here.md) (search: Meilisearch only as its Community Edition), settles the open FFmpeg build of [0015](0015-calls-meetings-and-minutes.md), and makes Valkey the default of the Redis that [0017](0017-several-machines.md) asks of a cluster.
+Date: 2026-11-21. Status: accepted. Narrows [0006](0006-chat-and-meet-built-here.md) (search: Meilisearch only as its Community Edition), settles the open FFmpeg build of [0015](0015-calls-meetings-and-minutes.md), and makes Valkey the default of the Redis that [0017](0017-several-machines.md) asks of a cluster. [0066](0066-mit-source-license.md) records the later decision on the project's own license.
 
 ## Context
 

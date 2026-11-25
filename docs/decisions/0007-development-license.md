@@ -1,6 +1,6 @@
 # 0007 The Univer development license comes with the repository
 
-Date: 2026-11-20. Status: accepted.
+Date: 2026-11-20. Status: accepted. [0066](0066-mit-source-license.md) records the later decision on the project's own license.
 
 ## Context
 

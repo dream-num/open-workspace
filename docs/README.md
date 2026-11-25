@@ -93,6 +93,7 @@ Decisions so far:
 | [0063](decisions/0063-voice-listening-states-follow-the-design-standard.md) | The voice input's idle state is compared with Google Docs and Chat; its listening states follow the design standard and are held by tests |
 | [0064](decisions/0064-load-figures-wait-for-the-second-phase.md) | Chat's load test (CAT-27) and Knowledge's ten million passages (KNO-050) are measured, missed on the reference runner, and left to the second phase with what they need |
 | [0065](decisions/0065-the-second-phase-has-one-list.md) | What is left to the second phase is kept in one list in the roadmap; shared storage's run on a cloud store joins it, and N1 is done without it |
+| [0066](decisions/0066-mit-source-license.md) | Open Workspace's original code and documentation use the MIT License |
 
 ## Rules
 

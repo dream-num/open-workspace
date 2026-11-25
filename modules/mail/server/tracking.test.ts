@@ -127,7 +127,9 @@ test("MAT-03: each recipient's delivery is kept and found by administrators, and
 
 test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole and opened in place, and a sheet card for each reader", async (t) => {
   const url = await launch(t);
-  const { mail } = setUp(url);
+  // Remote pictures are fetched by a stand-in here: MAT-10 below fetches them for real.
+  const fetched: string[] = [];
+  const { mail } = setUp(url, { fetchRemote: async (address) => { fetched.push(address); return { type: "image/gif", bytes: Buffer.from("gif") }; } });
   const hedy = as("hedy", "owner");
   await mail.bind(hedy, { user: "ada", address: ALICE, bound: true });
   await mail.bind(hedy, { user: "grace", address: BOB, bound: true });
@@ -181,6 +183,9 @@ test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole an
   assert.match(opened.html!, /<p>The <b>plan<\/b> <img alt="chart" src="data:image\/png;base64,/);
   assert.doesNotMatch(opened.html!, /script|alert|tracker\.example/);
   assert.equal(opened.remote, 1);
+  assert.equal(fetched.length, 0, "nothing is fetched until asked");
+  assert.deepEqual(await mail.remote(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId }), { mailbox: BOB, images: [{ index: 0, type: "image/gif", content: Buffer.from("gif").toString("base64") }] });
+  assert.deepEqual(fetched, ["https://tracker.example/pixel.gif"]);
   assert.deepEqual(opened.attachments.map((file) => [file.name, file.type, file.size]), [["plan.txt", "text/plain", 8]]);
   const plan = await mail.attachment(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId, part: opened.attachments[0].part });
   assert.deepEqual([plan.name, Buffer.from(plan.content, "base64").toString()], ["plan.txt", "step two"]);

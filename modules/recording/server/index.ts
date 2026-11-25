@@ -1,44 +1,100 @@
-import { minutesActions, recordingActions, transcriptActions, type ArtifactAction } from "@open-workspace/core/call";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { ARTIFACT_PERMISSIONS, RTC_PERMISSIONS, artifactTypes, type ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
+import { ARTIFACT_PERMISSIONS, RTC_PERMISSIONS } from "@open-workspace/server-core/call-permissions";
+import { CALLS } from "@open-workspace/server-core/calls";
+import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { recordingCapabilities } from "./capabilities.ts";
+import { recordingEvents } from "./events.ts";
 import { createArtifactPermissions } from "./permissions.ts";
+import { byteRange } from "./range.ts";
+import { RECORDING_REPOSITORY } from "./repository.ts";
+import { createRecordings, FINALIZE_KIND, RECORDING_QUEUE, RECORDING_TYPE, SWEEP_MS } from "./service.ts";
 import { recordingSettings } from "./settings.ts";
 
-const id = { type: "string", minLength: 1, maxLength: 256 };
-const channels = ["http", "mcp", "cli", "automation"] as const;
-function capability(permissions: ArtifactPermissions): Capability {
-  return {
-    definition: {
-      id: "recording.permission.check", module: "recording", version: 1, kind: "query",
-      description: "Check whether you may start or stop recording a call, or do a specified action on its recording, transcript or minutes. Use the resource's stable id.",
-      input: { type: "object", required: ["type", "id", "action"], additionalProperties: false, properties: {
-        type: { enum: ["rtc.call", ...artifactTypes] }, id, action: { enum: [...recordingActions, ...transcriptActions, ...minutesActions] },
-      } },
-      output: { type: "object", required: ["allowed"], properties: { allowed: { const: true } } },
-      requires: { scopes: ["read"] }, channels, effect: "none", execution: "inline", openWorld: false, idempotent: true,
-    },
-    async run(input, context) {
-      const action = input.action as ArtifactAction;
-      if (input.type === "rtc.call" && (action === "recording.start" || action === "recording.stop")) {
-        await permissions.record(context, String(input.id), action);
-      } else {
-        await permissions.artifact(context, { workspace: context.workspace, type: String(input.type), id: String(input.id) }, action);
-      }
-      return { allowed: true };
-    },
-  };
-}
+/** How often recordings past their organization's retention are removed, in milliseconds. */
+const RETENTION_MS = 60 * 60_000;
+const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unauthenticated: 401, conflict: 409, not_configured: 503, unavailable: 503 };
+
 export const recording: ServerModule = {
-  manifest: { id: "recording", version: "0.1.0", platform: PLATFORM_API, configuration: recordingSettings,
-    requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS], provides: [ARTIFACT_PERMISSIONS] },
-  start(_context, services) {
-    const permissions = createArtifactPermissions(services.get(RTC_PERMISSIONS), services.get(AUTHORIZATION), services.get(CONFIGURATION), services.get(AUDIT_LOG), services.get(MEMBERSHIPS));
+  manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
+    requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE], provides: [ARTIFACT_PERMISSIONS] },
+  start(server, services) {
+    const { app } = server;
+    const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
+    const permissions = createArtifactPermissions(services.get(RTC_PERMISSIONS), authorization, configuration, services.get(AUDIT_LOG), services.get(MEMBERSHIPS));
     services.provide(ARTIFACT_PERMISSIONS, permissions);
-    return { capabilities: [capability(permissions)] };
+    const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE);
+    const recordings = createRecordings({
+      repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
+      events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording") } : {}),
+      log: (error, message) => app.log.error(error, message),
+    });
+    // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.
+    permissions.register(RECORDING_TYPE, { get: (workspace, id) => recordings.placement(workspace, id) });
+
+    // Finishing waits in the recording queue, never in a request or on a call's media path (RTC-062). One recorder
+    // muxes a few at once; a waiting organization has a fair share; a recorder that keeps failing rests the queue.
+    tasks.defineQueue({ name: RECORDING_QUEUE, concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
+      breaker: { failures: 5, cooldownMs: 60_000 } });
+    tasks.define({ kind: FINALIZE_KIND, queue: RECORDING_QUEUE, description: "Join a stopped recording's tracks, check them and keep them.",
+      run: ({ recording }: { recording: string }, { context, signal }) => recordings.finalize(recording, context, signal) });
+
+    // The player and downloads read through here, and only here: every request, every range, asks for the right again (RTC-041).
+    app.get<{ Params: { id: string; name: string }; Querystring: { download?: string } }>("/workspace-api/recording/recordings/:id/objects/:name", {
+      preHandler: server.allow("read"),
+      schema: { summary: "Play or download a recording's file", tags: ["recording"],
+        params: { type: "object", required: ["id", "name"], properties: { id: { type: "string", maxLength: 64 }, name: { type: "string", maxLength: 200 } } },
+        querystring: { type: "object", properties: { download: { type: "string", enum: ["1"] } } } },
+    }, async (request, reply) => {
+      const context = contextFor(request.principal!, "page", request.id);
+      try {
+        const { stored, blobs } = await recordings.object(context, request.params.id, request.params.name, request.query.download === "1");
+        const range = byteRange(request.headers.range, stored.size);
+        reply.type(stored.mediaType).header("Accept-Ranges", "bytes").header("Cache-Control", "private, no-store");
+        if (request.query.download === "1") reply.header("Content-Disposition", `attachment; filename="${stored.name.replace(/[^A-Za-z0-9._-]/g, "_")}"`);
+        if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${stored.size}`).send();
+        const bytes = await blobs.read(stored.key, range);
+        if (range) return reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${stored.size}`).header("Content-Length", range.end - range.start + 1).send(bytes);
+        return reply.header("Content-Length", stored.size).send(bytes);
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(statusOf[error.code] ?? 400).send({ code: error.code, message: error.message });
+      }
+    });
+
+    const unwatch = exits?.watch((workspace, call) => void recordings.changed(workspace, call).catch((error) => app.log.error(error, "Following a recorded call failed")));
+    let sweeping: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      sweeping ??= recordings.sweep().catch((error) => app.log.error(error, "Following recordings failed")).finally(() => { sweeping = undefined; });
+    }, SWEEP_MS);
+    timer.unref();
+    let retaining: Promise<void> | undefined;
+    const retention = setInterval(() => {
+      retaining ??= recordings.retain().catch((error) => app.log.error(error, "Removing recordings past their retention failed")).finally(() => { retaining = undefined; });
+    }, RETENTION_MS);
+    retention.unref();
+
+    const availability = async () => {
+      const url = await configuration.value<string>("recording.recorderUrl");
+      return url ? { state: "ready" as const } : { state: "not_configured" as const, reason: "Recording needs a recorder service. An administrator sets its address and secret (recording.recorderUrl, recording.recorderSecret)." };
+    };
+    return {
+      capabilities: recordingCapabilities(recordings, permissions, availability),
+      status: async () => ({ recorder: (await availability()).state }),
+      async close() {
+        clearInterval(timer); clearInterval(retention);
+        unwatch?.();
+        await Promise.all([sweeping, retaining, recordings.idle()]);
+      },
+    };
   },
 };

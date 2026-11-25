@@ -180,7 +180,8 @@ test("CL-05: machines upgraded one at a time each say what they run; the cluster
   const keys = makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, { name: "x", roles: ["api"], address: "a:1", version: "", features: [] }).request.claims.publicKey;
   const machines: string[] = [];
   for (const name of ["one", "two", "three"]) machines.push((await make("1.0.0").registerFirst({ name, roles: ["api", "worker"], address: "10.0.0.1:3011", publicKey: keys })).node.id);
-  const versions = async () => (await repository.nodes()).map((node) => node.version);
+  // In the order they were made: machines registered within one millisecond are listed by id, which is random.
+  const versions = async () => { const nodes = await repository.nodes(); return machines.map((id) => nodes.find((node) => node.id === id)?.version); };
 
   // The first machine comes back with the next release and new features: the others still run the one before.
   const upgraded = [...FEATURES, "chat"];

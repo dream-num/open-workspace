@@ -24,6 +24,12 @@ Needs: X1 of `platform/server-core`.
 
 Proves: AGT-03, AGT-04, AGT-06's callback.
 
+## N5: Roles as processes
+
+1. `--roles worker` from the one package; a clean stop that gives back what it holds: done in `platform/server-core/src/worker.ts` and `tasks/queue.ts`
+
+Proves: CL-10 in `../api/src/worker-roles.test.ts` (a worker killed with a conversion and a document task; another does both once) and the hand-back in `platform/server-core/src/tasks/queue.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

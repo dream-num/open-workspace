@@ -53,6 +53,7 @@ import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/s
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
 import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
+import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
@@ -60,6 +61,7 @@ import { createClusterService } from "@open-workspace/server-core/cluster";
 import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabilities";
 import { clusterEvents } from "@open-workspace/core/cluster";
 import { handOver, joinRoster, serveJoin } from "./cluster.ts";
+import { keepToRoles } from "./roles.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
@@ -109,6 +111,16 @@ const CAPABILITY_RUN = "workspace.capability.run";
 
 /** The ids a request may bring in `x-request-id`: short, and nothing a log or a header could be confused by. */
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Stops taking connections and lets the requests in hand finish within `graceMs`; then ends what is still open. */
+async function closeHttp(app: ReturnType<typeof fastify>, graceMs: number) {
+  let wait: NodeJS.Timeout | undefined;
+  const closed = app.close();
+  const timedOut = await Promise.race([closed.then(() => false), new Promise<boolean>((resolve) => { wait = setTimeout(() => resolve(true), graceMs); })]);
+  clearTimeout(wait);
+  if (timedOut) app.server.closeAllConnections();
+  await closed;
+}
 
 export interface WorkspaceServer {
   app: ReturnType<typeof fastify>;
@@ -169,8 +181,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // The address may hold a password, so the reason is the driver's and the address is not repeated.
       throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
     });
+  // The bus on the Redis protocol, once this server opened one of its own: closed with the data on every way out.
+  let ownBus: Bus | undefined;
   const closeData = async () => {
-    try { await database.close(); } finally { await storage.stores.close(); }
+    try { await ownBus?.close(); await database.close(); } finally { await storage.stores.close(); }
   };
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
@@ -209,9 +223,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
   }
   // The bus between machines (N3): this machine's id on it is its id in the cluster. A machine of one keeps it in the
-  // process; the bus on the Redis protocol comes with its client.
+  // process; machines that share one speak the Redis protocol to the Valkey WORKSPACE_BUS names, and do not start
+  // without it.
   const node = config.node?.node ?? randomUUID();
-  const machines = machine.bus ?? createMemoryBus();
+  const machines = machine.bus ?? (config.bus.kind === "redis"
+    ? await createRedisBus({ urls: config.bus.urls, log: (message) => console.error(message) })
+      .catch(async (error: unknown) => {
+        await closeData();
+        throw new SettingError(error instanceof Error ? error.message : String(error));
+      })
+    : createMemoryBus());
+  if (!machine.bus) ownBus = machines;
   const notices = createNotices(machines, { node, log: (error) => app.log.error(error) });
   let configuration;
   try {
@@ -396,6 +418,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
     },
   });
+  // A process that runs api or collab apart answers only what its role is sent (N5), whoever handles it.
+  keepToRoles(app, config.roles);
   // A browser may open a TCP connection before it chooses a resource. Node's HTTP
   // keep-alive cleanup starts only after a request and can leave that connection open.
   const sockets = new Set<Socket>();
@@ -564,12 +588,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Whether the process serves, and whether it can do its work, for whatever runs it. Neither says anything about
   // the workspace's contents, so neither needs anyone signed in.
   let closing = false;
+  let machineDraining = false;
   const health = { tags: ["server"] };
   app.get(routes.live, { schema: { summary: "Whether the server process answers", ...health } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send({ live: true }));
   app.get(routes.ready, { schema: { summary: "Whether the server can do its work now", ...health } }, async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
     if (closing) return reply.code(503).send({ ready: false, reason: "The server is shutting down." });
+    // A machine that is leaving its cluster takes nothing new, whichever of its processes is asked (N5).
+    if (machineDraining) return reply.code(503).send({ ready: false, reason: "This machine is leaving its cluster." });
     // The driver's reason may name the database's host, so the answer gives none.
     const reachable = await database.ping().then(() => true, () => false);
     if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
@@ -583,6 +610,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   app.addHook("onRequest", async (_request, reply) => {
     if (removedFromCluster) return reply.code(503).header("Cache-Control", "no-store").send({ code: "unavailable", message: "This machine was removed from the cluster and serves nothing more." });
   });
+
 
   // The page asks this before it offers what needs the server.
   app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
@@ -656,7 +684,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     closing = true;
     void worker?.stop();
     app.log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
-  }, (error) => app.log.error(error)).catch(async (error: unknown) => {
+  }, (error) => app.log.error(error), (state) => { machineDraining = state === "draining"; }).catch(async (error: unknown) => {
     await live.close();
     await worker?.stop();
     await host.close();
@@ -664,28 +692,35 @@ export async function compose(config: Config, available: ServerModule[] = instal
     throw new SettingError(`This machine's control listener could not start at ${config.node?.address}: ${error instanceof Error ? error.message : String(error)}`);
   });
 
+  // Asked to stop twice, it stops once.
+  let stopping: Promise<void> | undefined;
   return {
     app,
     notes: async () => [...setup?.note ? [setup.note] : [],
       ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `open-workspace workspace restore release`."] : [],
       ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
-    async close() {
-      // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
+    close: () => stopping ??= (async () => {
+      // A clean stop (N5): not ready from here on, and listed as draining in the roster, so that a load balancer and the
+      // gateway send nothing new while what is under way finishes, for WORKSPACE_DRAIN_SECONDS at most.
       closing = true;
-      await member?.close();
-      // Live connections end first: the server does not close while they are open.
+      const until = Date.now() + config.drainMs;
+      const left = () => Math.max(0, until - Date.now());
+      await member?.drain();
+      // Live connections end first: the server does not close while they are open. Their clients reconnect elsewhere.
       await live.close();
-      await app.close();
-      // What the worker started ends before the modules it runs for close.
+      await closeHttp(app, left());
+      // What the worker started ends before the modules it runs for close; what does not end in time goes back to the
+      // queues for another worker, at once rather than when its lease runs out.
       clearInterval(holding);
-      await worker?.stop();
+      await worker?.drain(left());
+      // Out of the roster only now: until here it was a machine whose tasks were in hand.
+      await member?.close();
       await journal?.flush();
       await host.close();
       servicesOff.close();
       notices.close();
-      // A bus the tests gave is theirs to close.
-      if (!machine.bus) await machines.close();
+      // A bus the tests gave is theirs to close; closeData closes the server's own.
       await closeData();
-    },
+    })(),
   };
 }

@@ -74,6 +74,7 @@ export default {
   "calendar.repeat.weekly": "Weekly on {day}",
   "calendar.repeat.yearly": "Annually",
   "calendar.repeats": "Repeats",
+  "calendar.details.ownTime": "Event time zone {zone}: {time}",
   "calendar.save": "Save",
   "calendar.saved": "Event saved",
   "calendar.scope.all": "All events",

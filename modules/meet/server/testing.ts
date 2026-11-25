@@ -6,7 +6,8 @@ import type { MeetRepository, MeetingRecord, MessageRecord } from "./repository.
 
 const meeting = (id: string, change: Partial<MeetingRecord> = {}): MeetingRecord => ({
   id, workspace: "default", code: `abc-defg-${id.padStart(3, "x").slice(-3)}`, title: "Weekly", host: "ada", cohosts: ["hedy"], invitees: ["grace"], start: 1_000, end: 4_600,
-  timeZone: "Europe/London", recurrence: "FREQ=WEEKLY;BYDAY=MO", access: "trusted", guests: true, createdBy: "ada", createdAt: 100, revision: 2, ...change,
+  timeZone: "Europe/London", recurrence: "FREQ=WEEKLY;BYDAY=MO", languages: { caption: "en-US", transcription: "zh-CN" }, access: "trusted", guests: true, createdBy: "ada",
+  createdAt: 100, revision: 2, ...change,
 });
 const message = (id: string, change: Partial<MessageRecord> = {}): MessageRecord => ({
   id, workspace: "default", meeting: "m1", call: "c1", author: "ada", authorName: "Ada", text: `Hello ${id}`, at: 100, ...change,

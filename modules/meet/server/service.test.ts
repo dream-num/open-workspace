@@ -78,3 +78,60 @@ test("guest access and scheduling are checked on every decision, including named
   await assert.rejects(service.update(as("host"), meeting.id, { start: 301 }), { code: "invalid_input" });
   assert.equal((await service.get(as("host"), { meeting: meeting.id })).revision, 1);
 });
+
+/* G7 (GLB-028, GLB-050): a meeting's own zone, the occurrence a join belongs to, and its languages kept apart. */
+
+const inZone = (user: string, timeZone: string, uiLocale = "en-US"): ExecutionContext => ({
+  ...as(user), localization: { uiLocale, formatLocale: uiLocale, timeZone } as ExecutionContext["localization"],
+});
+
+test("a meeting keeps the organizer's zone when it is made, refuses a zone nobody knows, and its readers' zones move nothing", async () => {
+  const service = createMeetService({ repository: memoryMeet(), calls, defaults: async () => ({ access: "trusted", guests: true }), now: () => Date.parse("2026-11-01T00:00:00Z") });
+  const start = Date.parse("2026-12-03T01:00:00Z"), end = Date.parse("2026-12-03T02:00:00Z");
+  const made = await service.create(inZone("ada", "Asia/Shanghai"), { title: "Review", start, end, invitees: ["grace"] });
+  assert.equal(made.timeZone, "Asia/Shanghai");
+  assert.deepEqual([made.startAt, made.endAt], ["2026-12-03T01:00:00.000Z", "2026-12-03T02:00:00.000Z"]);
+  assert.deepEqual(made.local, { start: "2026-12-03T09:00:00", end: "2026-12-03T10:00:00" }, "the wall clock it was planned on, in its own zone");
+  assert.deepEqual(made.occurrence, { start: made.startAt, end: made.endAt, local: "2026-12-03T09:00:00" });
+  const seen = await service.get(inZone("grace", "America/New_York", "zh-CN"), { meeting: made.id });
+  assert.deepEqual([seen.timeZone, seen.startAt, seen.local], [made.timeZone, made.startAt, made.local], "a reader in another zone gets the same meeting");
+  await assert.rejects(service.create(inZone("ada", "Asia/Shanghai"), { timeZone: "Mars/Olympus" }), { code: "invalid_input" });
+  await assert.rejects(service.update(as("ada"), made.id, { timeZone: "Nowhere" }), { code: "invalid_input" });
+  assert.equal((await service.create(as("ada"), {})).timeZone, "UTC", "a caller with no zone of their own makes a meeting in UTC, never the server's");
+});
+
+test("a recurring meeting is joined at the occurrence its rule gives on its own wall clock, across a change of daylight saving time", async () => {
+  let at = Date.parse("2026-03-10T12:00:00Z");
+  const running = new Map<string, CallView>();
+  const live = {
+    origin() {}, async running() { return running.get("m"); }, async participant() { return undefined; },
+    async start() { const made = { id: "c1", state: "active" } as CallView; running.set("m", made); return made; },
+    async join() { return { admission: "admitted" }; },
+  } as unknown as Calls;
+  const service = createMeetService({ repository: memoryMeet(), calls: live, defaults: async () => ({ access: "trusted", guests: true }), now: () => at });
+  // Mondays at 09:00 in London, made in winter: 09:00 GMT is 09:00Z, and from 29 March it is 08:00Z.
+  const weekly = await service.create(inZone("ada", "Europe/London"), {
+    title: "Weekly", start: Date.parse("2026-03-02T09:00:00Z"), end: Date.parse("2026-03-02T09:30:00Z"), recurrence: "FREQ=WEEKLY;BYDAY=MO",
+  });
+  assert.deepEqual(weekly.occurrence, { start: "2026-03-16T09:00:00.000Z", end: "2026-03-16T09:30:00.000Z", local: "2026-03-16T09:00:00" });
+  at = Date.parse("2026-04-01T12:00:00Z");
+  const after = await service.get(as("ada"), { meeting: weekly.id });
+  assert.deepEqual(after.occurrence, { start: "2026-04-06T08:00:00.000Z", end: "2026-04-06T08:30:00.000Z", local: "2026-04-06T09:00:00" }, "09:00 on the meeting's wall clock, an hour earlier in UTC");
+  at = Date.parse("2026-04-06T08:10:00Z");
+  const { meeting } = await service.join(inZone("hedy", "Asia/Tokyo"), { code: weekly.code }, {});
+  assert.equal(meeting.occurrence?.start, "2026-04-06T08:00:00.000Z", "a join during an occurrence belongs to that occurrence");
+  const ended = await service.create(as("ada"), { start: Date.parse("2026-01-05T09:00:00Z"), end: Date.parse("2026-01-05T10:00:00Z"), recurrence: "FREQ=WEEKLY;COUNT=2", timeZone: "Europe/London" });
+  assert.equal(ended.occurrence, undefined, "a series that is over names no occurrence");
+});
+
+test("the caption and transcription languages are the meeting's own, apart from each other and from anyone's interface language", async () => {
+  const service = createMeetService({ repository: memoryMeet(), calls, defaults: async () => ({ access: "trusted", guests: true }) });
+  const made = await service.create(inZone("ada", "Europe/Paris", "fr-FR"), { title: "Sync" });
+  assert.deepEqual(made.languages, {}, "nothing is taken from the organizer's interface language");
+  const changed = await service.update(as("ada"), made.id, { languages: { caption: "en-us", transcription: "zh-cn" } });
+  assert.deepEqual(changed.languages, { caption: "en-US", transcription: "zh-CN" });
+  const reader = await service.get(inZone("grace", "Asia/Tokyo", "ja-JP"), { code: made.code });
+  assert.deepEqual(reader.languages, { caption: "en-US", transcription: "zh-CN" }, "a reader's own language changes nothing of the meeting's");
+  await assert.rejects(service.update(as("ada"), made.id, { languages: { caption: "not a language" } }), { code: "invalid_input" });
+  assert.deepEqual((await service.update(as("ada"), made.id, { languages: {} })).languages, {}, "{} clears both");
+});

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { storeRoles, type ClusterRole } from "@open-workspace/core/cluster";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
@@ -78,6 +79,12 @@ export interface Config {
    * and, on PostgreSQL, the blocks of sheets in the same store.
    */
   storage: StorageSettings;
+  /**
+   * The bus between a cluster's machines (N3, decision 0017): `memory`, the default, keeps it in this process, which is
+   * all one machine needs; `redis` speaks the Redis protocol to the Valkey every machine shares, standalone or in
+   * cluster mode, at the addresses WORKSPACE_BUS gives. They may hold a password: never printed.
+   */
+  bus: BusSettings;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
@@ -100,6 +107,20 @@ export interface Config {
   worker: "embedded" | "off" | "only";
   /** How often the worker looks for work when nothing told it of any, in milliseconds. */
   workerInterval: number;
+  /**
+   * The roles this process runs (N5; docs/design/cluster.md, section 3), from WORKSPACE_ROLES, which
+   * `open-workspace start --roles api,collab` sets: `api`, `collab` and `worker` in any mix, or `gateway` alone. Without
+   * it, the roles the machine joined for, or all three on a machine of its own, less what WORKSPACE_WORKER leaves out.
+   * `worker` follows from it.
+   */
+  roles: ProcessRole[];
+  /**
+   * How long, in milliseconds, a process that is asked to stop lets what it is doing finish before it gives back what
+   * is left, from WORKSPACE_DRAIN_SECONDS: 30 by default, the grace Kubernetes gives a pod that is stopped.
+   */
+  drainMs: number;
+  /** The certificate and key, PEM files, the gateway serves TLS with; none serves plain HTTP behind something that does. */
+  gatewayTls?: { certificate: string; key: string };
   /**
    * Who this machine is in its cluster, when `open-workspace init` or `join` made it a member (N2): its node file in
    * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
@@ -136,6 +157,27 @@ export function journalOf(value: string | undefined): JournalSettings | undefine
 }
 
 /** An S3-compatible object store. The secret key is never printed. */
+export type BusSettings = { kind: "memory" } | { kind: "redis"; urls: string[] };
+
+/**
+ * WORKSPACE_BUS, read: `memory`, or one or more `redis://` or `rediss://` addresses separated by commas, several when
+ * they are nodes of one Valkey cluster that the first to answer describes. The value is never repeated in a message,
+ * since an address may hold a password.
+ */
+export function busOf(value: string | undefined): BusSettings {
+  const given = value?.trim();
+  if (!given || given === "memory") return { kind: "memory" };
+  const urls = given.split(",").map((url) => url.trim()).filter(Boolean);
+  for (const url of urls) {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new Error("WORKSPACE_BUS is neither memory nor a list of redis:// or rediss:// addresses separated by commas."); }
+    if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:" || !parsed.hostname) {
+      throw new Error("WORKSPACE_BUS takes memory, or redis:// or rediss:// addresses with a host, separated by commas, such as redis://valkey:6379.");
+    }
+  }
+  return { kind: "redis", urls };
+}
+
 export interface S3Settings {
   /** The store's address, such as http://seaweedfs:8333; none for Amazon S3 itself. */
   endpoint: string | undefined;
@@ -199,6 +241,49 @@ function workerOf(value: string | undefined): Config["worker"] {
   throw new Error(`WORKSPACE_WORKER=${chosen} is not one of embedded, off and only.`);
 }
 
+/** What one process of the workspace server can run: the roles that share the stores, or the way in. */
+export const processRoles = ["api", "collab", "worker", "gateway"] as const;
+export type ProcessRole = (typeof processRoles)[number];
+const workerRoles: Record<Config["worker"], ProcessRole[]> = { embedded: ["api", "collab", "worker"], off: ["api", "collab"], only: ["worker"] };
+
+/**
+ * The roles of this process. A machine that joined runs only roles it joined for; the gateway runs alone, since it
+ * holds none of the stores the others need. WORKSPACE_WORKER, the older way to run the worker apart, still works, and
+ * is refused only where it says the opposite of WORKSPACE_ROLES.
+ */
+function rolesOf(listed: string | undefined, worker: string | undefined, joined: readonly ClusterRole[] | undefined): ProcessRole[] {
+  const named = (listed ?? "").split(",").map((role) => role.trim()).filter(Boolean);
+  const wrong = named.filter((role) => !(processRoles as readonly string[]).includes(role));
+  if (wrong.length) throw new Error(`WORKSPACE_ROLES names ${wrong.join(", ")}: a process of the workspace server runs ${processRoles.join(", ")}.`);
+  const machine = joined?.filter((role): role is ProcessRole => (processRoles as readonly string[]).includes(role));
+  let roles: ProcessRole[];
+  if (named.length) {
+    roles = processRoles.filter((role) => named.includes(role));
+    const mode = worker?.trim();
+    const implied = !roles.includes("worker") ? "off" : roles.includes("api") || roles.includes("collab") ? "embedded" : "only";
+    if (mode && mode !== implied) {
+      throw new Error(`WORKSPACE_WORKER=${mode} says otherwise than WORKSPACE_ROLES=${roles.join(",")}. Leave WORKSPACE_WORKER out: the roles say whether the worker runs.`);
+    }
+    const foreign = machine ? roles.filter((role) => !machine.includes(role)) : [];
+    if (foreign.length) throw new Error(`This machine joined its cluster for ${joined!.join(", ")}, not ${foreign.join(", ")}. Join it with a token for those roles, or run the ones it has.`);
+  } else {
+    const wanted = workerRoles[workerOf(worker)];
+    const stores = machine?.filter((role) => (storeRoles as readonly string[]).includes(role));
+    // A machine that joined for an optional service only is refused by the server itself, which names the service.
+    roles = !stores?.length ? (machine?.includes("gateway") ? ["gateway"] : wanted) : wanted.filter((role) => stores.includes(role));
+    if (!roles.length) throw new Error(`This machine joined its cluster for ${joined!.join(", ")}, and WORKSPACE_WORKER=${worker?.trim()} leaves none of them to run. Name the roles with WORKSPACE_ROLES.`);
+  }
+  if (roles.includes("gateway") && roles.length > 1) throw new Error("The gateway runs in a process of its own: start it with --roles gateway (WORKSPACE_ROLES=gateway), and the other roles in others.");
+  return roles;
+}
+
+function gatewayTlsOf(certificate: string | undefined, key: string | undefined): Config["gatewayTls"] {
+  const files = { certificate: certificate?.trim(), key: key?.trim() };
+  if (!files.certificate && !files.key) return undefined;
+  if (!files.certificate || !files.key) throw new Error("WORKSPACE_GATEWAY_TLS_CERT and WORKSPACE_GATEWAY_TLS_KEY are a pair: set both, or neither for plain HTTP.");
+  return { certificate: resolve(files.certificate), key: resolve(files.key) };
+}
+
 /** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
 function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
   const license = env.UNIVER_LICENSE?.trim();
@@ -206,6 +291,13 @@ function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
   if (!license && !licenseKey) return { license: UNIVER_LICENSE, licenseKey: UNIVER_LICENSE_KEY, development: true };
   if (!license || !licenseKey) throw new Error("UNIVER_LICENSE and UNIVER_LICENSE_KEY are a pair: set both, or neither to use the development license.");
   return { license, licenseKey, development: false };
+}
+
+/** The roles of this process and, from them, whether it runs the worker beside the others, alone, or not at all. */
+function processOf(env: NodeJS.ProcessEnv, node: NodeFile | undefined): Pick<Config, "roles" | "worker"> {
+  const roles = rolesOf(env.WORKSPACE_ROLES, env.WORKSPACE_WORKER, node?.roles);
+  const others = roles.includes("api") || roles.includes("collab");
+  return { roles, worker: !roles.includes("worker") ? "off" : others ? "embedded" : "only" };
 }
 
 export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
@@ -238,12 +330,15 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     databasePool: Math.max(2, Number(env.WORKSPACE_DATABASE_POOL?.trim() || 10) || 10),
     databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
     storage: storageOf(env, deploymentFile),
+    bus: busOf(env.WORKSPACE_BUS),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
     testing: env.WORKSPACE_TESTING === "1",
-    worker: workerOf(env.WORKSPACE_WORKER),
+    ...processOf(env, node),
     workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
+    drainMs: Math.max(0, Number(env.WORKSPACE_DRAIN_SECONDS?.trim() || 30) || 0) * 1000,
+    gatewayTls: gatewayTlsOf(env.WORKSPACE_GATEWAY_TLS_CERT, env.WORKSPACE_GATEWAY_TLS_KEY),
     journal: journalOf(env.WORKSPACE_JOURNAL),
     serverLicense: serverLicense(env),
     ...(node ? { node } : {}),

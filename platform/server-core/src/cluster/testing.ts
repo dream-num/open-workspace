@@ -50,6 +50,27 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
     assert.equal(await store.heartbeat("none", 1, {}), undefined);
   });
 
+  test(`${name}: each process keeps what it serves, drains it, withdraws it, and what a silent process left is forgotten (N5)`, async () => {
+    const store = await make();
+    await store.createCluster(clusterRecord());
+    await store.serve("n1", "p1", [{ role: "api", address: "10.0.0.1:3010" }, { role: "collab", address: "10.0.0.1:3010" }], "ready", 10, 0);
+    await store.serve("n1", "p2", [{ role: "collab", address: "10.0.0.1:3012" }], "ready", 11, 0);
+    await store.serve("n2", "p3", [{ role: "api", address: "10.0.0.2:3010" }], "ready", 12, 0);
+    const listed = async () => (await store.endpoints()).map((entry) => [entry.node, entry.process, entry.role, entry.address, entry.state, entry.heartbeatAt]);
+    assert.deepEqual(await listed(), [
+      ["n1", "p1", "api", "10.0.0.1:3010", "ready", 10], ["n1", "p1", "collab", "10.0.0.1:3010", "ready", 10], ["n1", "p2", "collab", "10.0.0.1:3012", "ready", 11],
+      ["n2", "p3", "api", "10.0.0.2:3010", "ready", 12],
+    ]);
+    // A process writes what it serves now: its other rows go, and those of others stay.
+    await store.serve("n1", "p1", [{ role: "api", address: "10.0.0.1:3010" }], "draining", 20, 0);
+    assert.deepEqual((await listed()).filter((entry) => entry[1] === "p1"), [["n1", "p1", "api", "10.0.0.1:3010", "draining", 20]]);
+    await store.withdraw("n1", "p2");
+    assert.deepEqual((await listed()).map((entry) => entry[1]), ["p1", "p3"]);
+    // A process that stopped without withdrawing is forgotten when another writes after its time.
+    await store.serve("n1", "p1", [{ role: "api", address: "10.0.0.1:3010" }], "ready", 30, 15);
+    assert.deepEqual((await listed()).map((entry) => entry[1]), ["p1"]);
+  });
+
   test(`${name}: a token is spent once per use, never after it expired or was revoked, and listed newest first`, async () => {
     const store = await make();
     await store.createCluster(clusterRecord());

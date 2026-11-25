@@ -3,6 +3,7 @@ import type {
   MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingMessage, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
+import { languagesOf, sentDateOf } from "../dates.ts";
 import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 
 /*
@@ -78,7 +79,8 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     const messageId = messageIdsOf(header("Message-ID"))[0];
     return {
       id: message.id, threadId: message.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(header("From"))[0] ?? "", to: addressesOf(header("To")),
-      subject: header("Subject") ?? "", receivedAt: Number(message.internalDate ?? 0), preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"),
+      subject: header("Subject") ?? "", receivedAt: Number(message.internalDate ?? 0), ...(sentDateOf(header("Date")) ? { sent: sentDateOf(header("Date")) } : {}),
+      preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"),
     };
   };
   async function full(workspace: string, access: MailboxAccess, id: string): Promise<{ message: MailMessage; raw: Buffer }> {
@@ -93,7 +95,9 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       message: {
         id: found.id, threadId: found.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
-        receivedAt: Number(found.internalDate ?? 0), preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), text: parsed.text,
+        receivedAt: Number(found.internalDate ?? 0), ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}),
+        ...(languagesOf(parsed.header("content-language")) ? { language: languagesOf(parsed.header("content-language")) } : {}),
+        preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), text: parsed.text,
         attachments: parsed.attachments.map((file) => ({ blobId: `${found.id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
         ...(parsed.html ? { html: parsed.html } : {}),
         hasAttachment: parsed.attachments.length > 0, inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")),
@@ -120,6 +124,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
   const provider: MailProvider = {
     kind: "gmail",
     abilities: gmailAbilities,
+    regional: { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "provider" },
     unsupportedConditions: gmailUnsupported,
     async state() { return { configured: true, ready: true, server: "Gmail" }; },
     async list(workspace, mailbox, query) {
@@ -129,7 +134,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       const position = query.position ?? 0;
       const { found, more, estimate } = await ids(workspace, access, gmailQuery(query), position + query.limit);
       const page = found.slice(position, position + query.limit);
-      const headers = ["From", "To", "Subject", "Message-ID"].map((name) => `metadataHeaders=${name}`).join("&");
+      const headers = ["From", "To", "Subject", "Message-ID", "Date"].map((name) => `metadataHeaders=${name}`).join("&");
       const messages = await Promise.all(page.map((id) => api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=metadata&${headers}`)));
       // Gmail gives an estimate of how many there are while more pages remain (developers.google.com/gmail/api).
       return { messages: messages.map(summaryOf), total: more ? Math.max(estimate, found.length + 1) : found.length, position };

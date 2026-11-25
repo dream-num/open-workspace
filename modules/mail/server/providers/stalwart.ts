@@ -3,6 +3,7 @@ import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
   OutgoingMessage, RecipientOutcome, SendOutcome,
 } from "@open-workspace/mail-contracts";
+import { sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
 
 /*
@@ -48,13 +49,13 @@ interface Session {
 type Fetch = typeof fetch;
 
 /** The properties a list shows, and the ones reading a message adds. */
-const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "preview", "keywords", "hasAttachment"];
+const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment"];
 const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues"];
 interface JmapAddress { email: string; name?: string | null }
-interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null }
+interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null; language?: string[] | null }
 interface JmapEmail {
   id: string; threadId?: string; messageId?: string[] | null; from?: JmapAddress[] | null; to?: JmapAddress[] | null; cc?: JmapAddress[] | null; bcc?: JmapAddress[] | null;
-  replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
+  replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; sentAt?: string | null; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
   inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; htmlBody?: JmapPart[]; attachments?: JmapPart[];
   bodyValues?: Record<string, { value: string }>;
 }
@@ -173,7 +174,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
 
   const summary = (email: JmapEmail): MailSummary => ({
     id: email.id, ...(email.messageId?.[0] ? { messageId: email.messageId[0] } : {}), from: emails(email.from)[0] ?? "", to: emails(email.to),
-    subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), preview: email.preview ?? "", unread: !email.keywords?.$seen,
+    subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), ...(sentDateOfJmap(email.sentAt) ? { sent: sentDateOfJmap(email.sentAt) } : {}),
+    preview: email.preview ?? "", unread: !email.keywords?.$seen,
     ...(email.threadId ? { threadId: email.threadId } : {}), hasAttachment: Boolean(email.hasAttachment),
   });
   function message(email: JmapEmail, roleOf: (id: string) => string | undefined): MailMessage {
@@ -184,13 +186,15 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     // E4: the HTML as it is, which the service cleans before it leaves the server (MAIL-060).
     const html = (email.htmlBody ?? []).filter((part) => part.type === "text/html" && part.partId).map((part) => email.bodyValues?.[part.partId!]?.value ?? "").join("\n");
     const known = new Set<MailFolder>(["inbox", "sent", "drafts"]);
+    // The languages its text parts declare, as JMAP gives each part's Content-Language (G7).
+    const language = [...new Set((email.textBody ?? []).flatMap((part) => part.language ?? []))];
     return {
       ...summary(email), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
       attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({
         blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0,
         ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
       })),
-      ...(html ? { html } : {}),
+      ...(html ? { html } : {}), ...(language.length ? { language } : {}),
       inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
       folders: Object.keys(email.mailboxIds ?? {}).map(roleOf).filter((role): role is MailFolder => known.has(role as MailFolder)),
     };
@@ -488,6 +492,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
   return {
     kind: "stalwart",
     abilities: stalwartAbilities,
+    regional: { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "organization" },
     client,
     async state(workspace): Promise<MailProviderState> {
       const connection = await connectionOf(workspace);

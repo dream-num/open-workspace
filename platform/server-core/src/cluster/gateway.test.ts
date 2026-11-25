@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import { createServer, request, type Server } from "node:http";
+import { connect } from "node:net";
+import { test, type TestContext } from "node:test";
+import { balancerConfig, haproxyConfig, nginxConfig } from "./balancers.ts";
+import { collaborationOf, hashRing, startGateway, stickyKey } from "./gateway.ts";
+import type { Endpoint, Routes } from "./service.ts";
+
+/*
+ * The gateway on its own (N5; design, sections 9 and 10), in front of small HTTP servers standing in for the processes
+ * of `api` and `collab`: round robin for the API, consistent hashing on the unit for collaboration, a new process sent
+ * requests after a reload, one that stops passed over with no request failing (CL-12), WebSockets joined through, and
+ * the configurations printed for nginx and HAProxy. With the composed server: apps/api/src/roles.test.ts.
+ */
+
+/** A process standing in for api or collab: answers who it is, echoes a body, and upgrades to an echo. */
+async function backend(t: TestContext, name: string) {
+  const seen: string[] = [];
+  const server: Server = createServer(async (incoming, response) => {
+    seen.push(incoming.url ?? "");
+    const chunks: Buffer[] = [];
+    for await (const chunk of incoming) chunks.push(chunk as Buffer);
+    response.writeHead(200, { "content-type": "application/json", "x-backend": name }).end(JSON.stringify({ name, url: incoming.url, body: Buffer.concat(chunks).toString(), forwarded: incoming.headers["x-forwarded-for"] }));
+  });
+  server.on("upgrade", (incoming, socket) => {
+    seen.push(`upgrade ${incoming.url}`);
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n");
+    socket.write(`${name}:`);
+    socket.pipe(socket);
+  });
+  const port = await new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+  let open = true;
+  const stop = () => new Promise<void>((resolve) => { if (!open) return resolve(); open = false; server.closeAllConnections(); server.close(() => resolve()); });
+  t.after(stop);
+  return { name, seen, endpoint: { node: name, name, address: `127.0.0.1:${port}` } satisfies Endpoint, stop };
+}
+
+function call(port: number, path: string, options: { method?: string; body?: string } = {}) {
+  return new Promise<{ status: number; body: any; headers: Record<string, unknown> }>((resolve, reject) => {
+    const sent = request({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers: options.body ? { "content-type": "text/plain", "content-length": Buffer.byteLength(options.body) } : {} }, (answer) => {
+      const chunks: Buffer[] = [];
+      answer.on("data", (chunk: Buffer) => chunks.push(chunk)).on("end", () => {
+        const text = Buffer.concat(chunks).toString();
+        resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: text.startsWith("{") ? JSON.parse(text) : text });
+      });
+    });
+    sent.on("error", reject);
+    sent.end(options.body);
+  });
+}
+
+async function gatewayFor(t: TestContext, routes: () => Routes) {
+  const gateway = await startGateway({ routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
+  const port = await gateway.listen(0);
+  t.after(() => gateway.close(1000));
+  return { gateway, port };
+}
+
+test("a unit's requests of collaboration are found in the path or the query; others are not collaboration's", () => {
+  assert.deepEqual(collaborationOf("/universer-api/snapshot/2/unit/sheet-1/rev/4"), { unit: "sheet-1" });
+  assert.deepEqual(collaborationOf("/universer-api/authz/sheet/object/doc_9/allowed"), { unit: "doc_9" });
+  assert.deepEqual(collaborationOf("/universer-api/history/u_7/list"), { unit: "u_7" });
+  assert.deepEqual(collaborationOf("/universer-api/snapshot/-/units/recover"), {});
+  assert.deepEqual(collaborationOf("/universer-api/exchange/task/t1?unitID=abc"), { unit: "abc" });
+  assert.deepEqual(collaborationOf("/universer-api/comb/connect"), {});
+  assert.deepEqual(collaborationOf("/universer-api/user/list"), {});
+  assert.equal(collaborationOf("/workspace-api/files"), undefined);
+  assert.equal(collaborationOf("/"), undefined);
+});
+
+test("what names no unit is kept together by who asks: the session, else the token, else the address", () => {
+  assert.equal(stickyKey({ cookie: "theme=dark; ow_session=abc123; x=1" }, "10.0.0.9"), "abc123");
+  assert.equal(stickyKey({ cookie: "__Host-ow_session=s2" }, "10.0.0.9"), "s2");
+  assert.equal(stickyKey({ authorization: "Bearer t" }, "10.0.0.9"), "Bearer t");
+  assert.equal(stickyKey({}, "10.0.0.9"), "10.0.0.9");
+});
+
+test("consistent hashing keeps a unit on one process, and a process that joins or leaves moves only its share", () => {
+  const endpoints = ["a", "b", "c", "d"].map((name) => ({ node: name, name, address: `10.0.0.${name.charCodeAt(0)}:3010` }));
+  const before = hashRing(endpoints);
+  const units = Array.from({ length: 2000 }, (_, index) => `unit-${index}`);
+  const owner = (ring: ReturnType<typeof hashRing>, unit: string) => ring.order(unit)[0].node;
+  assert.equal(owner(before, "unit-7"), owner(hashRing([...endpoints].reverse()), "unit-7"), "the order the roster lists them in does not matter");
+  const shares = new Map<string, number>();
+  for (const unit of units) shares.set(owner(before, unit), (shares.get(owner(before, unit)) ?? 0) + 1);
+  for (const share of shares.values()) assert.ok(share > 300 && share < 700, `each holds about a quarter: ${[...shares.values()]}`);
+  const grown = hashRing([...endpoints, { node: "e", name: "e", address: "10.0.0.101:3010" }]);
+  const moved = units.filter((unit) => owner(before, unit) !== owner(grown, unit));
+  assert.ok(moved.every((unit) => owner(grown, unit) === "e"), "only to the new one");
+  assert.ok(moved.length > 250 && moved.length < 600, `about a fifth moves: ${moved.length}`);
+  const shrunk = hashRing(endpoints.filter((endpoint) => endpoint.node !== "b"));
+  assert.ok(units.filter((unit) => owner(before, unit) !== "b").every((unit) => owner(before, unit) === owner(shrunk, unit)), "only b's units move");
+  assert.deepEqual(new Set(before.order("unit-1").map((endpoint) => endpoint.node)), new Set(["a", "b", "c", "d"]), "the others follow, each once");
+});
+
+test("the API round robin, collaboration by its unit, and the gateway's own health", async (t) => {
+  const [a, b, c] = await Promise.all([backend(t, "a"), backend(t, "b"), backend(t, "c")]);
+  const { port } = await gatewayFor(t, () => ({ api: [a.endpoint, b.endpoint], collab: [b.endpoint, c.endpoint] }));
+  const names = [];
+  for (let index = 0; index < 6; index += 1) names.push((await call(port, "/workspace-api/files")).body.name);
+  assert.deepEqual(new Set(names), new Set(["a", "b"]));
+  assert.equal(names.filter((name) => name === "a").length, 3, "taken in turn");
+  const unit = new Set<string>();
+  for (let index = 0; index < 5; index += 1) unit.add((await call(port, `/universer-api/snapshot/2/unit/sheet-42/rev/${index}`)).body.name);
+  assert.equal(unit.size, 1, "every request of one unit reaches one process");
+  assert.ok(["b", "c"].includes([...unit][0]));
+  const echoed = await call(port, "/workspace-api/capabilities/x", { method: "POST", body: "hello" });
+  assert.deepEqual([echoed.status, echoed.body.body, echoed.body.forwarded], [200, "hello", "127.0.0.1"]);
+  assert.deepEqual((await call(port, "/workspace-api/health/ready")).body, { ready: true });
+  assert.ok(!a.seen.includes("/workspace-api/health/ready"), "answered by the gateway itself");
+});
+
+test("CL-12: a process that joins is sent requests after a reload, and one that stops or leaves costs no request", async (t) => {
+  const [a, b, c] = await Promise.all([backend(t, "a"), backend(t, "b"), backend(t, "c")]);
+  let routes: Routes = { api: [a.endpoint, b.endpoint], collab: [a.endpoint, b.endpoint] };
+  const { gateway, port } = await gatewayFor(t, () => routes);
+  // c joins: in the roster, it is sent requests once the gateway read it, with no configuration.
+  routes = { api: [a.endpoint, b.endpoint, c.endpoint], collab: [a.endpoint, b.endpoint, c.endpoint] };
+  await gateway.reload();
+  const reached = new Set<string>();
+  for (let index = 0; index < 6; index += 1) reached.add((await call(port, "/workspace-api/session")).body.name);
+  assert.ok(reached.has("c"));
+  // a stops before the roster says so: its requests, with a body or without, go to the next process.
+  await a.stop();
+  for (let index = 0; index < 12; index += 1) {
+    const answer = await call(port, index % 2 ? "/workspace-api/session" : "/universer-api/changeset/unit/sheet-a", index % 3 ? {} : { method: "POST", body: `change ${index}` });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    assert.notEqual(answer.body.name, "a");
+  }
+  // b leaves the roster (drained or removed): nothing more is sent to it.
+  routes = { api: [c.endpoint], collab: [c.endpoint] };
+  await gateway.reload();
+  const before = b.seen.length;
+  for (let index = 0; index < 4; index += 1) assert.equal((await call(port, "/workspace-api/session")).body.name, "c");
+  assert.equal(b.seen.length, before);
+  // Nobody to send to: refused with a reason and when to try again.
+  routes = { api: [], collab: [] };
+  await gateway.reload();
+  const none = await call(port, "/workspace-api/session");
+  assert.deepEqual([none.status, none.body.code, none.headers["retry-after"]], [503, "unavailable", "1"]);
+  assert.equal((await call(port, "/workspace-api/health/ready")).status, 503);
+});
+
+test("a WebSocket is upgraded at the process its path routes to and joined through", async (t) => {
+  const [a, b] = await Promise.all([backend(t, "a"), backend(t, "b")]);
+  const { port } = await gatewayFor(t, () => ({ api: [a.endpoint], collab: [b.endpoint] }));
+  const exchange = (path: string) => new Promise<string>((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => socket.write(`GET ${path} HTTP/1.1\r\nHost: work.example.com\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`));
+    let text = "";
+    socket.on("data", (chunk) => {
+      text += chunk.toString();
+      if (text.includes("\r\n\r\n") && !text.includes("ping")) socket.write("ping");
+      if (text.endsWith("ping")) { socket.destroy(); resolve(text); }
+    }).on("error", reject);
+  });
+  const live = await exchange("/workspace-api/live");
+  assert.match(live, /^HTTP\/1\.1 101/);
+  assert.ok(live.endsWith("a:ping"), live);
+  assert.ok((await exchange("/universer-api/comb/connect")).endsWith("b:ping"));
+});
+
+test("nginx and HAProxy are given the same routes: round robin, the unit hashed consistently, the next process on failure", () => {
+  const routes: Routes = {
+    api: [{ node: "n1", name: "web 1", address: "10.0.0.1:3010" }, { node: "n2", name: "web-2", address: "10.0.0.2:3010" }],
+    collab: [{ node: "n1", name: "web 1", address: "10.0.0.1:3012" }, { node: "n1", name: "web 1", address: "10.0.0.1:3013" }],
+  };
+  const at = new Date("2026-11-25T00:00:00Z");
+  const nginx = nginxConfig(routes, { at });
+  assert.match(nginx, /upstream workspace_api \{\n {4}server 10\.0\.0\.1:3010 max_fails=1 fail_timeout=5s;  # web-1\n {4}server 10\.0\.0\.2:3010/);
+  assert.match(nginx, /upstream workspace_collab \{\n {4}hash \$workspace_unit consistent;\n {4}server 10\.0\.0\.1:3012 .*# web-1-3012\n {4}server 10\.0\.0\.1:3013/);
+  assert.match(nginx, /location \/universer-api\/ \{\n {8}proxy_pass http:\/\/workspace_collab;/);
+  assert.match(nginx, /proxy_next_upstream error timeout http_502 http_503;/);
+  assert.match(nginx, /2026-11-25T00:00:00\.000Z/);
+  const haproxy = haproxyConfig(routes, { at, listen: "8080" });
+  assert.match(haproxy, /bind :8080/);
+  assert.match(haproxy, /backend workspace_api\n {4}balance roundrobin/);
+  assert.match(haproxy, /server web-1 10\.0\.0\.1:3010 check/);
+  assert.match(haproxy, /balance hash var\(txn\.unit\)\n {4}hash-type consistent/);
+  assert.match(haproxy, /option httpchk GET \/workspace-api\/health\/ready/);
+  // Where api and collab share their processes, collaboration goes to the api processes; with none, nothing is up.
+  assert.match(balancerConfig("nginx", { api: routes.api, collab: [] }, { at }), /hash \$workspace_unit consistent;\n {4}server 10\.0\.0\.1:3010/);
+  assert.match(balancerConfig("nginx", { api: [], collab: [] }, { at }), /server 127\.0\.0\.1:9 down;/);
+});

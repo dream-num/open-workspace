@@ -40,6 +40,8 @@ The optional media service (R3, `services/media`) brought `mediasoup` 3.32.2 (IS
 
 The Workspace Agent's face (WA1) brought `open-bot-avatar` 0.4.0 on 2026-11-25 (MIT, by Dominik Scholz, no dependencies; [decision 0061](decisions/0061-the-agents-face-is-an-open-bot-avatar.md)), pinned to that version. It validates a face's definition and draws it, still as SVG on the server and alive on a canvas in the page, which loads it with `import()` apart from the first script.
 
+The cluster's bus (N3) brought `redis` 6.4.0 on 2026-11-25 (MIT, node-redis; [decision 0017](decisions/0017-several-machines.md)), pinned to that version with the owner's approval, for the bus on the Redis protocol to Valkey, standalone or in cluster mode, whose cluster client speaks sharded pub/sub. It brings `@redis/client`, `@redis/json`, `@redis/bloom`, `@redis/search` and `@redis/time-series` 6.4.0 (MIT), with no further dependencies; only `platform/server-core` loads it, with `import()`, and only on a machine whose `WORKSPACE_BUS` names a server.
+
 Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (MIT or Apache-2.0). On PostgreSQL it uses built-in full-text search and the pgvector extension (PostgreSQL License) where the deployment enables it.
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
@@ -66,7 +68,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@earendil-works/pi-agent-core`, `pi-ai`, `pi-schema` | The Workspace Agent's runtime, every model call going through the models module (C1, [decision 0041](decisions/0041-agent-runtime-pi.md)); `pi-ai` installs `openai` and `@google/genai` (Apache-2.0), `@anthropic-ai/sdk` (MIT) and `@aws-sdk/client-bedrock-runtime` (Apache-2.0), which are never loaded | MIT | Ours | Installed with C1, above |
 | `open-bot-avatar`, and the sixteen definitions of its repository's gallery copied as data | The agents' faces, living and still (WA1, [decision 0061](decisions/0061-the-agents-face-is-an-open-bot-avatar.md)) | MIT, for the package and the gallery; no dependencies | Ours | Installed on 2026-11-25, 0.4.0, pinned; the page loads it with `import()`, never in the first script |
 | Vandelay | Bringing old mail into Stalwart (E8, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)), run apart in `services/mail-import`, never in the workspace's package | To check in E8's first step | Theirs | Planned |
-| `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
+| `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Installed with N3, above, 6.4.0 |
 | `@aws-sdk/*` | S3 object storage (N1) | Apache-2.0 | Ours | The storage connector uses `@aws-sdk/client-s3` 3.1175.0. |
 | A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |
 | Valkey 7.2 or later | The cluster's bus | BSD-3-Clause | Theirs; the default named and tested | Planned |

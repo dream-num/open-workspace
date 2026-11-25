@@ -95,7 +95,8 @@ const addressOf = (entry) => String(entry?.emailAddress?.address ?? "").toLowerC
 function outlookPut(address, fields, folder = "inbox") {
   const message = {
     id: newId("m"), conversationId: newId("c"), internetMessageId: `<${randomUUID()}@outlook.stand-in.test>`, toRecipients: [], ccRecipients: [], bccRecipients: [], replyTo: [],
-    subject: "", body: { contentType: "text", content: "" }, receivedDateTime: new Date().toISOString(), isRead: folder !== "inbox", isDraft: folder === "drafts",
+    // Graph gives the sent date in UTC, as it does the received one: the sender's offset does not come through.
+    subject: "", body: { contentType: "text", content: "" }, receivedDateTime: new Date().toISOString(), sentDateTime: new Date().toISOString(), isRead: folder !== "inbox", isDraft: folder === "drafts",
     parentFolderId: folderId(address, folder), attachments: [], props: {}, ...fields,
   };
   message.hasAttachments = message.attachments.length > 0;

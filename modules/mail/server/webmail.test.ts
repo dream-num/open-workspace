@@ -51,7 +51,7 @@ function setUp(url: string, options: { timeoutMs?: number } = {}) {
 }
 
 /** Puts a message straight into a mailbox, as mail brought in would be, with its own date and files. */
-async function seed(url: string, address: string, message: { from: string; subject: string; text: string; receivedAt: string; file?: string }) {
+async function seed(url: string, address: string, message: { from: string; subject: string; text: string; receivedAt: string; file?: string; sentAt?: string; language?: string[] }) {
   const login = `Basic ${Buffer.from(`${address}%admin:${SECRET}`).toString("base64")}`;
   const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization: login } })).json() as { primaryAccounts: Record<string, string> };
   const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
@@ -64,7 +64,8 @@ async function seed(url: string, address: string, message: { from: string; subje
     method: "POST", headers: { authorization: login, "content-type": "application/json" },
     body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { m: {
       mailboxIds: { inbox: true }, keywords: {}, from: [{ email: message.from }], to: [{ email: address }], subject: message.subject, receivedAt: message.receivedAt,
-      bodyValues: { b: { value: message.text } }, textBody: [{ partId: "b", type: "text/plain" }], attachments,
+      bodyValues: { b: { value: message.text } }, textBody: [{ partId: "b", type: "text/plain", ...(message.language ? { language: message.language } : {}) }], attachments,
+      ...(message.sentAt ? { sentAt: message.sentAt } : {}),
     } } }, "s"]] }),
   });
 }
@@ -281,4 +282,21 @@ test("shared mailboxes: members read and send as rights allow, sent mail stays s
 
 test("a message with HTML only is read as its text, with nothing of the markup", () => {
   assert.equal(textOfHtml("<html><head><style>p{}</style></head><body><p>Hello&nbsp;<b>Bob</b></p><script>alert(1)</script><p>A &amp; B &#x263A;</p><img src=\"https://tracker.example/p.gif\"></body></html>"), "Hello Bob\nA & B ☺");
+});
+
+test("a message keeps its own date with its sender's offset and its declared language, apart from when it arrived (G7, GLB-049)", async (t) => {
+  const url = await launch(t);
+  const { mail } = setUp(url);
+  const hedy = as("hedy", "owner");
+  // Written in Shanghai at 09:00 on its sender's clock, received an hour and a half later; its text says it is Chinese.
+  await seed(url, BOB, { from: "li@example.cn", subject: "季度报告", text: "附件是报告。", sentAt: "2026-12-03T09:00:00+08:00", receivedAt: "2026-12-03T02:30:00Z", language: ["zh-CN"] });
+  const [summary] = (await mail.search(hedy, { mailbox: BOB, subject: "季度报告" })).messages;
+  assert.deepEqual(summary.sent, { at: Date.parse("2026-12-03T01:00:00Z"), offset: "+08:00" });
+  assert.equal(summary.receivedAt, Date.parse("2026-12-03T02:30:00Z"), "when it arrived stays apart from when it was sent");
+  const read = await mail.thread(hedy, { mailbox: BOB, message: summary.id });
+  const message = read.messages.find((entry) => entry.id === summary.id)!;
+  assert.deepEqual([message.sent, message.receivedAt, message.language, message.subject], [summary.sent, summary.receivedAt, ["zh-CN"], "季度报告"]);
+  // The provider says what it keeps, for the page and for programs.
+  const mailboxes = await mail.mailboxes(hedy);
+  assert.deepEqual(mailboxes.find((entry) => entry.address === BOB)?.regional, { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "organization" });
 });

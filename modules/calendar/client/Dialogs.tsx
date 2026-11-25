@@ -5,7 +5,7 @@ import { AlignLeft, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Tra
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Scope } from "./api";
 import { ScopeDialog } from "./EventDialog";
-import { whenText } from "./format";
+import { ownTimeText, whenText } from "./format";
 
 /*
  * The event's details, as Google Calendar's event popover shows them (docs/ui/calendar.md: 496px, radius 28px, the
@@ -25,6 +25,8 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   useEffect(() => { void calendarApi.event(occurrence.event).then(setEvent, (failure: Error) => setProblem(failure.message)); }, [occurrence.event]);
   const calendar = calendars.find((entry) => entry.id === occurrence.calendar);
   const title = occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
+  // Its own time and zone, named where they read otherwise than the viewer's (G7): each attendee sees their own clock first.
+  const ownTime = ownTimeText(occurrence, zone, locale);
   const remove = async (scope?: Scope) => {
     try {
       await calendarApi.remove({ event: occurrence.event, ...(scope && scope !== "all" ? { scope, recurrenceId: occurrence.recurrenceId } : {}) });
@@ -43,6 +45,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
       <div>
         <h2 id={heading}>{title}</h2>
         <p>{whenText(occurrence, zone, locale)}</p>
+        {ownTime && <p className="cal-muted" data-testid="event-own-time">{t("calendar.details.ownTime", { time: ownTime, zone: occurrence.time.kind === "zoned" ? occurrence.time.timeZone : "" })}</p>}
         {occurrence.recurring && <p className="cal-muted"><Repeat size={14} aria-hidden/> {t("calendar.repeats")}</p>}
         {occurrence.applied && occurrence.applied !== "exact" && <p className="cal-muted">{t(`calendar.applied.${occurrence.applied}`)}</p>}
       </div>

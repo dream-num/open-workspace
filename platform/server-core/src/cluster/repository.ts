@@ -36,6 +36,23 @@ export interface NodeRecord {
   token?: string;
 }
 
+/**
+ * Where one process of a machine answers for a role that people's requests reach, `api` or `collab` (N5): what the
+ * gateway and the printed configurations of other load balancers route to. Each process keeps its own rows with a
+ * heartbeat of its own, so that the processes of one machine come and go apart, and marks them `draining` when it is
+ * asked to stop, so that nothing new is sent to it.
+ */
+export interface EndpointRecord {
+  node: string;
+  /** The process, `host:pid:random`, as its task leases name it. */
+  process: string;
+  role: "api" | "collab";
+  /** host:port where the way in reaches it. */
+  address: string;
+  state: "ready" | "draining";
+  heartbeatAt: number;
+}
+
 export interface TokenRecord {
   id: string;
   /** SHA-256 of the secret, base64url: how a joining machine names its token without sending it. */
@@ -68,6 +85,15 @@ export interface ClusterRepository {
   heartbeat(id: string, at: number, load: NodeLoad): Promise<NodeRecord | undefined>;
   /** Moves a machine to a state, unless it is removed already; answers it as it is after. */
   setNodeState(id: string, state: NodeState, at: number): Promise<NodeRecord | undefined>;
+  /**
+   * Keeps what one process serves, as it is now: its rows for those roles written with the time, its rows for other
+   * roles gone. Rows of any process silent since `forgetBefore` are forgotten.
+   */
+  serve(node: string, process: string, entries: { role: EndpointRecord["role"]; address: string }[], state: EndpointRecord["state"], at: number, forgetBefore: number): Promise<void>;
+  /** Forgets what one process serves: it stopped. */
+  withdraw(node: string, process: string): Promise<void>;
+  /** Every process's endpoints, by machine and role. */
+  endpoints(): Promise<EndpointRecord[]>;
   addToken(record: TokenRecord): Promise<void>;
   token(id: string): Promise<TokenRecord | undefined>;
   tokenByLookup(lookup: string): Promise<TokenRecord | undefined>;
@@ -88,6 +114,7 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
   let cluster: ClusterRecord | undefined;
   let nodes = new Map<string, NodeRecord>();
   let tokens = new Map<string, TokenRecord>();
+  let endpoints: EndpointRecord[] = [];
   const copy = <T>(value: T): T => structuredClone(value);
   const store: ClusterRepository = {
     async cluster() { return cluster && copy(cluster); },
@@ -117,6 +144,16 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
       if (node.state !== "removed") nodes.set(id, { ...node, state, changedAt: at });
       return copy(nodes.get(id)!);
     },
+    async serve(node, process, entries, state, at, forgetBefore) {
+      endpoints = endpoints.filter((entry) => !(entry.node === node && entry.process === process) && entry.heartbeatAt >= forgetBefore);
+      endpoints.push(...entries.map((entry) => ({ node, process, role: entry.role, address: entry.address, state, heartbeatAt: at })));
+    },
+    async withdraw(node, process) {
+      endpoints = endpoints.filter((entry) => !(entry.node === node && entry.process === process));
+    },
+    async endpoints() {
+      return [...endpoints].sort((left, right) => left.node.localeCompare(right.node) || left.role.localeCompare(right.role) || left.process.localeCompare(right.process)).map(copy);
+    },
     async addToken(record) {
       if (tokens.has(record.id)) throw new Error(`There is a token ${record.id} already.`);
       tokens.set(record.id, copy(record));
@@ -140,9 +177,9 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
     },
     async now() { return clock(); },
     async atomically(change) {
-      const before = { cluster: copy(cluster), nodes: copy(nodes), tokens: copy(tokens) };
+      const before = { cluster: copy(cluster), nodes: copy(nodes), tokens: copy(tokens), endpoints: copy(endpoints) };
       try { return await change(store); } catch (error) {
-        ({ cluster, nodes, tokens } = before);
+        ({ cluster, nodes, tokens, endpoints } = before);
         throw error;
       }
     },

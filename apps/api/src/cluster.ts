@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { clusterRoutes, holdsStores, type ClusterRole } from "@open-workspace/core/cluster";
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { clusterRoutes, holdsStores, storeRoles, type ClusterRole, type NodeState } from "@open-workspace/core/cluster";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
 import { startMember } from "@open-workspace/server-core/cluster/control";
@@ -11,7 +13,9 @@ import { JoinRefused, type Cluster } from "@open-workspace/server-core/cluster";
  */
 
 /** The variables that say where this machine itself keeps things, which another machine sets for itself. */
-const ownToThisMachine = new Set(["WORKSPACE_DATA", "WORKSPACE_WEB_ROOT", "WORKSPACE_RENDER_PAGE", "WORKSPACE_CONFIG_FILE", "WORKSPACE_WORKER", "WORKSPACE_WORKER_INTERVAL"]);
+const ownToThisMachine = new Set(["WORKSPACE_DATA", "WORKSPACE_WEB_ROOT", "WORKSPACE_RENDER_PAGE", "WORKSPACE_CONFIG_FILE", "WORKSPACE_WORKER", "WORKSPACE_WORKER_INTERVAL",
+  // What one process runs, and the files of a gateway's certificate, are each machine's own (N5).
+  "WORKSPACE_ROLES", "WORKSPACE_GATEWAY_TLS_CERT", "WORKSPACE_GATEWAY_TLS_KEY"]);
 
 /**
  * What a machine that holds the stores is given (design, section 8): the database, the object store, the secret key,
@@ -59,13 +63,24 @@ export function serveJoin(app: FastifyInstance, cluster: Cluster) {
 
 /**
  * This machine as a member of its cluster, when its node file says it is one and its roles hold the stores: its
- * heartbeat in the roster, and its control listener at its address. `removed` is told when it was removed.
+ * heartbeat in the roster, where this process answers people's requests for `api` and `collab` (N5), and its control
+ * listener at its address. A machine may run its roles in several processes; the one that runs the first of the
+ * machine's roles that hold the stores runs the control listener. `removed` is told when it was removed, `state` the
+ * machine's state at each heartbeat.
  */
-export async function joinRoster(config: Config, cluster: Cluster, removed: () => void, onError: (error: unknown) => void) {
+export async function joinRoster(config: Config, cluster: Cluster, removed: () => void, onError: (error: unknown) => void, state?: (state: NodeState) => void) {
   const node = config.node;
   if (!node || !holdsStores(node.roles)) return undefined;
-  const at = node.address.lastIndexOf(":");
+  const split = (address: string) => {
+    const at = address.lastIndexOf(":");
+    return { host: address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(address.slice(at + 1)) };
+  };
+  const host = split(node.address).host;
+  const reached = host.includes(":") ? `[${host}]:${config.port}` : `${host}:${config.port}`;
+  const owner = node.roles.find((role) => (storeRoles as readonly string[]).includes(role));
+  const entries = config.worker === "only" ? [] : config.roles.filter((role): role is "api" | "collab" => role === "api" || role === "collab").map((role) => ({ role, address: reached }));
   return await startMember({
-    cluster, identity: node, listen: { host: node.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(node.address.slice(at + 1)) }, removed, onError,
+    cluster, identity: node, ...(owner && (config.roles as readonly string[]).includes(owner) ? { listen: split(node.address) } : {}),
+    serves: { process: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`, entries }, removed, onError, ...(state ? { state } : {}),
   });
 }

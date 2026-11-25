@@ -10,6 +10,12 @@ Needs: W8 of `modules/office`.
 
 Proves: AT-08, AT-09.
 
+## N5: A process of its own
+
+1. `--roles collab`: the one entry, refusing what is not collaboration's; routed by unit at the gateway: done in `apps/api` and `platform/server-core`
+
+Proves: the refusals in `../api/src/roles.test.ts`; the routing by unit in `platform/server-core/src/cluster/gateway.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

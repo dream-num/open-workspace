@@ -40,7 +40,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | R2 | Calls from a conversation: direct and group, ringing, the call card as a projection of the call's state (`chat.call.start`) | done. Members join a running call by being members, so there is no `chat.call.invite`; a missed call has its card, and the notifications module tells it (RTC-056) |
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
 | V3 | Voice input in the composer, the microphone in place of Send on a phone, voice messages with their transcripts, search by transcript, the choice between text and a voice message (VAT-04, VAT-09, VAT-11, VAT-15, VAT-17) | in review. Open: quoting a voice message waits for quoting (CHAT-014); a recording is not yet kept for less time than its message; an encrypted conversation is honoured by the composer and the voice service, and Chat has none yet ([DESIGN](DESIGN.md#open)) |
-| G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | planned |
+| G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | in review. The order is the server's position for every reader and `sentAt` the server's instant (M1); the timeline's day groups are the reader's, in the zone their settings resolved, worked out by `client/days.ts` (`days.test.ts`); notifications are rendered per reader by the notifications module (K3). No change on the server |
 
 Set a step's state to `in review` while the step is under review and `done` when the step is merged. Keep the "Today" line true.
 

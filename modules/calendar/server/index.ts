@@ -14,11 +14,14 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
 import { calendarEvents } from "./definitions.ts";
+import { createInvitations, invitationTexts } from "./invitations.ts";
 import { eventCapabilities } from "./service.ts";
 import { CALENDAR_REPOSITORY, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarOwner, type CalendarRepository } from "./repository.ts";
 
@@ -333,7 +336,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS], provides: [BUSY_TIME],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION], provides: [BUSY_TIME],
     events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
   },
   start(_context, services) {
@@ -346,10 +349,15 @@ export const calendar: ServerModule = {
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
     services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
+    // Invitees are told through the notifications module, each in their own language and zone (G7, GLB-025).
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("calendar", invitationTexts);
+    const localization = services.find(LOCALIZATION);
+    const invitations = notifications && createInvitations({ notifications, time, ...(localization ? { resolve: localization.resolve } : {}) });
     return {
       capabilities: [
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

@@ -127,6 +127,11 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Create is a menu of Event and Task, as Google Calendar's; "Completed tasks" under My calendars hides done ones.
 - The Tasks view (`client/Tasks.tsx`): the filters of CAL-004, pending at the top with its count, one card per list shown, reordering by dragging or Alt with the arrows, and the panel (`client/TodoPanel.tsx`) with the due date and time, the planned time, the repetition, the list, steps, related members picked with @ in the notes or with the people picker, assigning, and the source.
 
+### Built with G7
+
+- **Invitations** (`server/invitations.ts`; GLB-025, GLB-028, GAT-12). Through the port `NOTIFICATIONS`, optional: a message id of the calendar's own catalog (`calendar.invitation.new`, `.changed`, `.cancelled`, with `.when` as the body) and typed parameters, never a sentence. A zoned time or an instant is one instant for every reader, with the event's zone to name; a date is the same date for everyone (GLB-029) and a floating time each reader's wall clock, so for those the recipients are grouped by the zone `LOCALIZATION` resolves for them and each group is given the moment that reads so there. Keys: `calendar:<event>:invited` once per invitee for good, `calendar:<event>:changed:<version>` per change of time, `calendar:<event>:cancelled`; an unread invitation is withdrawn when the event is cancelled. What each recipient is told is worked out before the change and told inside its transaction. The event is never written to.
+- **The event's own zone** in its details (`ownTimeText` in `client/format.ts`): under the viewer's time, where the event was planned in a zone that reads otherwise.
+
 ## Interface
 
 Follows Google Calendar (docs/ui/calendar.md): the bar of every app with Today, the arrows, the period and a view menu of day, week and month; Create, the small month, "Search for people" for others' free and busy, My calendars and Other calendars on the left, as a drawer on a phone; the grid on a white panel at 48px an hour, the all-day row, today's circle and the red line of now; the month with its cells. An event opens its details (`Dialogs.tsx`); Edit opens the event dialog (`EventDialog.tsx`), which holds everything the full event page has. A change or deletion of a repeating event asks This event, This and following events or All events. When the server refuses a start the clocks skip or repeat, the dialog shows its reason and the choices and saves only once one is chosen. A calendar's ⋮ opens its sharing at the four levels and what the organization sees. Its Tasks view and the to-dos in the grid came with L2, above.
@@ -135,6 +140,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
+- **G7 left open.** Invitations are told for whole events: deleting one occurrence or the following ones tells nobody, and someone taken off an event is not told. An all-day invitation is given as noon of its date in the zone the recipient had when it was sent; a reader who moves far enough before reading may see the date before or after, until the notification's parameters carry a plain date of their own (the notifications module's to add). Invitations by mail to people outside the organization are not built. The event's own time in the details was not compared with Google Calendar's screen.
 - Answering an invitation (going, maybe, no), and whether an invitation counts as busy in the invitee's free and busy: today an event is busy in its own calendar's free and busy only, and an invitee sees it in their list and opens it (G7 renders invitations)
 - One occurrence changes only its time with scope `this`: a title or a description of one occurrence would need fields beside `SeriesOverride` of platform/intl
 - Reminders and notifications of events, appointment schedules and booking pages, working locations, conferencing: not part of L1

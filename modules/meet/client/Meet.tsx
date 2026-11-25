@@ -6,12 +6,15 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { ChevronLeft, ChevronRight, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { CallView, InvitationView } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
+import { addDays } from "@open-workspace/intl/time";
 import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
+import { dateText, dayIn, dayNumber, meetingDay, meetingTime, todayIn, weekOf } from "./when";
 import "./meet.css";
 
 /*
@@ -136,34 +139,41 @@ function NewMeeting({ compact = false, off = false }: { compact?: boolean; off?:
   </div>;
 }
 
-const dayStart = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+/** When a meeting starts on the reader's clock, with the meeting's own time and zone beside it where they read differently (G7). */
+function MeetingTime({ meeting, zone, locale }: { meeting: MeetingView; zone: string; locale: string }) {
+  const t = useT();
+  const when = meetingTime(meeting, zone, locale);
+  if (!when) return <div className="mh-list-time">{meeting.call ? t("meet.home.now") : t("meet.home.anytime")}</div>;
+  return <div className="mh-list-time">
+    {when.time}
+    {when.own && <small className="mh-list-zone" title={t("meet.home.ownZone", { zone: meeting.timeZone })}>{when.own}</small>}
+  </div>;
+}
 
 function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off: boolean }) {
   const t = useT();
+  // The reader's own zone, as their settings resolved it (G7): their days and their clock, never the browser's unless they follow it.
+  const zone = useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
   const [meetings, setMeetings] = useState<MeetingView[]>();
   const [problem, setProblem] = useState<string>();
-  const [day, setDay] = useState(() => dayStart(new Date()));
-  const today = dayStart(new Date());
+  const today = todayIn(zone);
+  const [day, setDay] = useState(today);
   const read = useCallback(() => { void callCapability<{ meetings: MeetingView[] }>("meet.meeting.list", {}).then((answer) => { setMeetings(answer.meetings); setProblem(undefined); }, (error) => { setMeetings(undefined); setProblem(errorText(error)); }); }, []);
   useEffect(read, [read]);
   useLiveEvents([MEET_EVENTS.meetings, "rtc.call.*"], read, read);
-  const week = useMemo(() => {
-    const start = new Date(day);
-    start.setDate(start.getDate() - start.getDay());
-    return Array.from({ length: 7 }, (_, index) => dayStart(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
-  }, [day]);
-  const shift = (days: number) => setDay(dayStart(new Date(new Date(day).getFullYear(), new Date(day).getMonth(), new Date(day).getDate() + days)));
-  const dayFormat = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" });
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
-  const onDay = (meetings ?? []).filter((meeting) => meeting.start !== undefined ? dayStart(new Date(meeting.start)) === day : day === today && (meeting.call || dayStart(new Date(meeting.createdAt)) === today));
+  const week = useMemo(() => weekOf(day), [day]);
+  const shift = (days: number) => setDay(addDays(day, days));
+  const onDay = (meetings ?? []).filter((meeting) => {
+    const held = meetingDay(meeting, zone);
+    return held ? held === day : day === today && Boolean(meeting.call || dayIn(meeting.createdAt, zone) === today);
+  });
   return <section className="mh-day" aria-label={t("meet.home.meetings")}>
     <div className="mh-day-head">
-      <h1>{dayFormat.format(day)}</h1>
+      <h1>{dateText(day, locale, { weekday: "short", month: "short", day: "numeric" })}</h1>
       <div className="mh-week">
         <button type="button" className="mh-arrow" aria-label={t("meet.home.previousWeek")} title={t("meet.home.previousWeek")} onClick={() => shift(-7)}><ChevronLeft size={20}/></button>
         {!phone && week.map((date) => <button key={date} type="button" className={`mh-date ${date === today ? "today" : ""} ${date === day ? "chosen" : ""}`} onClick={() => setDay(date)} aria-pressed={date === day}>
-          <span>{weekday.format(date)}</span><strong>{new Date(date).getDate()}</strong>
+          <span>{dateText(date, locale, { weekday: "short" })}</span><strong>{dayNumber(date)}</strong>
         </button>)}
         <button type="button" className="mh-arrow" aria-label={t("meet.home.nextWeek")} title={t("meet.home.nextWeek")} onClick={() => shift(7)}><ChevronRight size={20}/></button>
       </div>
@@ -178,7 +188,7 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
     </div>}
     {onDay.length > 0 && <ul className="mh-list">
       {onDay.map((meeting) => <li key={meeting.id}>
-        <div className="mh-list-time">{meeting.start !== undefined ? time.format(meeting.start) : meeting.call ? t("meet.home.now") : t("meet.home.anytime")}</div>
+        <MeetingTime meeting={meeting} zone={zone} locale={locale}/>
         <div className="mh-list-what"><strong>{meeting.title || t("meet.home.untitled")}</strong><span>{meeting.code}{meeting.call ? ` · ${t("meet.home.inProgress")}` : ""}</span></div>
         <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </li>)}

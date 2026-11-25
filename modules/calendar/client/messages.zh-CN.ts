@@ -74,6 +74,7 @@ export default {
   "calendar.repeat.weekly": "每周的{day}",
   "calendar.repeat.yearly": "每年",
   "calendar.repeats": "重复",
+  "calendar.details.ownTime": "活动时区 {zone}：{time}",
   "calendar.save": "保存",
   "calendar.saved": "已保存活动",
   "calendar.scope.all": "所有活动",

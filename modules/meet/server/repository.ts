@@ -1,3 +1,4 @@
+import type { LocaleTag } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -9,6 +10,17 @@ import { token } from "@open-workspace/server-core/module";
 /** Who may join a meeting without a host letting them in, as Google Meet's meeting access says it. */
 export const meetingAccess = ["open", "trusted", "restricted"] as const;
 export type MeetingAccess = (typeof meetingAccess)[number];
+
+/**
+ * The languages of what is said in a meeting (GLB-050), each kept on its own: the captions people read and the
+ * transcript a transcription writes. Neither is taken from anyone's interface language, which is each participant's
+ * own and decides only the page they see, nor from the meeting's time zone. Left out: not chosen, and whoever turns
+ * captions or a transcription on chooses then.
+ */
+export interface MeetingLanguages {
+  caption?: LocaleTag;
+  transcription?: LocaleTag;
+}
 
 export interface MeetingRecord {
   id: string;
@@ -28,6 +40,8 @@ export interface MeetingRecord {
   /** A rule for repeating it, as iCalendar writes one (RFC 5545 RRULE); each time it is held is a call of its own. */
   recurrence?: string;
   access: MeetingAccess;
+  /** The languages of its captions and its transcript (G7); absent when neither was chosen. */
+  languages?: MeetingLanguages;
   /** Whether the organization's guests may ask to join. */
   guests: boolean;
   createdBy: string;

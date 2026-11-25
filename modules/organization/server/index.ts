@@ -385,14 +385,16 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
       await repository.putInvitation(invitation);
       // A link is a random token in the page's fragment, kept as its SHA-256: a copy of the database joins nobody.
-      if (!options.page || (!link && !options.mail)) return invitation;
+      // Mailed only where the organization sends mail (K3): the port is there even where nothing leaves.
+      const mails = options.mail !== undefined && (await options.mail.ready?.(context.workspace) ?? true);
+      if (!options.page || (!link && !mails)) return invitation;
       const token = randomBytes(32).toString("base64url");
       await repository.setInvitationLink(invitation.id, linkHash(token));
       const joinAddress = `${options.page}/#/join/${token}`;
       if (link) return { ...invitation, link: joinAddress };
       const organizationName = (await repository.organization(context.workspace))?.name ?? context.workspace;
       await options.mail!.send({
-        to: address, subject: `${context.actor.name} invited you to ${organizationName}`,
+        workspace: context.workspace, to: address, subject: `${context.actor.name} invited you to ${organizationName}`,
         text: `${context.actor.name} invited you to ${organizationName} on Open Workspace.\n\nOpen this link to join. It works once, until ${new Date(invitation.expiresAt).toUTCString()}:\n${joinAddress}\n`,
       });
       return invitation;
@@ -645,6 +647,19 @@ export const organization: ServerModule = {
       log: (error) => context.app.log.error(error),
     });
     const organizationNews: OrganizationNews = async (context, data) => { await events?.publish(context, "organization.organization.changed", data, { subject: context.workspace }); };
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail: services.find(OUTBOUND_MAIL) }), ...directory] };
+    const mail = services.find(OUTBOUND_MAIL);
+    // The workspace's own mail is from the organization, at its primary domain: the one it verified first (K3).
+    mail?.register?.({
+      organizations: {
+        async organization(workspace) {
+          const found = await repository.organization(workspace);
+          if (!found) return undefined;
+          const verified = (await repository.domains(workspace)).filter((entry) => entry.verifiedAt !== undefined)
+            .sort((left, right) => left.verifiedAt! - right.verifiedAt! || left.domain.localeCompare(right.domain));
+          return { name: found.name, domains: verified.map((entry) => entry.domain) };
+        },
+      },
+    });
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail }), ...directory] };
   },
 };

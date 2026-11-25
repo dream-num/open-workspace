@@ -431,20 +431,22 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
     await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
     await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
-    doc = await make(ada, "doc", "Plan notes");
+    const plan = `Plan notes ${Date.now()}`;
+    doc = await make(ada, "doc", plan);
 
     // Ada puts the document in from Drive: any Drive file, not only a sheet, with its own icon and the same warning.
     await visit(ada, "#/mail");
     await ada.getByRole("button", { name: "Compose" }).click();
-    const composer = ada.getByRole("dialog", { name: "New Message" });
-    await composer.getByLabel("To", { exact: true }).fill(BOB);
-    await composer.getByPlaceholder("Subject").fill("The plan");
+    // The composer is named by its subject once one is typed, as Gmail's is.
+    const composer = ada.getByRole("dialog", { name: "The plan" });
+    await ada.getByRole("dialog", { name: "New Message" }).getByLabel("To", { exact: true }).fill(BOB);
+    await ada.getByRole("dialog", { name: "New Message" }).getByPlaceholder("Subject").fill("The plan");
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
-    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill("Plan notes");
-    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: "Plan notes" }).click();
+    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(plan);
+    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: plan }).click();
     const cards = composer.getByRole("list", { name: "Drive files in this message" });
-    await expect(cards).toContainText("Plan notes");
+    await expect(cards).toContainText(plan);
     await expect(cards).toContainText(`${BOB} can't open this file.`);
     await composer.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Message sent" })).toBeVisible();
@@ -453,10 +455,10 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await visit(grace, "#/mail");
     await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
     const files = grace.getByRole("group", { name: "Files in this message" });
-    await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText("Plan notes");
+    await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText(plan);
     await call(ada, "drive.access.grant", { id: doc, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
     await grace.reload();
-    const open = files.getByRole("link", { name: "Open Plan notes in a new tab" });
+    const open = files.getByRole("link", { name: `Open ${plan} in a new tab` });
     await expect(open).toHaveAttribute("data-kind", "doc");
     await expect(open).toHaveAttribute("target", "_blank");
     await expect(open).toHaveAttribute("href", new RegExp(`/#/file/${doc}$`));

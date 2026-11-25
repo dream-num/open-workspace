@@ -85,7 +85,7 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   const room = await space(setup, ["grace", "bob", "mei", "lee"]);
   const lookups: string[] = [];
   const atomically = setup.repository.atomically.bind(setup.repository);
-  setup.repository.atomically = (change) => atomically((store) => change({
+  setup.repository.atomically = (organization, change) => atomically(organization, (store) => change({
     ...store,
     async pausedUntil(workspace, user) {
       lookups.push(user);
@@ -438,7 +438,7 @@ test("CAT-41: messages older than the organization keeps are gone for everyone",
   await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "fresh" }, as("ada"));
   // The homeserver stamps its own time: the old message's age is set in the index, as if written 31 days ago.
   const stored = (await setup.repository.message("acme", old.id))!;
-  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
+  await setup.repository.atomically("default", (store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
   assert.equal((await setup.chat.retain("acme")).removed, 1);
   assert.deepEqual((await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.filter((message) => !message.notice).map((message) => message.text), ["fresh"]);
   assert.deepEqual(setup.of("chat.message.removed").map((event) => (event.data as { by: string }).by), ["retention"]);
@@ -456,7 +456,7 @@ test("CAT-41: interrupted retention keeps its index and an overlapping retry rep
     eventIds.push((await setup.repository.message("acme", old.id))!.editEvent!);
   }
   const stored = (await setup.repository.message("acme", old.id))!;
-  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+  await setup.repository.atomically("default", (store) => store.putMessage({ ...stored, sentAt: 1 }));
   const redact = setup.provider.redact.bind(setup.provider);
   const failure = context.mock.method(setup.provider, "redact", async (...args: Parameters<typeof redact>) => {
     if (args[2] === stored.eventId) throw new Error("message server offline");
@@ -482,7 +482,7 @@ for (const order of ["edit reached Matrix", "edit delayed before Matrix"] as con
     const conversation = (await setup.repository.conversation("acme", view.id))!;
     const sent = await setup.call<ChatMessage>("chat.message.send", { conversation: view.id, text: "original" }, as("ada"));
     const stored = (await setup.repository.message("acme", sent.id))!;
-    await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+    await setup.repository.atomically("default", (store) => store.putMessage({ ...stored, sentAt: 1 }));
     let started!: () => void;
     const atBarrier = new Promise<void>((resolve) => { started = resolve; });
     let resume!: () => void;
@@ -518,7 +518,7 @@ test("CAT-41: retention removes edits left behind when the author removed the or
   await setup.call("chat.message.edit", { ...input, message: message.id, text: "updated" }, as("ada"));
   await setup.call("chat.message.remove", { ...input, message: message.id }, as("ada"));
   const stored = (await setup.repository.message("acme", message.id))!;
-  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: 1 }));
+  await setup.repository.atomically("default", (store) => store.putMessage({ ...stored, sentAt: 1 }));
   assert.equal((await setup.chat.retain("acme")).removed, 1);
   assert.equal((await setup.provider.read("acme", room!, [stored.eventId, stored.editEvent!])).size, 0);
   assert.deepEqual(setup.of("chat.message.removed").map((event) => (event.data as { by: string }).by), ["author"]);

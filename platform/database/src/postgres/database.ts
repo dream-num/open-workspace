@@ -80,6 +80,12 @@ export interface PostgresOptions {
   failoverWait?: number;
   /** This machine's id in the cluster's roster, which the steps that remove something do not count as older. */
   self?: string;
+  /**
+   * What a statement that reaches a part its transaction did not name when it began does (decision 0068): `refuse`,
+   * the default, fails it loudly, so that the tests and development find the missing name; `lock` takes the part's
+   * lock where it is reached, as before the rule, for a server that would rather go on.
+   */
+  unnamedParts?: "refuse" | "lock";
 }
 
 export interface PostgresDatabase {
@@ -92,6 +98,8 @@ export interface PostgresDatabase {
   readonly late: Queryable;
   /** How long a call waits for the primary, in milliseconds. */
   readonly failoverWait: number;
+  /** What a statement that reaches a part its transaction did not name does (`PostgresOptions.unnamedParts`). */
+  readonly unnamedParts: "refuse" | "lock";
   /** Admit a repository writer while keeping a pool connection available for ordinary reads when possible. */
   withWriter<T>(work: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -182,6 +190,7 @@ async function checkRemovals(client: pg.PoolClient, step: Migration, self: strin
 export async function openPostgres(url: string, migrations: Migration[], options: PostgresOptions = {}): Promise<PostgresDatabase> {
   const max = options.max ?? 10;
   const failoverWait = options.failoverWait ?? 60_000;
+  const unnamedParts = options.unnamedParts ?? "refuse";
   // Bounded, and nothing kept on a connection between transactions: a connection is dropped after a while, so that
   // one to a primary that was replaced does not live on, and one that does not answer is given up.
   const settings = { types, max, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000, maxLifetimeSeconds: 30 * 60, keepAlive: true };
@@ -238,7 +247,7 @@ export async function openPostgres(url: string, migrations: Migration[], options
   let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   return {
-    kind: "postgres", pool, primary, late, failoverWait,
+    kind: "postgres", pool, primary, late, failoverWait, unnamedParts,
     async withWriter(work) {
       if (closing) throw new Error("The PostgreSQL database is closing.");
       if (writers < writerLimit) writers++;
@@ -262,13 +271,22 @@ export async function openPostgres(url: string, migrations: Migration[], options
 
 /**
  * The transaction the running code is inside of, with the database it belongs to, the store that began it, its
- * connection and its locks: a store's name for its lock, `part!` and `part?` keys for a part's, exclusive and shared.
+ * connection and its locks: a store's name for its lock, `partKey` and `wholeKey` for a part's and a whole store's.
  */
-interface Transaction { database: PostgresDatabase; store: string; open: boolean; client: Queryable; held: Map<string, Promise<unknown>> }
+interface Transaction {
+  database: PostgresDatabase; store: string; open: boolean; client: Queryable; held: Map<string, Promise<unknown>>;
+  /** The stores with parts whose parts this transaction named when it began: its own, and those of `readParts`. */
+  naming: ReadonlySet<string>;
+}
 const transacting = new AsyncLocalStorage<Transaction>();
 const reading = new AsyncLocalStorage<{ transaction: Transaction; open: boolean }>();
 const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const ended = () => new Error("This repository belongs to a transaction that has ended.");
+
+/** A part's lock as `held` keeps it: `!` exclusive, `?` shared. Parts are never empty, so a whole store's never meets one. */
+const partKey = (store: string, part: string, exclusive: boolean) => `${store}\u0000${part}${exclusive ? "!" : "?"}`;
+/** The whole lock of a store with parts, exclusive: every part of it. */
+const wholeKey = (store: string) => `${store}\u0000!`;
 
 /** Takes a store's lock shared for the rest of the transaction, once: its own transactions wait for this one. */
 function share(transaction: Transaction, store: string) {
@@ -277,28 +295,49 @@ function share(transaction: Transaction, store: string) {
   return taken;
 }
 
+/** The lock the transaction holds that covers a part (or, for `undefined`, the whole store), as asked or stronger. */
+function holding(transaction: Transaction, store: string, part: string | undefined, exclusive: boolean) {
+  const { held } = transaction;
+  return held.get(wholeKey(store)) ?? (part === undefined ? undefined
+    : held.get(partKey(store, part, true)) ?? (exclusive ? undefined : held.get(partKey(store, part, false))));
+}
+
 /**
  * A part of a store (CAT-27): its lock is the store's name and the part's, hashed, as `lockResource` keys a resource,
- * so a part's lock and the store's never meet. Taken exclusively by the store's own transactions, shared by its
- * statements inside another store's transaction; once per transaction. An exclusive lock taken where the shared one is
- * held already is the same process's, which PostgreSQL never makes wait for itself.
+ * so a part's lock and the store's never meet. Taken where a statement reaches it only by a write handed to another
+ * store's transaction, or under `unnamedParts: "lock"`; otherwise when the transaction begins (`plan`). An exclusive
+ * lock taken where the shared one is held already is the same process's, which PostgreSQL never makes wait for itself.
  */
 function claimPart(transaction: Transaction, store: string, part: string, exclusive: boolean) {
-  const mine = `${store}\u0000${part}!`;
-  const taken = transaction.held.get(mine) ?? (exclusive ? undefined : transaction.held.get(`${store}\u0000${part}?`));
+  const taken = holding(transaction, store, part, exclusive);
   if (taken) return taken;
   const lock = exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared";
   const claimed = transaction.client.query(`SELECT ${lock}($1, $2)`, [keyOf(`${store}:`), keyOf(part)]);
-  transaction.held.set(exclusive ? mine : `${store}\u0000${part}?`, claimed);
+  transaction.held.set(partKey(store, part, exclusive), claimed);
   return claimed;
 }
 
 /** Takes the whole store's lock exclusively, once, for a statement of a store with parts that names none. */
 function claimStore(transaction: Transaction, store: string) {
-  const name = `${store}\u0000!`;
-  let taken = transaction.held.get(name);
-  if (!taken) transaction.held.set(name, taken = transaction.client.query("SELECT pg_advisory_xact_lock($1, $2)", [STORES, keyOf(store)]));
+  let taken = transaction.held.get(wholeKey(store));
+  if (!taken) transaction.held.set(wholeKey(store), taken = transaction.client.query("SELECT pg_advisory_xact_lock($1, $2)", [STORES, keyOf(store)]));
   return taken;
+}
+
+/** A statement reached a part its transaction did not name when it began: a mistake of the code (decision 0068). */
+const unnamed = (store: string, method: string, part: string | undefined) => new Error(part === undefined
+  ? `${method} reaches the whole of the store "${store}", which this transaction did not name when it began (decision 0068).`
+  : `${method} reaches the part "${part}" of the store "${store}", which this transaction did not name when it began: name it in \`atomically\` (decision 0068).`);
+
+/**
+ * Before a statement that reaches a part, or the whole store for `undefined`: the transaction holds its lock since it
+ * began, or the statement is refused; under `unnamedParts: "lock"` the lock is taken here instead.
+ */
+function reach(transaction: Transaction, store: string, method: string, part: string | undefined, exclusive: boolean) {
+  const taken = holding(transaction, store, part, exclusive);
+  if (taken) return taken;
+  if (transaction.database.unnamedParts === "refuse") throw unnamed(store, method, part);
+  return part === undefined ? claimStore(transaction, store) : claimPart(transaction, store, part, exclusive);
 }
 
 /**
@@ -322,29 +361,67 @@ export async function withTransactionReads<T>(database: PostgresDatabase, work: 
   }
 }
 
+/** What a transaction locks when it begins (decision 0068). */
+interface Plan {
+  store: string;
+  /** The stores its transactions read in a scope, locked shared. */
+  reads: readonly string[];
+  /** Whether its own store has parts, and so is locked shared, with its parts' locks exclusive. */
+  parted: boolean;
+  /** The parts the transaction named; none, for a store with parts, means the whole store, exclusively. */
+  parts: readonly string[];
+  /** The stores among `reads` that have parts: the parts named are read of them, their locks shared. */
+  readParts: readonly string[];
+}
+
 /**
- * Begins a transaction of `store` on a connection of its own, the store's lock taken (shared, for a store with parts), and the locks of the stores
- * its transactions read in a scope (`reads`) taken shared, all in the order of their names so that two transactions
- * never wait for each other's: waits through a failover for a primary that may write, since nothing has been done
- * yet. The lock statement may wait, so the reads after it see what the transaction before committed.
+ * Every lock a transaction takes when it begins, in one fixed order, so that two transactions never wait for each
+ * other in a cycle through them: the one lock of before shared, then the stores' locks in the order of their names,
+ * then the parts' in the order of their stores' names and their own. Answers the statement, its values, and the keys
+ * of the locks for `held`.
  */
-async function begin(database: PostgresDatabase, store: string, reads: readonly string[], parted = false): Promise<pg.PoolClient> {
-  const deadline = Date.now() + database.failoverWait;
-  const names = [...new Set([store, ...reads])].sort();
+function plan({ store, reads, parted, parts, readParts }: Plan) {
+  const whole = parted && !parts.length;
   const values: unknown[] = [TRANSACTING, STORES];
-  const locks = ["pg_advisory_xact_lock_shared($1)", ...names.map((name) => {
+  const held = new Map<string, Promise<unknown>>();
+  const taken = Promise.resolve();
+  const locks = ["pg_advisory_xact_lock_shared($1)"];
+  for (const name of [...new Set([store, ...reads])].sort()) {
     values.push(keyOf(name));
-    // A store with parts takes its own lock shared too: its parts' locks, taken as its statements reach them, make
-    // its transactions take turns (CAT-27).
-    return `${name === store && !parted ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($2, $${values.length})`;
-  })];
+    held.set(name, taken);
+    // A store with parts takes its own lock shared: its parts' locks make its transactions take turns (CAT-27).
+    const exclusive = name === store && (!parted || whole);
+    if (name === store && whole) held.set(wholeKey(store), taken);
+    locks.push(`${exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($2, $${values.length})`);
+  }
+  const named = [...new Set(parts)].sort();
+  const partedReads = readParts.filter((name) => name !== store && reads.includes(name));
+  const partLocks: [string, string, boolean][] = [
+    ...(parted && !whole ? named.map((part): [string, string, boolean] => [store, part, true]) : []),
+    ...partedReads.flatMap((name) => named.map((part): [string, string, boolean] => [name, part, false])),
+  ].sort(([a, x], [b, y]) => a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1);
+  for (const [name, part, exclusive] of partLocks) {
+    values.push(keyOf(`${name}:`), keyOf(part));
+    held.set(partKey(name, part, exclusive), taken);
+    locks.push(`${exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($${values.length - 1}, $${values.length})`);
+  }
+  return { text: `SELECT ${locks.join(", ")}`, values, held, naming: new Set([...parted ? [store] : [], ...partedReads]) };
+}
+
+/**
+ * Begins a transaction on a connection of its own and takes every lock of its plan, in their order, before anything
+ * else: waits through a failover for a primary that may write, since nothing has been done yet. The lock statement
+ * may wait, so the reads after it see what the transaction before committed.
+ */
+async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }): Promise<pg.PoolClient> {
+  const deadline = Date.now() + database.failoverWait;
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
     const client = await connectBy(database.pool, deadline);
     try {
       const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
       if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
       // A target list is evaluated in its order: the locks are taken one after the other, as listed.
-      await client.query(`SELECT ${locks.join(", ")}`, values);
+      await client.query(locks.text, locks.values);
       return client;
     } catch (error) {
       const lost = lostPrimary(error);
@@ -356,9 +433,20 @@ async function begin(database: PostgresDatabase, store: string, reads: readonly 
   }
 }
 
+/**
+ * `atomically(change)` or `atomically(parts, change)`: the parts a transaction names when it begins, one or several,
+ * and the work it does. Naming none is naming the whole store, for a store with parts.
+ */
+function atomicInput(input: readonly unknown[]): { parts: readonly string[]; change: (store: never) => Promise<unknown> } {
+  if (input.length < 2) return { parts: [], change: input[0] as (store: never) => Promise<unknown> };
+  const [named, change] = input;
+  return { parts: typeof named === "string" ? [named] : [...named as readonly string[]], change: change as (store: never) => Promise<unknown> };
+}
+
 /** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
 type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (on: Queryable, ...input: I) => Promise<O> : never };
-interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
+/** `atomically(change)`, or `atomically(parts, change)` for a store whose transactions name the parts they reach. */
+interface Atomic { atomically(...input: never[]): Promise<unknown> }
 
 /**
  * Makes a module's repository from its statements, with the rules SQLite's has (sqlite/database.ts), so a module
@@ -382,13 +470,21 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  *   a move checks. Their locks are taken shared when the transaction begins, so a change of grants or groups asked for
  *   after it began waits for it: the transaction answers by the permissions held when it started, as with one lock.
  * - `partOf`: the part of the store a statement touches, such as its organization, for a store whose rules each hold
- *   within one part (CAT-27, finer than a store). Its transactions take the store's lock shared when they begin, and a
- *   part's lock exclusively before the first statement that reaches the part, to their end: transactions of different
- *   parts run at once, those of one part take turns, and what a transaction read of a part still holds when it writes,
- *   since nothing of the part was read before its lock. A statement that names no part reaches the whole store and
- *   takes the store's lock exclusively. Its statements inside another store's transaction take their part's lock shared.
+ *   within one part (CAT-27, finer than a store; decision 0068). A transaction names its parts when it begins,
+ *   `atomically(parts, change)`, and takes the store's lock shared and each named part's exclusively then, with every
+ *   other lock, in one fixed order, so that no two transactions wait for each other in a cycle: transactions of
+ *   different parts run at once, those of one part take turns, and what a transaction read of a part still holds when
+ *   it writes. One that names none takes the whole store exclusively. A statement that reaches a part, or the whole
+ *   store, its transaction did not name is refused (`unnamedParts`), so that a missing name shows in the tests.
+ * - `readParts`: the stores among `reads` that have parts. A transaction of this store names the parts it will read
+ *   of them, `atomically(parts, change)`, and takes their locks shared when it begins; its scope's read of a part it
+ *   did not name is refused as above. A transaction of a store that does not name them, and reaches a store with parts
+ *   only through a write handed to it (`joinMethods`, Chat's upload folder inside Drive's creation) or a read it did
+ *   not plan (Chat's members, through the conversations Drive's access checks ask about), takes the part's lock shared
+ *   where it reaches it: the store with parts' own transactions take no lock of the store that reaches it, so no
+ *   cycle forms through it.
  */
-export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: {
+export function repositoryOf<R extends Atomic>(database: PostgresDatabase, statements: Statements<R>, options: {
   /** The store this repository's transactions lock: one name per module's data. Without it, the one shared by all. */
   lock?: string;
   joins?: boolean;
@@ -403,6 +499,8 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   reads?: readonly string[];
   /** The part of the store a statement touches, from its name and input; `undefined` for the whole store. */
   partOf?: (method: string, input: readonly unknown[]) => string | undefined;
+  /** The stores among `reads` that have parts: the parts a transaction names are locked shared in them when it begins. */
+  readParts?: readonly string[];
 } = {}): R {
   const store = options.lock ?? SHARED_STORE;
   const { partOf } = options;
@@ -412,23 +510,20 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
       return await (statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)[name](on, ...input);
     } catch (error) { throw translated(error); }
   };
-  /** Before a statement of a store with parts inside one of its own transactions: the part's lock, or the store's. */
-  const claimOwn = (transaction: Transaction, name: string, input: unknown[]) => {
-    const part = partOf!(name, input);
-    return part === undefined ? claimStore(transaction, store) : claimPart(transaction, store, part, true);
-  };
-  /** A statement of this store inside a transaction another store may have begun. */
+  /**
+   * A statement of this store inside a transaction another store may have begun. A transaction that names this
+   * store's parts reaches only those it named. One that does not, which reaches the store only through a write handed
+   * to it (`joinMethods`) or a read it did not plan (`reads`), takes the part's lock shared where it reaches it.
+   */
   const within = async (transaction: Transaction, name: string, input: unknown[]) => {
     if (options.joined === "none") return run(name, transaction.client, input);
-    if (partOf && transaction.store === store) await claimOwn(transaction, name, input);
-    else {
-      if (!transaction.held.has(store)) await share(transaction, store);
-      if (partOf) {
-        // Its own transactions hold the store's lock shared, so only a part's lock orders them with this statement;
-        // one that names no part takes the whole store, as its own would.
-        const part = partOf(name, input);
-        await (part === undefined ? claimStore(transaction, store) : claimPart(transaction, store, part, false));
-      }
+    const own = transaction.store === store;
+    if (!own && !transaction.held.has(store)) await share(transaction, store);
+    if (partOf) {
+      // A store with parts has its own transactions hold its lock shared: only a part's lock orders them with this.
+      const part = partOf(name, input);
+      await (transaction.naming.has(store) ? reach(transaction, store, name, part, own)
+        : part === undefined ? claimStore(transaction, store) : claimPart(transaction, store, part, false));
     }
     return run(name, transaction.client, input);
   };
@@ -436,22 +531,36 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   const names = Object.keys(statements as object);
   const outside = () => { if (transacting.getStore()?.database === database) throw refusal(); };
 
-  async function transaction<T>(change: (store: R) => Promise<T>): Promise<T> {
+  async function transaction(...input: unknown[]): Promise<unknown> {
     outside();
-    return database.withWriter(() => runTransaction(change));
+    const { parts, change } = atomicInput(input);
+    return database.withWriter(() => runTransaction(parts, change as (store: R) => Promise<unknown>));
   }
+  /** A transaction asked for inside one is part of it, and reaches only what the outer one named. */
+  const nested = async (state: Transaction, parts: readonly string[]) => {
+    for (const part of parts) {
+      if (partOf) await reach(state, store, "atomically", part, true);
+      for (const read of options.readParts ?? []) if (read !== store) await reach(state, read, "atomically", part, false);
+    }
+  };
 
-  async function runTransaction<T>(change: (store: R) => Promise<T>): Promise<T> {
-    const client = await begin(database, store, options.reads ?? [], Boolean(partOf));
-    const state: Transaction = { database, store, open: true, client, held: new Map([store, ...options.reads ?? []].map((name) => [name, Promise.resolve()])) };
+  async function runTransaction<T>(parts: readonly string[], change: (store: R) => Promise<T>): Promise<T> {
+    const locks = plan({ store, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [] });
+    const client = await begin(database, locks);
+    const state: Transaction = { database, store, open: true, client, held: locks.held, naming: locks.naming };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {
       ...Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => {
         during();
-        if (partOf) await claimOwn(state, name, input);
+        if (partOf) await reach(state, store, name, partOf(name, input), true);
         return run(name, client, input);
       }])),
-      atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); },
+      atomically: async (...input: unknown[]) => {
+        during();
+        const { parts: more, change: inner } = atomicInput(input);
+        await nested(state, more);
+        return (inner as (store: R) => Promise<unknown>)(inside);
+      },
     } as unknown as R;
     let lost: unknown;
     try {
@@ -481,7 +590,7 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
     }]));
     const joined: R = {
       ...joining,
-      atomically: async (change: (store: R) => Promise<unknown>) => current() ? change(joined) : transaction(change),
+      atomically: async (...input: unknown[]) => current() ? (atomicInput(input).change as (store: R) => Promise<unknown>)(joined) : transaction(...input),
     } as unknown as R;
     return joined;
   }

@@ -3,6 +3,7 @@ import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import {
@@ -16,6 +17,7 @@ import { Composer } from "./Composer";
 import { Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
+import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "@open-workspace/client-core/home/home.css";
 import "./mail.css";
@@ -51,13 +53,8 @@ const initial = (text: string) => (text.trim()[0] ?? "?").toUpperCase();
 const newSend = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /** When a message came, as Gmail's list says it: the time today, the day this year, the date before. */
-function whenText(time: number, locale: string) {
-  const date = new Date(time), now = new Date();
-  if (date.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
-  if (date.getFullYear() === now.getFullYear()) return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
-  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "numeric", day: "numeric" }).format(date);
-}
-const fullTime = (time: number, locale: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+/** The zone the reader's settings resolved (G7): mail's times are theirs, never the browser's unless they follow it. */
+const useReaderZone = () => useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
 const sizeText = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
   ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 
@@ -150,6 +147,7 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
 
 function Row({ message, href, view, locale }: { message: MailSummary; href: string; view: View; locale: string }) {
   const t = useT();
+  const zone = useReaderZone();
   const who = view === "sent" || view === "drafts" ? t("mail.web.toWhom", { to: message.to.join(", ") || t("mail.web.noRecipients") }) : message.from;
   return <li className={`ml-row ${message.unread ? "unread" : ""}`}>
     <a href={href}>
@@ -158,13 +156,31 @@ function Row({ message, href, view, locale }: { message: MailSummary; href: stri
         {message.preview && <span className="ml-row-preview"> – {message.preview}</span>}</span>
       {message.hasAttachment && <Paperclip size={16} aria-label={t("mail.web.withAttachment")}/>}
       {message.unread && <span className="ml-visually-hidden">{t("mail.web.unread")}</span>}
-      <time className="ml-row-when" dateTime={new Date(message.receivedAt).toISOString()}>{whenText(message.receivedAt, locale)}</time>
+      <time className="ml-row-when" dateTime={new Date(message.receivedAt).toISOString()}>{whenText(message.receivedAt, locale, zone)}</time>
     </a>
   </li>;
 }
 
 /** Whether a file is a whole message Web Mail opens in place (MAIL-040). An Outlook .msg is passed on and downloaded. */
 const isEml = (file: MailMessage["attachments"][number]) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
+
+/**
+ * When a message arrived, as Gmail dates it, and below it when the message says it was sent, with its sender's clock
+ * where that reads otherwise: the two are never put in place of each other (G7, GLB-049).
+ */
+function MessageTimes({ message, locale }: { message: MailMessage; locale: string }) {
+  const t = useT();
+  const zone = useReaderZone();
+  const sent = sentText(message.sent, locale, zone);
+  const received = fullTime(message.receivedAt, locale, zone);
+  const apart = sent && message.sent && (Math.abs(message.sent.at - message.receivedAt) >= 60_000 || sent.sender);
+  return <span className="ml-times">
+    <time className="ml-muted" dateTime={new Date(message.receivedAt).toISOString()} title={t("mail.web.receivedAt", { time: received })}>{received}</time>
+    {apart && <time className="ml-muted ml-sent" dateTime={new Date(message.sent!.at).toISOString()}>
+      {sent.sender ? t("mail.web.sentAtSender", { time: sent.time, sender: sent.sender }) : t("mail.web.sentAt", { time: sent.time })}
+    </time>}
+  </span>;
+}
 
 function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string;
@@ -192,7 +208,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
           <strong>{message.from}</strong>
           <span className="ml-muted">{t("mail.web.toWhom", { to: [...message.to, ...message.cc].join(", ") || t("mail.web.noRecipients") })}</span>
         </div>
-        <time className="ml-muted" dateTime={new Date(message.receivedAt).toISOString()}>{fullTime(message.receivedAt, locale)}</time>
+        <MessageTimes message={message} locale={locale}/>
         <div className="ml-message-actions">
           <button type="button" className="ml-round small" onClick={() => onDownloadMessage(message)} aria-label={t("mail.read.downloadMessage")} title={t("mail.read.downloadMessage")}><Download size={18}/></button>
           <button type="button" className="ml-round small" onClick={() => setOriginal(message.id)} aria-label={t("mail.read.showOriginal")} title={t("mail.read.showOriginal")}><FileCode size={18}/></button>

@@ -22,6 +22,7 @@ import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { handOver } from "./cluster.ts";
+import { upgradeTurn, waitUntilBack } from "./upgrade.ts";
 import { installed } from "./modules.ts";
 import { version } from "./server.ts";
 
@@ -33,6 +34,7 @@ import { version } from "./server.ts";
  *   open-workspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
  *   open-workspace status | leave | node remove <id> | token list | token revoke <id>
  *   open-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]
+ *   open-workspace upgrade check
  *
  * `init`, `token`, `status` and `node remove` run on a machine that holds the stores: they open the cluster's database
  * as the server does and act as the operator of that machine, audited like Admin. `join` needs only the cluster's
@@ -213,6 +215,17 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       return 0;
     });
   }
+  if (command === "upgrade" && rest[0] === "check") {
+    const settings = config();
+    if (!settings.node) throw new Usage("This machine is not in a cluster: open-workspace upgrade upgrades it alone.");
+    const opened = await openCluster(settings);
+    try {
+      const turn = await upgradeTurn(opened.database.cluster, settings.node.node);
+      for (const away of turn.away) terminal.err(away.reason);
+      terminal.out(turn.ok ? `${settings.node.name} may be upgraded now: every other machine is serving.` : `${settings.node.name} waits: ${turn.away.length} other machine${turn.away.length === 1 ? " is" : "s are"} away.`);
+      return turn.ok ? 0 : 3;
+    } finally { await opened.close(); }
+  }
   if (command === "lb") {
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
       listen: { type: "string" }, out: { type: "string" }, watch: { type: "boolean" }, reload: { type: "string" }, every: { type: "string" },
@@ -245,7 +258,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       }
     } finally { await opened.close(); }
   }
-  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove, status and lb.`);
+  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove, status, lb and upgrade check.`);
 }
 
 /** Runs the operator's command that reloads their load balancer, as their shell would. */
@@ -264,6 +277,34 @@ export async function main(args: string[]) {
     standard.err(error instanceof Error ? error.message : String(error));
     return error instanceof Usage ? 2 : error instanceof JoinAnswerRefused || error instanceof WorkspaceError ? 4 : 1;
   }
+}
+
+/**
+ * `open-workspace upgrade` on a machine of a cluster (N7): it waits its turn, so that only one machine is away at a
+ * time, has `install` put the new release in place and restart the service, whose process drains first (N5), then
+ * waits until the machine is back in the roster with that release and serving. `install` answers the release it put
+ * in place. `force` upgrades without waiting for the others, for a machine that must be upgraded now.
+ */
+export async function upgradeMember(install: () => Promise<string>, options: { env?: NodeJS.ProcessEnv; terminal?: Terminal; force?: boolean; timeoutMs?: number; everyMs?: number } = {}) {
+  const terminal = options.terminal ?? standard;
+  const settings = readConfig(options.env ?? process.env);
+  const node = settings.node;
+  if (!node || !holdsStores(node.roles)) return { release: await install(), member: false };
+  const opened = await openCluster(settings);
+  try {
+    const repository = opened.database.cluster;
+    const turn = await upgradeTurn(repository, node.node);
+    if (!turn.ok && !options.force) {
+      for (const away of turn.away) terminal.err(away.reason);
+      throw new WorkspaceError("precondition_failed", `${node.name} is not upgraded now: machines of a cluster are upgraded one at a time, and ${turn.away.map((away) => away.name).join(", ")} ${turn.away.length === 1 ? "is" : "are"} away. Run it again once ${turn.away.length === 1 ? "it is" : "they are"} back, or with --force.`);
+    }
+    const since = await repository.now();
+    terminal.out(`Upgrading ${node.name}: it drains, restarts with the new release and rejoins.`);
+    const release = await install();
+    const back = await waitUntilBack(repository, node.node, release, { since, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.everyMs ? { everyMs: options.everyMs } : {}) });
+    terminal.out(`${node.name} is back in the cluster with ${release}${back.ready ? `, serving from ${back.ready} process${back.ready === 1 ? "" : "es"}` : ""}. Upgrade the next machine.`);
+    return { release, member: true };
+  } finally { await opened.close(); }
 }
 
 /** The commands the cluster adds to `open-workspace`. */

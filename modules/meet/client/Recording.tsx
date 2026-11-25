@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { serverStatus } from "@open-workspace/client-core/server";
+import { errorText } from "@open-workspace/client-core/shell";
+import type { CallRecordingStatus, RecordingView } from "@open-workspace/core/call-artifacts";
+
+/*
+ * Recording in a call, as Google Meet shows it (docs/ui/meet.md, "Recording"; R5; RTC-037, RTC-041): a pill at the
+ * top for everyone while a call is recorded, a Recording panel where a host starts and stops it, each behind a
+ * dialog, and the meeting's recordings in its details, each playable only by whoever may read it. The recording
+ * module's capabilities are reached by their ids; where the module is not installed, none of this is shown.
+ */
+
+const recordingStates = new Set(["requested", "starting", "recording"]);
+/** How often the call's recording state is read again while in the call, in milliseconds. */
+const POLL_MS = 3000;
+const playback = (id: string, name: string) => `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}`;
+
+/** The call's recording state, read now and every few seconds; `undefined` where recording is not installed. */
+export function useCallRecording(call: string | undefined) {
+  const [status, setStatus] = useState<CallRecordingStatus>();
+  const [installed, setInstalled] = useState<boolean>();
+  // Whether the server has the recording module at all: without it, nothing of recording is shown or asked.
+  useEffect(() => { void serverStatus().then((server) => setInstalled(!!server?.modules && "recording" in server.modules)); }, []);
+  const read = useCallback(async () => {
+    if (!call || !installed) return;
+    try { setStatus(await callCapability<CallRecordingStatus>("recording.call.get", { call })); } catch { /* Read again on the next beat. */ }
+  }, [call, installed]);
+  useEffect(() => {
+    void read();
+    const timer = setInterval(() => void read(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [read]);
+  return { status: installed ? status : undefined, refresh: read };
+}
+
+/** What everyone in the call sees while it is recorded, whatever their right on the recording (RTC-037). */
+export function RecordingPill({ status }: { status?: CallRecordingStatus }) {
+  const t = useT();
+  if (!status?.recording || !recordingStates.has(status.recording.state)) return null;
+  return <div className="mr-pill" role="status" aria-live="polite"><span className="mr-dot" aria-hidden="true"/>{t("meet.recording.pill")}</div>;
+}
+
+export function RecordingPanel({ status, refresh }: { status: CallRecordingStatus; refresh(): Promise<void> }) {
+  const t = useT();
+  const [asking, setAsking] = useState<"start" | "stop">();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const on = !!status.recording && recordingStates.has(status.recording.state);
+  const act = async (what: "start" | "stop") => {
+    setBusy(true); setProblem(undefined);
+    try { await callCapability(`recording.recording.${what}`, { call: status.call }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
+  };
+  return <div className="mrec">
+    <h3 className="mr-title">{t("meet.recording.title")}</h3>
+    <p>{t("meet.recording.tracks")}</p>
+    <p>{t("meet.recording.private")}</p>
+    <p className="mr-note">{t("meet.recording.encryption")}</p>
+    {status.recording?.state === "finalizing" && <p role="status">{t("meet.recording.saving")}</p>}
+    {problem && <p role="alert" className="mr-problem">{problem}</p>}
+    {on ? <button type="button" className="mr-action" disabled={!status.stop.allowed || busy} title={status.stop.reason} onClick={() => setAsking("stop")}>{t("meet.recording.stop")}</button>
+      : <button type="button" className="mr-action" disabled={!status.start.allowed || busy} title={status.start.reason} onClick={() => setAsking("start")}>{t("meet.recording.start")}</button>}
+    {!on && !status.start.allowed && status.start.reason && <p className="mr-note">{status.start.reason}</p>}
+    {asking && <div className="mr-dialog" role="dialog" aria-modal="true" aria-label={t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}>
+      <h2>{t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}</h2>
+      <p>{t(asking === "start" ? "meet.recording.confirmText" : "meet.recording.stopText")}</p>
+      <div className="mr-buttons">
+        <button type="button" onClick={() => setAsking(undefined)}>{t("meet.recording.cancel")}</button>
+        <button type="button" className="mr-confirm" disabled={busy} onClick={() => void act(asking)}>{t(asking === "start" ? "meet.recording.confirmStart" : "meet.recording.confirmStop")}</button>
+      </div>
+    </div>}
+  </div>;
+}
+
+/** The recordings of a meeting, or of one call, that the reader may read: each with its own state, playable here (RTC-014, RTC-041). */
+export function MeetingRecordings({ origin, call }: { origin: { type: string; id: string }; call: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [found, setFound] = useState<RecordingView[]>();
+  useEffect(() => {
+    let live = true;
+    // Every call held from the same origin, so that a meeting shows the recordings of each time it was held.
+    void callCapability<{ recordings: RecordingView[] }>("recording.recording.list", { origin: { type: origin.type, id: origin.id } })
+      .then((answer) => { if (live) setFound(answer.recordings); }, () => { if (live) setFound(undefined); });
+    return () => { live = false; };
+  }, [origin.type, origin.id, call]);
+  if (!found) return null;
+  return <section className="mr-list" aria-label={t("meet.recording.list")}>
+    <h3>{t("meet.recording.list")}</h3>
+    {!found.length && <p className="mr-note">{t("meet.recording.none")}</p>}
+    {found.map((recording) => {
+      const object = recording.objects[0];
+      return <article key={recording.id} className="mr-item">
+        <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
+        <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
+        {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
+        {object && (recording.state === "ready" || recording.state === "partial") &&
+          <audio controls preload="none" src={playback(recording.id, object.name)} aria-label={t("meet.recording.play")}/>}
+      </article>;
+    })}
+  </section>;
+}

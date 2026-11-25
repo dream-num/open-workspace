@@ -256,4 +256,32 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.equal((await store.upload(one, "up-atomic"))?.finishedAt, undefined);
     await store.removeUpload(one, "up-atomic");
   });
+
+  test(`${name}: a draft is its person's, one per file, replaced by a newer one, and goes with the file (EN1)`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("drafted", { kind: "sheet" }));
+    await store.put(one, "ada", entry("drafted-2", { kind: "doc" }));
+    await store.putDraft(one, { fileId: "drafted", owner: "ada", body: '{"a":1}', preview: "1", reason: "conflict", base: 5, keptAt: 10 });
+    await store.putDraft(one, { fileId: "drafted", owner: "grace", body: '{"g":1}', preview: "", reason: "failed", keptAt: 11 });
+    await store.putDraft(one, { fileId: "drafted-2", owner: "ada", body: "{}", preview: "", reason: "failed", keptAt: 12 });
+    // A newer draft of the same person and file replaces theirs.
+    await store.putDraft(one, { fileId: "drafted", owner: "ada", body: '{"a":2}', preview: "2", reason: "conflict", base: 6, keptAt: 13 });
+    assert.deepEqual(plain(await store.draft(one, "drafted", "ada")), { fileId: "drafted", owner: "ada", body: '{"a":2}', preview: "2", reason: "conflict", base: 6, keptAt: 13 });
+    assert.deepEqual((await store.drafts(one, "ada")).map((draft) => draft.fileId), ["drafted", "drafted-2"]);
+    assert.equal(await store.draft(two, "drafted", "ada"), undefined);
+    assert.deepEqual(await store.drafts(two, "ada"), []);
+    // A file of another organization takes no draft.
+    await assert.rejects(store.putDraft(two, { fileId: "drafted", owner: "ada", body: "{}", preview: "", reason: "failed", keptAt: 14 }));
+    assert.equal(await store.removeDraft(one, "drafted-2", "ada"), true);
+    assert.equal(await store.removeDraft(one, "drafted-2", "ada"), false);
+    // A draft kept in a change that fails is not kept.
+    await assert.rejects(store.atomically(async (inside) => {
+      await inside.removeDraft(one, "drafted", "grace");
+      throw new Error("the copy failed");
+    }), /the copy failed/);
+    assert.ok(await store.draft(one, "drafted", "grace"));
+    await store.remove(one, ["drafted", "drafted-2"]);
+    assert.equal(await store.draft(one, "drafted", "ada"), undefined);
+    assert.equal(await store.draft(one, "drafted", "grace"), undefined);
+  });
 }

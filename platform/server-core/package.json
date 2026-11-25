@@ -19,6 +19,7 @@
     "./bus/redis": "./src/bus/redis.ts",
     "./busy": "./src/busy.ts",
     "./calls": "./src/calls.ts",
+    "./call-exits": "./src/call-exits.ts",
     "./capabilities": "./src/capabilities.ts",
     "./config": "./src/config.ts",
     "./config/brand": "./src/config/brand.ts",

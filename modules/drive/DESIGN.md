@@ -91,6 +91,10 @@ A move or a restore that changes placement rechecks the source and destination p
 
 An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. Drive shows these organization-owned places under Shared drives. The catalog uses the underlying `project` kind, and the routes keep their existing paths ([decision 0048](../../docs/decisions/0048-shared-drive-naming.md)).
 
+## Drafts kept on a conflict (EN1)
+
+ENT-001 and ENT-002, `server/drafts.ts`. When an editor's save is refused because the file moved on, or saving keeps failing, the page hands what the editor holds to `drive.draft.keep`, and Drive keeps it in `file_drafts` (migration 219): one row per person and file, replaced by a newer one, removed with the file, at most 200 per person (the oldest go). Only its person lists it (`drive.draft.list`), reads it with its content (`drive.draft.get`), discards it (`drive.draft.discard`) or keeps it as a copy next to the original, "<name> (my changes)", with the draft as the new file's content (`drive.draft.copy`, which needs what copying the file needs). Keeping one needs the file's read access, not its edit access: someone whose edit access was taken while they worked still gets their work back. A program's read of a draft is a copy of the content that leaves, recorded as a download, with the download check of a shared drive; the page's read to compare is not. A protected file keeps no draft (ENT-025): `keep`, `get` and `copy` refuse it with `PROTECTED_DRAFT`, so a draft kept before the protection is not read any more either. The events `files.draft.kept` and `files.draft.removed` name the file and why, never what the draft holds.
+
 ## Interface
 
 Follows Google Drive, measured: the side column, the list and grid, the file menu, the viewer. The Share dialog follows Google Drive's; its permission settings go beyond Google's on purpose. See `docs/ui/drive.md`.
@@ -98,6 +102,8 @@ Follows Google Drive, measured: the side column, the list and grid, the file men
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
+
+- A draft kept before its file was protected stays in `file_drafts`, unreadable, until the file goes or its person discards it; whether protecting a place should remove the drafts under it at once is not settled.
 
 - A handover (EN1, ENT-014) hands Drive's files and shared drives only. A leaver's flows and sites belong to `modules/automation` and `modules/sites`, which EN1 could not change; the clean place is a port in server-core that each module answers for its own things, called by `drive.admin.owner.transfer` or by an `organization.member.handover` above them. The handover runs in the call, not as a task: an organization with tens of thousands of files would need it as a task with progress
 - The page moving a browser's files (`platform/client-core/src/storage/remote.ts`) does not ask `drive.move.verify` after it finishes; the report is there for programs and administrators. Showing it to the person is the next step

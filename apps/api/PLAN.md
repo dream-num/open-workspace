@@ -25,6 +25,17 @@ Needs: N2 and W14; server-core's N5.
 
 Proves: CL-12, and CL-01's and CL-09's routing, in `src/roles.test.ts` (PostgreSQL with an object store; the roles' refusals on both databases); CL-10 in `src/worker-roles.test.ts` on both databases.
 
+## N7: Operations
+
+Needs: N2 to N6; server-core's settings `WORKSPACE_LOG`, `WORKSPACE_LOG_LEVEL`, `WORKSPACE_METRICS`, `WORKSPACE_METRICS_TOKEN`, `RunningModule.measures` and `Cluster.arrive`; the database's `setNodeRelease` and `pool()`.
+
+1. The log (`logs.ts`): lines as text or JSON, the request id kept for every line written while a request is handled, a line per request and per capability call, Fastify's own through it, the console through it with JSON, secrets masked
+2. Metrics (`metrics.ts`): counters, gauges and histograms in Prometheus' text format, the workspace's families, the listener with its token; wired in `server.ts`
+3. Upgrades one machine at a time (`upgrade.ts`, `cluster-cli.ts`): the turn, the wait until a machine is back, `open-workspace upgrade` and `upgrade check` (apps/server's entry calls `upgradeMember`)
+4. The operations guide (`docs/guides/operations.md`, sections 6 to 10)
+
+Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object store); the drill of a cluster's backup in `src/drill.test.ts` (NFR-04, AT-24); metrics and logs on both databases in `src/observability.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -1,6 +1,6 @@
 import type { ContentKind } from "@open-workspace/core/api";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { DraftReason, WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
 import type { PendingState } from "@open-workspace/server-core/storage";
 
@@ -53,6 +53,22 @@ export interface StoredUpload {
   writingUntil?: number;
   /** When its bytes became the file's, once. */
   finishedAt?: number;
+}
+
+/**
+ * A person's draft of a file (EN1; ENT-001, ENT-002): what they changed when a save was refused or kept failing, kept
+ * beside the file for them alone. One per person and file; a newer one replaces it. It goes with the file.
+ */
+export interface StoredDraft {
+  fileId: string;
+  owner: string;
+  /** The editor's content as JSON text. */
+  body: string;
+  preview: string;
+  reason: DraftReason;
+  /** The revision of the file's content the changes were made from, when the editor knew it. */
+  base?: number;
+  keptAt: number;
 }
 
 export interface FilesRepository {
@@ -108,6 +124,14 @@ export interface FilesRepository {
   removeUpload(workspace: string, id: string): Promise<void>;
   /** Uploads of every organization that expire before `now`, at most `limit` of them, the oldest first. */
   expiredUploads(now: number, limit: number): Promise<StoredUpload[]>;
+  /** Keeps a person's draft of a file of the organization, replacing theirs of the same file; refuses another's file. */
+  putDraft(workspace: string, draft: StoredDraft): Promise<void>;
+  /** A person's draft of a file, when they have one. */
+  draft(workspace: string, fileId: string, owner: string): Promise<StoredDraft | undefined>;
+  /** A person's drafts in the organization, the newest first. */
+  drafts(workspace: string, owner: string): Promise<StoredDraft[]>;
+  /** Removes a person's draft of a file; answers whether there was one. */
+  removeDraft(workspace: string, fileId: string, owner: string): Promise<boolean>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

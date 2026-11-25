@@ -94,6 +94,30 @@ export interface CollaborationState {
   pendingCache?(): boolean;
   /** Opens the editor's version history, where the person may see versions. */
   history?(): unknown;
+  /**
+   * Tells once when the document can no longer follow the server (the SDK's conflict), after the editor's own recovery
+   * copy was cleared: why, and whether changes made here had not reached the server. The editor then takes no more
+   * edits, and the shell keeps what it holds as a draft (ENT-001). Absent: the shell knows only the state `conflict`.
+   */
+  conflicts?(listener: (conflict: CollaborationConflict) => void): () => void;
+}
+
+/** A document out of step with the server, as `CollaborationState.conflicts` tells it. */
+export interface CollaborationConflict {
+  /** The SDK's reason: `transform_failed`, `apply_failed`, `changeset_rejected`, `permission_rejected`, `remote_revert` or another. */
+  reason: string;
+  /** Whether changes made here had not been acknowledged by the server: what a draft keeps. */
+  unsaved: boolean;
+}
+
+/** One difference between a file and a draft of it, as an editor describes it for the person to compare (ENT-001). */
+export interface DraftDifference {
+  /** Where, in the product's own terms: a sheet's cell, a slide, a paragraph. */
+  place: string;
+  /** What the file holds there now; empty when nothing. */
+  theirs: string;
+  /** What the draft holds there; empty when nothing. */
+  mine: string;
 }
 
 /** One product's conversions. Each call is a task on the server; a failed task resolves to `undefined`. */
@@ -188,6 +212,11 @@ export interface EditorModule<S = EditorSession> {
   actions?: (session: S) => ToolEntry<EditorContext<S>>[];
   /** Whether the toolbar ends with the switch between editing, suggesting and viewing. */
   modes?: boolean;
+  /**
+   * Compares a file's content with a draft of it, both as `save` gives them, for the person to choose (ENT-001): at
+   * most `limit` differences, the first ones. Absent: the shell says the two differ without saying where.
+   */
+  compare?: (theirs: unknown, mine: unknown, limit: number) => DraftDifference[];
   /**
    * Draws its own controls on a phone (formFactor.ts), as Univer's mobile interface does: the shell then keeps one row
    * above it, without the menus and the toolbar. An editor without it keeps the desktop frame on a phone.

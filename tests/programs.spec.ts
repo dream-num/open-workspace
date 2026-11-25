@@ -27,7 +27,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "sites", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -53,6 +53,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     // A move's files checked against its source (EN1).
     "drive_move_verify",
+    // A person's unsaved changes kept beside a file after a conflict or a failed save (EN1).
+    "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
@@ -131,7 +133,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
-    "recording_permission_check", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_permission_check",
+    // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
+    // Starting one is listed once a recorder is configured, which this workspace has not.
+    "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
+    "recording_recording_share", "recording_recording_delete", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",

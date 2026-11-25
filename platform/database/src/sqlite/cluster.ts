@@ -16,6 +16,7 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
   const bySerial = sql("SELECT * FROM cluster_nodes WHERE serial = ?");
   const nodes = sql("SELECT * FROM cluster_nodes ORDER BY joined_at, id");
   const heartbeat = sql("UPDATE cluster_nodes SET heartbeat_at = ?, load = ? WHERE id = ? AND state IN ('active', 'draining')");
+  const setRelease = sql("UPDATE cluster_nodes SET version = ?, features = ? WHERE id = ? AND state IN ('active', 'draining')");
   const setState = sql("UPDATE cluster_nodes SET state = ?, changed_at = ? WHERE id = ? AND state <> 'removed'");
   const forget = sql("DELETE FROM cluster_endpoints WHERE (node_id = ? AND process = ?) OR heartbeat_at < ?");
   const addEndpoint = sql("INSERT INTO cluster_endpoints (node_id, process, role, address, state, heartbeat_at) VALUES (?, ?, ?, ?, ?, ?)");
@@ -43,6 +44,10 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
     nodes: () => (nodes.all() as NodeRow[]).map(nodeRow),
     heartbeat: (id, at, load) => {
       heartbeat.run(at, JSON.stringify(load), id);
+      return oneNode(node.get(id));
+    },
+    setNodeRelease: (id, release) => {
+      setRelease.run(release.version, JSON.stringify([...release.features].sort()), id);
       return oneNode(node.get(id));
     },
     setNodeState: (id, state, at) => {

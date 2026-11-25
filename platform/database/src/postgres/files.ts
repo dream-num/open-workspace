@@ -1,8 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedUpload, uploadColumns,
-  uploadValues, type ContentRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
+  storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -128,6 +128,25 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
     },
     async removeUpload(on, workspace, id) {
       await on.query("DELETE FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    // A draft belongs to a file of the same organization; a newer one of the same person replaces it.
+    async putDraft(on, workspace, draft) {
+      const kept = await on.query(`
+        INSERT INTO file_drafts (${draftColumns.join(", ")}) SELECT ${draftColumns.map((_, index) => `$${index + 1}`).join(", ")}
+          WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id, owner) DO UPDATE SET body = excluded.body, preview = excluded.preview, reason = excluded.reason, base = excluded.base, kept_at = excluded.kept_at
+      `, draftValues(workspace, draft));
+      if (!kept.rowCount) throw new Error("There is no such file in the organization.");
+    },
+    async draft(on, workspace, fileId, owner) {
+      const [row] = (await on.query<DraftRow>("SELECT * FROM file_drafts WHERE workspace_id = $1 AND file_id = $2 AND owner = $3", [workspace, fileId, owner])).rows;
+      return row && storedDraft(row);
+    },
+    async drafts(on, workspace, owner) {
+      return (await on.query<DraftRow>("SELECT * FROM file_drafts WHERE workspace_id = $1 AND owner = $2 ORDER BY kept_at DESC, file_id", [workspace, owner])).rows.map(storedDraft);
+    },
+    async removeDraft(on, workspace, fileId, owner) {
+      return ((await on.query("DELETE FROM file_drafts WHERE workspace_id = $1 AND file_id = $2 AND owner = $3", [workspace, fileId, owner])).rowCount ?? 0) > 0;
     },
     async expiredUploads(on, now, limit) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);

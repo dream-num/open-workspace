@@ -28,6 +28,18 @@ test("a message published reaches every machine subscribed to its channel, the p
   assert.equal(heard.length, 3, "a closed bus hears nothing");
 });
 
+test("a value put by one machine is taken once, by whichever machine asks first, and runs out unless taken", async () => {
+  let clock = 1_000;
+  const network = createBusNetwork({ now: () => clock });
+  const [first, second] = [network.connect(), network.connect()];
+  await first.once.put("ticket-1", "for ada", 60_000);
+  await first.once.put("ticket-2", "for grace", 1_000);
+  assert.equal(await second.once.take("ticket-1"), "for ada");
+  assert.equal(await first.once.take("ticket-1"), undefined, "a value is taken once");
+  clock += 1_000;
+  assert.equal(await second.once.take("ticket-2"), undefined, "a value not taken in time runs out");
+});
+
 test("CL-06: a bus that is down refuses what may not begin without it with a retryable 503, sends nothing, and says since when once it is back", async () => {
   let clock = 1_000;
   const network = createBusNetwork({ now: () => clock });
@@ -48,6 +60,7 @@ test("CL-06: a bus that is down refuses what may not begin without it with a ret
   });
   assert.equal(await first.publish("notes", "lost"), false, "a message is a hint: publishing while down says it did not leave, and throws nothing");
   await assert.rejects(first.presence.put("room", "ada", "here", 1000), /not answering/);
+  await assert.rejects(first.once.take("ticket"), /not answering/);
 
   clock = 5_000;
   network.start();

@@ -52,6 +52,10 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("gateway.tlsKey", "WORKSPACE_GATEWAY_TLS_KEY", "string", "Gateway key", "The PEM file of the gateway's private key."),
   deployment("workerInterval", "WORKSPACE_WORKER_INTERVAL", "integer", "Worker interval", "How often, in milliseconds, the worker looks for work nobody told it of.", { default: 1000, minimum: 50 }),
   deployment("journal", "WORKSPACE_JOURNAL", "string", "Journal of revocations", "Where every revocation and its audit record is also written as it happens, outside the machine: a directory on another volume, syslog://host:514, or s3://bucket/prefix. A restore applies again what it holds newer than the backup. Required for an enterprise deployment."),
+  deployment("log", "WORKSPACE_LOG", "enum", "Log format", "How the server writes its log: text lines for a person, or json, one object a line with the time, the level, the message, the machine, the roles and the request id, for a collector.", { options: ["text", "json"], default: "text" }),
+  deployment("logLevel", "WORKSPACE_LOG_LEVEL", "enum", "Log level", "The least important lines the log keeps: error, warn, info or debug.", { options: ["error", "warn", "info", "debug"], default: "info" }),
+  deployment("metrics", "WORKSPACE_METRICS", "string", "Metrics for Prometheus", "Where this process answers Prometheus at /metrics, host:port of a listener of its own such as 127.0.0.1:9464, which the way in never reaches. Off by default."),
+  deployment("metricsToken", "WORKSPACE_METRICS_TOKEN", "secret", "Metrics token", "A token Prometheus brings as a bearer to read the metrics. Without it, anyone who reaches the listener reads them."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ];
 

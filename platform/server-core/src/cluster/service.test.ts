@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { parseJoinToken, type ClusterRole, type JoinRequest } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryAudit } from "../audit.ts";
 import { sealer } from "../config/secrets.ts";
 import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "./join.ts";
@@ -167,4 +168,32 @@ test("the cluster keeps the version and features of the machine that runs alone,
   const first = await make("1.1.0").registerFirst({ name: "first", roles: ["api"], address: "10.0.0.1:3011", publicKey: keys });
   assert.equal((await make("1.2.0").adopt("someone-else")).version, "1.1.0", "with another machine running, the cluster stays");
   assert.equal((await make("1.2.0").adopt(first.node.id)).version, "1.2.0", "the running machine is this one");
+});
+
+test("CL-05: machines upgraded one at a time each say what they run; the cluster follows the last, and a third release is refused", async () => {
+  const repository = memoryCluster();
+  const make = (version: string, self?: string, features = FEATURES) => createClusterService({
+    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features, stores: { database: "postgres", objects: "s3" }, handOver: () => ({}), self,
+  });
+  const keys = makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, { name: "x", roles: ["api"], address: "a:1", version: "", features: [] }).request.claims.publicKey;
+  const machines: string[] = [];
+  for (const name of ["one", "two", "three"]) machines.push((await make("1.0.0").registerFirst({ name, roles: ["api", "worker"], address: "10.0.0.1:3011", publicKey: keys })).node.id);
+  const versions = async () => (await repository.nodes()).map((node) => node.version);
+
+  // The first machine comes back with the next release and new features: the others still run the one before.
+  const upgraded = [...FEATURES, "chat"];
+  assert.equal((await make("1.1.0", machines[0], upgraded).arrive()).version, "1.0.0", "the cluster stays while others run 1.0.0");
+  assert.deepEqual(await versions(), ["1.1.0", "1.0.0", "1.0.0"]);
+  assert.deepEqual((await repository.node(machines[0]))?.features, [...upgraded].sort());
+  // A machine of a third release is refused, saying which machines run what.
+  await assert.rejects(make("1.2.0", machines[1]).arrive(), (error: unknown) => error instanceof WorkspaceError && error.code === "conflict"
+    && /runs 1\.2\.0/.test(error.message) && /1\.1\.0 on one/.test(error.message) && /1\.0\.0 on three/.test(error.message));
+  assert.deepEqual(await versions(), ["1.1.0", "1.0.0", "1.0.0"], "the refused machine's row is left as it was");
+
+  assert.equal((await make("1.1.0", machines[1], upgraded).arrive()).version, "1.0.0");
+  // The last one carries the cluster, its features with it: a machine that joins from now on runs 1.1.0.
+  const cluster = await make("1.1.0", machines[2], upgraded).arrive();
+  assert.deepEqual([cluster.version, cluster.features], ["1.1.0", [...upgraded].sort()]);
+  assert.deepEqual(await versions(), ["1.1.0", "1.1.0", "1.1.0"]);
+  assert.equal((await make("1.0.0", machines[1]).view()).version, "1.1.0", "an older machine asked stays with the cluster");
 });

@@ -23,6 +23,7 @@ import type { CollaborationStorage } from "@open-workspace/office-server/storage
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { TranslationRepository } from "@open-workspace/translation-server/repository";
+import type { RecordingRepository } from "@open-workspace/recording-server/repository";
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
 import type { LanguagePackRepository } from "@open-workspace/server-core/language-packs";
@@ -61,6 +62,7 @@ import { postgresOffice } from "./postgres/office.ts";
 import { postgresSubscriptions } from "./postgres/subscriptions.ts";
 import { postgresCluster } from "./postgres/cluster.ts";
 import { postgresTranslations } from "./postgres/translation.ts";
+import { postgresRecordings } from "./postgres/recording.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
 import type { CollaborationObjects } from "./objects.ts";
 import { workspaceMigrations } from "./schema/index.ts";
@@ -90,6 +92,7 @@ import { sqliteOffice } from "./sqlite/office.ts";
 import { sqliteSubscriptions } from "./sqlite/subscriptions.ts";
 import { sqliteCluster } from "./sqlite/cluster.ts";
 import { sqliteTranslations } from "./sqlite/translation.ts";
+import { sqliteRecordings } from "./sqlite/recording.ts";
 import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
 import { sqliteOperations } from "./sqlite/operations.ts";
 import { postgresOperations } from "./postgres/operations.ts";
@@ -136,6 +139,7 @@ export interface WorkspaceDatabase {
   sites: SitesRepository;
   /** Translations of Chat messages kept for the next reader of the same language (A5). */
   translations: TranslationRepository;
+  recordings: RecordingRepository;
   /** A document's own locale and the context of each export (G6). */
   office: OfficeRepository;
   rtc: RtcRepository;
@@ -160,6 +164,11 @@ export interface WorkspaceDatabase {
   collaboration(objects?: CollaborationObjects): Promise<CollaborationStorage>;
   /** Answers once the database does, and fails when it does not within a few seconds: what readiness asks. */
   ping(): Promise<void>;
+  /**
+   * The connections to the primary as they are now, for metrics (N7): those open, those idle, the calls waiting for one,
+   * and the most this process keeps. SQLite keeps no pool: none.
+   */
+  pool(): { open: number; idle: number; waiting: number; max: number } | undefined;
   close(): Promise<void>;
 }
 
@@ -188,7 +197,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -198,6 +207,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
       async ping() {
         await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
       },
+      pool: () => ({ open: database.pool.totalCount, idle: database.pool.idleCount, waiting: database.pool.waitingCount, max: database.pool.options.max ?? options.pool ?? 10 }),
       async close() {
         await (await collaboration?.catch(() => undefined))?.close();
         await database.close();
@@ -207,7 +217,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),
@@ -218,6 +228,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     async ping() {
       database.prepare("SELECT 1").get();
     },
+    pool: () => undefined,
     async close() {
       await (await collaboration?.catch(() => undefined))?.close();
       database.close();

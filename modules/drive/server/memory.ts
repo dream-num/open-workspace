@@ -1,6 +1,6 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent, StoredUpload } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -20,6 +20,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let uploads = new Map<string, StoredUpload>();
+  let drafts = new Map<string, StoredDraft & { workspace: string }>();
+  const draftKey = (workspace: string, file: string, owner: string) => [workspace, file, owner].join("\u0000");
   const uploadOf = (workspace: string, id: string) => uploads.get(id)?.workspace === workspace ? uploads.get(id) : undefined;
   const hasDrive = (workspace: string, id: string) => drives.has(id) && files.get(id)?.workspace === workspace;
   const markKey = (workspace: string, user: string, file: string) => [workspace, user, file].join("\u0000");
@@ -116,6 +118,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         drives.delete(id);
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
+        for (const [key, draft] of drafts) if (draft.workspace === workspace && draft.fileId === id) drafts.delete(key);
       }
     },
     async marks(workspace, user) {
@@ -199,9 +202,33 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       return [...uploads.values()].filter((upload) => upload.expiresAt < now)
         .sort((a, b) => a.expiresAt - b.expiresAt || (a.id < b.id ? -1 : 1)).slice(0, limit).map((upload) => structuredClone(upload));
     },
+    async putDraft(workspace, draft) {
+      writing();
+      await pause();
+      if (files.get(draft.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      drafts.set(draftKey(workspace, draft.fileId, draft.owner), { ...structuredClone(draft), workspace });
+    },
+    async draft(workspace, fileId, owner) {
+      await pause();
+      const found = drafts.get(draftKey(workspace, fileId, owner));
+      if (!found) return undefined;
+      const { workspace: _workspace, ...draft } = structuredClone(found);
+      return draft;
+    },
+    async drafts(workspace, owner) {
+      await pause();
+      return [...drafts.values()].filter((draft) => draft.workspace === workspace && draft.owner === owner)
+        .sort((a, b) => b.keptAt - a.keptAt || (a.fileId < b.fileId ? -1 : 1))
+        .map(({ workspace: _workspace, ...draft }) => structuredClone(draft));
+    },
+    async removeDraft(workspace, fileId, owner) {
+      writing();
+      await pause();
+      return drafts.delete(draftKey(workspace, fileId, owner));
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads) };
+      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
       try {
         return await change(store);
       } catch (error) {
@@ -211,6 +238,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         drives = before.drives;
         members = before.members;
         uploads = before.uploads;
+        drafts = before.drafts;
         throw error;
       }
     },

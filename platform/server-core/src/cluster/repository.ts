@@ -83,6 +83,11 @@ export interface ClusterRepository {
   nodes(): Promise<NodeRecord[]>;
   /** Writes a heartbeat for a machine that is active or draining, and answers it as it is after; a removed one is answered unchanged. */
   heartbeat(id: string, at: number, load: NodeLoad): Promise<NodeRecord | undefined>;
+  /**
+   * Writes the release and features a machine runs now, as it starts after an upgrade (N7), unless it is removed or
+   * left; answers it as it is after.
+   */
+  setNodeRelease(id: string, release: { version: string; features: string[] }): Promise<NodeRecord | undefined>;
   /** Moves a machine to a state, unless it is removed already; answers it as it is after. */
   setNodeState(id: string, state: NodeState, at: number): Promise<NodeRecord | undefined>;
   /**
@@ -136,6 +141,12 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
       const node = nodes.get(id);
       if (!node) return undefined;
       if (node.state === "active" || node.state === "draining") nodes.set(id, { ...node, heartbeatAt: at, load: copy(load) });
+      return copy(nodes.get(id)!);
+    },
+    async setNodeRelease(id, release) {
+      const node = nodes.get(id);
+      if (!node) return undefined;
+      if (node.state === "active" || node.state === "draining") nodes.set(id, { ...node, version: release.version, features: [...release.features].sort() });
       return copy(nodes.get(id)!);
     },
     async setNodeState(id, state, at) {

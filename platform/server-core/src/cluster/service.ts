@@ -100,15 +100,19 @@ export function createClusterService(options: ClusterOptions) {
   }
 
   /**
-   * Makes the cluster's version and features this machine's when no other machine that is active and reachable runs
-   * another: a single machine upgraded or given other features carries the cluster with it. With others running,
-   * the cluster stays as it is and this machine is the one that differs; upgrading machines one at a time is N7's.
+   * Makes the cluster's version and features this machine's when no other machine that holds the stores, active and
+   * reachable, runs another: a single machine upgraded or given other features carries the cluster with it, and so
+   * does the last machine of a cluster upgraded one at a time (N7), since each wrote what it runs when it started
+   * (`arrive`). While others run something else, the cluster stays as it is, and a machine that joins must run that.
+   * The machines that hold the stores share the schema and speak to each other; a gateway or an optional service is
+   * reached through the control listener only, and does not hold the cluster's release back.
    */
   async function adopt(self?: string): Promise<ClusterRecord> {
     const cluster = await ensure();
     if (cluster.version === options.version && sameSet(cluster.features, features)) return cluster;
     const at = await now();
-    const others = (await repository.nodes()).filter((node) => node.id !== self && node.state === "active" && (node.heartbeatAt ?? 0) > at - UNREACHABLE_MS);
+    const others = (await repository.nodes()).filter((node) => node.id !== self && node.state === "active" && (node.heartbeatAt ?? 0) > at - UNREACHABLE_MS
+      && holdsStores(node.roles) && (node.version !== options.version || !sameSet(node.features, features)));
     if (others.length) return cluster;
     await repository.updateCluster({ version: options.version, features, updatedAt: at });
     return { ...cluster, version: options.version, features, updatedAt: at };
@@ -154,6 +158,27 @@ export function createClusterService(options: ClusterOptions) {
   const service = {
     ensure, adopt, authority,
     shared,
+
+    /**
+     * This machine as it starts (N7; design, section 11): what it runs is written in its row, so that the others, the
+     * migrations' checks and the cluster's version follow an upgrade, and the cluster's version becomes this one's
+     * once every other machine runs it too. While a cluster is upgraded one machine at a time, two releases run side
+     * by side; a machine that would make a third is refused with the machines to upgrade first.
+     */
+    async arrive(): Promise<ClusterRecord> {
+      const self = options.self;
+      if (!self) return await adopt();
+      const at = await now();
+      const others = (await repository.nodes()).filter((node) => node.id !== self && reachable(node, at) && holdsStores(node.roles));
+      const releases = [...new Set([options.version, ...others.map((node) => node.version)])];
+      if (releases.length > 2) {
+        const running = releases.filter((release) => release !== options.version)
+          .map((release) => `${release} on ${others.filter((node) => node.version === release).map((node) => node.name).join(", ")}`);
+        throw new WorkspaceError("conflict", `This machine runs ${options.version}, and the cluster's machines run ${running.join(" and ")}: two releases run side by side while a cluster is upgraded one machine at a time, never three. Bring the machines of the older release to one of the others first.`);
+      }
+      await repository.setNodeRelease(self, { version: options.version, features });
+      return await adopt(self);
+    },
 
     async view(): Promise<ClusterView> {
       const cluster = await adopt(options.self);

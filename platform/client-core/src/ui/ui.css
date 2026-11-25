@@ -52,6 +52,16 @@
 /* A document whose access was taken away while it was open: the page says so over it. */
 .editor-lost { position: absolute; inset: 120px 0 auto; z-index: 5; margin: 0 auto; max-width: 480px; background: var(--ow-color-surface); }
 .editor-error { margin: 0; padding: 8px 18px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
+/* A draft of the person's beside the file (ENT-001): a bar under the toolbar offers it, as the error bar is drawn. */
+.editor-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 4px 18px; background: var(--ow-color-secondary-container, var(--ow-color-surface)); color: var(--ow-color-on-secondary-container, var(--ow-color-on-surface)); font-size: var(--ow-font-size-13); }
+.editor-draft > span { flex: 1 1 240px; }
+.draft-dialog { max-width: 640px; }
+.draft-compare { width: 100%; max-height: 320px; margin-top: 12px; border-collapse: collapse; font-size: var(--ow-font-size-13); }
+.draft-compare th, .draft-compare td { padding: 6px 8px; border-bottom: 1px solid var(--ow-color-divider); text-align: start; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-compare thead th { color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); }
+.draft-error { color: var(--ow-color-error); }
+.draft-note { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.draft-actions { flex-wrap: wrap; }
 .editor-toast { position: fixed; z-index: 1002; inset-inline-start: 24px; bottom: 24px; display: flex; align-items: center; min-height: var(--ow-control-height-48); padding: 0 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-menu); }
 @media (max-width: 670px) {
   .editor-header { flex-wrap: wrap; }

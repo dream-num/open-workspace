@@ -6,7 +6,8 @@
   "description": "The editors built on Univer, in the page",
   "exports": {
     ".": "./manifest.tsx",
-    "./templates": "./templates.ts"
+    "./templates": "./templates.ts",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -14,6 +15,14 @@
     "@open-workspace/intl": "workspace:*"
   },
   "openWorkspace": {
+    "admin": [
+      {
+        "export": "officePages",
+        "from": "./admin",
+        "many": true,
+        "order": 50
+      }
+    ],
     "client": [
       {
         "export": "office",

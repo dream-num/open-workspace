@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredDraft, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -37,6 +37,24 @@ const uploadsTable = (integer: string) => `
     finished_at ${integer}
   );
   CREATE INDEX file_uploads_expiry ON file_uploads (expires_at);
+`;
+
+// EN1 (ENT-001, ENT-002): a person's draft of a file, kept beside it when a save was refused or kept failing. One per
+// person and file; it goes with the file.
+const draftsTable = (integer: string) => `
+  CREATE TABLE file_drafts (
+    workspace_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    body TEXT NOT NULL,
+    preview TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('conflict', 'failed')),
+    base ${integer},
+    kept_at ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, owner),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX file_drafts_owner ON file_drafts (workspace_id, owner, kept_at);
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -179,7 +197,8 @@ export const filesMigrations: Migration[] = [{
   // file is mounted; no later change of the entry touches it.
   id: 171, name: "the outside source of a mounted file",
   sqlite: "ALTER TABLE files ADD COLUMN source_json TEXT;", postgres: "ALTER TABLE files ADD COLUMN source_json TEXT;",
-}, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") }];
+}, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
+{ id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -206,6 +225,16 @@ export const storedUpload = (row: UploadRow): StoredUpload => ({
   createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
   ...(row.writer ? { writer: row.writer } : {}), ...(row.writing_until !== null ? { writingUntil: Number(row.writing_until) } : {}),
   ...(row.finished_at !== null ? { finishedAt: Number(row.finished_at) } : {}),
+});
+
+/** A row of `file_drafts`, as both databases hand it back. */
+export interface DraftRow { file_id: string; owner: string; body: string; preview: string; reason: StoredDraft["reason"]; base: number | string | null; kept_at: number | string }
+export const draftColumns = ["workspace_id", "file_id", "owner", "body", "preview", "reason", "base", "kept_at"];
+export const draftValues = (workspace: string, draft: StoredDraft) =>
+  [workspace, draft.fileId, draft.owner, draft.body, draft.preview, draft.reason, draft.base ?? null, draft.keptAt];
+export const storedDraft = (row: DraftRow): StoredDraft => ({
+  fileId: row.file_id, owner: row.owner, body: row.body, preview: row.preview, reason: row.reason,
+  ...(row.base !== null ? { base: Number(row.base) } : {}), keptAt: Number(row.kept_at),
 });
 
 /** A row of `files`, as both databases hand it back. */

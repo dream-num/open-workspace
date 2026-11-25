@@ -89,7 +89,7 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 ### Left for the packages that follow
 
 - R4: built, [below](#r4-network-and-recovery).
-- R5: the controlled exit of tracks to a recorder.
+- R5: built. The controlled exit of a track to a recorder is `exits` in `server/media.ts`, provided as `CALL_EXITS` (platform/server-core/src/call-exits.ts) to the recording module: the call's tracks at its current epoch, and `exit.create`, `exit.resume`, `exit.close` and `lease.renew` at the media service by the workspace's own track ids. Exits are not rows here: they live within their producer and their room, and the recording module keeps their intent and operations ([its design](../recording/DESIGN.md#r5-recording-and-playback)).
 - R9: capacity measured on the target hardware, simulcast, active speakers.
 - R10: the protocol's conformance kit for the native apps.
 
@@ -141,7 +141,7 @@ What keeps a call going when the network does not, and stops it when the workspa
 
 ### Left for the packages that follow
 
-- R5: the controlled exit of tracks to a recorder; a recorder's own media is leased as a device's is.
+- R5: built, above: a recorder's exits are leased as a device's media is, under the recorder session's own name.
 - R9: the two waits of an ICE restart and the renewal's cost measured under load; the share of TURN measured (RTC-052).
 
 ## Open
@@ -149,7 +149,7 @@ What keeps a call going when the network does not, and stops it when the workspa
 - **The waits of an ICE restart are ours.** Two seconds disconnected before a restart and ten seconds for a restart to connect are not a published default; they are constants of the page, to be measured and made settings with R9.
 - **The labels of the new checks in Admin.** Admin › Apps › Calls names a check by `admin.calls.check.<id>` in the admin module's catalog, which R4 may not change: `network`, `lease` and `relay` show their ids until the admin module adds "Media ports", "Media authorization lease" and "TURN relays" in English and Chinese, and the three new settings' Chinese labels.
 - **Whether a TURN credential should be shorter.** The REST draft recommends a day; a credential made per endpoint and refreshed with every ICE restart could live minutes. The setting allows it from 60 seconds.
-- **A recorder or another service principal in a call** is not leased yet: only endpoints are (R5).
+- **A service principal in a call other than a recorder** is not leased: endpoints and, since R5, a recorder session's exits are.
 
 - **A session's actions leave out what a host stopped.** `session.open` answers `you.actions` without the publishing action of a source a host stopped, though the participant may turn it on again by their own `producer.create` where the rules allow. The page therefore takes the rules from `rtc.call.get`, which answers them by role and policy alone. Whether the session's answer should say the same is to be decided with the protocol's next addition.
 - **A call's tracks are listed only over signaling.** `CallSnapshot` names `producers`, and `rtc.call.get` answers none: who publishes what is known to a device in the call and to no program. Whether a capability should answer it is a question of [the requirements on programs](../../docs/requirements-agent-friendly.md).

@@ -22,7 +22,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
   let mayProcess = true;
   const grant: ArtifactJobGrant = { service: "speech", action: "transcript.create", taskId: "speech-job", onBehalfOf: "owner",
     resource: recording, revision: 2, model: "speech-test" };
-  // R2 owns the call membership and R5 the source artifact. Their R1 ports supply authoritative placements here.
+  // R2 owns the call membership, through its R1 port here. R5's recording module owns the source artifact: its row is below.
   const calls = rtcModule({
         async membership(ws, id, user) {
           if (ws !== workspace || id !== call.id || !["host", "owner", "participant"].includes(user)) return;
@@ -38,9 +38,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
         return new Map(ws === workspace && ids.includes(origin.id) ? [[origin.id, { owner: "host", parents: [] }]] : []);
       } });
       operations = services.get(ARTIFACT_PERMISSIONS);
-      operations.register("recording.recording", { async get(ws, id) {
-        if (ws === workspace && id === recording.id) return { resource: recording, callId: call.id, owner: "owner", revision: 2, source: origin };
-      } });
       operations.register("transcription.transcript", { async get(ws, id) {
         if (ws === workspace && id === transcript.id) return { resource: transcript, callId: call.id, owner: "participant", revision: 1, source: recording };
       } });
@@ -52,6 +49,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_RECORDING_ALLOWED: "true",
     ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed.map(m => m.manifest.id === "rtc" ? calls : m), fixture]);
   if (pg) t.after(() => pg.stop());
+  // A finished recording of the call, owned by "owner", at revision 2, as the recording module keeps one (R5).
+  await app.database.recordings.add({ workspace, id: recording.id, call: call.id, origin: { type: origin.type, id: origin.id }, mode: "audio", state: "ready",
+    startedBy: { id: "owner", name: "owner" }, operationId: "fixture", requestedAt: Date.now(), startedAt: Date.now(), endedAt: Date.now(), revision: 2, updatedAt: Date.now(),
+    tracks: [], marks: [], objects: [], gaps: [] });
   const participant = await app.person("participant", "member");
   const host = await app.person("host", "owner");
   const owner = await app.person("owner", "member");

@@ -53,6 +53,7 @@ import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/s
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
 import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
+import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
@@ -169,8 +170,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // The address may hold a password, so the reason is the driver's and the address is not repeated.
       throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
     });
+  // The bus on the Redis protocol, once this server opened one of its own: closed with the data on every way out.
+  let ownBus: Bus | undefined;
   const closeData = async () => {
-    try { await database.close(); } finally { await storage.stores.close(); }
+    try { await ownBus?.close(); await database.close(); } finally { await storage.stores.close(); }
   };
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
@@ -209,9 +212,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
   }
   // The bus between machines (N3): this machine's id on it is its id in the cluster. A machine of one keeps it in the
-  // process; the bus on the Redis protocol comes with its client.
+  // process; machines that share one speak the Redis protocol to the Valkey WORKSPACE_BUS names, and do not start
+  // without it.
   const node = config.node?.node ?? randomUUID();
-  const machines = machine.bus ?? createMemoryBus();
+  const machines = machine.bus ?? (config.bus.kind === "redis"
+    ? await createRedisBus({ urls: config.bus.urls, log: (message) => console.error(message) })
+      .catch(async (error: unknown) => {
+        await closeData();
+        throw new SettingError(error instanceof Error ? error.message : String(error));
+      })
+    : createMemoryBus());
+  if (!machine.bus) ownBus = machines;
   const notices = createNotices(machines, { node, log: (error) => app.log.error(error) });
   let configuration;
   try {
@@ -683,8 +694,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       await host.close();
       servicesOff.close();
       notices.close();
-      // A bus the tests gave is theirs to close.
-      if (!machine.bus) await machines.close();
+      // A bus the tests gave is theirs to close; closeData closes the server's own.
       await closeData();
     },
   };

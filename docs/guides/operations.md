@@ -110,7 +110,7 @@ It answers the same, as JSON. Nothing of the file's content is read for it.
 
 ## 6. Metrics for Prometheus
 
-Every process of the workspace server, of any role, the worker alone among them, can be read by Prometheus. It is off until you choose where.
+Every process of the workspace server, of any role, the worker alone and the gateway among them, can be read by Prometheus. It is off until you choose where.
 
 1. Choose an address on the machine's internal network for each process and set it: `WORKSPACE_METRICS=10.0.0.5:9464` (a port alone, `9464`, listens on 127.0.0.1). It is a listener of its own that serves only `/metrics`: the load balancer and the gateway never reach it, so do not open it to the internet. Processes of one machine each take their own port, so it is never handed to a machine that joins.
 2. Optionally set `WORKSPACE_METRICS_TOKEN` to a long random value; Prometheus then brings it as a bearer, and anyone else is answered 401.
@@ -143,17 +143,37 @@ What each process reports, in Prometheus' text format 0.0.4:
 | `workspace_task_run_seconds` | histogram | `queue` | How long those tasks ran |
 | `workspace_database_pool_connections` | gauge | `state`: `open`, `idle`, `waiting`, `max` | This process's PostgreSQL connections; none on SQLite |
 | `workspace_bus_up` | gauge | | 1 while the bus between machines answers |
-| `workspace_module_measure` | gauge | `module`, `measure` | What modules count of themselves in this process: `workspace`'s `live` connections, and each module's own, such as collaboration's rooms once Office reports them |
+| `workspace_module_measure` | gauge | `module`, `measure` | What modules count of themselves in this process: `workspace`'s `live` connections, and each module's own |
+| `workspace_collaboration_rooms` | gauge | | Documents with at least one editor connected to this process now: its collaboration rooms. A room is the document an editor's WebSocket names |
+| `workspace_collaboration_participants` | gauge | | Editors connected to a document on this process now, one per editor's tab as the Univer Server SDK counts its members. People per room: this over `workspace_collaboration_rooms` |
+| `workspace_collaboration_room_participants_max` | gauge | | The most editors in one document on this process now |
+| `workspace_collaboration_rooms_by_participants` | gauge | `participants`: `1`, `2-5`, `6-20`, `21-50`, `51+` | Rooms by how many editors each has now |
+| `workspace_collaboration_changes_total` | counter | `outcome`: `committed`, `conflict`, `failed` | Changes of documents this process kept, from editors and programs alike. Changes per second: `rate(workspace_collaboration_changes_total{outcome="committed"}[1m])`; a `conflict` is one another change came before, which the editor sends again |
+| `workspace_collaboration_persist_seconds` | histogram | | The persistence lag: how long the database took to keep a change before it was confirmed, from 1 ms to 2.5 s |
+| `workspace_collaboration_changes_in_flight` | gauge | | Changes being written to the database now |
 | `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_start_time_seconds`, `nodejs_heap_used_bytes`, `nodejs_eventloop_lag_seconds` | | `quantile` for the last | The process itself |
 
 A label is never a person, an organization, a file or an address that was asked for, and no metric carries a secret or anything a person wrote.
+
+A gateway's listener (`open-workspace start --roles gateway` with `WORKSPACE_METRICS` set) reports `workspace_info` with `roles="gateway"`, `workspace_ready` (0 while it stops or has no `api` process to send to), the process's own, and what it sends on:
+
+| Metric | Type | Labels | Tells |
+| --- | --- | --- | --- |
+| `workspace_gateway_requests_total` | counter | `role`: `api`, `collab`, `gateway`; `status` | Requests answered through the gateway, by where they went; `gateway` is its own health; `status` 0 is a client that went away first, 503 is nobody to send to |
+| `workspace_gateway_request_duration_seconds` | histogram | `role` | How long requests took through the gateway, from their arrival to the end of their answer |
+| `workspace_gateway_retries_total` | counter | `role` | Requests sent again to another process after one refused the connection or answered 503 |
+| `workspace_gateway_requests_in_flight` | gauge | | Requests being answered through the gateway now |
+| `workspace_gateway_websocket_connections` | gauge | `role` | WebSocket connections joined to a process, open now: the live channel for `api`, the editors for `collab` |
+| `workspace_gateway_upstreams` | gauge | `role`; `state`: `routable`, `passed_over` | The processes the gateway sends to, and those passed over for 5 seconds after a refusal |
+| `workspace_gateway_roster_age_seconds` | gauge | | Seconds since the gateway read the roster; it reads it every 2 seconds, so a value that grows means the machines that hold the stores do not answer it. -1 before the first read |
 
 The signals for adding machines ([cluster design, section 10](../design/cluster.md#10-load-balancing-and-scale)):
 
 | Role | Add a machine when |
 | --- | --- |
 | `api` | `histogram_quantile(0.95, sum by (le) (rate(workspace_http_request_duration_seconds_bucket[5m])))` stays above what people accept, or the processor is busy |
-| `collab` | `workspace_websocket_connections{kind="collaboration"}` and the processor of `collab` machines grow |
+| `collab` | `sum(workspace_collaboration_participants)` and the processor of `collab` machines grow, or `histogram_quantile(0.95, sum by (le) (rate(workspace_collaboration_persist_seconds_bucket[5m])))` rises while the database is not busy |
+| `gateway` | `sum(rate(workspace_gateway_retries_total[5m]))` stays above 0 while no machine is being upgraded: a process refuses requests; `workspace_gateway_upstreams{state="passed_over"}` names how many |
 | `worker` | `max(workspace_tasks{state=~"queued|retrying"}) by (queue)` keeps growing |
 | Any | `workspace_database_pool_connections{state="waiting"}` stays above 0: raise `WORKSPACE_DATABASE_POOL` within the database's `max_connections`, or add a pooler |
 
@@ -191,11 +211,11 @@ The machines of a cluster are upgraded one after the other while people work and
    sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; open-workspace upgrade'
    ```
 
-   It checks that it is this machine's turn: every other machine of the cluster heard from within 30 seconds, none leaving, none with a process stopping, and each that serves `api` or `collab` serving. Otherwise it stops and names what it waits for, and changes nothing. `open-workspace upgrade check` asks the same without upgrading. Then it installs the new release beside the old one, restarts the service, whose process stops taking new requests, lets those under way and the tasks in hand finish within `WORKSPACE_DRAIN_SECONDS` and gives back the rest, then starts with the new release, and waits until the machine is back in the roster with it and serving. It prints `<machine> is back in the cluster with <release>, serving from 1 process. Upgrade the next machine.` A new release that does not become ready is replaced by the old one.
+   It checks that it is this machine's turn: every other machine of the cluster heard from within 30 seconds, none leaving, none with a process stopping, and each that serves `api` or `collab` serving. Otherwise it stops and names what it waits for, and changes nothing. Then it takes the upgrade's turn, a lease in the cluster's database that one machine holds at a time and renews every 2 seconds until it is back: an upgrade started on another machine at the same moment prints `<machine> is being upgraded: <this machine> waits for its turn.` and waits, 10 minutes at most, then checks again. If the machine holding the turn stops renewing it (its terminal was closed, its upgrade stopped half way), the turn lapses 15 seconds later and the one waiting takes it over; those are Kubernetes' figures for its own leases. `open-workspace upgrade check` asks the same without upgrading. Then it installs the new release beside the old one, restarts the service, whose process stops taking new requests, lets those under way and the tasks in hand finish within `WORKSPACE_DRAIN_SECONDS` and gives back the rest, then starts with the new release, and waits until the machine is back in the roster with it and serving. It prints `<machine> is back in the cluster with <release>, serving from 1 process. Upgrade the next machine.` A new release that does not become ready is replaced by the old one.
 4. Run the same on the next machine, and so on. `open-workspace status` lists each machine's release.
 5. When the last machine that holds the stores (`api`, `collab`, `worker`) runs the new release, the cluster's own release becomes it: Admin › Account › Cluster says so, and a machine that joins from then on runs it. A gateway or an optional service is upgraded the same way and does not hold the cluster's release back.
 
-People notice at most a retry: a request in flight on a machine that stops is finished there, a new one goes to another machine, and a client that sends a command again with the same idempotency key has it done once. A machine started with a third release is refused with the machines to upgrade first. `--force` upgrades a machine without waiting for its turn: for a machine that must be fixed now, knowing that two may be away at once.
+People notice at most a retry: a request in flight on a machine that stops is finished there, a new one goes to another machine, and a client that sends a command again with the same idempotency key has it done once. A machine started with a third release is refused with the machines to upgrade first. `--force` upgrades a machine without waiting for its turn, nor for another machine's upgrade: for a machine that must be fixed now, knowing that two may be away at once. `open-workspace upgrade check` also says which machine holds the turn, if one does.
 
 ## 9. Adding and removing machines under load
 
@@ -227,6 +247,7 @@ A cluster keeps its data in PostgreSQL and the bytes of files in the object stor
 | Someone cannot open a file they should | Ask **Why can or cannot**: it names the rule that refuses |
 | `open-workspace upgrade` says a machine is away | Another machine is restarting, leaving or silent. Wait for it, or remove a machine that is gone for good with `open-workspace node remove <id>`; `--force` upgrades anyway |
 | A machine does not start after an upgrade, saying three releases would run | Bring the machines of the oldest release named to one of the others first |
+| `open-workspace upgrade` waits for another machine's turn that nobody is upgrading | The upgrade on that machine stopped without letting the turn go: it lapses within 15 seconds of its last renewal, and the one waiting takes it over |
 | `upgrade` says the machine is not back in the cluster | Look at its log (`journalctl -u open-workspace`), then `open-workspace status` |
 | Prometheus reads 401 | Its token is not `WORKSPACE_METRICS_TOKEN` |
 | No metrics listener | `WORKSPACE_METRICS` is not set for that process, or its port is taken: the process says so as it stops |

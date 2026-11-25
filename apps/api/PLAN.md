@@ -33,8 +33,10 @@ Needs: N2 to N6; server-core's settings `WORKSPACE_LOG`, `WORKSPACE_LOG_LEVEL`, 
 2. Metrics (`metrics.ts`): counters, gauges and histograms in Prometheus' text format, the workspace's families, the listener with its token; wired in `server.ts`
 3. Upgrades one machine at a time (`upgrade.ts`, `cluster-cli.ts`): the turn, the wait until a machine is back, `open-workspace upgrade` and `upgrade check` (apps/server's entry calls `upgradeMember`)
 4. The operations guide (`docs/guides/operations.md`, sections 6 to 10)
+5. The collaboration rooms' metrics (rooms open, editors per room, changes per second by outcome, the persistence lag) and the gateway's on a listener of its own (`metrics.ts`, `gateway.ts`)
+6. The upgrade's turn as a lease of the cluster's (`holdUpgradeTurn`): one machine at a time, another waits and takes it over once it lapses
 
-Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object store); the drill of a cluster's backup in `src/drill.test.ts` (NFR-04, AT-24); metrics and logs on both databases in `src/observability.test.ts`.
+Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object store); the drill of a cluster's backup in `src/drill.test.ts` (NFR-04, AT-24); metrics and logs on both databases in `src/observability.test.ts`; the rooms', changes' and gateway's metrics in `src/metrics.test.ts`, the changes of a document counted as the server keeps them in `src/collaboration.test.ts`; the upgrade's lease in `src/upgrade.test.ts`, and the lease's statement on both databases in the cluster's repository contract.
 
 ## Every step
 

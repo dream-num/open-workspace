@@ -53,6 +53,20 @@ export interface EndpointRecord {
   heartbeatAt: number;
 }
 
+/**
+ * A lease of the cluster's (N7): one machine holds it until `expiresAt`, in the database's time, and keeps it by taking
+ * it again before then; once it lapses, another may take it. The upgrade's turn is one (`upgrade`), so that only one
+ * machine of a cluster is upgraded at a time, and one whose upgrade stopped half way does not hold the others forever.
+ */
+export interface LeaseRecord {
+  name: string;
+  /** The machine that holds it, by its id in the roster. */
+  holder: string;
+  /** When this holder took it; renewing it keeps the time. */
+  takenAt: number;
+  expiresAt: number;
+}
+
 export interface TokenRecord {
   id: string;
   /** SHA-256 of the secret, base64url: how a joining machine names its token without sending it. */
@@ -107,6 +121,16 @@ export interface ClusterRepository {
   /** Uses a token once, in one statement, if it is not revoked, not expired and has uses left: two machines never share a one-time token. */
   spendToken(id: string, at: number): Promise<boolean>;
   revokeToken(id: string, at: number): Promise<TokenRecord | undefined>;
+  /**
+   * Takes the lease `name` for `holder` until `until`, in one statement, if no one holds it, its holder let it lapse
+   * (`expiresAt` at or before `at`), or `holder` holds it already, which renews it: two machines never hold it together.
+   * Answers the lease as it is after, whoever holds it.
+   */
+  takeLease(name: string, holder: string, at: number, until: number): Promise<LeaseRecord>;
+  /** The lease as it is, lapsed or not; `undefined` when no one took it or it was let go. */
+  lease(name: string): Promise<LeaseRecord | undefined>;
+  /** Lets the lease go, if `holder` still holds it. */
+  releaseLease(name: string, holder: string): Promise<void>;
   /** The database's time, in milliseconds: leases and heartbeats use it rather than each machine's clock (design, section 5, rule 6). */
   now(): Promise<number>;
   atomically<T>(change: (store: ClusterRepository) => Promise<T>): Promise<T>;
@@ -120,6 +144,7 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
   let nodes = new Map<string, NodeRecord>();
   let tokens = new Map<string, TokenRecord>();
   let endpoints: EndpointRecord[] = [];
+  let leases = new Map<string, LeaseRecord>();
   const copy = <T>(value: T): T => structuredClone(value);
   const store: ClusterRepository = {
     async cluster() { return cluster && copy(cluster); },
@@ -186,11 +211,22 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
       if (found.revokedAt === undefined) tokens.set(id, { ...found, revokedAt: at });
       return copy(tokens.get(id)!);
     },
+    async takeLease(name, holder, at, until) {
+      const found = leases.get(name);
+      if (!found || found.holder === holder || found.expiresAt <= at) {
+        leases.set(name, { name, holder, takenAt: found?.holder === holder ? found.takenAt : at, expiresAt: until });
+      }
+      return copy(leases.get(name)!);
+    },
+    async lease(name) { const found = leases.get(name); return found && copy(found); },
+    async releaseLease(name, holder) {
+      if (leases.get(name)?.holder === holder) leases.delete(name);
+    },
     async now() { return clock(); },
     async atomically(change) {
-      const before = { cluster: copy(cluster), nodes: copy(nodes), tokens: copy(tokens), endpoints: copy(endpoints) };
+      const before = { cluster: copy(cluster), nodes: copy(nodes), tokens: copy(tokens), endpoints: copy(endpoints), leases: copy(leases) };
       try { return await change(store); } catch (error) {
-        ({ cluster, nodes, tokens, endpoints } = before);
+        ({ cluster, nodes, tokens, endpoints, leases } = before);
         throw error;
       }
     },

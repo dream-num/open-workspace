@@ -109,7 +109,28 @@ export interface GatewayOptions {
   tls?: { certificate: string; key: string };
   /** Told of each request sent on, and to which process: for the tests and the logs. */
   onForward?(endpoint: Endpoint, request: IncomingMessage): void;
+  /**
+   * Told of each request once its answer ended, for the metrics (N7): the role it was for (`gateway` for the gateway's
+   * own health), its status (0 when the connection ended first), how long it took and how many processes it was sent to.
+   */
+  onAnswered?(answer: GatewayAnswer): void;
   onError?(error: unknown): void;
+}
+
+export interface GatewayAnswer { role: GatewayRole; status: number; seconds: number; attempts: number }
+export type GatewayRole = "api" | "collab" | "gateway";
+
+/** What the gateway holds now, read when its metrics are scraped (N7). */
+export interface GatewayStats {
+  /** The processes it sends to by role, and of them those passed over for now after a refusal. */
+  routes: Record<"api" | "collab", { routable: number; passedOver: number }>;
+  /** Requests being answered now. */
+  inFlight: number;
+  /** WebSocket connections joined to a process now, by role. */
+  sockets: Record<"api" | "collab", number>;
+  /** When the roster was last read, in milliseconds since 1970; 0 before it ever was. */
+  rosterReadAt: number;
+  closing: boolean;
 }
 
 export interface Gateway {
@@ -118,6 +139,7 @@ export interface Gateway {
   reload(): Promise<void>;
   /** The routes it sends by. */
   current(): Routes;
+  stats(): GatewayStats;
   listen(port: number, host?: string): Promise<number>;
   /** Stops taking connections, lets requests in hand finish for `graceMs`, then ends the rest. */
   close(graceMs?: number): Promise<void>;
@@ -132,6 +154,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const passedOver = new Map<string, number>();
   const keyOf = (endpoint: Endpoint) => `${endpoint.node}/${endpoint.address}`;
   const upgraded = new Set<Duplex>();
+  let inFlight = 0;
+  let rosterReadAt = 0;
+  const sockets = { api: 0, collab: 0 };
 
   // One reading at a time; one asked for while another runs is read once it ends, so that none is missed.
   let reading: Promise<void> | undefined;
@@ -146,6 +171,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     try {
       const next = await options.routes();
       routes = next;
+      rosterReadAt = Date.now();
       ring = hashRing(next.collab);
       const known = new Set([...next.api, ...next.collab].map(keyOf));
       for (const key of passedOver.keys()) if (!known.has(key)) passedOver.delete(key);
@@ -159,11 +185,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   timer.unref();
   const unwatch = options.watch?.(() => { if (!closing) void reload(); });
 
+  /** Which processes a request goes to: collaboration's, when there are any, or the API's. */
+  const roleOf = (request: IncomingMessage): "api" | "collab" => collaborationOf(request.url ?? "/") && routes.collab.length ? "collab" : "api";
+
   /** The processes a request tries, in order, those passed over last. */
   function candidates(request: IncomingMessage): Endpoint[] {
     const collaboration = collaborationOf(request.url ?? "/");
     let ordered: Endpoint[];
-    if (collaboration && routes.collab.length) {
+    if (roleOf(request) === "collab" && collaboration) {
       const key = collaboration.unit ?? stickyKey(request.headers, request.socket.remoteAddress);
       ordered = key ? ring.order(key) : rotate(routes.collab);
     } else ordered = rotate(routes.api);
@@ -194,9 +223,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       .end(JSON.stringify({ code: "unavailable", message }));
   };
 
-  async function handle(request: IncomingMessage, response: ServerResponse) {
+  const isHealth = (request: IncomingMessage) => request.method === "GET" && (request.url === gatewayHealth.live || request.url === gatewayHealth.ready);
+
+  async function handle(request: IncomingMessage, response: ServerResponse, tally: { attempts: number }) {
     const path = request.url ?? "/";
-    if (request.method === "GET" && (path === gatewayHealth.live || path === gatewayHealth.ready)) {
+    if (isHealth(request)) {
       const ready = !closing && routes.api.length > 0;
       const status = path === gatewayHealth.live || ready ? 200 : 503;
       response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -217,6 +248,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const headers = forwardedHeaders(request, (name) => !hopByHop.has(name));
     for (const [index, endpoint] of tried.entries()) {
       const last = !replayable || index === tried.length - 1;
+      tally.attempts += 1;
       const outcome = await send(endpoint, request, response, headers, body, replayable ? undefined : request, last);
       if (outcome === "done") return;
       passOver(endpoint);
@@ -275,6 +307,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         const at = endpoint.address.lastIndexOf(":");
         const upstream = httpRequest({ host: endpoint.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(endpoint.address.slice(at + 1)), method: request.method, path: request.url, headers, agent: false });
         upstream.on("upgrade", (answer, upstreamSocket, upstreamHead) => {
+          const role = roleOf(request);
+          sockets[role] += 1;
+          socket.once("close", () => { sockets[role] -= 1; });
           const lines = [`HTTP/1.1 ${answer.statusCode} ${answer.statusMessage}`];
           for (let index = 0; index < answer.rawHeaders.length; index += 2) lines.push(`${answer.rawHeaders[index]}: ${answer.rawHeaders[index + 1]}`);
           socket.write(`${lines.join("\r\n")}\r\n\r\n`);
@@ -306,7 +341,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   }
 
   const handler = (request: IncomingMessage, response: ServerResponse) => {
-    handle(request, response).catch((error: unknown) => {
+    const started = performance.now();
+    const role: GatewayRole = isHealth(request) ? "gateway" : roleOf(request);
+    const tally = { attempts: 0 };
+    inFlight += 1;
+    response.once("close", () => {
+      inFlight -= 1;
+      options.onAnswered?.({ role, status: response.headersSent ? response.statusCode : 0, seconds: (performance.now() - started) / 1000, attempts: tally.attempts });
+    });
+    handle(request, response, tally).catch((error: unknown) => {
       options.onError?.(error);
       unavailable(response, "The gateway could not send this on. Try again.");
     });
@@ -321,6 +364,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
   return {
     server, reload, current: () => routes,
+    stats() {
+      const now = Date.now();
+      const count = (list: Endpoint[]) => {
+        const away = list.filter((endpoint) => (passedOver.get(keyOf(endpoint)) ?? 0) > now).length;
+        return { routable: list.length - away, passedOver: away };
+      };
+      return { routes: { api: count(routes.api), collab: count(routes.collab) }, inFlight, sockets: { ...sockets }, rosterReadAt, closing };
+    },
     listen: (port, host = "127.0.0.1") => new Promise<number>((resolve, reject) => {
       server.once("error", reject).listen(port, host, () => resolve((server.address() as { port: number }).port));
     }),

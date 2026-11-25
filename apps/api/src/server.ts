@@ -87,7 +87,7 @@ import { createContext, SettingError, type ServerModule } from "@open-workspace/
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
-import { createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
+import { collaborationChanges, collaborationRooms, createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
 import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
 import { installed, serviceLabels } from "./modules.ts";
 
@@ -417,10 +417,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ACCESS_REASONS, accessReasons());
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
-  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration(storage.objects).catch(async (error: unknown) => {
-    await closeData();
-    throw new SettingError(error instanceof Error ? error.message : String(error));
-  }));
+  if (loaded.some(uses)) {
+    const kept = await database.collaboration(storage.objects).catch(async (error: unknown) => {
+      await closeData();
+      throw new SettingError(error instanceof Error ? error.message : String(error));
+    });
+    // The changes it keeps are counted and timed for the metrics (N7), and nothing else of it changes.
+    bindings.bind(COLLABORATION_STORAGE, { ...kept, database: collaborationChanges(metrics, kept.database) });
+  }
   // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
   // organization as its owner. Any other setting brings accounts, which provide who is asking.
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
@@ -447,6 +451,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Every request and upgrade, the Univer Server SDK's among them, is given its id, counted and written to the log
   // once answered (N7); WebSocket connections are counted while they are open.
   const sockets = socketCounter(gauges.sockets);
+  const rooms = collaborationRooms(metrics);
   observeRequests(app.server, {
     routeOf: (request: Routed) => request[ROUTE] ?? (collaborationOf(request.url ?? "/") ? "/universer-api/*" : "unmatched"),
     started: () => gauges.inFlight.inc(),
@@ -457,7 +462,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
       const level = end.status >= 500 || end.status === 0 ? "warn" : end.route.startsWith("/workspace-api/health/") ? "debug" : "info";
       log[level]("request", { requestId: end.requestId, method: end.method, route: end.route, status: end.status, ms: Math.round(end.seconds * 1000) });
     },
-    upgraded: (request, socket) => sockets.opened(collaborationOf(request.url ?? "/") ? "collaboration" : request.url?.startsWith(API) ? "live" : "other", socket),
+    upgraded(request, socket) {
+      const collaboration = collaborationOf(request.url ?? "/");
+      sockets.opened(collaboration ? "collaboration" : request.url?.startsWith(API) ? "live" : "other", socket);
+      // Each editor's WebSocket names its document (N4): the rooms of this process, counted (N7).
+      if (collaboration) rooms.opened(collaboration.unit, socket);
+    },
   });
   // A browser may open a TCP connection before it chooses a resource. Node's HTTP
   // keep-alive cleanup starts only after a request and can leave that connection open.

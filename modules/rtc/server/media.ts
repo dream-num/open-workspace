@@ -8,8 +8,9 @@ import {
   type ConsumerDescription, type OwnMedia, type SignalingChange, type SignalingError, type SignalingRefusal, type SignalingSnapshot, type TransportDescription,
 } from "@open-workspace/core/call-signaling";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { MEDIA_RPC, type MediaConsumer, type MediaLease, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
+import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { CallMembership, RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
@@ -560,7 +561,81 @@ export function createCallMedia({ repository, configuration, permissions, events
   }
   let pumping: Promise<void> | undefined;
 
+  /*
+   * Exits to a recorder (R5; RTC-038), for the recording module through CALL_EXITS. They are not rows here: an exit
+   * lives within its producer and its room, which these rows already own, and the recording module keeps the intent
+   * and the operation of each. A request names the workspace's own track id; the producer's handle never leaves this
+   * module, and the media service checks the target again.
+   */
+  const exitFailure = (error: unknown): unknown => {
+    if (!(error instanceof MediaServiceError)) return error;
+    switch (error.code) {
+      case "forbidden": return new WorkspaceError("forbidden", "The media service does not send tracks to that address.");
+      case "not_found": return new WorkspaceError("not_found", "That track or its room is gone.");
+      case "stale_epoch": case "conflict": return new WorkspaceError("conflict", "The call's media changed. Read its tracks again.");
+      default: return new WorkspaceError("unavailable", "The media service cannot be reached right now.");
+    }
+  };
+  async function exitClient() {
+    const client = await service();
+    if (!client) throw new WorkspaceError("not_configured", "This workspace has no media service, so calls have no media to record.");
+    return client;
+  }
+  const exits: CallExits = {
+    async tracks(workspace, callId) {
+      if (!await service()) return undefined;
+      const call = await repository.call(workspace, callId);
+      if (!call) return { over: true, mediaEpoch: 0, ready: false, encryption: "transport", tracks: [] };
+      const binding = await repository.binding(workspace, callId);
+      const people = new Map((await repository.participants(workspace, callId)).map((participant) => [participant.id, participant]));
+      const tracks = (await repository.openMediaObjects(workspace, callId))
+        .filter((object) => object.kind === "producer" && visible(object) && object.mediaEpoch === call.mediaEpoch && object.source)
+        .map((object) => {
+          const person = people.get(object.participant);
+          return { id: object.id, participant: object.participant, user: { id: person?.user ?? "", name: person?.name ?? "" }, endpoint: object.endpoint,
+            source: object.source!, kind: kindOfSource(object.source!), paused: object.state === "paused", mediaEpoch: object.mediaEpoch };
+        });
+      // DTLS-SRTP protects media in transit, and the media service reads it: that is what makes server recording possible (RTC-035).
+      return { over: callOver(call.state), mediaEpoch: call.mediaEpoch, ready: binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, encryption: "transport", tracks };
+    },
+    async open(workspace, callId, exit) {
+      const client = await exitClient();
+      const object = await repository.mediaObject(workspace, exit.track);
+      if (!object || object.call !== callId || object.kind !== "producer" || !visible(object) || object.mediaEpoch !== exit.mediaEpoch || !object.handle) {
+        throw new WorkspaceError("not_found", "That track is no longer published in this call.");
+      }
+      try {
+        const made = await client.settled("exit.create", { callId, epoch: exit.mediaEpoch, endpointId: exit.recorder, operationId: exit.operationId,
+          producerHandle: object.handle, target: exit.target, ...(exit.srtp ? { srtp: exit.srtp } : {}) });
+        return { exit: made.exitHandle, kind: made.kind, rtpParameters: made.rtpParameters };
+      } catch (error) { throw exitFailure(error); }
+    },
+    async resume(workspace, callId, recorder, epoch, exit) {
+      try { await (await exitClient()).call("exit.resume", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) { throw exitFailure(error); }
+    },
+    async close(workspace, callId, recorder, epoch, exit) {
+      try { await (await exitClient()).call("exit.close", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) {
+        // Closing what is gone already is done.
+        if (error instanceof MediaServiceError && (error.code === "not_found" || error.code === "stale_epoch")) return;
+        throw exitFailure(error);
+      }
+    },
+    async renew(_workspace, callId, recorder, epoch, seconds) {
+      try {
+        const answer = await (await exitClient()).call("lease.renew", { seconds, rooms: [{ callId, epoch, endpoints: [recorder] }] });
+        return answer.missing.length === 0;
+      } catch (error) { throw exitFailure(error); }
+    },
+    watch(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async exitAddresses() {
+      const client = await service();
+      if (!client) return undefined;
+      try { return (await client.call("node.describe", {})).exits?.addresses; } catch (error) { throw exitFailure(error); }
+    },
+  };
+
   return {
+    exits,
     onChange(listener: (workspace: string, call: string) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     reconcile, apply,
     /** Starts reading what the media service reports. */

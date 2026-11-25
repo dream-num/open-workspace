@@ -78,6 +78,12 @@ export interface Config {
    * and, on PostgreSQL, the blocks of sheets in the same store.
    */
   storage: StorageSettings;
+  /**
+   * The bus between a cluster's machines (N3, decision 0017): `memory`, the default, keeps it in this process, which is
+   * all one machine needs; `redis` speaks the Redis protocol to the Valkey every machine shares, standalone or in
+   * cluster mode, at the addresses WORKSPACE_BUS gives. They may hold a password: never printed.
+   */
+  bus: BusSettings;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
@@ -136,6 +142,27 @@ export function journalOf(value: string | undefined): JournalSettings | undefine
 }
 
 /** An S3-compatible object store. The secret key is never printed. */
+export type BusSettings = { kind: "memory" } | { kind: "redis"; urls: string[] };
+
+/**
+ * WORKSPACE_BUS, read: `memory`, or one or more `redis://` or `rediss://` addresses separated by commas, several when
+ * they are nodes of one Valkey cluster that the first to answer describes. The value is never repeated in a message,
+ * since an address may hold a password.
+ */
+export function busOf(value: string | undefined): BusSettings {
+  const given = value?.trim();
+  if (!given || given === "memory") return { kind: "memory" };
+  const urls = given.split(",").map((url) => url.trim()).filter(Boolean);
+  for (const url of urls) {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new Error("WORKSPACE_BUS is neither memory nor a list of redis:// or rediss:// addresses separated by commas."); }
+    if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:" || !parsed.hostname) {
+      throw new Error("WORKSPACE_BUS takes memory, or redis:// or rediss:// addresses with a host, separated by commas, such as redis://valkey:6379.");
+    }
+  }
+  return { kind: "redis", urls };
+}
+
 export interface S3Settings {
   /** The store's address, such as http://seaweedfs:8333; none for Amazon S3 itself. */
   endpoint: string | undefined;
@@ -238,6 +265,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     databasePool: Math.max(2, Number(env.WORKSPACE_DATABASE_POOL?.trim() || 10) || 10),
     databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
     storage: storageOf(env, deploymentFile),
+    bus: busOf(env.WORKSPACE_BUS),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),

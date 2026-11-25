@@ -18,6 +18,7 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { HANDOVERS } from "@open-workspace/server-core/handovers";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -30,6 +31,7 @@ import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections
 import { startConnectors, type Connectors } from "./connectors.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
+import { flowHandover } from "./handover.ts";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startDrafts } from "./draft.ts";
 import { startDurable } from "./durable.ts";
@@ -206,7 +208,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -285,6 +287,8 @@ export const automation: ServerModule = {
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
     const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
+    services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
     const drafts = startDrafts({ models: services.find(MODELS), registry, events: () => events.definitions(), blocked: settings.blocked, allowed: settings.allowed, limits: settings.limits, verify: (asking, definition) => flows.verify(asking, definition) });
 

@@ -7,6 +7,7 @@ import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { flowDslVersion } from "@open-workspace/automation-server/flows";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
 /*
@@ -14,11 +15,13 @@ import { accountsServer, bearer, type Headers } from "./testing.ts";
  * through HTTP and MCP, on SQLite and on PostgreSQL.
  *
  * EAT-04: the three revocations of ENT-012, one after the other, against lists, search, a direct link, the content and
- *         its download, and the person's app; their other files and organizations stay as they were.
+ *         its download, and the person's app; their other files and organizations stay as they were; an export they left
+ *         waiting in the queue is cancelled when they are suspended.
  * EAT-07: a browser's files moved to the server, broken off, run again and run a third time, proved by drive.move.verify.
  * EAT-10: the company's provider sends a back-channel logout: the person's sessions end and their apps' tokens are refused.
- * EAT-11: a leaver's files and last-manager places are handed to a successor in one step; links and shares stay; the
- *         audit lists each file.
+ * EAT-11: a leaver's files and last-manager places, their Sites and their flows, are handed to a successor in one step;
+ *         links and shares stay; the audit lists each file; a flow that ran as the leaver is off until the successor
+ *         turns it on.
  * ENT-011: a session lasts no longer than its organization's maximum. ENT-013: downloads are in the audit.
  * ENT-015: the audit filtered by a period, a person, a file and a kind, and exported.
  */
@@ -144,7 +147,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await call("PUT", routes.sessionWorkspace, { workspace: "elsewhere" }, grace)).status, 200);
     const elsewhere = await upload(grace, "Elsewhere plan.txt", "Plan");
     assert.equal((await call("PUT", routes.sessionWorkspace, { workspace: "default" }, grace)).status, 200);
+    // An export of hers waits in the queue (the worker is off here), as conversions and exports do on a busy server.
+    // Made empty: a sheet with rows is written by a task, which the worker, off here, would never run.
+    const sheet = await capability("office.document.create", { kind: "sheet", name: "Grace's forecast" }, grace);
+    assert.equal(sheet.status, 200, JSON.stringify(sheet.body));
+    const queued = await capability("office.document.export", { id: sheet.body.id }, grace);
+    assert.ok([200, 202].includes(queued.status), JSON.stringify(queued.body));
+    assert.equal((await database.work.tasks.get(queued.body.id))?.state, "queued");
     assert.equal((await capability("organization.member.update", { userId: "grace", state: "suspended" }, hedy)).status, 200);
+    // What she left waiting is cancelled, not left to be refused at its turn.
+    const deadline = Date.now() + 5_000;
+    while ((await database.work.tasks.get(queued.body.id))?.state !== "cancelled" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal((await database.work.tasks.get(queued.body.id))?.state, "cancelled");
     for (const file of [notes, mine]) {
       assert.notEqual((await call("GET", routes.fileContent(file.id), undefined, grace)).status, 200, file.name);
       assert.equal((await tool("drive.file.read", { id: file.id }, graces.headers)).refused, true, file.name);
@@ -273,6 +287,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const research = (await capability(teamDriveOperations.create.id, { name: "Research" }, ada)).body as TeamDrive;
     // Research has a second manager, so Ada is not its last one.
     assert.equal((await capability(teamDriveOperations.addMember.id, { id: research.id, userId: "bob", role: "manager" }, ada)).status, 200);
+    // Her Site, whose published site Bob sees; a flow kept as a file, off; and a flow of one step, on, running as her.
+    const site = await capability("sites.project.create", { name: "Team page" }, ada);
+    assert.equal(site.status, 200, JSON.stringify(site.body));
+    assert.equal((await capability("sites.access.grant", { site: site.body.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada)).status, 200);
+    const drafted = await capability("automation.flow.create", { definition: { document: { dsl: flowDslVersion, namespace: "default", name: "weekly", version: "1.0.0" }, do: [{ note: { set: { count: 1 } } }] } }, ada);
+    assert.equal(drafted.status, 200, JSON.stringify(drafted.body));
+    const single = await capability("automation.flow.create", { name: "List on new files", starter: { event: "files.file.created" }, step: { capability: "drive.file.list", input: {} } }, ada);
+    assert.equal(single.status, 200, JSON.stringify(single.body));
+    assert.equal(single.body.enabled, true);
+    // Both flows are files of her My Drive, as Sites are.
+    const mine = [plans.id, launch.id, minutes.id, site.body.id as string, drafted.body.id as string, single.body.id as string].sort();
 
     // Ada leaves; Hedy hands everything of hers to Grace.
     assert.equal((await capability("organization.member.remove", { userId: "ada" }, hedy)).status, 200);
@@ -281,9 +306,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("drive.admin.owner.transfer", { from: "ada", to: "nobody" }, hedy)).status, 400);
     const handed = await capability("drive.admin.owner.transfer", { from: "ada", to: "grace" }, hedy);
     assert.equal(handed.status, 200, JSON.stringify(handed.body));
-    assert.deepEqual(handed.body.files.map((file: { id: string }) => file.id).sort(), [plans.id, launch.id, minutes.id].sort());
+    assert.deepEqual(handed.body.files.map((file: { id: string }) => file.id).sort(), mine);
     assert.deepEqual(handed.body.drives.map((drive: { id: string }) => drive.id), [finance.id]);
     assert.deepEqual(handed.body.kept, []);
+    // Her flows are Grace's in the same step; the one that ran as Ada is off until Grace turns it on as herself.
+    assert.deepEqual(handed.body.more.map((item: { module: string; kind: string; id: string }) => [item.module, item.kind, item.id]).sort(),
+      [["automation", "flow", drafted.body.id], ["automation", "flow", single.body.id]].sort());
+    const flows = (await capability("automation.flow.list", {}, grace)).body as { id: string; owner: { id: string }; enabled: boolean }[];
+    assert.deepEqual(flows.filter((flow) => flow.id === single.body.id).map((flow) => [flow.owner.id, flow.enabled]), [["grace", false]]);
+    const kept = (await capability("automation.flow.get", { id: drafted.body.id }, grace)).body as { owner: { id: string }; enabled: boolean };
+    assert.deepEqual([kept.owner.id, kept.enabled], ["grace", false]);
+    const transferred = (await capability("admin.event.list", { type: "automation.flow.transferred", limit: 10 }, hedy)).body as { data: { id: string; from: string; to: string } }[];
+    assert.deepEqual(transferred.map((event) => [event.data.from, event.data.to]), [["ada", "grace"], ["ada", "grace"]]);
+    // Her Site is Grace's to manage, and Bob still sees its published site.
+    const sharing = (await capability("sites.access.get", { site: site.body.id }, grace)).body as { owner: string; grants: { subject: { id: string }; role: string }[] };
+    assert.deepEqual([sharing.owner, sharing.grants.map((grant) => `${grant.subject.id} ${grant.role}`)], ["grace", ["bob viewer"]]);
 
     // Grace opens Ada's old links; the share Ada made stays, now from Grace; Bob's own file is still Bob's.
     for (const file of [plans, launch, minutes]) {
@@ -301,7 +338,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // The audit lists each file handed over, whose it was and whose it became.
     const records = (await capability("admin.audit.list", { capability: "drive.admin.file.transfer" }, hedy)).body as { actor: { id: string }; operation: { resource: { id: string }; handover: { from: string; to: string } } }[];
-    assert.deepEqual(records.map((record) => record.operation.resource.id).sort(), [plans.id, launch.id, minutes.id].sort());
+    assert.deepEqual(records.map((record) => record.operation.resource.id).sort(), mine);
     assert.ok(records.every((record) => record.actor.id === "hedy" && record.operation.handover.from === "ada" && record.operation.handover.to === "grace"));
     assert.equal((await capability("admin.audit.list", { resource: launch.id, kind: "drive.admin." }, hedy)).body.length, 1);
 
@@ -310,7 +347,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const hedys = await app("Hedy's console", hedy, "read write administer");
     const again = await tool("drive.admin.owner.transfer", { from: "ada", to: "grace" }, hedys.headers);
     assert.equal(again.refused, false, JSON.stringify(again.body));
-    assert.deepEqual([again.body.files, again.body.drives], [[], []]);
+    assert.deepEqual([again.body.files, again.body.drives, again.body.more], [[], [], []]);
   });
 
   test(`EAT-10 on ${where}: the provider's back-channel logout ends the person's sessions and their apps' tokens`, async (context) => {

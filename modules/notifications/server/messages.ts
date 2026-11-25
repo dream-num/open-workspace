@@ -12,4 +12,6 @@ export default {
   "notifications.call.missedAt": "{time}",
   "notifications.test.title": "Test notification",
   "notifications.test.body": "Sent {time}. This device is set up when it shows here.",
+  "notifications.mail.open": "Open it: {link}",
+  "notifications.mail.footer": "You get this mail because the workspace tells you about it. Change what you are told under Notifications in the workspace.",
 } satisfies Record<string, string>;

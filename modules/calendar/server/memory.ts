@@ -1,4 +1,4 @@
-import type { BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, CalendarRepository, EventRecord } from "./repository.ts";
+import { inviteesOf, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarRecord, type CalendarRepository, type EventRecord } from "./repository.ts";
 
 /* Calendars, events and business calendars in memory: the repository's second implementation, for tests. */
 export function memoryCalendar(): CalendarRepository {
@@ -24,7 +24,7 @@ export function memoryCalendar(): CalendarRepository {
       return [...state.events.values()].filter((event) => event.workspace === workspace && calendars.includes(event.calendar) && overlaps(event, from, to)).map(copy);
     },
     async invitations(workspace, person, from, to) {
-      return [...state.events.values()].filter((event) => event.workspace === workspace && event.attendees.includes(person) && overlaps(event, from, to)).map(copy);
+      return [...state.events.values()].filter((event) => event.workspace === workspace && inviteesOf(event).includes(person) && overlaps(event, from, to)).map(copy);
     },
     async event(workspace, id) { const found = state.events.get(key(workspace, id)); return found && copy(found); },
     async eventByUid(workspace, calendar, uid) {

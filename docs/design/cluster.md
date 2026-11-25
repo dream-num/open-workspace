@@ -29,7 +29,7 @@ npx @open-workspace/server
 - `open-workspace add media` (or `recorder`, `speech`, `chat`) installs that optional service's package and runs it beside the workspace, joined to it by the same mechanism as a second machine, with a token the command makes and spends itself.
 - `open-workspace upgrade` installs the newer version and restarts; `open-workspace license set` adds a deployment's Univer license, without which the free tier's limits apply.
 - The container image is published too, for machines without Node: `docker run -p 3010:3010 -v workspace:/data <image>`, and `docker compose --profile media up` with the optional services.
-- When one machine is no longer enough, `open-workspace cluster enable --database postgres://… --bus redis://… --objects s3://…` moves SQLite to PostgreSQL (the move exists: `pnpm db:move`) and the bytes to the object store, and makes this machine the cluster's first; tokens bring the next ones.
+- When one machine is no longer enough, `open-workspace cluster enable --database postgres://… --bus redis://… --objects s3://…` moves SQLite to PostgreSQL (the move exists: `pnpm db:move`) and the bytes to the object store, and makes this machine the cluster's first; tokens bring the next ones. It runs with the server stopped, and `--check` only checks the stores; the capability `workspace.cluster.enable` asks the running server instead, which checks at once and moves as it next starts, before it opens anything. The settings of the stores go into the node file, beneath the environment, which must not set other stores itself. The Univer Server SDK's collaborative documents kept on the machine still stop the move, as they stop `pnpm db:move`.
 
 ## 3. Roles
 

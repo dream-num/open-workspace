@@ -91,6 +91,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_workingday_add", "calendar_workinghours_save",
     "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
+    // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
+    "calendar_event_respond",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
     // To-dos, shown as Tasks beside the calendar: lists, to-dos and their pending, planned blocks, steps and assigning (L2).
     "todos_list_list", "todos_list_create", "todos_list_update", "todos_list_delete", "todos_list_access", "todos_list_share", "todos_list_unshare",
@@ -110,12 +112,18 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
-    // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP (E3); finishing a sign-in is the
-    // callback's alone. The fixture points Google's and Microsoft's addresses at the tests' stand-in.
-    "mail_account_list", "mail_account_connect", "mail_account_imap_add", "mail_account_shared_add", "mail_account_remove", "mailfixture_provider_point",
+    // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
+    // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
+    // fixture points Google's and Microsoft's addresses at the tests' stand-in.
+    "mail_account_list", "mail_account_connect", "mail_account_imap_add", "mail_account_imap_connect", "mail_account_shared_add", "mail_account_shared_find",
+    "mail_account_remove", "mailfixture_provider_point",
     // A message as an .eml, an attached one opened in place, remote pictures fetched by the workspace, each recipient's
     // delivery and who may open a sheet put in a message (E4); the Admin search of deliveries is administration.
     "mail_message_original_get", "mail_attachment_preview", "mail_remote_get", "mail_delivery_get", "mail_card_check",
+    // Drafts kept in the mailbox's Drafts, folders and labels with their counts, Archive, Delete and Move to Inbox, and
+    // an inbox kept watched for new mail (E2's second part).
+    "mail_draft_save", "mail_draft_get", "mail_draft_send", "mail_draft_discard", "mail_folder_list", "mail_label_create", "mail_label_rename",
+    "mail_label_delete", "mail_message_label", "mail_message_move", "mail_mailbox_watch",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -127,7 +135,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
-    "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
+    "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",

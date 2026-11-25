@@ -1,7 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
-  OutgoingMessage, RecipientOutcome, SendOutcome,
+  DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
+  MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import { sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
@@ -34,9 +34,11 @@ const STALWART = "urn:stalwart:jmap";
 /** What Stalwart can do, as the workspace uses it (MAIL-001). Delivery status and push come with E4 and K2. */
 export const stalwartAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: true, serverSearch: true, push: true, original: true, manageAccounts: true,
+  drafts: true, labels: true, archive: true, trash: true, counts: true,
 };
 
 type Invocation = [string, Record<string, unknown>, string];
+interface JmapMailbox { id: string; name: string; role?: string | null; totalEmails?: number; unreadEmails?: number }
 interface Session {
   apiUrl: string;
   accountId: string;
@@ -49,7 +51,7 @@ interface Session {
 type Fetch = typeof fetch;
 
 /** The properties a list shows, and the ones reading a message adds. */
-const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment"];
+const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment", "mailboxIds"];
 const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues"];
 interface JmapAddress { email: string; name?: string | null }
 interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null; language?: string[] | null }
@@ -75,6 +77,45 @@ export function deliveryOf(entry: JmapDelivery | undefined, local: boolean): { s
   if (entry.delivered === "queued") return { status: "queued" };
   if (entry.delivered === "yes") return { status: local ? "delivered" : "accepted" };
   return { status: "accepted" };
+}
+
+/**
+ * One recipient of a message in Stalwart's queue (`x:QueuedMessage`, its Community edition's management object; the
+ * delivery history, `x:Trace`, is its Enterprise edition's). A status is a variant, named by `@type`.
+ */
+interface QueuedRecipient {
+  retryCount?: number;
+  retryDue?: string;
+  status?: string | {
+    "@type"?: string; responseHostname?: string | null; responseCode?: number | null; responseEnhanced?: string | null; responseMessage?: string | null;
+    errorType?: string; errorMessage?: string | null;
+  };
+}
+interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; recipients?: Record<string, QueuedRecipient> }
+/** How long after a submission its message may appear in the queue, to join the two by sender, recipients and time. */
+const QUEUE_WINDOW_MS = 15 * 60_000;
+
+/**
+ * What Stalwart's queue says of each recipient of one message (MAIL-031): the tries, the next one, the server that
+ * answered, and a state where it is surer than the submission's (a completed delivery, a temporary or permanent
+ * failure). A recipient still only scheduled keeps the submission's state.
+ */
+export function queuedDeliveryOf(entry: QueuedMessage, recipient: string, local: boolean): Omit<ReportedDelivery, "recipient" | "status"> & { status?: DeliveryStatus } {
+  const found = Object.entries(entry.recipients ?? {}).find(([address]) => address.toLowerCase() === recipient)?.[1];
+  if (!found) return {};
+  const variant = typeof found.status === "string" ? { "@type": found.status } : found.status ?? {};
+  const kind = variant["@type"] ?? "Scheduled";
+  const answer = [variant.responseCode, variant.responseEnhanced, variant.responseMessage].filter((part) => part !== undefined && part !== null && part !== "").join(" ").trim();
+  const reason = answer || variant.errorMessage?.trim() || variant.errorType;
+  const next = Date.parse(found.retryDue ?? "");
+  const base = {
+    queue: entry.id, ...(typeof found.retryCount === "number" ? { tries: found.retryCount } : {}),
+    ...(variant.responseHostname ? { host: variant.responseHostname } : {}),
+  };
+  if (kind === "Completed") return { ...base, status: local ? "delivered" : "accepted" };
+  if (kind === "PermanentFailure") return { ...base, status: "bounced", ...(reason ? { reason } : {}) };
+  if (kind === "TemporaryFailure") return { ...base, status: "retrying", ...(reason ? { reason } : {}), ...(Number.isFinite(next) ? { nextAt: next } : {}) };
+  return { ...base, ...(Number.isFinite(next) ? { nextAt: next } : {}) };
 }
 
 /** A Message-ID as JMAP keeps it: without its angle brackets. */
@@ -165,31 +206,62 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   type Reached = Awaited<ReturnType<typeof reach>>;
   const jmap = (where: Reached, methodCalls: Invocation[], using: string[] = [MAIL]) => call(as(where.login), where.session.apiUrl, using, methodCalls);
 
-  /** The folders of an account by their roles, and the roles by the folders. */
+  /**
+   * The folders of an account by their roles, the roles by the folders, and its labels: the mailboxes without a role,
+   * which a message may be in beside its folder, as Gmail's labels are (E2).
+   */
   async function folders(where: Reached, accountId = where.accountId) {
-    const list = (result(await jmap(where, [["Mailbox/get", { accountId, ids: null, properties: ["id", "name", "role"] }, "m"]]), "m").list ?? []) as { id: string; role?: string | null }[];
+    const list = (result(await jmap(where, [["Mailbox/get", { accountId, ids: null, properties: ["id", "name", "role", "totalEmails", "unreadEmails"] }, "m"]]), "m").list ?? []) as JmapMailbox[];
     const byRole = (role: string) => list.find((box) => box.role === role)?.id;
-    return { inbox: byRole("inbox"), drafts: byRole("drafts"), sent: byRole("sent"), roleOf: (id: string) => list.find((box) => box.id === id)?.role ?? undefined };
+    const labels = list.filter((box) => !box.role);
+    return {
+      list, labels, inbox: byRole("inbox"), drafts: byRole("drafts"), sent: byRole("sent"), trash: byRole("trash"), junk: byRole("junk"), archive: byRole("archive"),
+      roleOf: (id: string) => list.find((box) => box.id === id)?.role ?? undefined, isLabel: (id: string) => labels.some((box) => box.id === id),
+    };
   }
+  type Folders = Awaited<ReturnType<typeof folders>>;
+  /** Where an archived message is kept when it is in no other mailbox: JMAP keeps none outside every mailbox. */
+  async function archiveOf(where: Reached, found: Folders) {
+    if (found.archive) return found.archive;
+    const made = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, create: { archive: { name: "Archive", role: "archive", parentId: null } } }, "a"]]), "a") as
+      { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
+    const id = made.created?.archive?.id;
+    if (!id) throw unavailable(`The mail server would not make an Archive folder: ${made.notCreated?.archive?.description ?? made.notCreated?.archive?.type ?? "no answer"}.`);
+    return id;
+  }
+  /** The messages named, with the mailboxes each is in; one the account does not hold is not_found. */
+  async function memberships(where: Reached, ids: string[]) {
+    const answer = result(await jmap(where, [["Email/get", { accountId: where.accountId, ids, properties: ["id", "mailboxIds", "keywords"] }, "e"]]), "e") as { list: JmapEmail[]; notFound?: string[] };
+    if (answer.notFound?.length) throw new WorkspaceError("not_found", `The mailbox has no message ${answer.notFound.join(", ")}.`);
+    return answer.list;
+  }
+  async function update(where: Reached, patches: Record<string, Record<string, unknown>>) {
+    if (!Object.keys(patches).length) return;
+    const answer = result(await jmap(where, [["Email/set", { accountId: where.accountId, update: patches }, "u"]]), "u") as { notUpdated?: Record<string, { type: string; description?: string }> };
+    const missing = Object.entries(answer.notUpdated ?? {});
+    if (missing.length) throw unavailable(`The mail server would not change ${missing.map(([id, why]) => `${id} (${why.description ?? why.type})`).join(", ")}.`);
+  }
+  const labelOf = (box: JmapMailbox): MailLabel => ({ id: box.id, name: box.name, total: box.totalEmails ?? 0, unread: box.unreadEmails ?? 0 });
 
-  const summary = (email: JmapEmail): MailSummary => ({
+  const summary = (email: JmapEmail, isLabel?: (id: string) => boolean): MailSummary => ({
     id: email.id, ...(email.messageId?.[0] ? { messageId: email.messageId[0] } : {}), from: emails(email.from)[0] ?? "", to: emails(email.to),
     subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), ...(sentDateOfJmap(email.sentAt) ? { sent: sentDateOfJmap(email.sentAt) } : {}),
     preview: email.preview ?? "", unread: !email.keywords?.$seen,
     ...(email.threadId ? { threadId: email.threadId } : {}), hasAttachment: Boolean(email.hasAttachment),
+    ...(isLabel ? { labels: Object.keys(email.mailboxIds ?? {}).filter((id) => email.mailboxIds![id] && isLabel(id)) } : {}),
   });
-  function message(email: JmapEmail, roleOf: (id: string) => string | undefined): MailMessage {
+  function message(email: JmapEmail, roleOf: (id: string) => string | undefined, isLabel?: (id: string) => boolean): MailMessage {
     const text = (email.textBody ?? []).map((part) => {
       const value = part.partId ? email.bodyValues?.[part.partId]?.value ?? "" : "";
       return part.type === "text/html" ? textOfHtml(value) : value;
     }).join("\n");
     // E4: the HTML as it is, which the service cleans before it leaves the server (MAIL-060).
     const html = (email.htmlBody ?? []).filter((part) => part.type === "text/html" && part.partId).map((part) => email.bodyValues?.[part.partId!]?.value ?? "").join("\n");
-    const known = new Set<MailFolder>(["inbox", "sent", "drafts"]);
+    const known = new Set<MailFolder>(["inbox", "sent", "drafts", "trash"]);
     // The languages its text parts declare, as JMAP gives each part's Content-Language (G7).
     const language = [...new Set((email.textBody ?? []).flatMap((part) => part.language ?? []))];
     return {
-      ...summary(email), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
+      ...summary(email, isLabel), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
       attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({
         blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0,
         ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
@@ -249,6 +321,31 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   /** Management, as the instance's administrator. */
   const admin = (methodCalls: Invocation[]) => call(connection.user, "/jmap/", [STALWART], methodCalls);
 
+  /**
+   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). The queue names no
+   * Message-ID, so a submission is joined to it by its envelope: the same sender, recipients among the submission's,
+   * and made within QUEUE_WINDOW_MS of it; two such entries are left alone rather than guessed between. Nothing when
+   * the instance's administrator may not read the queue or its release has none.
+   */
+  async function queueEntryOf(sender: string, recipients: string[], sentAt: number): Promise<QueuedMessage | undefined> {
+    try {
+      const responses = await admin([
+        ["x:QueuedMessage/query", { filter: { returnPath: sender }, limit: 50 }, "q"],
+        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "recipients"] }, "g"],
+      ]);
+      const wanted = new Set(recipients);
+      const found = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => {
+        const created = Date.parse(entry.createdAt ?? "");
+        const queued = Object.keys(entry.recipients ?? {}).map((address) => address.toLowerCase());
+        return (entry.returnPath ?? sender).toLowerCase() === sender && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
+          && queued.length > 0 && queued.every((address) => wanted.has(address));
+      });
+      return found.length === 1 ? found[0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The instance's accounts as the administrator sees them: people and groups. */
   async function registry() {
     return result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
@@ -274,24 +371,29 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     /** Email/query with every condition given together, within a folder or the whole mailbox (MAIL-027). */
     async search(access: MailboxAccess, query: MailSearch): Promise<MailPage> {
       const where = await reach(access);
-      const folder = query.folder ?? "inbox";
-      const box = folder === "all" ? undefined : (await folders(where))[folder];
+      const folder = query.label ? "all" : query.folder ?? "inbox";
+      const found = await folders(where);
+      if (query.label && !found.isLabel(query.label)) throw new WorkspaceError("not_found", `The mailbox has no label ${query.label}. mail.folder.list names its labels.`);
+      const box = query.label ?? (folder === "all" ? undefined : found[folder]);
       if (folder !== "all" && !box) return { messages: [], total: 0, position: 0 };
-      const filter: Record<string, unknown> = {
+      const condition: Record<string, unknown> = {
         ...(box ? { inMailbox: box } : {}),
         ...Object.fromEntries((["from", "to", "subject", "body", "text"] as const).filter((key) => query[key]?.trim()).map((key) => [key, query[key]!.trim()])),
         ...(query.after !== undefined ? { after: new Date(query.after).toISOString() } : {}),
         ...(query.before !== undefined ? { before: new Date(query.before).toISOString() } : {}),
         ...(query.hasAttachment !== undefined ? { hasAttachment: query.hasAttachment } : {}),
       };
+      // Everywhere but the Trash, what was deleted is left out, and spam from All Mail and labels, as Gmail does.
+      const away = folder === "trash" ? [] : [found.trash, found.junk].filter((id): id is string => Boolean(id));
+      const filter = away.length ? { operator: "AND", conditions: [condition, { operator: "NOT", conditions: away.map((id) => ({ inMailbox: id })) }] } : condition;
       const position = query.position ?? 0;
       const responses = await jmap(where, [
         ["Email/query", { accountId: where.accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], position, limit: query.limit, calculateTotal: true }, "q"],
         ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: SUMMARY }, "g"],
       ]);
-      const found = result(responses, "q", "Email/query") as { total?: number; position?: number };
       const list = result(responses, "g", "Email/get").list as JmapEmail[];
-      return { messages: list.map(summary), total: found.total ?? list.length, position: found.position ?? position };
+      const answered = result(responses, "q", "Email/query") as { total?: number; position?: number };
+      return { messages: list.map((email) => summary(email, found.isLabel)), total: answered.total ?? list.length, position: answered.position ?? position };
     },
     /** The conversation of a message, oldest first, with each message's text and files. */
     async thread(access: MailboxAccess, id: string): Promise<MailThread | undefined> {
@@ -303,8 +405,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         ["Thread/get", { accountId: where.accountId, ids: [threadId] }, "t"],
         ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "t", name: "Thread/get", path: "/list/*/emailIds" }, properties: FULL, fetchTextBodyValues: true, fetchHTMLBodyValues: true }, "g"],
       ]);
-      const { roleOf } = await folders(where);
-      const messages = (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => message(email, roleOf)).sort((left, right) => left.receivedAt - right.receivedAt);
+      const { roleOf, isLabel } = await folders(where);
+      const messages = (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => message(email, roleOf, isLabel)).sort((left, right) => left.receivedAt - right.receivedAt);
       if (!messages.length) return undefined;
       return { id: threadId, subject: messages[0].subject, messages };
     },
@@ -314,6 +416,141 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const answer = result(responses, "u", "Email/set") as { notUpdated?: Record<string, { type: string }> };
       const missing = Object.keys(answer.notUpdated ?? {});
       if (missing.length) throw new WorkspaceError("not_found", `The mailbox has no message ${missing.join(", ")}.`);
+    },
+    /** E2: each folder with how many messages it holds and how many are unread (RFC 8621's Mailbox counts), and the labels. */
+    async folders(access: MailboxAccess): Promise<MailFolderList> {
+      const found = await folders(await reach(access));
+      const count = (folder: "inbox" | "sent" | "drafts" | "trash") => {
+        const box = found.list.find((entry) => entry.id === found[folder]);
+        return box ? [{ folder, total: box.totalEmails ?? 0, unread: box.unreadEmails ?? 0 }] : [];
+      };
+      return {
+        folders: [...count("inbox"), ...count("sent"), ...count("drafts"), ...count("trash")],
+        labels: found.labels.map(labelOf).sort((left, right) => left.name.localeCompare(right.name)),
+      };
+    },
+    /** E2: a label, as a mailbox without a role; one of the same name there already is a conflict, as at Gmail. */
+    async createLabel(access: MailboxAccess, name: string): Promise<MailLabel> {
+      const where = await reach(access);
+      const found = await folders(where);
+      if (found.list.some((box) => box.name.toLowerCase() === name.toLowerCase())) throw new WorkspaceError("conflict", `The mailbox has a label or folder named ${name} already.`);
+      const made = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, create: { label: { name, parentId: null } } }, "l"]]), "l") as
+        { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
+      const id = made.created?.label?.id;
+      if (!id) throw unavailable(`The mail server would not make the label: ${made.notCreated?.label?.description ?? made.notCreated?.label?.type ?? "no answer"}.`);
+      return { id, name, total: 0, unread: 0 };
+    },
+    async renameLabel(access: MailboxAccess, label: string, name: string): Promise<MailLabel> {
+      const where = await reach(access);
+      const found = await folders(where);
+      const box = found.labels.find((entry) => entry.id === label);
+      if (!box) throw new WorkspaceError("not_found", `The mailbox has no label ${label}.`);
+      if (found.list.some((entry) => entry.id !== label && entry.name.toLowerCase() === name.toLowerCase())) throw new WorkspaceError("conflict", `The mailbox has a label or folder named ${name} already.`);
+      const answer = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, update: { [label]: { name } } }, "l"]]), "l") as { notUpdated?: Record<string, { type: string; description?: string }> };
+      if (answer.notUpdated?.[label]) throw unavailable(`The mail server would not rename the label: ${answer.notUpdated[label].description ?? answer.notUpdated[label].type}.`);
+      return labelOf({ ...box, name });
+    },
+    /**
+     * E2: deletes a label. Its messages lose it and stay in All Mail, as at Gmail: one it was the only mailbox of goes
+     * to the Archive folder first, since JMAP keeps no message outside every mailbox.
+     */
+    async deleteLabel(access: MailboxAccess, label: string) {
+      const where = await reach(access);
+      const found = await folders(where);
+      if (!found.isLabel(label)) throw new WorkspaceError("not_found", `The mailbox has no label ${label}.`);
+      for (;;) {
+        const responses = await jmap(where, [
+          ["Email/query", { accountId: where.accountId, filter: { inMailbox: label }, limit: 500 }, "q"],
+          ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: ["id", "mailboxIds"] }, "g"],
+        ]);
+        const list = result(responses, "g", "Email/get").list as JmapEmail[];
+        if (!list.length) break;
+        const lone = list.some((email) => Object.keys(email.mailboxIds ?? {}).filter((id) => email.mailboxIds![id]).length === 1);
+        const archive = lone ? await archiveOf(where, found) : undefined;
+        await update(where, Object.fromEntries(list.map((email) => {
+          const only = Object.keys(email.mailboxIds ?? {}).filter((id) => email.mailboxIds![id]).length === 1;
+          return [email.id, { [`mailboxIds/${label}`]: null, ...(only && archive ? { [`mailboxIds/${archive}`]: true } : {}) }];
+        })));
+      }
+      const answer = result(await jmap(where, [["Mailbox/set", { accountId: where.accountId, destroy: [label], onDestroyRemoveEmails: false }, "d"]]), "d") as { notDestroyed?: Record<string, { type: string; description?: string }> };
+      if (answer.notDestroyed?.[label]) throw unavailable(`The mail server would not delete the label: ${answer.notDestroyed[label].description ?? answer.notDestroyed[label].type}.`);
+    },
+    /** E2: labels put on messages and taken off; a message left in no mailbox is kept in the Archive folder. */
+    async label(access: MailboxAccess, ids: string[], add: string[], remove: string[]) {
+      const where = await reach(access);
+      const found = await folders(where);
+      const unknown = [...add, ...remove].filter((id) => !found.isLabel(id));
+      if (unknown.length) throw new WorkspaceError("not_found", `The mailbox has no label ${[...new Set(unknown)].join(", ")}.`);
+      const list = await memberships(where, ids);
+      const left = (email: JmapEmail) => Object.keys(email.mailboxIds ?? {}).filter((id) => email.mailboxIds![id] && !remove.includes(id)).length + add.length;
+      const archive = list.some((email) => !left(email)) ? await archiveOf(where, found) : undefined;
+      await update(where, Object.fromEntries(list.map((email) => [email.id, {
+        ...Object.fromEntries(add.map((id) => [`mailboxIds/${id}`, true])), ...Object.fromEntries(remove.map((id) => [`mailboxIds/${id}`, null])),
+        ...(!left(email) && archive ? { [`mailboxIds/${archive}`]: true } : {}),
+      }])));
+    },
+    /**
+     * E2: Gmail's Archive, Delete and Move to Inbox. Archived, a message leaves the inbox and stays in All Mail (in the
+     * Archive folder when it is in nothing else); deleted, it goes to the Trash and keeps its labels and its Sent, for
+     * restoring; moved to the inbox, it leaves the Trash and the Archive.
+     */
+    async move(access: MailboxAccess, ids: string[], to: MailMove) {
+      const where = await reach(access);
+      const found = await folders(where);
+      const list = await memberships(where, ids);
+      const inbox = found.inbox;
+      if (!inbox) throw unavailable(`The mailbox ${access.address} has no inbox.`);
+      const off = (id: string | undefined) => id ? { [`mailboxIds/${id}`]: null } : {};
+      if (to === "inbox") {
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(found.trash), ...off(found.archive), [`mailboxIds/${inbox}`]: true }])));
+      } else if (to === "trash") {
+        const trash = found.trash ?? (() => { throw unavailable(`The mailbox ${access.address} has no Trash.`); })();
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(inbox), ...off(found.archive), [`mailboxIds/${trash}`]: true }])));
+      } else {
+        const lone = (email: JmapEmail) => !Object.keys(email.mailboxIds ?? {}).some((id) => email.mailboxIds![id] && id !== inbox && id !== found.archive);
+        const archive = list.some(lone) ? await archiveOf(where, found) : undefined;
+        await update(where, Object.fromEntries(list.map((email) => [email.id, { ...off(inbox), ...(lone(email) && archive ? { [`mailboxIds/${archive}`]: true } : {}) }])));
+      }
+    },
+    /**
+     * E2: a draft written in the mailbox's Drafts (RFC 8621, section 4.6), in the same request that destroys the one
+     * it replaces, since a message's content does not change in place. New files go up into the same account.
+     */
+    async saveDraft(access: MailboxAccess, draft: OutgoingDraft, replaces?: string) {
+      const where = await reach(access);
+      const { drafts } = await folders(where);
+      if (!drafts) throw unavailable(`The mailbox ${access.address} has no Drafts folder.`);
+      if (replaces) {
+        const [before] = await memberships(where, [replaces]);
+        if (!before.keywords?.$draft) throw new WorkspaceError("invalid_input", `The message ${replaces} is not a draft.`);
+      }
+      const files: MailAttachment[] = [];
+      for (const file of draft.attachments ?? []) files.push("bytes" in file ? await upload(where, where.accountId, file) : file);
+      const responses = await jmap(where, [["Email/set", {
+        accountId: where.accountId,
+        create: { draft: {
+          mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },
+          from: [{ email: draft.from }], to: draft.to.map((email) => ({ email })), ...(draft.cc?.length ? { cc: draft.cc.map((email) => ({ email })) } : {}),
+          ...(draft.bcc?.length ? { bcc: draft.bcc.map((email) => ({ email })) } : {}),
+          subject: draft.subject, messageId: [bareId(draft.messageId)],
+          ...(draft.inReplyTo ? { inReplyTo: [bareId(draft.inReplyTo)] } : {}), ...(draft.references?.length ? { references: draft.references.map(bareId) } : {}),
+          bodyValues: { body: { value: draft.text } }, textBody: [{ partId: "body", type: "text/plain" }],
+          ...(files.length ? { attachments: files.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
+        } },
+        ...(replaces ? { destroy: [replaces] } : {}),
+      }, "d"]]);
+      const answer = result(responses, "d", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
+      const id = answer.created?.draft?.id;
+      if (!id) throw unavailable(`The mail server would not keep the draft: ${answer.notCreated?.draft?.description ?? answer.notCreated?.draft?.type ?? "no answer"}.`);
+      return { id, attachments: files };
+    },
+    /** E2: a draft thrown away; one that is gone already is not an error, and a message that is not a draft is not touched. */
+    async discardDraft(access: MailboxAccess, id: string) {
+      const where = await reach(access);
+      const found = (result(await jmap(where, [["Email/get", { accountId: where.accountId, ids: [id], properties: ["id", "keywords"] }, "e"]]), "e").list as JmapEmail[])[0];
+      if (!found) return;
+      if (!found.keywords?.$draft) throw new WorkspaceError("invalid_input", `The message ${id} is not a draft.`);
+      await jmap(where, [["Email/set", { accountId: where.accountId, destroy: [id] }, "d"]]);
     },
     async download(access: MailboxAccess, attachment: MailAttachment): Promise<Uint8Array> {
       const where = await reach(access);
@@ -414,15 +651,32 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     },
     /**
      * Each recipient's delivery of a submission now (E4; RFC 8621, section 7): the instance updates a submission's
-     * delivery status as its queue works. Nothing when the instance no longer keeps the submission.
+     * delivery status as its queue works. While the message is still in the instance's queue, the queue adds how many
+     * times it tried, when it tries next and the server that answered (MAIL-031). Nothing when the instance no longer
+     * keeps the submission.
      */
-    async delivery(access: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined> {
+    async delivery(access: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined> {
       const where = await reach(access);
       const own = { ...where, accountId: where.own };
-      const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+      const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as {
+        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: { mailFrom?: { email?: string } } | null;
+      }[])[0];
       if (!found?.deliveryStatus) return undefined;
       const local = await localDomains();
-      return Object.entries(found.deliveryStatus).map(([recipient, entry]) => ({ recipient: recipient.toLowerCase(), ...deliveryOf(entry, local.has(domainOf(recipient)))! }));
+      const recipients = Object.keys(found.deliveryStatus).map((recipient) => recipient.toLowerCase());
+      const sentAt = Date.parse(found.sendAt ?? "");
+      const sender = (found.envelope?.mailFrom?.email ?? access.address).trim().toLowerCase();
+      const queued = Number.isFinite(sentAt) ? await queueEntryOf(sender, recipients, sentAt) : undefined;
+      return Object.entries(found.deliveryStatus).map(([address, entry]) => {
+        const recipient = address.toLowerCase();
+        const isLocal = local.has(domainOf(recipient));
+        const submitted = deliveryOf(entry, isLocal)!;
+        const fromQueue = queued ? queuedDeliveryOf(queued, recipient, isLocal) : {};
+        const status = fromQueue.status ?? submitted.status;
+        const reason = fromQueue.status ? fromQueue.reason ?? (fromQueue.status === submitted.status ? submitted.reason : undefined) : submitted.reason;
+        const { status: _status, reason: _reason, ...queue } = fromQueue;
+        return { recipient, status, ...(reason ? { reason } : {}), ...queue };
+      });
     },
     /** The message as it is, RFC 5322 (MAIL-040): the blob JMAP names the whole message by. */
     async original(access: MailboxAccess, id: string): Promise<Uint8Array | undefined> {
@@ -521,5 +775,13 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
       return found;
     },
     async delivery(workspace, mailbox, submission) { return (await client(workspace)).delivery(mailbox, submission); },
+    async folders(workspace, mailbox) { return (await client(workspace)).folders(mailbox); },
+    async createLabel(workspace, mailbox, name) { return (await client(workspace)).createLabel(mailbox, name); },
+    async renameLabel(workspace, mailbox, label, name) { return (await client(workspace)).renameLabel(mailbox, label, name); },
+    async deleteLabel(workspace, mailbox, label) { return (await client(workspace)).deleteLabel(mailbox, label); },
+    async label(workspace, mailbox, messages, add, remove) { return (await client(workspace)).label(mailbox, messages, add, remove); },
+    async move(workspace, mailbox, messages, to) { return (await client(workspace)).move(mailbox, messages, to); },
+    async saveDraft(workspace, mailbox, draft, replaces) { return (await client(workspace)).saveDraft(mailbox, draft, replaces); },
+    async discardDraft(workspace, mailbox, id) { return (await client(workspace)).discardDraft(mailbox, id); },
   };
 }

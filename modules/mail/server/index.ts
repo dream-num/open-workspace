@@ -1,6 +1,7 @@
 import { mailEvents } from "@open-workspace/mail-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -8,6 +9,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { gmailProvider } from "./providers/gmail.ts";
@@ -15,7 +17,8 @@ import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
-import { createMail } from "./service.ts";
+import { mailRegions } from "./residency.ts";
+import { createMail, MAILBOX_RESOURCE } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 
 /*
@@ -25,14 +28,18 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
  * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
  * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
- * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK). E4 adds
+ * (SECRETS), and the address Google, Microsoft and an IMAP server's sign-in service send people back to after they
+ * signed in (OAUTH_CALLBACK); Gmail's delegated mailboxes through the organization's service account. E4 adds
  * each recipient's delivery, messages as .eml files, cleaned HTML with remote pictures fetched by the workspace on
  * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
+ * E2's second part adds drafts kept at the provider, labels, archive and the Trash, counts, and new mail told to an
+ * open Web Mail: a mailbox is a resource the authorization service asks Mail about (AUTHORIZATION), so that the live
+ * channel sends its events only to those who may read it.
  */
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -46,19 +53,34 @@ export const mail: ServerModule = {
     let imap: ReturnType<typeof imapProvider> | undefined;
     let microsoft: ReturnType<typeof microsoftProvider> | undefined;
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
+    // G7: where each provider keeps the organization's mail, asked of its residency policy where the region module is (G9).
+    const region = services.find(REGION_POLICY);
+    const regions = mailRegions(settings, region);
+    region?.declareProviders("mail", (workspace) => regions.placements(workspace));
     const accounts = createAccounts({
-      settings, repository, secrets: services.find(SECRETS), events, audit, origin,
-      checkImap: (server, password) => imap!.check(server, password),
+      settings, repository, secrets: services.find(SECRETS), events, audit, origin, regions,
+      checkImap: (server, secret) => imap!.check(server, secret),
       probeShared: (workspace, access) => microsoft!.probe(workspace, access),
     });
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const service = createMail({
-      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS),
+      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
     const capabilities = mailCapabilities(service, accounts);
+
+    // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
+    // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.
+    services.find(AUTHORIZATION)?.register({
+      type: MAILBOX_RESOURCE,
+      async resolve(workspace, ids, asked) {
+        const readable = new Set((await service.mailboxes({ ...asked, workspace }).catch(() => [])).filter((mailbox) => mailbox.rights.read).map((mailbox) => mailbox.address));
+        return new Map(ids.map((id): [string, Placement] => [id, readable.has(id.trim().toLowerCase()) && asked.actor.kind !== "system"
+          ? { owner: asked.actor.id, parents: [], boundary: { id, role: "viewer" } } : { owner: "", parents: [], boundary: { id, hidden: true } }]));
+      },
+    });
     const registry = services.find(CAPABILITIES);
 
     // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the
@@ -66,8 +88,8 @@ export const mail: ServerModule = {
     context.app.get<{ Querystring: { state?: string; code?: string; error?: string } }>(OAUTH_CALLBACK, {
       preHandler: context.allow("write"),
       schema: {
-        summary: "Come back from signing in at Google or Microsoft", tags: ["mail"],
-        description: "Where the organization's application at Google or Microsoft sends its person back with a code, or an error, and the state mail.account.connect gave. Finishes the connection as mail.account.finish does and goes on to Web Mail.",
+        summary: "Come back from signing in at Google, Microsoft or the IMAP servers' sign-in service", tags: ["mail"],
+        description: "Where the organization's application at Google, Microsoft or its IMAP servers' sign-in service sends its person back with a code, or an error, and the state mail.account.connect or mail.account.imap.connect gave. Finishes the connection as mail.account.finish does and goes on to Web Mail.",
         querystring: { type: "object", properties: { state: { type: "string", maxLength: 200 }, code: { type: "string", maxLength: 4000 }, error: { type: "string", maxLength: 200 } } },
       },
     }, async (request, reply) => {

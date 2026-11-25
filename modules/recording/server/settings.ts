@@ -16,6 +16,14 @@ export const recordingSettings: ServerConfigDefinition[] = [
     description: "Private HTTP or HTTPS address of the recorder service. Unset, recording reports that it is not configured and calls go on." },
   { ...deployment, key: "recording.recorderSecret", env: "WORKSPACE_RECORDING_SECRET", type: "secret", label: "Recorder secret",
     description: "Shared secret, of at least 32 bytes, for requests between the workspace and its recorder." },
+  { ...deployment, key: "recording.recorderRegion", env: "WORKSPACE_RECORDING_REGION", type: "string", label: "Recorder region",
+    description: "The region the recorder runs in, as Admin › Account › Data regions names it. Left empty, an organization whose policy limits where its data is processed or stored cannot record.",
+    // A region's id as the region module writes it, as rtc.mediaRegion is.
+    normalize(value) {
+      const region = String(value).trim().toLowerCase();
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(region)) throw new WorkspaceError("invalid_input", "recording.recorderRegion is a region's id: lower-case letters, digits and hyphens.");
+      return region;
+    } },
   { ...deployment, key: "recording.recorderTimeoutSeconds", type: "integer", default: 10, minimum: 1, maximum: 120, label: "Recorder time limit",
     description: "How long the workspace waits for the recorder to answer one request, in seconds." },
   { ...deployment, key: "recording.exitAddresses", type: "list", default: [...DEFAULT_EXIT_ADDRESSES], label: "Recorder addresses",

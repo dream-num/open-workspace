@@ -239,7 +239,57 @@ export const clusterCapabilities = {
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
     output: nodeSchema,
   },
+  enable: {
+    ...base, id: "workspace.cluster.enable", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    description: "Turns this one-machine installation into the first machine of a cluster (open-workspace cluster enable). It checks that the PostgreSQL database, the S3-compatible object store and the bus named answer, that the database holds no other workspace, that nothing kept here cannot move, and that this machine's environment does not set other stores; with check it stops there and answers the checks. Otherwise the server moves the data, the files and the settings to those stores the next time it starts, and becomes the cluster's first machine, ready for tokens; on the command line, with the server stopped, the move is made at once. Answers the checks, what happens next and, once moved, the cluster and this machine. For the deployment's administrators.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        database: { type: "string", maxLength: 2000, description: "The empty PostgreSQL database to move into, postgres://user:password@host:5432/name. Leave out on an installation that is on PostgreSQL already." },
+        objects: { type: "string", maxLength: 2000, description: "The S3-compatible object store, s3://[key:secret@]bucket[/prefix][?endpoint=https://…&region=…&path-style=true]. Leave out on an installation whose files are in one already." },
+        bus: { type: "string", maxLength: 2000, description: "The bus every machine shares, one or more redis:// or rediss:// addresses of Valkey separated by commas. Leave out where WORKSPACE_BUS names one." },
+        url: { type: "string", maxLength: 2000, description: "The address people open the workspace at, which machines join through. Default: WORKSPACE_URL." },
+        address: { type: "string", maxLength: 300, description: `host:port where the other machines reach this one's control listener. Default: this machine's name and port ${CONTROL_PORT}.` },
+        name: { type: "string", maxLength: 120, description: "This machine's name in the roster. Default: its host name." },
+        check: { type: "boolean", description: "Only check the stores and answer, changing nothing." },
+      },
+    },
+    output: {
+      type: "object", required: ["state", "checks", "next"],
+      properties: {
+        state: { type: "string", enum: ["checked", "scheduled", "enabled"], description: "checked: only checked; scheduled: moved when the server next starts; enabled: moved, this machine is the cluster's first." },
+        checks: {
+          type: "array",
+          items: {
+            type: "object", required: ["store", "ok", "detail"],
+            properties: {
+              store: { type: "string", enum: ["settings", "database", "objects", "bus", "documents"] },
+              ok: { type: "boolean" }, detail: { type: "string", description: "What was found, naming no secret." },
+            },
+          },
+        },
+        next: { type: "string", description: "What to do next, for a person." },
+        cluster: { type: "string", description: "The cluster's id, once moved." },
+        node: { type: "string", description: "This machine's id in the roster, once moved." },
+        moved: {
+          type: "object", required: ["rows", "files", "bytes"], description: "What was moved, once moved.",
+          properties: { rows: { type: "integer" }, files: { type: "integer" }, bytes: { type: "integer" } },
+        },
+      },
+    },
+  },
 } satisfies Record<string, CapabilityDefinition>;
+
+/** What `workspace.cluster.enable` checks before a one-machine installation becomes a cluster's first machine. */
+export type EnableCheck = { store: "settings" | "database" | "objects" | "bus" | "documents"; ok: boolean; detail: string };
+export interface EnableReport {
+  state: "checked" | "scheduled" | "enabled";
+  checks: EnableCheck[];
+  next: string;
+  cluster?: string;
+  node?: string;
+  moved?: { rows: number; files: number; bytes: number };
+}
 
 const nodeData = {
   type: "object", additionalProperties: false, required: ["id", "name", "roles"],
@@ -255,4 +305,17 @@ export const clusterEvents: EventDefinition[] = [
   { type: "workspace.cluster.node.removed", version: 1, resource: "workspace.node", description: "An administrator removed a machine from the cluster: its certificate is revoked and its tasks went back to the queues.", data: nodeData },
   { type: "workspace.cluster.token.created", version: 1, resource: "workspace.token", description: "An administrator made a token for machines to join the cluster with, for the roles it names.", data: tokenData },
   { type: "workspace.cluster.token.revoked", version: 1, resource: "workspace.token", description: "An administrator revoked a join token, so no machine can join with it any more.", data: tokenData },
+  {
+    type: "workspace.cluster.enable.scheduled", version: 1, resource: "workspace.cluster",
+    description: "An administrator asked that this one-machine installation become a cluster's first machine: the server moves to the stores named the next time it starts.",
+    data: { type: "object", additionalProperties: false, required: ["stores"], properties: { stores: { type: "array", items: { type: "string" }, description: "What moves: database, objects, bus." } } },
+  },
+  {
+    type: "workspace.cluster.enabled", version: 1, resource: "workspace.cluster",
+    description: "A one-machine installation became the first machine of a cluster: its data, files and settings moved to the shared stores, and the machine is in the roster.",
+    data: {
+      type: "object", additionalProperties: false, required: ["id", "node", "name"],
+      properties: { id: { type: "string", description: "The cluster's id." }, node: { type: "string", description: "The machine's id." }, name: { type: "string" } },
+    },
+  },
 ];

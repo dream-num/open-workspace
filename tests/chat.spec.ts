@@ -624,6 +624,28 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   await grace.setViewportSize({ width: 1440, height: 900 });
 });
 
+test("RAT-01: where the organization turned calls off, a conversation's call button stays, disabled with the reason, and text goes on", async () => {
+  const [hedy, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  // Hedy administers the organization; calls are a service of its own that she turns off.
+  await call(hedy, "workspace.module.turn", { module: "rtc", on: false });
+  try {
+    await openConversation(ada, room.id);
+    const start = ada.getByRole("button", { name: "Start a call" });
+    await expect(start).toBeDisabled();
+    await expect(start).toHaveAttribute("title", "Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.");
+    const text = `Calls are off ${Date.now()}`;
+    await send(ada, text);
+    await expect(message(timeline(ada), text)).toBeVisible();
+  } finally {
+    await call(hedy, "workspace.module.turn", { module: "rtc", on: true });
+  }
+  // On again, the button starts calls again.
+  await openConversation(ada, room.id);
+  await expect(ada.getByRole("button", { name: "Start a call" })).toBeEnabled();
+  await expect(ada.getByRole("button", { name: "Start a call" })).toHaveAttribute("title", "Start a call");
+});
+
 test("CAT-42: Admin shows the message server and the conversations with their members, never their text", async () => {
   test.setTimeout(120_000);
   const [hedy, ada] = accounts;

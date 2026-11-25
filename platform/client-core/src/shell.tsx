@@ -6,10 +6,11 @@ import { sessionScope, useSession } from "./account";
 import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
-import { useBrand } from "./brand";
+import { useBrand, type BrandLink } from "./brand";
 import { useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
+import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./navigation";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
@@ -93,8 +94,9 @@ export function Popover(props: PopoverProps) {
 }
 
 /**
- * The apps behind the nine-dot button, laid out as in Google's launcher: a tinted panel around a lighter card of
- * tiles, three to a row. It closes when an app is chosen, on Escape, and on a click anywhere else.
+ * The apps behind the nine-dot button: the apps this person is offered and their organization's links, in the groups
+ * the interface pack arranges them in (navigation.ts), each group a card of tiles. It closes when an app is chosen, on
+ * Escape, and on a click anywhere else.
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
@@ -124,23 +126,37 @@ function LauncherApps({ current }: { current: string }) {
   }, []);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
-  // The links the organization adds stand under the apps, as a company's own apps do in Google's launcher.
+  // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();
   const links = brand?.navigation ?? [];
-  return <>
-    <div className="apps-card">
-      {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
-        className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-        <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
-        {app.count && app.state !== "planned" && <LauncherCount count={app.count}/>}
-      </a>)}
-    </div>
-    {links.length > 0 && <div className="apps-links" role="group" aria-label={brand?.name ?? undefined}>
-      {links.map((link) => <a key={`${link.label}|${link.href}`} href={link.href} {...(link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
-        <span className="apps-link-mark" aria-hidden>{[...link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{link.label}</UserText></span>
-      </a>)}
-    </div>}
-  </>;
+  const entries: LauncherEntry[] = [
+    ...shown.map((app): LauncherEntry => ({ id: `app:${app.id}`, type: "app", makesFiles: Boolean(app.kinds?.length), home: Boolean(app.home), app })),
+    ...links.map((link, index): LauncherEntry => ({ id: `link:${index}`, type: "link", link })),
+  ];
+  const tile = (entry: LauncherEntry) => entry.app
+    ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
+      className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
+      <ProductIcon kind={entry.app.id} size={40}/><span>{appName(entry.app)}</span>
+      {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
+    </a>
+    : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+      <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
+    </a>;
+  // Each group is a card. The first always stands, as the card of apps does even when it is empty; a group of the
+  // organization's links alone is named by the organization.
+  return <>{navigationGroups(arrangeNavigation("launcher", entries)).map((group, index) => {
+    if (index > 0 && group.length === 0) return null;
+    const ofLinks = group.length > 0 && group.every((entry) => entry.link);
+    return ofLinks
+      ? <div key={index} className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{group.map(tile)}</div>
+      : <div key={index} className="apps-card">{group.map(tile)}</div>;
+  })}</>;
+}
+
+/** An entry of the launcher: an app this person is offered, or a link their organization added. */
+interface LauncherEntry extends NavigationEntry {
+  app?: AppManifest;
+  link?: BrandLink;
 }
 
 /** The number on an app's tile in the launcher, read as the launcher opens: nothing when there is nothing waiting. */

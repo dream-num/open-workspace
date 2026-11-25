@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ConfigValue } from "@open-workspace/core/configuration";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { memoryMail } from "./memory.ts";
+import { stalwartProvider } from "./providers/stalwart.ts";
+import { createMail } from "./service.ts";
+import { mailSettingsOf } from "./settings.ts";
+
+/*
+ * E2's second part against the JMAP stand-in of tests/support, not a running Stalwart: drafts kept in the mailbox's
+ * Drafts, saved again in place, reopened, sent once and discarded (MAIL-023, MAIL-021); each folder's and label's
+ * counts; Gmail's labels made, renamed, put on, taken off and deleted; Archive, Delete to the Trash and Move to Inbox;
+ * and new mail found in a watched inbox and published. The ways in are in apps/api/src/mail-folders.test.ts, what a
+ * person sees in tests/mail-folders.spec.ts.
+ */
+
+const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const SECRET = "stand-in-admin-secret";
+const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
+
+async function launch(context: TestContext) {
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  return /(http:\/\/\S+)/.exec(line)![1];
+}
+
+const as = (id: string, role: "owner" | "member" = "member"): ExecutionContext => ({
+  workspace: "default", role, actor: { kind: "person", id, name: id[0].toUpperCase() + id.slice(1) }, scopes: ["read", "write"], channel: "http", requestId: `request-${id}`,
+} as unknown as ExecutionContext);
+
+function setUp(context: TestContext, url: string) {
+  const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "test", "mail.stalwart.url": url };
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
+  const published: { type: string; data: Record<string, unknown> }[] = [];
+  const mail = createMail({
+    settings, repository: memoryMail(), provider: stalwartProvider((workspace) => settings.connection(workspace)), watchEveryMs: 60_000,
+    events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
+    people: async (_workspace, ids) => ids.map((id) => ({ id, name: id })), wait: async () => {},
+  });
+  context.after(() => mail.stopWatching());
+  return { mail, published };
+}
+
+const code = (expected: string) => (error: unknown) => error instanceof WorkspaceError && error.code === expected;
+
+test("a draft is kept in the mailbox's Drafts as it is written, opened again, sent once and gone from the Drafts (MAIL-023, MAIL-021)", async (t) => {
+  const url = await launch(t);
+  const { mail, published } = setUp(t, url);
+  const hedy = as("hedy", "owner");
+
+  // Written as one types: an address not yet whole is left out of the draft, and nothing is sent.
+  const first = await mail.draftSave(hedy, { mailbox: ALICE, to: [BOB, "carol@"], subject: "Plan", text: "First words", attachments: [{ name: "plan.txt", type: "text/plain", content: Buffer.from("step one").toString("base64") }] });
+  assert.deepEqual(first.draft.to, [BOB]);
+  assert.equal(first.draft.attachments.length, 1);
+  const drafts = await mail.search(hedy, { mailbox: ALICE, folder: "drafts" });
+  assert.deepEqual(drafts.messages.map((message) => message.id), [first.draft.id]);
+  assert.equal((await mail.search(hedy, { mailbox: BOB })).total, 0, "a draft goes nowhere");
+
+  // Saved again, it takes the first one's place and keeps its file; the old id is gone.
+  const second = await mail.draftSave(hedy, { mailbox: ALICE, draft: first.draft.id, to: [BOB], subject: "Plan", text: "First words, and more" });
+  assert.notEqual(second.draft.id, first.draft.id);
+  assert.deepEqual(second.draft.attachments.map((file) => file.name), ["plan.txt"]);
+  assert.deepEqual((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).messages.map((message) => message.id), [second.draft.id]);
+  assert.equal((await mail.folders(hedy, { mailbox: ALICE })).folders.find((entry) => entry.folder === "drafts")?.total, 1);
+  await assert.rejects(mail.draftGet(hedy, { mailbox: ALICE, draft: first.draft.id }), code("not_found"));
+
+  // Opened again as it was left.
+  const opened = (await mail.draftGet(hedy, { mailbox: ALICE, draft: second.draft.id })).draft;
+  assert.deepEqual([opened.to, opened.subject, opened.text, opened.attachments.map((file) => file.name)], [[BOB], "Plan", "First words, and more", ["plan.txt"]]);
+  assert.deepEqual(published.filter((event) => event.type === "mail.draft.changed").map((event) => [event.data.state, event.data.replaces ?? ""]), [["saved", ""], ["saved", first.draft.id]]);
+
+  // Sent as it is, once: the same send id again answers the first outcome, though the draft is gone.
+  const sent = await mail.draftSend(hedy, { mailbox: ALICE, draft: second.draft.id, send: "draft-send-1" });
+  assert.equal(sent.state, "submitted");
+  const again = await mail.draftSend(hedy, { mailbox: ALICE, draft: second.draft.id, send: "draft-send-1" });
+  assert.deepEqual(again, sent);
+  const arrived = await mail.search(hedy, { mailbox: BOB });
+  assert.deepEqual(arrived.messages.map((message) => [message.subject, message.hasAttachment]), [["Plan", true]]);
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).total, 0, "a sent draft leaves the Drafts");
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "sent" })).total, 1);
+  assert.equal(published.filter((event) => event.type === "mail.message.sent").length, 1);
+  assert.equal(published.find((event) => event.type === "mail.message.sent")?.data.draft, second.draft.id);
+
+  // A reply's draft keeps its conversation; a draft written in the composer goes with the message sent from it.
+  const reply = await mail.draftSave(hedy, { mailbox: BOB, reply: arrived.messages[0].id, to: [ALICE], subject: "Re: Plan", text: "Agreed" });
+  assert.ok(reply.draft.inReplyTo);
+  await mail.reply(hedy, { mailbox: BOB, message: arrived.messages[0].id, text: "Agreed", draft: reply.draft.id, keep: [] });
+  assert.equal((await mail.search(hedy, { mailbox: BOB, folder: "drafts" })).total, 0);
+  const thread = await mail.thread(hedy, { mailbox: ALICE, message: (await mail.search(hedy, { mailbox: ALICE })).messages[0].id });
+  assert.deepEqual(thread.messages.map((message) => message.subject), ["Plan", "Re: Plan"]);
+
+  // Discarded, a draft is gone and not in the Trash; a message that is not a draft is not discarded.
+  const scrap = await mail.draftSave(hedy, { mailbox: ALICE, subject: "Scrap" });
+  await mail.draftDiscard(hedy, { mailbox: ALICE, draft: scrap.draft.id });
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).total, 0);
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "trash" })).total, 0);
+  await assert.rejects(mail.draftDiscard(hedy, { mailbox: BOB, draft: arrived.messages[0].id }), code("invalid_input"));
+
+  // Someone who may not use a mailbox keeps no draft in it.
+  await assert.rejects(mail.draftSave(as("ada"), { mailbox: ALICE, subject: "Not mine" }), code("forbidden"));
+});
+
+test("folders and labels count their mail, labels are made, put on, taken off and deleted, and mail is archived, deleted and restored", async (t) => {
+  const url = await launch(t);
+  const { mail, published } = setUp(t, url);
+  const hedy = as("hedy", "owner");
+  for (const subject of ["One", "Two", "Three"]) await mail.send(hedy, { mailbox: ALICE, to: [BOB], subject, text: subject });
+  const inbox = async () => (await mail.search(hedy, { mailbox: BOB })).messages;
+  const [three, two, one] = await inbox();
+  const count = async (folder: string) => (await mail.folders(hedy, { mailbox: BOB })).folders.find((entry) => entry.folder === folder);
+  assert.deepEqual(await count("inbox"), { folder: "inbox", total: 3, unread: 3 });
+  await mail.mark(hedy, { mailbox: BOB, messages: [one.id], seen: true });
+  assert.equal((await count("inbox"))?.unread, 2);
+
+  // Labels, as Gmail's: made once by name, renamed, put on several messages, found by.
+  const work = (await mail.labelCreate(hedy, { mailbox: BOB, name: "Work" })).label;
+  await assert.rejects(mail.labelCreate(hedy, { mailbox: BOB, name: "work" }), code("conflict"));
+  await assert.rejects(mail.labelCreate(hedy, { mailbox: BOB, name: "   " }), code("invalid_input"));
+  const renamed = (await mail.labelRename(hedy, { mailbox: BOB, label: work.id, name: "Projects" })).label;
+  assert.equal(renamed.name, "Projects");
+  await mail.label(hedy, { mailbox: BOB, messages: [one.id, two.id], add: [work.id] });
+  const labelled = await mail.search(hedy, { mailbox: BOB, label: work.id });
+  assert.deepEqual(labelled.messages.map((message) => message.subject), ["Two", "One"]);
+  assert.deepEqual(labelled.messages.map((message) => message.labels), [[work.id], [work.id]]);
+  assert.deepEqual((await mail.folders(hedy, { mailbox: BOB })).labels, [{ id: work.id, name: "Projects", total: 2, unread: 1 }]);
+  await mail.label(hedy, { mailbox: BOB, messages: [two.id], remove: [work.id] });
+  assert.equal((await mail.search(hedy, { mailbox: BOB, label: work.id })).total, 1);
+  await assert.rejects(mail.label(hedy, { mailbox: BOB, messages: [two.id], add: ["no-such-label"] }), code("not_found"));
+  await assert.rejects(mail.label(hedy, { mailbox: BOB, messages: [two.id] }), code("invalid_input"));
+
+  // Archived, a message leaves the inbox and stays in All Mail with its label.
+  await mail.move(hedy, { mailbox: BOB, messages: [one.id], to: "archive" });
+  assert.deepEqual((await inbox()).map((message) => message.subject), ["Three", "Two"]);
+  assert.ok((await mail.search(hedy, { mailbox: BOB, folder: "all" })).messages.some((message) => message.id === one.id));
+  assert.equal((await mail.search(hedy, { mailbox: BOB, label: work.id })).total, 1);
+  // Archived with nothing else to keep it, it is kept all the same.
+  await mail.move(hedy, { mailbox: BOB, messages: [two.id], to: "archive" });
+  assert.ok((await mail.search(hedy, { mailbox: BOB, folder: "all" })).messages.some((message) => message.id === two.id));
+
+  // Deleted, it is in the Trash only: not in All Mail, its label or the sender's search; restored, it is back in the inbox.
+  await mail.move(hedy, { mailbox: BOB, messages: [three.id], to: "trash" });
+  assert.deepEqual((await mail.search(hedy, { mailbox: BOB, folder: "trash" })).messages.map((message) => message.id), [three.id]);
+  assert.ok(!(await mail.search(hedy, { mailbox: BOB, folder: "all" })).messages.some((message) => message.id === three.id));
+  assert.equal((await count("trash"))?.total, 1);
+  assert.deepEqual((await mail.thread(hedy, { mailbox: BOB, message: three.id })).messages[0].folders, ["trash"]);
+  await mail.move(hedy, { mailbox: BOB, messages: [three.id, one.id], to: "inbox" });
+  assert.deepEqual((await inbox()).map((message) => message.subject), ["Three", "One"]);
+  assert.equal((await mail.search(hedy, { mailbox: BOB, folder: "trash" })).total, 0);
+
+  // A deleted label leaves its messages in All Mail.
+  await mail.labelDelete(hedy, { mailbox: BOB, label: work.id });
+  assert.deepEqual((await mail.folders(hedy, { mailbox: BOB })).labels, []);
+  assert.equal((await mail.search(hedy, { mailbox: BOB, folder: "all" })).total, 3);
+  await assert.rejects(mail.search(hedy, { mailbox: BOB, label: work.id }), code("not_found"));
+  await assert.rejects(mail.move(hedy, { mailbox: BOB, messages: ["missing"], to: "trash" }), code("not_found"));
+
+  assert.deepEqual(published.filter((event) => event.type === "mail.label.changed").map((event) => event.data.state), ["created", "renamed", "deleted"]);
+  assert.deepEqual(published.filter((event) => event.type === "mail.message.moved").map((event) => event.data.to), ["archive", "archive", "trash", "inbox"]);
+  assert.equal(published.filter((event) => event.type === "mail.message.labeled").length, 2);
+  // None of these events carries a subject or text.
+  assert.ok(!JSON.stringify(published.filter((event) => event.type !== "mail.message.sent")).includes("Three"));
+});
+
+test("new mail in a watched inbox is published as it arrives, and only new mail (MAIL-023)", async (t) => {
+  const url = await launch(t);
+  const { mail, published } = setUp(t, url);
+  const hedy = as("hedy", "owner");
+  await mail.send(hedy, { mailbox: ALICE, to: [BOB], subject: "Before", text: "Already there" });
+  const watched = await mail.watch(hedy, { mailbox: BOB });
+  assert.ok(watched.until > Date.now());
+  assert.equal(published.filter((event) => event.type === "mail.message.arrived").length, 0, "what was there before is not new");
+
+  await mail.send(hedy, { mailbox: ALICE, to: [BOB], subject: "After", text: "New" });
+  await mail.watch(hedy, { mailbox: BOB });
+  const arrived = published.filter((event) => event.type === "mail.message.arrived");
+  assert.equal(arrived.length, 1);
+  const newest = (await mail.search(hedy, { mailbox: BOB })).messages[0];
+  assert.deepEqual(arrived[0].data, { mailbox: BOB, messages: [newest.id] });
+
+  // A message moved back into the inbox is not new mail.
+  await mail.move(hedy, { mailbox: BOB, messages: [newest.id], to: "archive" });
+  await mail.watch(hedy, { mailbox: BOB });
+  await mail.move(hedy, { mailbox: BOB, messages: [newest.id], to: "inbox" });
+  await mail.watch(hedy, { mailbox: BOB });
+  assert.equal(published.filter((event) => event.type === "mail.message.arrived").length, 1);
+
+  await assert.rejects(mail.watch(as("ada"), { mailbox: BOB }), code("forbidden"));
+});

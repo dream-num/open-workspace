@@ -18,10 +18,12 @@ import { contextFor, type Capability } from "@open-workspace/server-core/capabil
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
@@ -98,7 +100,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -147,6 +149,9 @@ export const files: ServerModule = {
     // The outside sources connectors register while they start, after this module (sources.ts).
     const sources = driveSources();
     services.provide(DRIVE_SOURCES, sources);
+    // What other modules keep in a leaver's name goes to the successor in Drive's one step (ENT-014, handovers.ts).
+    const handing = handovers();
+    services.provide(HANDOVERS, handing);
     const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)));
     /** The most bytes of a mounted file that are read from its source: the largest file the organization takes. */
     const largest = async ({ workspace, user }: Caller) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024;
@@ -713,7 +718,8 @@ export const files: ServerModule = {
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
-        repository, authorization, announce, audit,
+        repository, authorization, announce, audit, handovers: handing,
+        nameOf: async (workspace, userId) => (await memberships?.people(workspace, [userId]).catch(() => []))?.[0]?.name ?? userId,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
     }
@@ -733,7 +739,7 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, SERVICE_ACCOUNTS],
     events: Object.values(teamDriveEvents),
   },
   start(_context, services) {
@@ -743,6 +749,7 @@ export const teamDrives: ServerModule = {
         repository: services.get(FILES_REPOSITORY),
         create: services.get(CREATE_TEAM_DRIVE),
         memberships: services.find(MEMBERSHIPS),
+        serviceAccounts: services.find(SERVICE_ACCOUNTS),
         announce: async (caller, type, data, subject) => {
           if (events && caller.context) await events.publish(caller.context, type, data, { subject });
         },

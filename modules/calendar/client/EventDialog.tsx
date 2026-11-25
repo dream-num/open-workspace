@@ -18,14 +18,14 @@ import { repeatChoices } from "./layout";
 export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean }
 
 /** Which occurrences a change or a deletion of a repeating event applies to, as Google Calendar asks. */
-export function ScopeDialog({ title, onChoose, onClose }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void }) {
+export function ScopeDialog({ title, onChoose, onClose, choices = ["this", "following", "all"] }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void; choices?: Scope[] }) {
   const t = useT();
   const heading = useId();
   const [scope, setScope] = useState<Scope>("this");
   return <Modal className="cal-scope" labelledBy={heading} onClose={onClose}>
     <h2 id={heading}>{title}</h2>
     <div role="radiogroup" aria-labelledby={heading} className="cal-scope-choices">
-      {(["this", "following", "all"] as const).map((choice) => <label key={choice}>
+      {choices.map((choice) => <label key={choice}>
         <input type="radio" name="scope" checked={scope === choice} onChange={() => setScope(choice)}/> {t(`calendar.scope.${choice}`)}
       </label>)}
     </div>
@@ -62,7 +62,9 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
   const [rule, setRule] = useState<string | null>(event?.recurrence ?? null);
   const [location, setLocation] = useState(event?.location ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
-  const [guests, setGuests] = useState<{ id: string; name?: string }[]>(event?.attendees ?? []);
+  // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
+  const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId)?.attendees ?? [];
+  const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone]);
   const [guest, setGuest] = useState("");
   const [calendar, setCalendar] = useState(event?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
@@ -87,8 +89,9 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
       : time?.kind === "zoned" ? time.dst : undefined;
     return { kind: "zoned", start: `${startDate}T${startTime}`, end: `${endDate}T${endTime}`, timeZone, ...(dst ? { dst } : {}) };
   };
+  // Those invited to this occurrence alone stay so when every occurrence is changed: only someone added now joins them all.
   const details = () => ({
-    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id), visibility, ...(busy !== undefined ? { busy } : {}),
+    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), visibility, ...(busy !== undefined ? { busy } : {}),
   });
   /** For every occurrence: new clock times keep the series' first day; new dates or all day move the series there. */
   const seriesTime = (): TimeInput => {
@@ -111,7 +114,8 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
         const base = { event: event.id, expectedVersion: event.version };
         const moved = calendar && calendar !== event.calendar ? { calendar } : {};
         const rerule = rule !== (event.recurrence ?? null) ? { recurrence: rule } : {};
-        if (scope === "this") await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, time: timeInput() });
+        // This event: its time where it was changed, and its guests, who are invited to it alone (G7).
+        if (scope === "this") await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, attendees: guests.map((entry) => entry.id), ...(touched ? { time: timeInput() } : {}) });
         else if (scope === "following") {
           await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, ...details(), ...moved, ...rerule, ...(touched ? { time: timeInput() } : {}) });
         } else {

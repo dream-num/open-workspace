@@ -34,8 +34,9 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const expiredSignIns = sql("DELETE FROM mail_sign_ins WHERE expires_at < ? RETURNING *");
   const sendByMessageId = sql("SELECT * FROM mail_sends WHERE workspace_id = ? AND mailbox = ? AND message_id = ? ORDER BY created_at DESC LIMIT 1");
   const deliveries = sql("SELECT * FROM mail_delivery WHERE workspace_id = ? AND send_id = ? ORDER BY recipient");
-  const putDelivery = sql(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at`);
+  const putDelivery = sql(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at, tries, next_at, queue_id, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at,
+      tries = excluded.tries, next_at = excluded.next_at, queue_id = excluded.queue_id, host = excluded.host`);
   const pruneDeliveries = sql("DELETE FROM mail_delivery WHERE workspace_id = ? AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = ? AND created_at < ?)");
   const pruneSends = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND created_at < ?");
   return repositoryOf<MailRepository>(database, {

@@ -7,6 +7,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { notificationCapabilities } from "./capabilities.ts";
 import english from "./messages.ts";
@@ -19,6 +20,7 @@ import { createRenderer, loadRenderer } from "./render.ts";
 import { NOTIFICATIONS_REPOSITORY } from "./repository.ts";
 import { createNotifications } from "./service.ts";
 import { notificationSettings } from "./settings.ts";
+import { testOutbox } from "./test-mail.ts";
 import { appOf, handleEvent, listenedTypes } from "./sources.ts";
 
 /*
@@ -33,7 +35,7 @@ import { appOf, handleEvent, listenedTypes } from "./sources.ts";
 export const notifications: ServerModule = {
   manifest: {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
-    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION],
+    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL],
     provides: [NOTIFICATIONS], configuration: notificationSettings, events: notificationEvents,
   },
   async start({ config, app, isOn, modules = [] }, services) {
@@ -47,6 +49,9 @@ export const notifications: ServerModule = {
       localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
       // Only a server run for the tests lets its fixture point the push services at a stand-in.
       ...(config.testing ? { endpoints: () => testEndpoints } : {}),
+      // Notification mail goes through whatever sends the deployment's mail; in a server for the tests, to the fixture's outbox.
+      mail: () => services.find(OUTBOUND_MAIL) ?? (config.testing && testOutbox.on ? testOutbox : undefined),
+      origin: () => config.url ? new URL(config.url).origin : `http://localhost:${config.port}`,
       log: (error) => app.log.error(error),
     });
     service.catalog("notifications", { "en-US": english, "zh-CN": chinese });

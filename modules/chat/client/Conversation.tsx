@@ -517,8 +517,9 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
           {view.external && <External/>}</span>
       </div>
       <div className="ch-conversation-tools">
-        {view.may.call.allowed && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")} title={t("chat.call.start")} disabled={calling}
-          onClick={() => void startCall()}><Phone size={20}/></button>}
+        {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
+        {(view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
+          title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
         <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
         <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
         <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>

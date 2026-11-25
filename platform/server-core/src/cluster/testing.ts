@@ -106,6 +106,22 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
     assert.equal(await store.revokeToken("none", 1), undefined);
   });
 
+  test(`${name}: a lease is held by one machine at a time, renewed by it, let go by it alone, and taken over once it lapsed (N7)`, async () => {
+    const store = await make();
+    assert.equal(await store.lease("upgrade"), undefined);
+    assert.deepEqual(await store.takeLease("upgrade", "n1", 100, 115), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 115 });
+    assert.deepEqual(await store.takeLease("upgrade", "n2", 105, 120), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 115 }, "held: n2 does not get it");
+    assert.deepEqual(await store.takeLease("upgrade", "n1", 110, 125), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 125 }, "renewed, keeping when it was taken");
+    assert.deepEqual(await store.takeLease("other", "n2", 110, 125), { name: "other", holder: "n2", takenAt: 110, expiresAt: 125 }, "each lease is its own");
+    await store.releaseLease("upgrade", "n2");
+    assert.equal((await store.lease("upgrade"))?.holder, "n1", "only its holder lets it go");
+    assert.deepEqual(await store.takeLease("upgrade", "n2", 125, 140), { name: "upgrade", holder: "n2", takenAt: 125, expiresAt: 140 }, "lapsed: taken over");
+    assert.equal((await store.takeLease("upgrade", "n1", 126, 141)).holder, "n2");
+    await store.releaseLease("upgrade", "n2");
+    assert.equal(await store.lease("upgrade"), undefined);
+    assert.equal((await store.takeLease("upgrade", "n1", 127, 142)).holder, "n1", "let go: free at once");
+  });
+
   test(`${name}: what a change does inside atomically is undone when it fails`, async () => {
     const store = await make();
     await store.createCluster(clusterRecord());

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { describe } from "@open-workspace/client-core/apps";
+import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
-import { CircleAlert, FileSpreadsheet, Mail, Minus, Paperclip, Search, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, type Mailbox, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
+import { kindIcon } from "./cards";
 import type { Draft } from "./drafts";
 
 /*
@@ -15,27 +17,41 @@ import type { Draft } from "./drafts";
  * answer in time is tried again with the same send id, so it never goes twice (MAIL-021). Formatting, emoji and the
  * other tools of Gmail's bar are not offered: Web Mail sends text.
  *
- * E4: Insert a sheet from Drive puts it in as a card: the message carries only its title and link (MAIL-050), and the
- * composer says which recipients cannot open it, with Share to let them in through Drive. A message forwarded as an
+ * E4: Insert files using Drive puts a sheet, a document, a presentation or any other Drive file in as a card: the
+ * message carries only its title and link (MAIL-050, MAIL-051), and the composer says which recipients cannot open
+ * it, with Share to let them in through Drive. A message forwarded as an
  * attachment is listed as a file and sent whole (MAIL-040).
+ *
+ * E2: where the mailbox's provider keeps drafts, what is written goes into the mailbox's Drafts as one types, a moment
+ * after the last change, as Gmail's does, and the bar says "Saving…" and "Draft saved". A file goes up once and is then
+ * named by its blobId. Sent, the draft leaves the Drafts; discarded, it is thrown away there.
  */
 
-/** Drive's sheets the person may put in a message, newest first, found by name. */
-function SheetPicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
+/** How long after the last change a draft is saved: Gmail saves while one writes, a moment after typing stops. */
+const SAVE_AFTER_MS = 1500;
+
+/** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
+function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
   const t = useT();
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [query, setQuery] = useState("");
-  useEffect(() => { void listFiles().then((all) => setFiles(all.filter((file) => file.kind === "sheet" && !file.trashedAt).sort((left, right) => (right.savedAt ?? 0) - (left.savedAt ?? 0))), () => setFiles([])); }, []);
+  useEffect(() => {
+    void listFiles().then((all) => setFiles(all.filter((file) => !isContainer(file.kind) && !isTrashed(all, file))
+      .sort((left, right) => (right.savedAt ?? right.modifiedAt ?? 0) - (left.savedAt ?? left.modifiedAt ?? 0))), () => setFiles([]));
+  }, []);
   const shown = (files ?? []).filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertSheet")}>
-      <header><h2>{t("mail.compose.insertSheet")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
+    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertFiles")}>
+      <header><h2>{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
       <div className="ml-dialog-body">
-        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findSheet")} aria-label={t("mail.compose.findSheet")} onChange={(event) => setQuery(event.target.value)}/></label>
+        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
         {!files && <p role="status">{t("mail.web.loading")}</p>}
-        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noSheets")}</p>}
-        <ul className="ml-picker" aria-label={t("mail.compose.sheets")}>
-          {shown.map((file) => <li key={file.id}><button type="button" onClick={() => onPick(file)}><FileSpreadsheet size={20} aria-hidden="true"/><span>{file.name}</span></button></li>)}
+        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
+        <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
+          {shown.map((file) => {
+            const Icon = kindIcon(file.kind);
+            return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
+          })}
         </ul>
       </div>
     </section>
@@ -47,6 +63,55 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
   onChange: (draft: Draft) => void; onClose: (keep: boolean) => void; onSent: (outcome: SendOutcome) => void;
   recipients: (text: string) => string[];
 }) {
+  // E2: whether this mailbox's provider keeps drafts, and how the last save went.
+  const keeps = mailbox.abilities?.some((entry) => entry.ability === "drafts" && entry.available) ?? false;
+  const [saved, setSaved] = useState<"saving" | "saved" | { problem: string }>();
+  const latest = useRef(draft);
+  latest.current = draft;
+  const saving = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
+  // Once it is being sent or thrown away, nothing saves it again.
+  const done = useRef(false);
+  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.id);
+  /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
+  const save = () => {
+    saving.current = saving.current.catch(() => undefined).then(async () => {
+      const now = latest.current;
+      if (!keeps || done.current || !written(now)) return now;
+      setSaved("saving");
+      try {
+        const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
+        const answer = await mailApi.saveDraft({
+          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: now.text,
+          attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
+          ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
+        });
+        // The files that went up are named by their blobId from now on, in the order they were given.
+        const kept = new Set(now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []));
+        const fresh = answer.draft.attachments.filter((file) => !kept.has(file.blobId));
+        const current = latest.current;
+        const next: Draft = { ...current, id: answer.draft.id, attachments: current.attachments.map((file) => {
+          const at = pending.indexOf(file);
+          return at >= 0 && fresh[at] ? { ...file, blobId: fresh[at].blobId } : file;
+        }) };
+        latest.current = next;
+        onChange(next);
+        setSaved("saved");
+        return next;
+      } catch (failure) {
+        setSaved({ problem: errorText(failure) });
+        return now;
+      }
+    });
+    return saving.current;
+  };
+  const changed = `${draft.to}|${draft.cc}|${draft.bcc}|${draft.subject}|${draft.text}|${draft.attachments.map((file) => `${file.name}:${file.size}`).join(",")}`;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (!keeps) return;
+    const timer = window.setTimeout(() => void save(), SAVE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [changed, keeps]);
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -97,18 +162,26 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     setProblem("");
     // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
     const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
+    // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
+    // waits for a save under way, so that the draft it names is the one in the Drafts.
+    const kept = draft.mode === "draft" ? await save() : await saving.current.catch(() => undefined);
+    done.current = true;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
       text: links.length ? `${draft.text.replace(/\s+$/, "")}\n\n${links.join("\n\n")}\n` : draft.text,
-      attachments: draft.attachments.map(({ name, type, content }) => ({ name, type, content })),
+      // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
+      attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
       ...(draft.messages?.length ? { messages: draft.messages.map((entry) => entry.id) } : {}),
+      ...(latest.current.id ? { draft: latest.current.id, keep: draft.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
     };
     try {
-      const outcome = draft.mode === "new" ? await mailApi.send(message)
+      const outcome = draft.mode === "draft" && kept?.id ? await mailApi.sendDraft(draft.from, kept.id, draft.send)
+        : draft.mode === "new" || draft.mode === "draft" ? await mailApi.send(message)
         : draft.mode === "forward" ? await mailApi.forward({ ...message, message: draft.message! })
         : await mailApi.reply({ ...message, message: draft.message!, all: draft.mode === "replyAll" });
       onSent(outcome);
     } catch (failure) {
+      done.current = false;
       const code = (failure as { code?: string }).code;
       // Not answered in time: the same send id is kept, so trying again looks for the message before sending it.
       setRetry(code === "unavailable");
@@ -122,7 +195,7 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     <header className="ml-composer-bar">
       <h2>{title}</h2>
       <button type="button" onClick={() => setSmall(!small)} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
-      <button type="button" onClick={() => onClose(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
+      <button type="button" onClick={() => { void save(); onClose(true); }} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output></div>
@@ -153,17 +226,18 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
             onClick={() => set({ messages: draft.messages!.filter((other) => other.id !== entry.id) })}><X size={16}/></button>
         </li>)}
       </ul> : null}
-      {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cards")}>
+      {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cardFiles")}>
         {cards.map((card) => {
           const check = checks[card.file];
           const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access" || recipient.access === "unknown") : [];
           const outside = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "outside") : [];
+          const Icon = kindIcon(card.kind);
           return <li key={card.file}>
-            <div className="ml-compose-card"><FileSpreadsheet size={20} aria-hidden="true"/><span className="ml-file-name">{card.name}</span>
+            <div className="ml-compose-card"><Icon size={20} aria-hidden="true" style={card.kind ? { color: describe(card.kind).color } : undefined}/><span className="ml-file-name">{card.name}</span>
               <button type="button" className="ml-round small" aria-label={t("mail.compose.removeCard", { name: card.name })} title={t("mail.compose.removeCard", { name: card.name })}
                 onClick={() => set({ cards: cards.filter((other) => other.file !== card.file) })}><X size={16}/></button></div>
             {typeof check === "string" && <p className="ml-why">{check}</p>}
-            {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpen", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
+            {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpenFile", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
             {outside.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.outside", { addresses: outside.map((recipient) => recipient.address).join(", ") })}</p>}
             {typeof check === "object" && check.share && (blocked.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
           </li>;
@@ -174,14 +248,20 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
         <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : "mail.compose.send")}</button>
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
         <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
-        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertSheet")} title={t("mail.compose.insertSheet")}><FileSpreadsheet size={20}/></button>
+        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
         <span className="ml-toolbar-gap"/>
-        <button type="button" className="ml-round" onClick={() => onClose(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
+        {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
+        <button type="button" className="ml-round" onClick={() => {
+          // Discarded, the draft is thrown away in the Drafts too, once any save under way is done.
+          done.current = true;
+          void saving.current.then(() => latest.current.id ? mailApi.discardDraft(latest.current.from, latest.current.id) : undefined).catch(() => undefined);
+          onClose(false);
+        }} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
       </footer>
     </form>}
-    {choosing && <SheetPicker onClose={() => setChoosing(false)} onPick={(file) => {
+    {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
       setChoosing(false);
-      if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name }] });
+      if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });
     }}/>}
     {sharing && <ShareDialog file={sharing.file} files={sharing.files} onClose={() => { setSharing(undefined); setChecks({}); set({ cards: [...cards] }); }}/>}
   </section>;

@@ -63,8 +63,9 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
     },
     deliveries: async (on, workspace, send) => (await on.query<MailDeliveryRow>("SELECT * FROM mail_delivery WHERE workspace_id = $1 AND send_id = $2 ORDER BY recipient", [workspace, send])).rows.map(deliveryRow),
     async putDelivery(on, record) {
-      await on.query(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at`, deliveryValues(record));
+      await on.query(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at, tries, next_at, queue_id, host) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at,
+          tries = excluded.tries, next_at = excluded.next_at, queue_id = excluded.queue_id, host = excluded.host`, deliveryValues(record));
     },
     async searchDeliveries(on, workspace, search) {
       const { sql, values } = deliverySearchSql(workspace, search);

@@ -531,4 +531,9 @@ export const flowEvents = {
     description: "A flow was turned off by the workspace, because it kept failing or an administrator paused it, with the reason.",
     data: shape({ id, owner: id, reason: text }, ["id", "owner", "reason"]),
   } satisfies EventDefinition,
+  transferred: {
+    type: "automation.flow.transferred", version: 1, resource: "automation.flow",
+    description: "An administrator handed a leaving member's flow to their successor, who owns it now (ENT-014). `from` and `to` are the previous and the new owner; a flow that ran as the leaver was turned off with it.",
+    data: shape({ id, from: id, to: id }, ["id", "from", "to"]),
+  } satisfies EventDefinition,
 } as const;

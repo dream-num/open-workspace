@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W5, W8, W13, W15, K6 (grants to a service account), WA1 (a person's agent), EN1 (revocation on every way in), EN2 (protection as a policy extension), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W5, W8, W13, W15, K6 (grants to a service account), WA1 (a person's agent), EN1 (revocation on every way in), EN2 (protection as a policy extension), EN3 (protection in "why can or cannot"), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |
@@ -36,6 +36,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | K6 | A grant names a service account; a service account is no member; what a subject was given, `grantedTo` and `authorization.grant.list` | done |
 | WA1 | A person's agent: its person's access at most, cut to its rules, refused once its person leaves | in progress: `server/service.ts`, `server/service.test.ts`, `apps/api/src/workspace-agent.test.ts` |
 | EN2 | Protection as a policy extension (AUTH-12, [decision 0044](../../docs/decisions/0044-protected-files-in-approved-browsers.md)): protected places with their setting (migration 197), `protect` on every way content leaves, its explanation, refusals with "protected: open it in an approved browser", the audit of openings and refusals, and approvers' capabilities scoped to their places (`authorization.protection.*`, `authorization.approval.*`) | in progress: `server/protection.ts` with `protection.test.ts`; EAT-02, EAT-03, EAT-05 and EAT-12 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/protected-files.test.ts`) |
+| EN3 | Protection and approved browsers in "why can or cannot" (ENT-045): the protected places above a file with their setting, and the person's browsers approved for them, waiting or none, registered with `ACCESS_REASONS` | done: `protection.reasons` in `server/protection.ts`; ENT-045 in `apps/api/src/protected-files.test.ts` on SQLite and PostgreSQL |
 | P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

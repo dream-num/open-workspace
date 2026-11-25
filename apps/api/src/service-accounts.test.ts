@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { CLIENT_ASSERTION_TYPE, serviceAccountCapabilities as ops, type ServiceAccount, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { teamDriveOperations } from "@open-workspace/core/team-drives";
@@ -242,20 +244,39 @@ for (const engine of engines) {
         assert.equal(refused.status, 404, JSON.stringify(refused.body));
         assert.match(refused.body.message, /no such file, or it has not been shared with you/i);
       }
-      // A shared drive: it reads a folder there it was given by name, where the drive lets in people outside it and
-      // guests, whose standing it has. It cannot be made a member of the drive itself yet: Drive takes as a member
-      // only whom the directory of members knows (modules/identity/DESIGN.md, Open), so the drive's top is not its to see.
+      // A shared drive: it is made a member with a role, as Google Drive takes a service account, and reaches the
+      // drive by that role. It has a guest's standing, so a drive that keeps guests out keeps it out too.
       const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settingsVersion: number };
-      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
       const ledgers = (await capability("drive.folder.create", { name: "Ledgers", folder: drive.id }, grace)).body.id as string;
-      assert.equal((await capability("drive.access.grant", { id: ledgers, subject: { kind: "user", id }, role: "viewer" }, grace)).status, 200);
-      assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).body.role, "viewer");
-      assert.equal((await capability("drive.folder.create", { name: "Not here", folder: ledgers }, it)).status, 403);
-      assert.equal((await capability("drive.access.explain", { id: drive.id }, it)).status, 404);
+      const keptOut = await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, grace);
+      assert.equal(keptOut.status, 403, JSON.stringify(keptOut.body));
+      assert.match(keptOut.body.message, /guest's standing/);
+      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
+      assert.equal((await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, ada)).status, 404, "only the drive's manager adds members");
       const asMember = await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "viewer" }, grace);
-      assert.equal(asMember.status, 400, JSON.stringify(asMember.body));
-      assert.equal((await capability("drive.access.revoke", { id: ledgers, subject: { kind: "user", id } }, grace)).status, 200);
+      assert.equal(asMember.status, 200, JSON.stringify(asMember.body));
+      assert.deepEqual(asMember.body.members.find((member: { userId: string }) => member.userId === id), { userId: id, role: "viewer", name: "Invoices import", kind: "service" });
+      const joined = (await capability("admin.event.list", { type: "drive.drive.member.added" }, grace)).body as { data: { userId: string; kind?: string } }[];
+      assert.deepEqual(joined.filter((entry) => entry.data.userId === id).map((entry) => entry.data), [{ id: drive.id, userId: id, role: "viewer", kind: "service" }]);
+      // As a viewer it sees the drive and what is in it, over MCP and HTTP, and writes nothing there.
+      const drives = await tool(server, it, "drive_drive_list");
+      assert.deepEqual((drives.value as { id: string; role: string }[]).map((entry) => [entry.id, entry.role]), [[drive.id, "viewer"]]);
+      assert.equal((await capability("drive.access.explain", { id: drive.id }, it)).body.role, "viewer");
+      assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).body.role, "viewer");
+      const notHere = await tool(server, it, "drive_folder_create", { name: "Not here", folder: ledgers });
+      assert.equal(notHere.refused, true);
+      assert.match(notHere.text, /needs an editor's access/);
+      assert.equal((await capability("drive.folder.create", { name: "Not here", folder: drive.id }, it)).status, 403);
+      // Made a contributor, it adds files there; the drive's manager stays in charge of the drive itself. What it
+      // changes in the editors is named in their version history: the next test.
+      assert.equal((await capability(teamDriveOperations.updateMember.id, { id: drive.id, userId: id, role: "contributor" }, grace)).status, 200);
+      const added = await tool(server, it, "drive_folder_create", { name: "March", folder: ledgers });
+      assert.equal(added.refused, false, added.text);
+      assert.equal((await tool(server, it, "drive_drive_update", { id: drive.id, name: "Mine now" })).refused, true);
+      // Taken out of the drive, it reaches nothing of it again.
+      assert.equal((await capability(teamDriveOperations.removeMember.id, { id: drive.id, userId: id }, grace)).status, 200);
       assert.equal((await capability("drive.access.explain", { id: ledgers }, it)).status, 404);
+      assert.deepEqual((await tool(server, it, "drive_drive_list")).value, []);
 
       // Nothing of the directory, no app of anyone's, and no hand in service accounts, its own included.
       assert.equal((await capability("organization.member.list", {}, it)).status, 403);
@@ -326,6 +347,47 @@ for (const engine of engines) {
       assert.equal((await credentials(server, id, again.credential.secret!)).status, 401);
       const kinds = ((await capability("admin.event.list", {}, grace)).body as { type: string }[]).map((entry) => entry.type).filter((type) => type.startsWith("identity.serviceaccount."));
       assert.deepEqual([...new Set(kinds)].sort(), ["identity.serviceaccount.changed", "identity.serviceaccount.created", "identity.serviceaccount.revoked", "identity.serviceaccount.rotated"]);
+    });
+
+  test(`${engine}: a change a service account made in a shared drive's sheet is named in the version history by its name, as an app (AGT-25)`,
+    { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
+      // Document tools run as tasks: a worker runs beside the server, as in the other tests of the editors.
+      const server = await workspace(context, engine, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+      const { call, capability, person } = server;
+      const grace = await person("grace", "admin", "default", 3 * 24 * 60 * 60 * 1000);
+      const issue = (await capability(ops.create.id, { name: "Invoices import", purpose: "Brings the invoices in every night", responsible: "grace" }, grace)).body as ServiceAccountIssue;
+      const id = issue.account.id;
+      const drive = (await capability(teamDriveOperations.create.id, { name: "Accounting" }, grace)).body as { id: string; settingsVersion: number };
+      assert.equal((await capability(teamDriveOperations.update.id, { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion }, grace)).status, 200);
+      assert.equal((await capability(teamDriveOperations.addMember.id, { id: drive.id, userId: id, role: "contributor" }, grace)).status, 200);
+      const it = bearer((await credentials(server, id, issue.credential.secret!)).body.access_token);
+
+      // It makes a sheet in the drive and writes into it over MCP, as a program does.
+      const imported = await tool(server, it, "office_document_create", { kind: "sheet", name: "March invoices", folder: drive.id, rows: [["Invoice", "Amount"]] });
+      assert.equal(imported.refused, false, imported.text);
+      const sheet = (imported.value as { id: string }).id;
+      const written = await tool(server, it, "office_sheet_write", { id: sheet, cell: "A2", rows: [["INV-1", 120]] });
+      assert.equal(written.refused, false, written.text);
+
+      // Grace opens the version history: the change is the service account's, by its name and marked as an app.
+      await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+      const port = (server.server.app.server.address() as AddressInfo).port;
+      let creators: string[] = [];
+      for (let attempt = 0; attempt < 50 && !creators.includes("Invoices import (app)"); attempt += 1) {
+        const answer = await listened(port, `/universer-api/history/${encodeURIComponent(sheet)}/creators`, grace);
+        assert.equal(answer.status, 200, answer.text);
+        creators = ((JSON.parse(answer.text).creators ?? []) as { name: string }[]).map((creator) => creator.name);
+        if (!creators.includes("Invoices import (app)")) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(creators.includes("Invoices import (app)"), `the history names it: ${JSON.stringify(creators)}`);
+      assert.ok(!creators.includes(""), "no change is left without a name");
+      const versions = await listened(port, `/universer-api/history/${encodeURIComponent(sheet)}/list?length=20`, grace);
+      assert.equal(versions.status, 200, versions.text);
+      const users = Object.values((JSON.parse(versions.text).entities?.users ?? {}) as Record<string, { userID: string; name: string }>);
+      assert.deepEqual(users.filter((user) => user.userID === id).map((user) => user.name), ["Invoices import (app)"]);
+      // Beside comments too, and a person as before.
+      const named = (await call("GET", `/universer-api/user/list?userIDs=${id},grace`, undefined, grace)).body.users as { name: string }[];
+      assert.deepEqual(named.map((user) => user.name).sort(), ["Invoices import (app)", "grace"]);
     });
 
   test(`${engine}: a service account reaches nothing of another organization, and an administrator's app without the administration scope lists no administrative tool (AGT-26)`,
@@ -483,6 +545,20 @@ for (const engine of engines) {
 }
 
 /** The status MCP answers a caller with, for a token that is no longer good. */
+/** A GET to the server's own listener, where the Univer Server SDK's routes are, as the page sends it. */
+function listened(port: number, path: string, who: Headers): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const sent = httpRequest({ host: "127.0.0.1", port, method: "GET", path, headers: { host: "127.0.0.1:4999", ...who } }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { text += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, text }));
+    });
+    sent.on("error", reject);
+    sent.end();
+  });
+}
+
 async function mcpStatus({ mcp }: Workspace, who: Headers) {
   return (await mcp("tools/list", {}, who)).status;
 }

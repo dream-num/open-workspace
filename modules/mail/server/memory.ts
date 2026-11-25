@@ -80,6 +80,7 @@ export function memoryMail(): MailRepository {
       const there = state.deliveries.find((entry) => entry.workspace === record.workspace && entry.send === record.send && entry.recipient === record.recipient);
       if (there) {
         delete there.reason;
+        delete there.tries; delete there.nextAt; delete there.queue; delete there.host;
         Object.assign(there, copy(record), { firstAt: there.firstAt });
       } else state.deliveries.push(copy(record));
     },

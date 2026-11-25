@@ -27,7 +27,11 @@ export const mailProviderKinds = ["stalwart", "gmail", "microsoft", "imap"] as c
 export type MailProviderKind = (typeof mailProviderKinds)[number];
 
 /** What a provider may be able to do (MAIL-001). Each is declared, never guessed from the provider's name. */
-export const mailAbilities = ["sharedMailboxes", "sendAs", "deliveryStatus", "serverSearch", "push", "original", "manageAccounts"] as const;
+export const mailAbilities = [
+  "sharedMailboxes", "sendAs", "deliveryStatus", "serverSearch", "push", "original", "manageAccounts",
+  // E2's second part: drafts kept at the provider, labels, archiving, the Trash, and how many messages each place holds.
+  "drafts", "labels", "archive", "trash", "counts",
+] as const;
 export type MailAbility = (typeof mailAbilities)[number];
 export type MailAbilities = Record<MailAbility, boolean>;
 
@@ -45,7 +49,18 @@ export interface MailRegionalAbilities {
   receivedDate: boolean;
   contentLanguage: boolean;
   storage: "organization" | "provider";
+  /**
+   * G7, for one organization: the region, as the deployment registered it (G9), where this provider keeps its mail.
+   * The organization's own region for its own server; for an outside service the one its administrators declared
+   * (`mail.<provider>.region`), absent while nobody has.
+   */
+  region?: string;
+  /** G7: whether the organization's residency policy lets mail be kept there, and why not. Absent where no policy is asked. */
+  residency?: MailResidency;
 }
+
+/** Whether an organization may keep mail at a provider, by its residency policy (G9; GLB-054, GLB-056). */
+export interface MailResidency { allowed: boolean; reason?: string }
 
 /**
  * When a message says it was sent: its Date header's instant, in milliseconds since 1970, and the offset of the sender's
@@ -86,8 +101,11 @@ export const mailConditions = ["from", "to", "subject", "body", "text", "after",
 export type MailCondition = (typeof mailConditions)[number];
 export interface MailConditionState { condition: MailCondition; available: boolean; reason?: string }
 
-/** Where Web Mail looks: a folder by the role the provider gives it (RFC 8621, section 2), or the whole mailbox. */
-export const mailFolders = ["inbox", "sent", "drafts", "all"] as const;
+/**
+ * Where Web Mail looks: a folder by the role the provider gives it (RFC 8621, section 2), or the whole mailbox. `all`
+ * is Gmail's All Mail: everything but the Trash and spam. `trash` holds what was deleted until it is restored.
+ */
+export const mailFolders = ["inbox", "sent", "drafts", "all", "trash"] as const;
 export type MailFolder = (typeof mailFolders)[number];
 
 /**
@@ -116,6 +134,8 @@ export interface MailSearch {
   after?: number;
   before?: number;
   hasAttachment?: boolean;
+  /** Within one label, by its id as mail.folder.list names it, in place of a folder (Gmail's label:). */
+  label?: string;
   limit: number;
   position?: number;
 }
@@ -210,7 +230,16 @@ export const mailConnectKinds = ["gmail", "microsoft", "imap"] as const;
 export type MailConnectKind = (typeof mailConnectKinds)[number];
 
 /** Whether a person may connect a mailbox at a provider now, and if not, why (MAIL-007). */
-export interface MailConnectOption { provider: MailConnectKind; available: boolean; reason?: string }
+export interface MailConnectOption {
+  provider: MailConnectKind; available: boolean; reason?: string;
+  /** G7: the region the organization declared its mail is kept in at this provider (G9), when it did. */
+  region?: string;
+  /**
+   * For IMAP (E3): true where the organization set an OAuth application for its IMAP and SMTP servers, so that a
+   * person may sign in there (XOAUTH2 or OAUTHBEARER) instead of giving a password for applications. Left out otherwise.
+   */
+  oauth?: boolean;
+}
 
 /** How a connection to an IMAP or SMTP server is protected. `none` is taken only for a server on this machine. */
 export const mailSecurities = ["tls", "starttls", "none"] as const;
@@ -231,8 +260,17 @@ export interface MailAccount {
   via?: string;
   imap?: MailServerAddress;
   smtp?: MailServerAddress;
+  /** For IMAP (E3): whether the servers are signed in to with a password for applications or an OAuth token. */
+  auth?: "password" | "oauth";
   createdAt: number;
 }
+
+/**
+ * A mailbox Microsoft 365 lets a person open through their own (E3, MAIL-025), as `mail.account.shared.find` found it:
+ * one of the shared mailboxes the organization's administrators named, which Microsoft answered for with the person's
+ * own sign-in. `opened` when it is in their menu already.
+ */
+export interface MailSharedCandidate { address: string; name?: string; opened: boolean }
 
 /** A message to send. `send` is the id the workspace keeps until the outcome is known (MAIL-021). */
 export interface OutgoingMessage {
@@ -301,6 +339,28 @@ export interface DeliveryRecord {
   at: number;
   /** When the workspace first saw an answer for this recipient. */
   firstAt?: number;
+  /**
+   * From the mail server's own queue, where it reports one (Stalwart's queued messages, MAIL-031): how many times it
+   * tried to deliver to this recipient, when it tries next, the queue entry's id, and the server that answered last.
+   */
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
+}
+
+/**
+ * One recipient's delivery as a provider reports it now (MAIL-030, MAIL-031): its state with the server's answer for a
+ * failure, and what the mail server's queue says of it where the provider reads one.
+ */
+export interface ReportedDelivery {
+  recipient: string;
+  status: DeliveryStatus;
+  reason?: string;
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
 }
 
 /** One sent message with each recipient's delivery, as Web Mail and Admin show it (MAIL-030). */
@@ -348,6 +408,56 @@ export interface MailSummary {
   /** The conversation it is in, and whether it has files attached (E2). */
   threadId?: string;
   hasAttachment?: boolean;
+  /** The labels it carries, by their ids, where the provider keeps labels. */
+  labels?: string[];
+}
+
+/**
+ * A label, as Gmail has them (support.google.com/mail/answer/118708): a name a message carries, any number of them per
+ * message, besides its folder. On Stalwart a label is a JMAP mailbox without a role, which a message may be in beside
+ * others (RFC 8621, section 2); at Gmail it is a label of the person's own.
+ */
+export interface MailLabel { id: string; name: string; total?: number; unread?: number }
+/** How many messages a folder holds and how many of them are unread. */
+export interface MailFolderCount { folder: MailFolder; total: number; unread: number }
+/** What mail.folder.list answers: each folder and label with its counts, where the provider counts. */
+export interface MailFolderList { folders: MailFolderCount[]; labels: MailLabel[] }
+/** Where a message goes: back to the inbox (also out of the Trash), out of it (archived), or to the Trash. */
+export const mailMoves = ["inbox", "archive", "trash"] as const;
+export type MailMove = (typeof mailMoves)[number];
+
+/**
+ * A draft kept in the mailbox's Drafts at its provider (MAIL-023), as it is opened again to go on writing. Its id is
+ * the message's in the mailbox, which changes each time it is saved, since a message's content does not change in
+ * place (RFC 8621, section 4.6): each save answers the id to name next time.
+ */
+export interface MailDraft {
+  id: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  /** Its files, which a later save or send keeps by naming their blobId. */
+  attachments: MailAttachment[];
+  /** The Message-ID it answers and the conversation's before it, for a reply. */
+  inReplyTo?: string;
+  references?: string[];
+  savedAt: number;
+}
+/** A draft as a provider writes it. `messageId` is kept from save to save. */
+export interface OutgoingDraft {
+  messageId: string;
+  from: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text: string;
+  inReplyTo?: string;
+  references?: string[];
+  attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
 }
 
 /** Whether a provider answers now, and if not, why, for a person who can do something about it. */
@@ -386,13 +496,33 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /**
+   * E2: each folder and label with how many messages it holds and how many are unread, where it declares `counts`;
+   * the labels alone, without counts, where it declares `labels` and not `counts`.
+   */
+  folders?(workspace: string, mailbox: MailboxAccess): Promise<MailFolderList>;
+  /** E2: labels made, renamed and deleted, where it declares `labels`. Deleting one leaves its messages in All Mail. */
+  createLabel?(workspace: string, mailbox: MailboxAccess, name: string): Promise<MailLabel>;
+  renameLabel?(workspace: string, mailbox: MailboxAccess, label: string, name: string): Promise<MailLabel>;
+  deleteLabel?(workspace: string, mailbox: MailboxAccess, label: string): Promise<void>;
+  /** E2: labels put on messages and taken off them. */
+  label?(workspace: string, mailbox: MailboxAccess, messages: string[], add: string[], remove: string[]): Promise<void>;
+  /** E2: messages archived, moved to the Trash, or moved back to the inbox (also out of the Trash), where it declares `archive` and `trash`. */
+  move?(workspace: string, mailbox: MailboxAccess, messages: string[], to: MailMove): Promise<void>;
+  /**
+   * E2: a draft written in the mailbox's Drafts, in place of the one named by `replaces`, which goes; answers its id
+   * and files. Where it declares `drafts`.
+   */
+  saveDraft?(workspace: string, mailbox: MailboxAccess, draft: OutgoingDraft, replaces?: string): Promise<{ id: string; attachments: MailAttachment[] }>;
+  /** E2: a draft thrown away. One that is gone already is not an error. */
+  discardDraft?(workspace: string, mailbox: MailboxAccess, id: string): Promise<void>;
   /** E4: the message as it is, an RFC 5322 file (`.eml`), where the provider declares `original` (MAIL-040). */
   original?(workspace: string, mailbox: MailboxAccess, message: string): Promise<Uint8Array>;
   /**
    * E4: each recipient's delivery of a submission as the provider knows it now, where it declares `deliveryStatus`
    * (MAIL-030, MAIL-031). Nothing when it no longer knows the submission.
    */
-  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined>;
+  delivery?(workspace: string, mailbox: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined>;
 }
 
 /** A shared mailbox as the workspace keeps it, with its members and their rights (MAIL-024). */
@@ -500,7 +630,8 @@ export const mailEvents: EventDefinition[] = [{
       kind: { type: "string", enum: ["new", "reply", "forward"], description: "Whether it is a new message, a reply or a forward." },
       state: { type: "string", enum: ["submitted", "partial", "refused"], description: "Whether the mail server took it for every recipient, some or none." },
       recipients: { type: "integer", description: "How many recipients it was addressed to." },
-      shared: { type: "boolean", description: "Whether it was sent as a shared mailbox, by one of its members." },
+      shared: { type: "boolean", description: "Whether it was sent as a shared mailbox, by one of its members, or as a mailbox delegated to the sender." },
+      draft: string("The draft it was written in, kept in the mailbox's Drafts until it was sent and now gone."),
     },
   },
 }, {
@@ -547,7 +678,7 @@ export const mailEvents: EventDefinition[] = [{
     properties: {
       user: string("The person's id."), address: string("The mailbox's address."),
       provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "Where the mailbox lives." },
-      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, or one the provider shares with them." },
+      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, one Microsoft 365 shares with them, or one delegated to them in Gmail." },
       state: { type: "string", enum: ["connected", "reconnect", "removed"], description: "connected: it works; reconnect: the person signs in or gives the password again; removed: it is gone from the workspace." },
     },
   },
@@ -561,6 +692,57 @@ export const mailEvents: EventDefinition[] = [{
       recipient: string("The recipient's address."),
       status: { type: "string", enum: [...deliveryStatuses], description: "queued, retrying, delivered, accepted, bounced or unavailable." },
       reason: string("The mail server's answer for a failure, where it gave one."),
+    },
+  },
+}, {
+  type: "mail.draft.changed", version: 1, resource: "mail.mailbox",
+  description: "A draft in a mailbox's Drafts was saved (a new one, or written again in place of the one named by replaces), sent, or discarded. Carries the draft's id, never its subject or text; read it with mail.draft.get.",
+  data: {
+    type: "object", required: ["mailbox", "draft", "state"],
+    properties: {
+      mailbox: string("The mailbox's address."), draft: string("The draft's id in the mailbox."),
+      state: { type: "string", enum: ["saved", "sent", "discarded"], description: "saved: it is in Drafts with this id; sent: it went and is no longer a draft; discarded: it was thrown away." },
+      replaces: string("For a draft saved again: the id it had before, which is gone."),
+    },
+  },
+}, {
+  type: "mail.message.arrived", version: 1, resource: "mail.mailbox",
+  description: "New mail arrived in a mailbox's inbox while Web Mail or a program watched it (mail.mailbox.watch). Carries the new messages' ids, never their senders, subjects or text; read them with mail.message.search or mail.thread.get.",
+  data: {
+    type: "object", required: ["mailbox", "messages"],
+    properties: {
+      mailbox: string("The mailbox's address."),
+      messages: { type: "array", items: { type: "string" }, description: "The new messages' ids in the mailbox, newest first." },
+    },
+  },
+}, {
+  type: "mail.message.moved", version: 1, resource: "mail.mailbox",
+  description: "Someone archived messages of a mailbox, moved them to the Trash, or moved them back to the inbox (which also takes them out of the Trash).",
+  data: {
+    type: "object", required: ["mailbox", "messages", "to"],
+    properties: {
+      mailbox: string("The mailbox's address."), messages: { type: "array", items: { type: "string" }, description: "The messages' ids in the mailbox." },
+      to: { type: "string", enum: [...mailMoves], description: "inbox: back in the inbox; archive: out of the inbox, still in All Mail; trash: in the Trash, until restored." },
+    },
+  },
+}, {
+  type: "mail.message.labeled", version: 1, resource: "mail.mailbox",
+  description: "Someone put labels on messages of a mailbox or took them off.",
+  data: {
+    type: "object", required: ["mailbox", "messages", "add", "remove"],
+    properties: {
+      mailbox: string("The mailbox's address."), messages: { type: "array", items: { type: "string" }, description: "The messages' ids in the mailbox." },
+      add: { type: "array", items: { type: "string" }, description: "The labels put on, by their ids." }, remove: { type: "array", items: { type: "string" }, description: "The labels taken off, by their ids." },
+    },
+  },
+}, {
+  type: "mail.label.changed", version: 1, resource: "mail.mailbox",
+  description: "Someone made a label in a mailbox, renamed one, or deleted one; a deleted label's messages stay in All Mail.",
+  data: {
+    type: "object", required: ["mailbox", "label", "state"],
+    properties: {
+      mailbox: string("The mailbox's address."), label: string("The label's id."), name: string("Its name, once made or renamed."),
+      state: { type: "string", enum: ["created", "renamed", "deleted"], description: "What became of it." },
     },
   },
 }, {

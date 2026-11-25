@@ -5,9 +5,11 @@ import "@fontsource-variable/roboto";
 import "@open-workspace/interface-google/tokens.css";
 import { google } from "@open-workspace/interface-google";
 import { installPack } from "@open-workspace/client-core/interface";
-import "@open-workspace/client-core/styles.css";
-// The product home styles come after the shared rules so that they win over those of equal weight.
-import "@open-workspace/client-core/home/home.css";
+// What every pack needs, then the pack's skin: its shared rules, and the products' bar and home pages after them so
+// that they win over those of equal weight.
+import "@open-workspace/client-core/base.css";
+import "@open-workspace/interface-google/skin/shell.css";
+import "@open-workspace/interface-google/skin/home.css";
 // The apps install themselves before the first page asks which ones there are.
 import "./apps";
 import { loadLocale } from "@open-workspace/client-core/i18n";

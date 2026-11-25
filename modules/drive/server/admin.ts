@@ -6,6 +6,7 @@ import { ancestry } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { Handovers } from "@open-workspace/server-core/handovers";
 import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { randomUUID } from "node:crypto";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -97,6 +98,10 @@ export function adminFileCapabilities(options: {
   isMember(workspace: string, userId: string): Promise<boolean>;
   /** Where each file handed over is recorded, one record a file (ENT-014). */
   audit?: AuditRepository;
+  /** What other modules keep in the leaver's name, handed over in the same step: their flows, say (ENT-014). */
+  handovers?: Handovers;
+  /** A member's name, for what other modules record as the successor's. */
+  nameOf?(workspace: string, userId: string): Promise<string>;
 }): Capability[] {
   const { repository, authorization, announce, audit } = options;
   /** One record in the audit for one file handed over: who did it, the file, whose it was and whose it became. */
@@ -213,19 +218,23 @@ export function adminFileCapabilities(options: {
     }),
     capability<{ from: string; to: string }>({
       ...change, id: "drive.admin.owner.transfer",
-      description: "Hands everything a member owns to a successor in one step, as when someone leaves (ENT-014): every file and folder of their My Drive, and their place as manager of each shared drive where they were the last manager. Ids, and so links, stay the same; shares stay as they were; each file handed over is in the audit log with whose it was and whose it became. Files mounted from an outside source stay with the leaver, listed with the reason. Running it again hands over only what is still theirs.",
+      description: "Hands everything a member owns to a successor in one step, as when someone leaves (ENT-014): every file and folder of their My Drive, Sites and flows kept as files among them, their place as manager of each shared drive where they were the last manager, and what other modules keep in their name, such as their flows, which are turned off where they ran as the leaver until the successor turns them on to run as themselves. Ids, and so links, stay the same; shares stay as they were; each file handed over is in the audit log with whose it was and whose it became. Files mounted from an outside source stay with the leaver, listed with the reason. Running it again hands over only what is still theirs.",
       input: {
         type: "object", required: ["from", "to"], additionalProperties: false,
         properties: { from: { type: "string", description: "The id of the member who leaves, or left." }, to: { type: "string", description: "The id of the successor, an active member of the organization." } },
         examples: [{ from: "user-ada", to: "user-grace" }],
       },
       output: {
-        type: "object", required: ["from", "to", "files", "drives", "kept"],
+        type: "object", required: ["from", "to", "files", "drives", "kept", "more"],
         properties: {
           from: { type: "string", description: "Whose it was." }, to: { type: "string", description: "Whose it is now." },
           files: { type: "array", description: "The files and folders handed over.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } } },
           drives: { type: "array", description: "The shared drives the successor now manages in the leaver's place.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
-          kept: { type: "array", description: "What could not be handed over, with why.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, reason: { type: "string" } } } },
+          kept: { type: "array", description: "What could not be handed over, with why.", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, reason: { type: "string" }, module: { type: "string" } } } },
+          more: {
+            type: "array", description: "What other modules handed over in the same step: the leaver's flows, say, each with what changed besides its owner.",
+            items: { type: "object", required: ["module", "kind", "id", "name"], properties: { module: { type: "string" }, kind: { type: "string" }, id: { type: "string" }, name: { type: "string" }, reason: { type: "string" } } },
+          },
         },
       },
     }, async ({ from, to }, context) => {
@@ -269,7 +278,11 @@ export function adminFileCapabilities(options: {
         if (stays) await authorization.administerGrant(context, at(context, file.id), { kind: "user", id: from }, "editor");
         await recorded(context, file.id, from, to)?.catch(() => undefined);
       }
-      return { from, to, ...handed };
+      // Then what other modules keep in the leaver's name, in the same step: their flows (ENT-014).
+      const others = options.handovers
+        ? await options.handovers.run(context, from, { id: to, name: await options.nameOf?.(context.workspace, to) ?? to })
+        : { handed: [], kept: [] };
+      return { from, to, ...handed, kept: [...handed.kept, ...others.kept], more: others.handed };
     }),
   ];
 }

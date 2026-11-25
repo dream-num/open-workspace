@@ -21,7 +21,7 @@ import { joinCluster, runCluster, upgradeMember } from "./cluster-cli.ts";
 import { startGatewayProcess } from "./gateway.ts";
 import { installed, version } from "./server.ts";
 import { accountsServer, PAGE, type Headers } from "./testing.ts";
-import { upgradeTurn, waitUntilBack } from "./upgrade.ts";
+import { holdUpgradeTurn, UPGRADE_LEASE, upgradeTurn, waitUntilBack } from "./upgrade.ts";
 
 /*
  * Operations on a cluster (N7; docs/design/cluster.md, sections 10 and 11; docs/guides/operations.md):
@@ -133,6 +133,55 @@ test("a machine's turn to be upgraded waits until every other is heard from, ser
   await assert.rejects(waitUntilBack(repository, "a", NEXT, { since: since + 1, timeoutMs: 30, everyMs: 5 }), /a process of it is not ready yet/);
   await repository.serve("a", "pa", [{ role: "api", address: "10.0.0.1:3010" }], "ready", clock, 0);
   assert.deepEqual((await waitUntilBack(repository, "a", NEXT, { since: since + 1, timeoutMs: 30, everyMs: 5 })).ready, 1);
+});
+
+test("the upgrade's turn is held by one machine at a time: another waits for it, and takes it over once a holder that stopped let it lapse (N7)", async () => {
+  const repository = memoryCluster();
+  await repository.addNode(nodeRecord("a", { name: "alpha" }));
+  await repository.addNode(nodeRecord("b", { name: "beta", joinedAt: 2 }));
+  const quick = { leaseMs: 300, renewMs: 50, everyMs: 20 };
+  const settled = async (promise: Promise<unknown>, ms: number) => {
+    const marker = Symbol("waiting");
+    return await Promise.race([promise.then(() => true, () => true), wait(ms, marker)]) !== marker;
+  };
+
+  // alpha holds the turn and renews it: beta waits, past twice the lease's length, and is told who it waits for.
+  const alpha = await holdUpgradeTurn(repository, "a", quick);
+  const told: string[] = [];
+  const betaTurn = holdUpgradeTurn(repository, "b", { ...quick, waiting: (holder) => told.push(holder.name) });
+  assert.equal(await settled(betaTurn, 700), false, "beta waits while alpha's upgrade goes on");
+  assert.deepEqual(told, ["alpha"]);
+  assert.equal(alpha.held(), true);
+  // alpha is back and lets it go: beta takes it at once.
+  await alpha.release();
+  const beta = await betaTurn;
+  assert.equal((await repository.lease(UPGRADE_LEASE))?.holder, "b");
+  await beta.release();
+  assert.equal(await repository.lease(UPGRADE_LEASE), undefined, "let go");
+
+  // alpha's upgrade stopped half way: it took the turn and nothing renews it. beta takes it over once it lapsed.
+  const at = await repository.now();
+  await repository.takeLease(UPGRADE_LEASE, "a", at, at + 300);
+  const started = Date.now();
+  const takenOver = await holdUpgradeTurn(repository, "b", quick);
+  assert.ok(Date.now() - started >= 250, `taken over after the lease lapsed, not before: ${Date.now() - started} ms`);
+  assert.equal((await repository.lease(UPGRADE_LEASE))?.holder, "b");
+
+  // Held and renewed, beta gives alpha no turn; alpha gives up after the time it was given, saying why.
+  await assert.rejects(holdUpgradeTurn(repository, "a", { ...quick, waitMs: 150 }),
+    (error: unknown) => error instanceof Error && /beta is being upgraded and holds the upgrade's turn: machines of a cluster are upgraded one at a time/.test(error.message));
+
+  // A holder whose renewals stopped for longer than the lease, and whose turn another took, knows it lost it.
+  const lost: string[] = [];
+  const renewing = await holdUpgradeTurn(repository, "b", { ...quick, lost: (holder) => lost.push(holder.name) });
+  await repository.releaseLease(UPGRADE_LEASE, "b");
+  const now = await repository.now();
+  await repository.takeLease(UPGRADE_LEASE, "a", now, now + 10_000);
+  for (let tries = 0; tries < 50 && renewing.held(); tries += 1) await wait(10);
+  assert.deepEqual([renewing.held(), lost], [false, ["alpha"]]);
+  await renewing.release();
+  await takenOver.release();
+  assert.equal((await repository.lease(UPGRADE_LEASE))?.holder, "a", "letting go of a turn it no longer holds leaves the holder's");
 });
 
 /** Asks as a browser at the workspace's address would, through the gateway. */

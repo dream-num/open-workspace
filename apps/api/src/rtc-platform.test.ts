@@ -101,6 +101,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([stopped.status, stopped.code], [403, "not_enabled"]);
     assert.match(stopped.message, /turned calls off/);
     assert.equal((await tool("chat.call.start", { conversation: direct.id }, program.headers)).refused, true);
+    // The conversation offers its call refused with the reason, which its page shows on a disabled button, and programs discover it so.
+    const off = await http("chat.conversation.get", { conversation: direct.id }, bob);
+    assert.deepEqual([off.may.call.allowed, off.may.call.why], [false, "callsOff"]);
+    assert.match(off.may.call.reason, /turned calls off/);
+    assert.equal((await tool("chat.conversation.get", { conversation: direct.id }, program.headers)).body.may.call.why, "callsOff");
+    const discovered = await availability("chat.call.start", bob);
+    assert.equal(discovered?.state, "not_enabled");
+    assert.match(discovered?.reason ?? "", /turned calls off/);
     // Text chat goes on, over HTTP and MCP.
     await http("chat.message.send", { conversation: direct.id, text: "Calls are off; text is not." }, bob);
     assert.equal((await tool("chat.message.send", { conversation: direct.id, text: "Still here." }, program.headers)).refused, false);
@@ -110,6 +118,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // On again, calls are what they were.
     await turn("rtc", true, ada);
     assert.equal((await availability("rtc.call.join", bob))?.state, "ready");
+    assert.equal((await availability("chat.call.start", bob))?.state, "ready");
+    assert.deepEqual((await http("chat.conversation.get", { conversation: direct.id }, bob)).may.call, { allowed: true });
     const again = await http("chat.call.start", { conversation: direct.id }, bob);
     assert.notEqual(again.call.id, first.call.id);
   });

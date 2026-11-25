@@ -7,8 +7,7 @@ import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppPanels } from "../panels";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
-import { shellBarFrame } from "../frames/ShellBarFrame";
-import "./home.css";
+import { shellBarFrame } from "../frames/own";
 
 /**
  * The bar across the top of an app's page, as Google's products have it: the product's mark and name, which lead to

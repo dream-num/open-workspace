@@ -26,8 +26,11 @@ test("Admin › Apps › Calls shows the provider, what it declares, the checks 
   await expect(provider.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Outside clients that can join", exact: true }) }))
     .toContainText("not Matrix clients, SIP or the telephone network");
   const checks = page.getByRole("table", { name: "Checks" });
-  const row = (name: string) => checks.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
+  // Each check is named, with a line under its name that says what it looks at.
+  const row = (name: string) => checks.getByRole("row").filter({ has: page.locator(".ad-check-name").getByText(name, { exact: true }) });
   await expect(row("Provider")).toContainText("Working");
+  await expect(row("Provider").locator(".ad-hint")).toHaveText("The media engine calls are bound to, the protocols it speaks and the outside clients that can join its calls.");
+  await expect(row("Media service").locator(".ad-hint")).toContainText("signed with the workspace's secret");
   // Without a media service calls still ring and are joined; that only changes what people get.
   await expect(row("Media service")).toContainText("Degraded");
   await expect(row("Media service")).toContainText("Only what is shown");

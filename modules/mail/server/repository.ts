@@ -25,19 +25,21 @@ export interface MailBindingRecord {
   kind?: "personal" | "shared" | "delegated";
   via?: string;
   name?: string;
-  server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string };
+  /** `auth` is `oauth` for servers signed in to with a token (E3's second part); a password for applications otherwise. */
+  server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string; auth?: "password" | "oauth" };
   reason?: string;
 }
 
 /**
  * A sign-in at Google or Microsoft a person started and has not finished (E3): found by the hash of the state the
- * provider sends back, valid until `expiresAt`, once. `verifier` is the reference of the sealed PKCE verifier.
+ * provider sends back, valid until `expiresAt`, once. `verifier` is the reference of the sealed PKCE verifier; for an
+ * IMAP server's sign-in service, of the verifier sealed with the mailbox and the servers it is for.
  */
 export interface MailSignInRecord {
   workspace: string;
   id: string;
   user: string;
-  provider: "gmail" | "microsoft";
+  provider: "gmail" | "microsoft" | "imap";
   verifier: string;
   redirectUri: string;
   createdAt: number;
@@ -97,6 +99,11 @@ export interface MailDeliveryRecord {
   attempts: number;
   firstAt: number;
   updatedAt: number;
+  /** From the mail server's queue, where it reports one (migration 224): its tries, next try, entry and last server. */
+  tries?: number;
+  nextAt?: number;
+  queue?: string;
+  host?: string;
 }
 
 /** Finding sends with delivery records (MAIL-030): any of these together, newest first. Addresses match in part. */

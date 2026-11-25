@@ -6,8 +6,7 @@ import { offContract, skinAttributes, skinClasses, styledAttributes, styledClass
 
 /*
  * The skin's contract (U2): a skin styles the components' listed class names and data attributes and no others, and
- * the list names nothing no skin styles. The platform's own skin is the client core's stylesheets; a pack's is its
- * `skin/` folder.
+ * the list names nothing no skin styles. The client core's stylesheets are read with every pack's `skin/` folder.
  */
 
 const here = import.meta.dirname;

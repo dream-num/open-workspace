@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { physicalSides } from "./direction.ts";
 
 /*
- * The client core's stylesheets turn with the reading direction (G5; GLB-044; GAT-23): none names a physical left
- * or right, apart from declarations marked as physical on purpose. `voice/` is left to the package that builds it.
+ * The client core's stylesheets, and every interface pack's skin, turn with the reading direction (G5; GLB-044;
+ * GAT-23): none names a physical left or right, apart from declarations marked as physical on purpose. `voice/` is left
+ * to the package that builds it. A pack's skin is checked here because the packs have no test run of their own.
  */
 
 const here = import.meta.dirname;
+const root = join(here, "../../..");
+const skins = readdirSync(join(root, "interfaces"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && existsSync(join(root, "interfaces", entry.name, "skin")))
+  .map((entry) => join(root, "interfaces", entry.name, "skin"));
 function stylesheets(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
@@ -41,9 +46,10 @@ test("GAT-23: the check finds every way a stylesheet names a physical side, and 
   assert.deepEqual(physicalSides(".e { left: 50%; /* physical: centred */ right: 0; }"), [".e { right: 0 }"]);
 });
 
-test("GAT-23: no stylesheet of the client core names a physical left or right", () => {
-  const files = stylesheets(here);
+test("GAT-23: no stylesheet of the client core or of a pack's skin names a physical left or right", () => {
+  const files = [here, ...skins].flatMap(stylesheets);
   assert.ok(files.length >= 5, "the stylesheets were found");
-  const found = files.flatMap((file) => physicalSides(readFileSync(file, "utf8")).map((declaration) => `${relative(here, file)}: ${declaration}`));
+  assert.ok(skins.length >= 1, "the packs' skins were found");
+  const found = files.flatMap((file) => physicalSides(readFileSync(file, "utf8")).map((declaration) => `${relative(root, file)}: ${declaration}`));
   assert.deepEqual(found, []);
 });

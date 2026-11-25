@@ -1,5 +1,6 @@
 import { CONVERSATION, type CallEnd, type CallNotice } from "@open-workspace/chat-contracts";
 import type { CallOrigin, CallView } from "@open-workspace/core/call";
+import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Calls } from "@open-workspace/server-core/calls";
@@ -28,6 +29,8 @@ export const callCard = (call: string) => `call-${call}`;
 
 export interface ChatCalls {
   start(context: ExecutionContext, conversation: string): Promise<{ call: CallView; message: string }>;
+  /** Whether calls can be started for the context's organization now: `not_enabled` where it turned them off (R8). */
+  available(context: ExecutionContext): Promise<Availability>;
 }
 
 export function chatCalls(deps: {
@@ -122,5 +125,6 @@ export function chatCalls(deps: {
       await post(context, conversation, call);
       return { call, message: callCard(call.id) };
     },
+    available: async (context) => await calls.available?.(context) ?? { state: "ready" },
   };
 }

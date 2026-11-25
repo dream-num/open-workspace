@@ -18,7 +18,13 @@ import type { Cluster } from "./service.ts";
  *   address. Which callers it takes it learns with each heartbeat.
  * - The roster a control listener gives (`/cluster/roster`) carries the routes of people's requests too: where each
  *   process of `api` and `collab` answers, which a `gateway` machine, which has no database, reads every few seconds.
+ * - A machine without the stores has no bus either, so it asks a control listener to tell it when the roster changes
+ *   (`/cluster/changes`, answered once the bus says it did): an agent then learns at once of a machine removed, and a
+ *   gateway of a machine that joined or left, without waiting for their next heartbeat or reload (N3).
  */
+
+/** How long a control listener holds a request for the roster's next change before it answers that there was none. */
+export const CHANGES_WAIT_MS = 25_000;
 
 /** Who a machine is in its cluster, as `init` or `join` left it in the node file (node-file.ts). */
 export interface NodeIdentity {
@@ -98,6 +104,14 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
         await cluster.leave(caller.id);
         return send(response, 200, { state: "left" });
       }
+      if (request.method === "GET" && path === "/cluster/changes") {
+        const query = new URL(request.url ?? "/", "https://control").searchParams;
+        const waitMs = Math.max(0, Math.min(CHANGES_WAIT_MS, Number(query.get("wait") ?? CHANGES_WAIT_MS) || 0));
+        // Given up when the caller goes away, so that a machine that stops leaves nothing waiting here.
+        const gone = new AbortController();
+        response.once("close", () => gone.abort());
+        return send(response, 200, await cluster.changes(query.get("since") ?? undefined, waitMs, gone.signal));
+      }
       if (request.method === "GET" && path === "/cluster/roster") {
         const nodes = Object.fromEntries(await Promise.all(clusterRoles.map(async (role) => [role, (await cluster.routable(role)).map((node) => ({ id: node.id, name: node.name, address: node.address, load: node.load }))])));
         // Where people's requests go, for a gateway (N5).
@@ -112,14 +126,14 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
 }
 
 /** Calls another machine of the cluster over TLS with certificates on both sides. `node` pins the machine expected to answer. */
-export function callNode<T = unknown>(identity: NodeIdentity, address: string, path: string, input?: unknown, options: { node?: string; method?: string; timeoutMs?: number } = {}) {
+export function callNode<T = unknown>(identity: NodeIdentity, address: string, path: string, input?: unknown, options: { node?: string; method?: string; timeoutMs?: number; signal?: AbortSignal } = {}) {
   const { host, port } = split(address);
   const text = input === undefined ? undefined : JSON.stringify(input);
   return new Promise<{ status: number; body: T }>((resolve, reject) => {
     const call = httpsRequest({
       host, port, path, method: options.method ?? (text === undefined ? "GET" : "POST"), key: identity.privateKey, cert: identity.certificate, ca: identity.authority,
       headers: text === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(text) },
-      agent: false, timeout: options.timeoutMs ?? 10_000,
+      agent: false, timeout: options.timeoutMs ?? 10_000, ...(options.signal ? { signal: options.signal } : {}),
       // The certificate must be the expected machine's, by the id the authority signed into it; else the address's.
       checkServerIdentity: (name, certificate) => options.node
         ? (certificate.subject?.CN === options.node ? undefined : new Error(`The machine at ${address} is not ${options.node}.`))
@@ -134,6 +148,50 @@ export function callNode<T = unknown>(identity: NodeIdentity, address: string, p
     call.on("timeout", () => call.destroy(new Error(`The machine at ${address} did not answer in time.`))).on("error", reject);
     call.end(text);
   });
+}
+
+/**
+ * Follows the roster's changes through the control listeners `control` names, one at a time: `changed` is called each
+ * time one answers that the roster changed, and once at the start. A listener that does not answer is left for the
+ * next; one that refuses this machine, which was removed, is asked again after a pause, as its heartbeat will stop it.
+ */
+export function watchRoster(identity: NodeIdentity, control: () => string[], changed: () => void, options: { waitMs?: number; pauseMs?: number } = {}) {
+  const stopping = new AbortController();
+  const waitMs = options.waitMs ?? CHANGES_WAIT_MS;
+  const pause = () => new Promise<void>((resolve) => {
+    if (stopping.signal.aborted) return resolve();
+    const timer = setTimeout(resolve, options.pauseMs ?? 1_000);
+    stopping.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+  let since: string | undefined;
+  let next = 0;
+  const running = (async () => {
+    while (!stopping.signal.aborted) {
+      const addresses = control();
+      const address = addresses[next % Math.max(1, addresses.length)];
+      if (!address) { await pause(); continue; }
+      try {
+        const answer = await callNode<{ changed: boolean; since: string }>(identity, address, `/cluster/changes?wait=${waitMs}${since ? `&since=${encodeURIComponent(since)}` : ""}`, undefined, { timeoutMs: waitMs + 5_000, signal: stopping.signal });
+        if (stopping.signal.aborted) break;
+        if (answer.status === 200) {
+          since = answer.body.since;
+          if (answer.body.changed) changed();
+          continue;
+        }
+      } catch {
+        // That listener is down, or this machine stops: the next one is asked, after a pause.
+      }
+      next += 1;
+      since = undefined;
+      await pause();
+    }
+  })();
+  return {
+    async stop() {
+      stopping.abort();
+      await running;
+    },
+  };
 }
 
 export interface Agent {
@@ -156,6 +214,13 @@ export async function startAgent(options: {
   load?(): NodeLoad;
   heartbeatMs?: number;
   removed?(): void;
+  /**
+   * Told each time the roster changed, after the agent learned again which machines may call it: a gateway reads its
+   * routes again then. Without it, the agent still follows the roster's changes for its callers.
+   */
+  changed?(): void;
+  /** Whether the agent follows the roster's changes as they happen (`/cluster/changes`). Default true. */
+  watch?: boolean;
 }): Promise<Agent> {
   const { identity } = options;
   let callers = new Set<string>();
@@ -201,11 +266,17 @@ export async function startAgent(options: {
   const listening = await listen(server, options.listen);
   const timer = setInterval(() => { void beat(); }, options.heartbeatMs ?? HEARTBEAT_MS);
   timer.unref();
+  // A machine removed from the callers is refused at once rather than at the next heartbeat (CL-04).
+  let first = true;
+  const watching = options.watch === false ? undefined : watchRoster(identity, () => control, () => {
+    if (first) { first = false; return; }
+    void beat().then((member) => { if (member) options.changed?.(); });
+  });
   async function stop() {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
-    await listening.close();
+    await Promise.all([listening.close(), watching?.stop()]);
   }
   await beat();
   return { port: listening.port, beat, control: () => [...control], close: stop };
@@ -242,10 +313,14 @@ export async function startMember(options: {
   }
   const timer = setInterval(() => { void beat(); }, options.heartbeatMs ?? HEARTBEAT_MS);
   timer.unref();
+  // A change to this machine, told on the bus, is heard at once: removed, it stops now rather than at its next
+  // heartbeat; drained, it says so now (N3). Notices that may have been missed count as a change.
+  const unwatch = cluster.watch((node) => { if (!stopped && (node === undefined || node === identity.node)) void beat(); });
   async function stop() {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
+    unwatch();
     await listener?.close();
   }
   await beat();

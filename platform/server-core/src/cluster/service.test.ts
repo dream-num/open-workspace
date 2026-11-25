@@ -5,6 +5,8 @@ import { parseJoinToken, type ClusterRole, type JoinRequest } from "@open-worksp
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryAudit } from "../audit.ts";
+import { createBusNetwork } from "../bus/bus.ts";
+import { createNotices } from "../bus/notices.ts";
 import { sealer } from "../config/secrets.ts";
 import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "./join.ts";
 import { memoryCluster } from "./repository.ts";
@@ -196,4 +198,46 @@ test("CL-05: machines upgraded one at a time each say what they run; the cluster
   assert.deepEqual([cluster.version, cluster.features], ["1.1.0", [...upgraded].sort()]);
   assert.deepEqual(await versions(), ["1.1.0", "1.1.0", "1.1.0"]);
   assert.equal((await make("1.0.0", machines[1]).view()).version, "1.1.0", "an older machine asked stays with the cluster");
+});
+
+test("each change of the roster is told on the bus to every machine, and a reader that asks is answered at once (N3)", async () => {
+  const network = createBusNetwork();
+  const machine = (node: string) => createNotices(network.connect(), { node });
+  const repository = memoryCluster();
+  const make = (notices: ReturnType<typeof machine>) => createClusterService({
+    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 7)), version: "1.2.0", features: FEATURES,
+    stores: { database: "postgres", objects: "s3" }, handOver: () => ({}), notices,
+  });
+  const here = make(machine("here"));
+  const there = make(machine("there"));
+  const heard: (string | undefined)[] = [];
+  there.watch((node) => heard.push(node));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const { since } = await there.changes(undefined, 0);
+  assert.deepEqual(await there.changes(since, 0), { changed: false, since }, "nothing changed yet");
+  // A reader that waits is answered as soon as another machine changes the roster.
+  const waiting = there.changes(since, 10_000);
+  const joined = await here.join(makeJoinRequest(parseJoinToken((await here.createToken(olga, { roles: ["api"] })).token)!,
+    { name: "one", roles: ["api"], address: "127.0.0.1:4100", version: "1.2.0", features: FEATURES }).request);
+  const answer = await waiting;
+  assert.equal(answer.changed, true);
+  assert.deepEqual(heard, [joined.node]);
+
+  // A process that begins serving is told once, not at every heartbeat; draining, stopping and removal are told too.
+  await here.serve(joined.node, "p1", [{ role: "api", address: "127.0.0.1:3010" }]);
+  await here.serve(joined.node, "p1", [{ role: "api", address: "127.0.0.1:3010" }]);
+  await here.serve(joined.node, "p1", [{ role: "api", address: "127.0.0.1:3010" }], "draining");
+  await here.withdraw(joined.node, "p1");
+  await here.drain(joined.node);
+  await here.remove(olga, joined.node);
+  await settle();
+  assert.deepEqual(heard.length, 6);
+  assert.ok(heard.every((node) => node === joined.node));
+  // A reader whose answer came from another process reads the roster again.
+  assert.equal((await here.changes(answer.since, 0)).changed, true);
+  // The bus was down: changes may have been missed, which counts as one.
+  network.stop();
+  network.start();
+  assert.equal(heard.at(-1), undefined);
 });

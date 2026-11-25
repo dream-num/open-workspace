@@ -17,6 +17,11 @@ export const noticeTopics = {
   settings: "workspace.settings",
   /** Who may do what changed: the key is the organization's id, or `*` for every one. */
   permissions: "workspace.permissions",
+  /**
+   * The cluster's roster changed (N2): a machine joined, drained, left or was removed, or a process began or stopped
+   * serving people's requests. The key is the machine's id. Whoever reads the roster reads it again.
+   */
+  roster: "workspace.cluster",
 } as const;
 
 /** What a handler is told: the key that changed, or `undefined` for everything under the topic. */

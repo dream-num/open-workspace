@@ -65,7 +65,11 @@ type Entry = [PluginCtor<Plugin>, object | undefined];
  * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
  * not have it yet. Answers them and the command that opens the version history.
  */
-export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false) {
+export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string) {
+  // The session's ticket and WebSocket name the unit, as its other requests do in their paths, so that the way in of
+  // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
+  // sessions of one document meet on one process, which is also what a Univer license for one node needs.
+  const forUnit = unit ? `?unitID=${encodeURIComponent(unit)}` : "";
   // The history viewer mounts inside the editor's container, which it finds by id.
   container.id ||= `univer-${crypto.randomUUID()}`;
   const history = await historyOf(kind)?.();
@@ -83,12 +87,12 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
       authzUrl: `${base()}/authz`,
       snapshotServerUrl: `${base()}/snapshot`,
       collabSubmitChangesetUrl: `${base()}/comb`,
-      collabWebSocketUrl: `${base().replace(/^http/, "ws")}/comb/connect`,
+      collabWebSocketUrl: `${base().replace(/^http/, "ws")}/comb/connect${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
       uploadFileServerUrl: `${base()}/stream/file/upload`,
       signUrlServerUrl: `${base()}/file/{fileID}/sign-url`,
       downloadEndpointUrl: `${window.location.origin}/`,
-      wsSessionTicketUrl: `${base()}/user/session-ticket`,
+      wsSessionTicketUrl: `${base()}/user/session-ticket${forUnit}`,
       sendChangesetTimeout: 200,
     }],
     // The editor shell answers a conflict itself (ENT-001): it keeps what the person changed as a draft and offers to

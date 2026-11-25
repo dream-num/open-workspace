@@ -158,6 +158,18 @@ for (const { name, skip, make } of targets) {
       assert.deepEqual(await first.presence.list("doc-2"), [], "a group nobody was in is empty");
     });
 
+    test("a value put by one machine is taken once, by whichever machine asks first, and runs out unless taken", async () => {
+      const [first, second] = await machines();
+      await first.once.put("ticket-1", "for ada", 60_000);
+      await first.once.put("ticket-2", "for grace", 1);
+      const taken = await Promise.all([second.once.take("ticket-1"), first.once.take("ticket-1")]);
+      assert.deepEqual(taken.filter(Boolean), ["for ada"], "of two machines that take it at once, one gets it");
+      assert.equal(await second.once.take("ticket-1"), undefined);
+      await settle(20);
+      assert.equal(await second.once.take("ticket-2"), undefined, "a value not taken in time runs out");
+      assert.equal(await second.once.take("never"), undefined);
+    });
+
     test("CL-06: connections dropped come back by themselves, subscribed again, and say since when they were down", async (t) => {
       if (!target.drop) return t.skip("this server is taken away whole instead");
       const [first, second] = await machines();
@@ -192,6 +204,7 @@ for (const { name, skip, make } of targets) {
       });
       assert.equal(await first.publish("notes", "lost"), false, "a message is a hint: publishing while down says it did not leave, and throws nothing");
       await assert.rejects(first.presence.put("room", "ada", "here", 1000), /not answering/);
+      await assert.rejects(first.once.put("ticket", "for ada", 1000), /not answering/);
 
       await target.outage.start();
       await until("the bus coming back", () => first.state() === "up" && second.state() === "up" && resumed.length > 0);

@@ -138,7 +138,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const type = univerLocale(locale);
   const packs = await localePacks[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
-  const joined = together && await together.collaborationPlugins("slide", container, true, file.protected);
+  const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,

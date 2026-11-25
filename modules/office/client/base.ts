@@ -47,7 +47,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
   const { locale, formFactor } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("base", container, false, file.protected);
+  const joined = together && await together.collaborationPlugins("base", container, false, file.protected, file.id);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   try {

@@ -63,6 +63,9 @@ test("a unit's requests of collaboration are found in the path or the query; oth
   assert.deepEqual(collaborationOf("/universer-api/snapshot/-/units/recover"), {});
   assert.deepEqual(collaborationOf("/universer-api/exchange/task/t1?unitID=abc"), { unit: "abc" });
   assert.deepEqual(collaborationOf("/universer-api/comb/connect"), {});
+  // The editors name their unit in a session's ticket and WebSocket (N4), so the session reaches the unit's process.
+  assert.deepEqual(collaborationOf("/universer-api/user/session-ticket?unitID=doc_9"), { unit: "doc_9" });
+  assert.deepEqual(collaborationOf("/universer-api/comb/connect?unitID=doc_9&sessionTicket=t1"), { unit: "doc_9" });
   assert.deepEqual(collaborationOf("/universer-api/user/list"), {});
   assert.equal(collaborationOf("/workspace-api/files"), undefined);
   assert.equal(collaborationOf("/"), undefined);

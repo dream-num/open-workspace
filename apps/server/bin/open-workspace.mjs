@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { loadLicense, saveLicense } from "./license.mjs";
 import { addMailTest, startMailTest } from "./mail.mjs";
-import { announceReady, manageService } from "./service.mjs";
+import { announceReady, hostService, manageService } from "./service.mjs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ if (command === "start" || command.startsWith("--")) {
     options: { data: { type: "string" }, port: { type: "string" }, roles: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--roles api,collab,worker | gateway] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--roles api,collab,worker | gateway] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     if (!process.env.WORKSPACE_AUTH || (process.env.WORKSPACE_AUTH.trim() === "local" && values["login-link"])) {
       process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
@@ -77,9 +77,29 @@ if (command === "start" || command.startsWith("--")) {
   const { main } = await import("../runtime/apps/api/src/cluster-cli.js");
   process.exitCode = await main(rest);
 } else if (command === "upgrade") {
-  parseArgs({ args: args.slice(1), options: {} });
-  await manageService("upgrade", { package: "@open-workspace/server@latest" });
-  console.log("Open Workspace service upgraded.");
+  const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: { force: { type: "boolean" } } });
+  const host = hostService();
+  // The service's data directory, where a machine of a cluster keeps its node file.
+  const saved = await readFile(join(host.directory, "service.json"), "utf8").then(JSON.parse, () => undefined);
+  if (saved?.data) process.env.WORKSPACE_DATA ??= saved.data;
+  const { main, upgradeMember } = await import("../runtime/apps/api/src/cluster-cli.js");
+  if (positionals[0] === "check") {
+    // Whether this machine of a cluster may be upgraded now: every other machine back and serving (N7).
+    process.exitCode = await main(["upgrade", "check"]);
+  } else {
+    // A machine of a cluster waits its turn, and is upgraded only once every other machine is serving; then it drains,
+    // restarts with the new release and is waited for until it is back in the roster (N7). A machine alone is upgraded.
+    try {
+      const upgraded = await upgradeMember(async () => {
+        await manageService("upgrade", { package: "@open-workspace/server@latest" }, host);
+        return JSON.parse(await readFile(join(host.directory, "current/node_modules/@open-workspace/server/package.json"), "utf8")).version;
+      }, { force: values.force });
+      console.log("Open Workspace service upgraded to " + upgraded.release + ".");
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 3;
+    }
+  }
 } else {
   await import("../runtime/apps/cli/src/main.js");
 }

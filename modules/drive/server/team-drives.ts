@@ -68,9 +68,16 @@ const requireAdmin = (context: ExecutionContext) => {
   if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators can manage its shared drives from Admin.");
 };
 
+/**
+ * Whether the caller stands as a guest for a shared drive's guest setting. The organization's own service accounts
+ * have a guest's standing everywhere else, but a drive takes them as the organization's own (K6, the owner's choice):
+ * a token of a service account only ever acts in its own organization, so one of another stays an outsider.
+ */
+const isGuest = (context: ExecutionContext) => context.role === "guest" && context.actor.kind !== "service";
+
 function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRole | undefined {
   if (drive.removed || !context.role || context.actor.kind === "system") return undefined;
-  if (context.role === "guest" && !drive.settings.allowGuests) return undefined;
+  if (isGuest(context) && !drive.settings.allowGuests) return undefined;
   return drive.role;
 }
 
@@ -103,9 +110,10 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
 
   /**
    * Who an id is in the organization: a member with their role, or one of its service accounts (decision 0056).
-   * A service account stands as a guest does, which is what its token gives it everywhere else, so a shared drive
-   * takes it only where it lets in guests, as Google Drive takes a service account only where people outside the
-   * organization may be let in. A disabled one is answered as no one: it keeps its place and reaches nothing.
+   * A service account keeps the guest's standing its token gives it everywhere else, but a shared drive counts the
+   * organization's own as internal members, as agent-first asks (the owner's choice for K6): a drive that keeps
+   * guests out still takes them, and turning guests off leaves them their reach. One of another organization is no
+   * one here, and a disabled one is answered as no one: it keeps its place and reaches nothing.
    */
   async function standingOf(workspace: string, userId: string): Promise<{ role: WorkspaceRole; service?: true } | undefined> {
     const role = await workspaceRole(workspace, userId);
@@ -129,7 +137,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       : []);
     const active = (member: TeamDriveMember, drive: StoredTeamDrive) => {
       const account = accounts.get(member.userId);
-      if (account) return account.active && drive.settings.allowGuests;
+      if (account) return account.active;
       if (!memberships) return true;
       const role = roles.get(member.userId);
       return role !== undefined && (role !== "guest" || drive.settings.allowGuests);
@@ -228,10 +236,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       const current = await findDrive(store, context, id, { fromAdmin });
       if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
       if (!standing) throw new WorkspaceError("invalid_input", "Choose an active member or an active service account of this organization.");
-      if (standing.service && !current.settings.allowGuests) {
-        throw new WorkspaceError("forbidden", "A service account has a guest's standing, and the settings do not allow organization guests. Turn on access for guests to add it.");
-      }
-      if (standing.role === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
+      if (standing.role === "guest" && !standing.service && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
       const previous = (await store.teamDriveMembers(context.workspace, id)).find((entry) => entry.userId === userId);
       if (previous?.role === role) return current;
       if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member. Change their role instead.");
@@ -299,7 +304,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     }, ({ id }, context) => archive(context, id)),
     capability<TeamDriveMemberChange>({
       ...command, ...teamDriveOperations.addMember,
-      description: "Adds a person, or a service account of the organization, to a shared drive the caller manages, with the role they get in it, and answers the shared drive with its members. A service account is added by its id and only where the drive allows organization guests, whose standing it has.",
+      description: "Adds a person, or a service account of the organization, to a shared drive the caller manages, with the role they get in it, and answers the shared drive with its members. A service account is added by its id, as one of the organization's own, whether or not the drive allows organization guests.",
     }, (input, context) => setMember(input, context, "add")),
     capability<TeamDriveMemberChange>({
       ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a shared drive the caller manages, and answers the shared drive with its members and their roles.",

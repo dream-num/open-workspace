@@ -31,7 +31,8 @@
 // or text) and /get: a submission with a recipient not yet delivered leaves an entry with every recipient, as Stalwart
 // keeps it until each is done. Its queue says more than the submission: a "defer" recipient was tried twice and
 // failed for now, with the next try due; an "expire" recipient, which the submission still shows as waiting, has
-// failed for good after its tries ran out.
+// failed for good after its tries ran out. A submission's envelope is kept as it was given, and its MAIL FROM's
+// ENVID parameter (RFC 3461) becomes the entry's `envId`, as Stalwart keeps it; without one the entry has none.
 // For drafts, labels, archive and the Trash (E2's second part) each account keeps its own mailboxes: Inbox, Drafts,
 // Sent, Deleted Items (role trash) and Junk Mail (role junk) as Stalwart makes them, and those Mailbox/set makes,
 // renames and destroys, each with how many messages it holds and how many are unread.
@@ -174,7 +175,7 @@ function deliver(from, email, recipients) {
 }
 
 /** Keeps a submitted message in the queue while any of its recipients waits, as Stalwart's x:QueuedMessage. */
-function queue(returnPath, deliveryStatus, sendAt) {
+function queue(returnPath, deliveryStatus, sendAt, envId) {
   if (!Object.values(deliveryStatus).some((status) => status.delivered === "queued")) return;
   const created = Date.parse(sendAt);
   const later = (minutes) => new Date(created + minutes * 60_000).toISOString();
@@ -191,7 +192,7 @@ function queue(returnPath, deliveryStatus, sendAt) {
     } else if (local.startsWith("defer")) recipients[rcpt] = { ...base, retryCount: 2, retryDue: later(5), status: { "@type": "TemporaryFailure", errorType: "unexpectedResponse", ...response } };
     else recipients[rcpt] = { ...base, retryDue: later(1), status: "Scheduled" };
   }
-  state.queue.push({ id: id("q"), createdAt: sendAt, returnPath, recipients, receivedFromIp: "127.0.0.1", receivedViaPort: 443, flags: ["authenticated"], priority: 0, size: 0 });
+  state.queue.push({ id: id("q"), createdAt: sendAt, returnPath, envId, recipients, receivedFromIp: "127.0.0.1", receivedViaPort: 443, flags: ["authenticated"], priority: 0, size: 0 });
 }
 /** x:QueuedMessage/query's conditions the workspace uses: one condition or AllOf them, matched in part as text. */
 function queueMatches(entry, filter) {
@@ -503,14 +504,16 @@ function run(name, args, who, responses, created) {
         const identity = value.identityId === `identity-${account.id}` ? { email: account.emailAddress } : state.identities.find((entry) => entry.id === value.identityId && entry.accountId === account.id);
         if (!identity) { out.notCreated[key] = { type: "invalidProperties", description: "No such identity." }; continue; }
         if (addresses(email.from)[0] !== identity.email) { out.notCreated[key] = { type: "forbiddenFrom", description: "The From address is not the identity's." }; continue; }
+        const mailFrom = value.envelope?.mailFrom;
+        if (mailFrom && String(mailFrom.email).toLowerCase() !== identity.email) { out.notCreated[key] = { type: "forbiddenMailFrom", description: "The envelope's MAIL FROM is not the identity's." }; continue; }
         const recipients = value.envelope?.rcptTo?.map((rcpt) => String(rcpt.email).toLowerCase()) ?? [...addresses(email.to), ...addresses(email.cc), ...addresses(email.bcc)];
         const deliveryStatus = deliver(account, email, recipients);
         const accepted = Object.values(deliveryStatus).some((status) => status.smtpReply.startsWith("2"));
         const submission = id("s");
         out.created[key] = { id: submission, undoStatus: accepted ? "pending" : "final", deliveryStatus, sendAt: new Date().toISOString() };
-        const envelope = { mailFrom: { email: identity.email, parameters: null }, rcptTo: recipients.map((rcpt) => ({ email: rcpt, parameters: null })) };
+        const envelope = { mailFrom: { email: identity.email, parameters: mailFrom?.parameters ?? null }, rcptTo: recipients.map((rcpt) => ({ email: rcpt, parameters: null })) };
         state.submissions.push({ id: submission, accountId: account.id, emailId: email.id, identityId: value.identityId, envelope, deliveryStatus, sendAt: out.created[key].sendAt, undoStatus: "final" });
-        queue(identity.email, deliveryStatus, out.created[key].sendAt);
+        queue(identity.email, deliveryStatus, out.created[key].sendAt, mailFrom?.parameters?.ENVID ?? null);
         const onSuccess = args.onSuccessUpdateEmail?.[`#${key}`];
         if (onSuccess) {
           for (const [path, flag] of Object.entries(onSuccess)) {

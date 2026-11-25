@@ -7,6 +7,7 @@ import { fileAsNow } from "@open-workspace/client-core/storage";
 import { Download, FileSpreadsheet, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
 import type { MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
+import { deliveryDetail } from "./delivery";
 
 /*
  * What Web Mail draws of a message it reads (E4): its HTML, cleaned on the server, in a frame that runs nothing and
@@ -131,7 +132,7 @@ export function Delivery({ mailbox, message }: { mailbox: string; message: strin
     <ul>{answer.recipients.map((record) => <li key={record.recipient} className={`ml-delivery-${record.status}`}>
       <span className="ml-delivery-who">{record.recipient}</span>
       <span className="ml-delivery-status">{t(`mail.delivery.${record.status}`)}</span>
-      <span className="ml-muted">{when(record.at)}{record.attempts > 1 ? ` · ${t("mail.read.answers", { count: record.attempts })}` : ""}</span>
+      <span className="ml-muted">{deliveryDetail(t, record, when)}</span>
       {record.reason && <span className="ml-why">{record.reason}</span>}
     </li>)}</ul>
   </section>;

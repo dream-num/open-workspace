@@ -59,7 +59,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | mediasoup | The optional media service `services/media` (R3) | ISC | Ours | Installed with R3, above, in the service alone |
 | mediasoup-client | Calls in the page (R3) | ISC | Ours | Installed on 2026-11-24, 3.26.0, with `awaitqueue`, `fake-mediastreamtrack`, `h264-profile-level-id` and `sdp-transform` (ISC or MIT), `@lukeed/uuid` and `@lukeed/csprng` (MIT) and `supports-color` 11 (MIT); loaded with `import()` when a call starts, never in the first script |
 | libmediasoupclient | Calls in the native apps (R10) | ISC | Ours | Planned |
-| FFmpeg, an LGPL build | `services/recorder` (R5) | LGPL-2.1 or later, by named exception | Ours, as a program of its own | Planned |
+| FFmpeg, an LGPL build | `services/recorder` (R5) | LGPL-2.1 or later, by named exception | Ours, as a program of its own | Run as a program by `services/recorder`, never linked. Its image takes a static build configured without `--enable-gpl` and `--enable-nonfree` by address and SHA-256 at build time and refuses a GPL one; which build the first published image ships is recorded here when it is published |
 | OpenH264, libvpx, libopus, dav1d | Codecs in that build | BSD-2-Clause, BSD-3-Clause | Ours | Planned |
 | `matrix-js-sdk` | Chat's Matrix provider (M1) | Apache-2.0 | Ours | Installed with M1, above |
 | Tuwunel | Chat's homeserver (M1) | Apache-2.0 | Theirs: upstream's release, run apart and reached over the Matrix Client-Server API; the tests fetch the pinned release into a cache that git ignores | In use from M1 |

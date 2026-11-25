@@ -1,8 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedUpload, uploadColumns, uploadValues,
-  type ContentRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
+  uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -132,6 +132,24 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     removeUpload(workspace, id) {
       database.prepare("DELETE FROM file_uploads WHERE workspace_id = ? AND id = ?").run(workspace, id);
+    },
+    // A draft belongs to a file of the same organization; a newer one of the same person replaces it.
+    putDraft(workspace, draft) {
+      const kept = database.prepare(`
+        INSERT INTO file_drafts (${draftColumns.join(", ")}) SELECT ${draftColumns.map(() => "?").join(", ")} WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, owner) DO UPDATE SET body = excluded.body, preview = excluded.preview, reason = excluded.reason, base = excluded.base, kept_at = excluded.kept_at
+      `).run(...draftValues(workspace, draft), workspace, draft.fileId);
+      if (!kept.changes) throw new Error("There is no such file in the organization.");
+    },
+    draft(workspace, fileId, owner) {
+      const row = database.prepare("SELECT * FROM file_drafts WHERE workspace_id = ? AND file_id = ? AND owner = ?").get(workspace, fileId, owner) as DraftRow | undefined;
+      return row && storedDraft(row);
+    },
+    drafts(workspace, owner) {
+      return (database.prepare("SELECT * FROM file_drafts WHERE workspace_id = ? AND owner = ? ORDER BY kept_at DESC, file_id").all(workspace, owner) as DraftRow[]).map(storedDraft);
+    },
+    removeDraft(workspace, fileId, owner) {
+      return database.prepare("DELETE FROM file_drafts WHERE workspace_id = ? AND file_id = ? AND owner = ?").run(workspace, fileId, owner).changes > 0;
     },
     expiredUploads(now, limit) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);

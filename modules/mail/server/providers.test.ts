@@ -119,6 +119,9 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
   assert.deepEqual(inbox.messages.map((message) => message.subject), ["Lunch", "Quarterly plan"]);
   assert.equal(inbox.messages[1].hasAttachment, true);
   assert.equal(inbox.messages[1].unread, true);
+  // G7: its own Date with the sender's offset, apart from when the server took it in.
+  assert.equal(inbox.messages[1].sent?.offset, "+00:00");
+  assert.equal(typeof inbox.messages[1].sent?.at, "number");
   const found = await mail.search(grace, { mailbox: GRACE, from: "carol", subject: "plan" });
   assert.deepEqual(found.messages.map((message) => message.subject), ["Quarterly plan"]);
   await assert.rejects(mail.search(grace, { mailbox: GRACE, hasAttachment: true }), (error: WorkspaceError) => error.code === "unsupported" && /IMAP's SEARCH has no condition on attachments/.test(error.message));
@@ -194,6 +197,7 @@ test("MAT-06: a Gmail mailbox bound through the organization's application, read
   assert.equal((await mail.search(ada, { mailbox: "ada@gmail.test", from: "carol", hasAttachment: true })).messages.length, 1);
   const thread = await mail.thread(ada, { mailbox: "ada@gmail.test", message: inbox.messages[0].id });
   assert.equal(thread.messages[0].text, "Hello Ada");
+  assert.equal(thread.messages[0].sent?.offset, "+00:00", "G7: Gmail's raw message keeps its Date header's offset");
   assert.equal(thread.messages[0].attachments[0].name, "notes.txt");
   await mail.mark(ada, { mailbox: "ada@gmail.test", messages: [inbox.messages[0].id], seen: true });
   const sent = await mail.reply(ada, { mailbox: "ada@gmail.test", message: inbox.messages[0].id, send: "gmail-1", text: "Hi Carol", bcc: ["boss@gmail.test"] });
@@ -239,6 +243,9 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   assert.equal((await mail.search(ada, { mailbox: "team@contoso.test", text: "order", from: "customer" })).messages.length, 1);
   const thread = await mail.thread(ada, { mailbox: "team@contoso.test", message: inbox.messages[0].id });
   assert.equal(thread.messages[0].text, "Where is my order?");
+  // G7: Graph's sent date is an instant only, as Microsoft 365 declares (GLB-054).
+  assert.deepEqual([typeof thread.messages[0].sent?.at, thread.messages[0].sent?.offset], ["number", undefined]);
+  assert.deepEqual((await mail.mailboxes(ada)).find((entry) => entry.address === "team@contoso.test")?.regional, { sentDate: "instant", receivedDate: true, contentLanguage: false, storage: "provider" });
 
   // Sent as team@, where she has the right: it is in team@'s sent items.
   const sent = await mail.send(ada, { mailbox: "team@contoso.test", send: "ms-1", to: ["customer@contoso.test"], subject: "Your order", text: "On its way.", attachments: [{ name: "label.txt", content: Buffer.from("label").toString("base64") }] });

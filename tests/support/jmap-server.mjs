@@ -204,14 +204,15 @@ function matches(email, filter) {
 function shown(email, args) {
   const text = email.text ?? "";
   const html = email.html ? [{ partId: "html", type: "text/html" }] : undefined;
-  const plain = email.html && !email.text ? html : [{ partId: "text", type: "text/plain" }];
+  // A text part says the languages it declares (Content-Language), as Stalwart's does (RFC 8621, section 4.1.4).
+  const plain = email.html && !email.text ? html : [{ partId: "text", type: "text/plain", language: email.language ?? null }];
   const parts = html ?? plain;
   const values = { ...(html ? { html: { value: email.html, isEncodingProblem: false, isTruncated: false } } : {}), ...(plain !== html ? { text: { value: text, isEncodingProblem: false, isTruncated: false } } : {}) };
   return {
     blobId: `raw-${email.id}`,
     id: email.id, threadId: email.threadId, mailboxIds: email.mailboxIds, keywords: email.keywords, messageId: email.messageId,
     inReplyTo: email.inReplyTo ?? null, references: email.references ?? null, from: email.from, to: email.to, cc: email.cc ?? [], bcc: email.bcc ?? [], replyTo: email.replyTo ?? null,
-    subject: email.subject, receivedAt: email.receivedAt, sentAt: email.receivedAt, preview: email.preview, size: text.length,
+    subject: email.subject, receivedAt: email.receivedAt, sentAt: email.sentAt ?? email.receivedAt, preview: email.preview, size: text.length,
     hasAttachment: Boolean(email.attachments?.some((file) => !file.cid || file.disposition !== "inline")), attachments: (email.attachments ?? []).map((file) => ({ ...file, disposition: file.disposition ?? "attachment" })),
     textBody: plain, htmlBody: parts,
     ...(args.fetchTextBodyValues || args.fetchHTMLBodyValues || args.fetchAllBodyValues ? { bodyValues: values } : {}),
@@ -346,6 +347,8 @@ function run(name, args, who, responses, created) {
           inReplyTo: value.inReplyTo ?? undefined, references: value.references ?? undefined,
           from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], subject: value.subject ?? "", text, preview: text.slice(0, 256),
           attachments: files, receivedAt: value.receivedAt ? new Date(value.receivedAt).toISOString() : new Date().toISOString(),
+          // Its own Date as written, with the sender's offset, and the languages its text declares (G7).
+          ...(value.sentAt ? { sentAt: value.sentAt } : {}), ...(value.textBody?.[0]?.language ? { language: value.textBody[0].language } : {}),
           ...(htmlPart ? { html: value.bodyValues?.[htmlPart]?.value ?? "" } : {}),
         });
         out.created[key] = { id: email.id, threadId: email.threadId, blobId: `blob-${email.id}` };

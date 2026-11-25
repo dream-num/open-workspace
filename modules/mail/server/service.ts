@@ -106,6 +106,11 @@ export function createMail(deps: {
     if (!found) throw new WorkspaceError("not_configured", `This server does not reach ${kind} mailboxes.`);
     return found;
   }
+  /** G7: what a provider keeps of time and language, and where, as it declares it (GLB-054). */
+  const regionalOf = (kind: MailProviderKind) => {
+    const regional = (kind === "stalwart" ? provider : deps.providers?.[kind])?.regional;
+    return regional ? { regional } : {};
+  };
   const abilitiesOf = (kind: MailProviderKind): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
     const found = deps.providers?.[kind];
     return found?.abilities[ability] ? { ability, available: true } : { ability, available: false, reason: REASONS[kind]?.[ability] ?? "This provider does not offer it." };
@@ -163,7 +168,7 @@ export function createMail(deps: {
     const found: Mailbox[] = [];
     const add = (address: string, name: string) => {
       if (!found.some((mailbox) => mailbox.address === address)) {
-        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart") });
+        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") });
       }
     };
     if (mode === "test" && isAdministrator(context)) {
@@ -179,7 +184,7 @@ export function createMail(deps: {
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
         // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call (MAIL-025).
-        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider),
+        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider), ...regionalOf(binding.provider),
         state: binding.state,
       });
     }
@@ -195,7 +200,7 @@ export function createMail(deps: {
       const record = await repository.sharedMailbox(context.workspace, member.address);
       if (!record) continue;
       if (await settings.mode(context.workspace) === "off") continue;
-      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart") });
+      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") });
     }
     return [...own, ...shared];
   }
@@ -234,7 +239,7 @@ export function createMail(deps: {
     const via = await viaOf(context.workspace, context.actor.id) ?? own[0]?.address;
     if (!via) throw new WorkspaceError("precondition_failed", `You reach ${wanted} through a mailbox of your own on the organization's mail server, and you have none. An administrator gives you one in Admin › Apps › Mail.`);
     return {
-      mailbox: { address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart") },
+      mailbox: { address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") },
       access: { address: wanted, via },
     };
   }

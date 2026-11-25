@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { MailSenderView } from "@open-workspace/core/notification";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * The workspace's own mail through the organization's own Stalwart (E1 offering its instance to K3's OUTBOUND_MAIL),
+ * through the server as it is put together, on SQLite and PostgreSQL, over HTTP and MCP. The instance is the JMAP
+ * stand-in of tests/support, not Stalwart.
+ *
+ * - With the route "the organization's own mail server" chosen, Mail offers its Stalwart: until Stalwart is configured
+ *   for the organization the route is not ready and says why, and a test message is refused with not_configured.
+ * - Configured and answering, it is ready; a test message (HTTP) and an invitation reach their mailboxes on the
+ *   instance from the sender's address, by the sender's task, each told as outbound.message.sent with route server.
+ * - Over MCP, a test message to a domain the local test refuses fails with the instance's answer, and one that is
+ *   taken makes the route ready again.
+ * - Without the Mail module nothing offers the route, and the sender says so.
+ */
+
+const SECRET = "outbound-route-test-secret";
+const SENDER = "no-reply@openworkspace.test";
+const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+
+async function launch(context: TestContext) {
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  return /(http:\/\/\S+)/.exec(line)![1];
+}
+
+/** The messages in a mailbox of the stand-in, read as the instance's administrator acting as it. */
+async function inbox(url: string, address: string) {
+  const authorization = `Basic ${Buffer.from(`${address}%admin:${SECRET}`).toString("base64")}`;
+  const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization } })).json() as { primaryAccounts: Record<string, string> };
+  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
+  const response = await fetch(`${url}/jmap/`, {
+    method: "POST", headers: { authorization, "content-type": "application/json" },
+    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
+      ["Email/query", { accountId }, "q"], ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, fetchTextBodyValues: true }, "g"],
+    ] }),
+  });
+  const answer = await response.json() as { methodResponses: [string, { list?: { subject: string; from: { email: string }[]; bodyValues?: Record<string, { value: string }> }[] }, string][] };
+  return answer.methodResponses[1][1].list ?? [];
+}
+
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await what();
+    if (done(value)) return value;
+    if (Date.now() > end) throw new Error(`Waited ${timeout} ms in vain; last: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+async function workspace(context: TestContext, database: "sqlite" | "postgres", modules: string) {
+  const pg = database === "postgres" ? await startTestPostgres() : undefined;
+  let server: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    server = await accountsServer(context, {
+      WORKSPACE_MODULES: modules, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+  } catch (error) {
+    await pg?.stop();
+    throw error;
+  }
+  if (pg) context.after(() => pg.stop());
+  const ok = async <T>(id: string, input: object, headers: Headers): Promise<T> => {
+    const answer = await server.capability(id, input, headers);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
+    const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
+    return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? result.content[0].text : JSON.parse(result.content[0].text)) as T };
+  };
+  const hedy = await server.person("hedy", "owner");
+  const versions = new Map<string, number>();
+  const set = async (key: string, value: unknown) => {
+    const state = await ok<{ own: { version: number } }>("admin.setting.change", { key, value, expectedVersion: versions.get(key) ?? 0 }, hedy);
+    versions.set(key, state.own.version);
+  };
+  return { ...server, ok, tool, hedy, set };
+}
+
+const MODULES = "files,drive,admin,authorization,organization,localization,notifications,outbound,mail";
+
+for (const database of ["sqlite", "postgres"] as const) {
+  test(`${database}: the workspace's own mail leaves through the organization's Stalwart once it is configured, over HTTP and MCP`, { skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (context) => {
+    const url = await launch(context);
+    const { ok, tool, capability, app, hedy, set, database: store } = await workspace(context, database, MODULES);
+    await store.organization.putDomain({ domain: "acme.test", workspace: "default", verification: "v", addedAt: 1_000, verifiedAt: 1_000 });
+    await set("outbound.route", "server");
+
+    // Mail offers its Stalwart, which is not configured: the route is not ready, and says why.
+    let view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
+    assert.deepEqual([view.state, view.server.offered, view.server.module, view.server.ready], ["not_configured", true, "mail", false]);
+    assert.match(view.server.reason!, /no mail server: an administrator connects its Stalwart in Admin › Apps › Mail/);
+    assert.equal(view.reason, view.server.reason);
+    const refused = await capability("outbound.message.test", { to: "alice@openworkspace.test" }, hedy);
+    assert.equal(refused.body.code, "not_configured", JSON.stringify(refused.body));
+
+    // Configured: the local test instance, on this machine, answers; the sender's address is at its domain.
+    await set("mail.stalwart.mode", "test");
+    await set("mail.stalwart.url", url);
+    await set("mail.stalwart.secret", SECRET);
+    await set("outbound.from.address", SENDER);
+    view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
+    assert.deepEqual([view.state, view.server.ready, view.server.host, view.from?.address, view.from?.addressFrom], ["ready", true, undefined, SENDER, "setting"]);
+    assert.equal(JSON.stringify(view).includes(SECRET), false);
+
+    // Over HTTP: a test message reaches Alice's mailbox on the instance, from the sender's address.
+    const tested = await ok<{ task: string; from: string }>("outbound.message.test", { to: "alice@openworkspace.test" }, hedy);
+    assert.equal(tested.from, SENDER);
+    const [arrived] = await until(() => inbox(url, "alice@openworkspace.test"), (list) => list.length >= 1);
+    assert.match(arrived.subject, /^Test message from /);
+    assert.deepEqual(arrived.from.map((entry) => entry.email), [SENDER]);
+    await until(() => ok<MailSenderView>("outbound.sender.get", {}, hedy), (answer) => answer.lastSent !== undefined);
+
+    // An invitation leaves the same way, with its single-use link.
+    await ok("organization.invitation.create", { email: "bob@openworkspace.test" }, hedy);
+    const [invited] = await until(() => inbox(url, "bob@openworkspace.test"), (list) => list.length >= 1);
+    assert.match(Object.values(invited.bodyValues ?? {}).map((part) => part.value).join("\n"), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
+
+    // Over MCP, once the organization opens administration to apps: a domain the local test refuses fails with its answer.
+    await set("workspace.mcpAdministration", true);
+    const administrator = await app("Hedy's administration client", hedy, "read write administer");
+    const outside = await tool<{ task: string; from: string }>("outbound_message_test", { to: "someone@example.com" }, administrator.headers);
+    assert.equal(outside.isError, undefined, JSON.stringify(outside.value));
+    const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");
+    assert.match(failing.value.lastFailure!.reason, /refused someone@example\.com: 550 5\.7\.1/);
+    // One that the instance takes makes the route ready again.
+    const again = await tool<{ task: string; from: string }>("outbound_message_test", { to: "alice@openworkspace.test" }, administrator.headers);
+    assert.equal(again.value.from, SENDER);
+    await until(() => inbox(url, "alice@openworkspace.test"), (list) => list.length >= 2);
+    await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "ready");
+
+    // Each message is a declared event with its route and none of its words.
+    const events = await store.work.outbox.list({ workspace: "default", limit: 100 });
+    const sent = events.filter((event) => event.type === "outbound.message.sent");
+    assert.ok(sent.length >= 3, JSON.stringify(sent));
+    assert.ok(sent.every((event) => (event.data as { route: string }).route === "server"));
+    assert.ok(events.some((event) => event.type === "outbound.message.failed" && (event.data as { final: boolean; route: string }).final && (event.data as { route: string }).route === "server"));
+    assert.equal(JSON.stringify(events.filter((event) => event.type.startsWith("outbound."))).includes("join"), false);
+  });
+}
+
+test("without the Mail module nothing offers the organization's own mail server, and the sender says so", async (context) => {
+  const { ok, hedy, set } = await workspace(context, "sqlite", "files,drive,admin,authorization,organization,localization,notifications,outbound");
+  await set("outbound.route", "server");
+  const view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
+  assert.deepEqual([view.state, view.server.offered, view.server.ready], ["not_configured", false, false]);
+  assert.match(view.reason!, /No app offers the organization's own mail server/);
+});

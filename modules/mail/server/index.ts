@@ -9,9 +9,11 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
 import { mailCapabilities } from "./capabilities.ts";
+import { stalwartOutbound } from "./outbound.ts";
 import { gmailProvider } from "./providers/gmail.ts";
 import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
@@ -34,12 +36,13 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
  * E2's second part adds drafts kept at the provider, labels, archive and the Trash, counts, and new mail told to an
  * open Web Mail: a mailbox is a resource the authorization service asks Mail about (AUTHORIZATION), so that the live
- * channel sends its events only to those who may read it.
+ * channel sends its events only to those who may read it. The organization's Stalwart is offered to OUTBOUND_MAIL as
+ * the way the workspace's own mail may leave (invitations, notification mail, notices), where something provides it.
  */
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -82,6 +85,11 @@ export const mail: ServerModule = {
       },
     });
     const registry = services.find(CAPABILITIES);
+
+    // The organization's own mail server for the workspace's own mail (K3): whoever sends it chooses this way when the
+    // organization's administrators did, and hands each message here. Mail names the port as optional, so it starts
+    // after its provider and offers nothing where there is none.
+    services.find(OUTBOUND_MAIL)?.register?.({ server: stalwartOutbound({ connection: (workspace) => settings.connection(workspace) }) });
 
     // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the
     // connection through mail.account.finish, and Web Mail opens the mailbox or says why it was not connected.

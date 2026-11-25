@@ -193,7 +193,7 @@ N1 lets Drive and Office use an S3-compatible store for file bytes. A fresh Post
 
 | Today | Package that changes it |
 | --- | --- |
-| Collaboration without pub/sub, on a single-node license | N4, with the owner's license |
+| Collaboration without pub/sub, on a single-node license | N4: the SDK's pub/sub and session tickets on the bus (`modules/office/server/cluster.ts`), taken by the SDK with a license for several nodes; with the development license, for one node, sessions share tickets and the gateway keeps each document on one process. Waits on the owner's license |
 | One advisory lock for every write transaction on PostgreSQL | N6 |
 | The secret key kept in the data directory when not set | N2: the cluster's key, given at joining |
 | Conversion and covers in the API process | T5 and W14 |

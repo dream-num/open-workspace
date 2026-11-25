@@ -20,6 +20,8 @@ export const notificationSettings: ServerConfigDefinition[] = [
     description: "Whether notifications are sent to people's phones. Off, they are still shown in the page." },
   { ...organization, key: "notifications.retentionDays", type: "integer", default: 30, minimum: 1, maximum: 365, narrows: true, label: "Days notifications are kept",
     description: "How long a notification stays in a person's list, in days. 30 is how long Microsoft Teams keeps its activity feed; Google publishes none for its notification lists." },
+  { ...organization, key: "notifications.mail.enabled", type: "boolean", default: true, narrows: true, label: "Notification mail",
+    description: "Whether notifications that apps send by mail, such as calendar invitations, reach people's mailboxes. Off, they are still in the list and on phones. Google Calendar sends invitations by mail the same way." },
   { ...deployment, key: "notifications.push.ttlSeconds", type: "integer", default: 2_419_200, minimum: 60, maximum: 2_419_200, label: "Life of a push",
     description: "How long a push service keeps a notification for a phone it cannot reach, in seconds. Four weeks is Firebase Cloud Messaging's default and its most." },
 

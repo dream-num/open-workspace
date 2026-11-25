@@ -11,4 +11,6 @@ export default {
   "notifications.call.missedAt": "{time}",
   "notifications.test.title": "测试通知",
   "notifications.test.body": "发送于{time}。此设备收到即表示已设置完成。",
+  "notifications.mail.open": "打开：{link}",
+  "notifications.mail.footer": "你收到此邮件是因为工作区会通知你此事。可在工作区的“通知”中更改通知内容。",
 } satisfies Record<string, string>;

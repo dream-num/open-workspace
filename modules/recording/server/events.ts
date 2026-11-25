@@ -26,6 +26,10 @@ export const recordingEvents: EventDefinition[] = [
     { recording, call, state: { const: "failed" }, revision, reason }, ["recording", "call", "state", "revision"]),
   event("recording.recording.shared", "Someone was given access to a recording.",
     { recording, call, user: { type: "string" }, role: { type: "string", enum: ["viewer", "editor", "manager"] } }, ["recording", "call", "user", "role"]),
+  event("recording.recording.filed", "A finished recording was saved in Drive, as Google Meet saves one: in its meeting's organizer's Meet Recordings folder, owned by the organizer, and shared with the organizer's invited colleagues when it started within the meeting's scheduled time. Its access is the Drive file's from then on.",
+    { recording, call, file: { type: "string", description: "The Drive file; read it with drive.file.list or open it in Drive." }, owner: { type: "string", description: "Whose Drive it is in: the organizer's, or the starter's when there is none." },
+      scheduled: { type: "boolean", description: "Whether it started within the meeting's scheduled time." }, shared: { type: "integer", description: "How many people it was shared with when it was saved." }, revision },
+    ["recording", "call", "file", "owner", "scheduled", "shared", "revision"]),
   event("recording.recording.deleted", "A recording was deleted by its owner, or because it passed the organization's retention.",
     { recording, call, reason: { type: "string", enum: ["deleted", "retention"] } }, ["recording", "call", "reason"]),
 ];

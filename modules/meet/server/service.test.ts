@@ -135,3 +135,20 @@ test("the caption and transcription languages are the meeting's own, apart from 
   await assert.rejects(service.update(as("ada"), made.id, { languages: { caption: "not a language" } }), { code: "invalid_input" });
   assert.deepEqual((await service.update(as("ada"), made.id, { languages: {} })).languages, {}, "{} clears both");
 });
+
+test("a meeting's schedule for its recording: the host organizes it, co-hosts and invitees are invited, and the occurrence is the one a time belongs to (R5)", async () => {
+  const service = createMeetService({ repository: memoryMeet(), calls, defaults: async () => ({ access: "trusted", guests: true }) });
+  const start = Date.parse("2026-12-07T09:00:00Z"), end = Date.parse("2026-12-07T10:00:00Z");
+  const once = await service.create(as("ada"), { title: "Review", start, end, invitees: ["grace", "ada"], cohosts: ["hedy"] });
+  assert.deepEqual(await service.schedule("default", once.id, start + 60_000),
+    { organizer: "ada", invitees: ["hedy", "grace"], scheduled: { start, end, timeZone: "UTC" } });
+  const weekly = await service.create(as("ada"), { title: "Weekly", start, end, recurrence: "FREQ=WEEKLY;BYDAY=MO" });
+  const week = 7 * 86_400_000;
+  assert.deepEqual((await service.schedule("default", weekly.id, start + 2 * week + 30 * 60_000))?.scheduled, { start: start + 2 * week, end: end + 2 * week, timeZone: "UTC" });
+  // Between two occurrences, the one named does not hold the time: a recording made then starts outside it.
+  const between = end + 60_000, near = (await service.schedule("default", weekly.id, between))?.scheduled;
+  assert.ok(near && !(near.start <= between && between < near.end), JSON.stringify(near));
+  const instant = await service.create(as("ada"), { title: "Now" });
+  assert.deepEqual(await service.schedule("default", instant.id, Date.now()), { organizer: "ada", invitees: [] });
+  assert.equal(await service.schedule("default", "gone", Date.now()), undefined);
+});

@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { Video } from "@open-workspace/client-core/ui/icons";
+import { FileVideo, Video } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("meet", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -18,6 +18,11 @@ export const meet: AppManifest = {
   description: "Video meetings with screen sharing, captions and recordings.",
   Page: lazy(() => import("./Meet")),
   mobile: { Page: lazy(() => import("./Meet").then((module) => ({ default: module.MeetPhone }))) },
+  // A meeting's recording saved in Drive, as Google Meet saves one in its organizer's Meet Recordings (R5); the recording module makes it.
+  kinds: [{
+    id: "recording", label: "Recording", plural: "Recordings", title: "Recording", color: "#d93025", icon: FileVideo, creatable: false, frame: "slide",
+    View: lazy(() => import("./RecordingFile")),
+  }],
   title: (route, _files, t) => {
     const part = route.replace(/^\/+/, "").split("/")[1];
     if (!part) return undefined;

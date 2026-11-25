@@ -7,6 +7,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { artifactTypes, type ArtifactAuthority, type ArtifactJobAuthority, type ArtifactPermissions, type ArtifactPlacement, type ArtifactType, type RtcPermissions } from "@open-workspace/server-core/call-permissions";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 
@@ -18,6 +19,12 @@ const rules: Record<ResourceAction, [ArtifactType, Action, Role]> = {
   "transcript.export": [transcript, "export", "editor"], "transcript.share": [transcript, "share", "manager"], "minutes.generate": [transcript, "export", "editor"],
   "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.share": [minutes, "share", "manager"],
 };
+/**
+ * What each action asks of a recording filed in Drive (R5): the Drive file's own answer, as for any Drive file, so that
+ * its owner's sharing and its settings decide. Playing is reading; downloading and exporting are the file's download,
+ * which its settings may give viewers or keep from them; deriving a transcript is editing it.
+ */
+const onFile: Partial<Record<ResourceAction, Action>> = { "recording.read": "read", "recording.export": "download", "recording.share": "share", "transcript.create": "edit" };
 const jobActions = { recorder: "recording.read", speech: "transcript.create", summary: "minutes.generate" } as const;
 const denied = () => new WorkspaceError("forbidden", "This action requires permission on its own resource.");
 const hidden = () => new WorkspaceError("not_found", "This resource is not available to you.");
@@ -27,7 +34,7 @@ const same = (left: ResourceRef, right: ResourceRef) => left.source === undefine
 const nativeRef = ({ workspace, type, id }: ResourceRef): ResourceRef => ({ workspace, type, id });
 type Operation = NonNullable<AuditRecord["operation"]>;
 
-export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorization, config: ConfigurationService, audit: AuditRepository, memberships: Memberships): ArtifactPermissions {
+export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorization, config: ConfigurationService, audit: AuditRepository, memberships: Memberships, documents?: Documents): ArtifactPermissions {
   let jobs: ArtifactJobAuthority | undefined;
   const authorities = new Map<ArtifactType, ArtifactAuthority>();
   async function placement(resource: ResourceRef): Promise<ArtifactPlacement> {
@@ -51,6 +58,13 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     if (item.resource.type !== type) throw denied();
     const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read"].includes(action) ? "read" : "write";
     if (!ctx.scopes.includes(scope)) throw denied();
+    if (item.file && documents) {
+      // Filed in Drive, it is a Drive file: no role on the file is not finding it, and below the line is a refusal.
+      const caller = callerOf(ctx), wanted = onFile[action as ResourceAction];
+      if (!wanted || !await documents.allowed(caller, item.file, "read")) throw wanted ? hidden() : denied();
+      if (wanted !== "read" && !await documents.allowed(caller, item.file, wanted)) throw denied();
+      return;
+    }
     const reach = await auth.check(ctx, item.resource, check);
     if (!atLeast(reach.role, role)) throw denied();
     if (check !== "share") return;

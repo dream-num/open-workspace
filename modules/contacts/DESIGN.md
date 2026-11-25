@@ -14,6 +14,8 @@ A sketch of the shape, not a published interface. Names are settled when the ste
 interface ContactsProvider { supports: { write: boolean }; search(context, text): Promise<Page<Contact>> }
 ```
 
+Built with G7 ([server/structures.ts](server/structures.ts); GLB-049): `PersonName` (the full name as written, parts only as given, `order` for writing it from its parts, `phonetic` for how it reads), `PhoneNumber` (as typed, `e164` only where written with a plus and its country code), `PostalAddress` (ISO 3166-1 country, lines as written, the optional parts of each country, `formatted` as on an envelope). P1 stores contacts in them and turns a provider's records into them first.
+
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
@@ -33,3 +35,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Sources to merge
+- Phone numbers are not checked against each country's numbering plan, and none is given a country code: that needs a numbering-plan library or service, which the install does not have (decision 0016)

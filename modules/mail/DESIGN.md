@@ -66,6 +66,13 @@ interface Binding { user: Id<"user">; provider: "stalwart" | "gmail" | "microsof
 - **What protects a message** (MAIL-064): every message is `ordinary` and Web Mail says so under its header; end-to-end encryption is E7's.
 - **Where the next packages go**: E5 verifies all of this against a running Stalwart and decides on its delivery log; E7 adds protections beyond `ordinary`.
 
+## G7 as built
+
+- **Contract** ([contracts/index.ts](contracts/index.ts)), by addition: `MailSentDate` and `MailSummary.sent`, a message's own Date header as an instant with the offset of its sender's clock, apart from `receivedAt`, its arrival at the provider; `MailMessage.language`, the languages its body declares (Content-Language), as written; `MailRegionalAbilities` on `MailProvider.regional` and `Mailbox.regional` (GLB-049, GLB-054).
+- **Reading** ([server/dates.ts](server/dates.ts)): Stalwart's JMAP `sentAt` keeps the header's offset and each text part its `language`; Gmail's and IMAP's Date and Content-Language headers are read by the same functions; Microsoft Graph's `sentDateTime` is an instant in UTC, so its offset is not kept and it declares `sentDate: "instant"` and no `contentLanguage`. Nothing is guessed: a Date with `-0000` or a zone name other than UT or GMT keeps its instant without an offset.
+- **Where mail is kept**: Stalwart declares `storage: "organization"`, the three others `provider`; an IMAP server may be the organization's own, which the workspace cannot tell.
+- **Web Mail** ([client/when.ts](client/when.ts)): dates on the reader's clock and days in the zone their settings resolved; under when a message arrived, when it says it was sent, with the sender's clock where its offset reads otherwise.
+
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
@@ -97,6 +104,8 @@ Follows Gmail: the side column of labels, the list of conversations, the reading
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
+
+- **G7 left open.** Mail templates per recipient (GLB-025, GAT-12 for mail) are notification mail, the notifications module's G7 step, which this package did not change: invitations reach each recipient's list and phones rendered for them, not their mailbox. Whether a message's `language` should be detected where it declares none is not settled: today nothing is guessed. Region checks before mail leaves (GLB-054's blocking by capability state) are G9's, on the regional abilities declared here. Web Mail's sent line was not compared with Gmail, which shows one date.
 
 - How a workspace account signs in to Stalwart, for the owner to settle (E1's step 6). Built in E1, as a proposal: the workspace's server never holds a credential per person; it acts in a person's mailbox with Stalwart's master login (`<address>%<administrator>`), one sealed credential per instance, and checks the person's right to the mailbox itself before it asks (MAIL-004). People's own mail programs, where an organization turns IMAP or SMTP submission on, would sign in to Stalwart by OpenID Connect against the workspace, which Stalwart's Community edition supports as an external directory; that part is not built. The alternatives were a password per person kept sealed by the workspace (more secrets, each to rotate) and OpenID Connect for the workspace's own calls too (a token per person per call). In production the master login asks for an administrator with Stalwart's impersonation permission rather than its recovery administrator.
 - Which delivery history the pinned Community release keeps. E4 reads only the JMAP submission's delivery status; Stalwart's delivery log (its queue and history, joined by Message-ID and queue id as MAIL-031 asks) is not read, since what the pinned release keeps and how it is reached is not known here. Whether a submission's delivery status keeps changing after a recipient is retried, as RFC 8621 says, is to verify on a running Stalwart 1.2.

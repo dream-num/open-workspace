@@ -219,3 +219,51 @@ test("Hedy creates the service account Invoices import in Admin, sees its secret
     await remove(hedy, folder, elsewhere);
   }
 });
+
+test("a shared drive lists the service account Invoices import as a member, and the sheet's version history names its change as an app's (AGT-25)", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const stamp = Date.now();
+  const [hedy] = accounts;
+  const name = `Invoices import ${stamp}`;
+  const created = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
+    { name, purpose: "Brings the invoices in every night", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
+  const id = created.account.id;
+  const drive = await call<{ id: string; settingsVersion: number }>(hedy, "drive.drive.create", { name: `Accounting ${stamp}` });
+  try {
+    // A service account has a guest's standing: the drive lets guests in, and Hedy, its manager, adds it with a role.
+    await call(hedy, "drive.drive.update", { id: drive.id, settings: { allowGuests: true }, expectedVersion: drive.settingsVersion });
+    await call(hedy, "drive.drive.member.add", { id: drive.id, userId: id, role: "contributor" });
+
+    // The program signs in and makes a sheet in the drive, then changes it.
+    const program = (await browser.newContext()).request;
+    const signedIn = await program.post(api("oauth/token"), {
+      headers: { Authorization: basic(id, created.credential.secret), "Content-Type": "application/x-www-form-urlencoded" }, data: "grant_type=client_credentials",
+    });
+    expect(signedIn.ok(), await signedIn.text()).toBe(true);
+    const it = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${(await signedIn.json() as { access_token: string }).access_token}` } })).request;
+    const made = await it.post(api("capabilities/office.document.create"), { data: { kind: "sheet", name: `March invoices ${stamp}`, folder: drive.id, rows: [["Invoice", "Amount"]] } });
+    expect(made.ok(), await made.text()).toBe(true);
+    const sheet = (await made.json() as { id: string }).id;
+    const written = await it.post(api("capabilities/office.sheet.write"), { data: { id: sheet, cell: "A2", rows: [["INV-1", 120]] } });
+    expect(written.ok(), await written.text()).toBe(true);
+
+    // Manage members lists it by its name, marked as a service account.
+    await visit(hedy, `#/project/${drive.id}`);
+    await hedy.getByRole("button", { name: "Manage members" }).click();
+    const manage = hedy.getByRole("dialog", { name: `Manage “Accounting ${stamp}”` });
+    const member = manage.getByRole("list", { name: "Members" }).getByRole("listitem").filter({ hasText: name });
+    await expect(member).toContainText("Service account");
+    await expect(member.getByRole("combobox", { name: `Role for ${name}` })).toHaveValue("contributor");
+    await manage.getByRole("button", { name: "Done" }).click();
+
+    // The sheet's version history names the change by the account's name, as an app, not as an unknown person.
+    await visit(hedy, `#/file/${sheet}`);
+    await hedy.getByRole("button", { name: "Version history", exact: true }).click();
+    await expect(hedy.getByText("Edit History").first()).toBeVisible({ timeout: 30_000 });
+    await expect(hedy.getByText(`${name} (app)`).first()).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await call(hedy, "drive.drive.delete", { id: drive.id });
+    const left = (await call<{ accounts: { id: string; version: number; state: string }[] }>(hedy, "identity.serviceaccount.list")).accounts.find((entry) => entry.id === id);
+    if (left?.state === "active") await call(hedy, "identity.serviceaccount.update", { id, expectedVersion: left.version, state: "disabled" });
+  }
+});

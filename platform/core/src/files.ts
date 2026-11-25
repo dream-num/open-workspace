@@ -252,3 +252,66 @@ export const fileEntrySchema = {
   },
   required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
 } as const;
+
+/*
+ * Drafts kept on a conflict (EN1; ENT-001, ENT-002). When an editor's save is refused because the file moved on, in
+ * another tab or by another person, or saving keeps failing, what the person changed is kept beside the file as their
+ * draft: one per person and file, which only they see. They compare it with the file, keep theirs (the draft goes),
+ * keep theirs as a copy (a new file next to the original, with the draft as its content), or take it out as a file when
+ * the file's settings let them download it. A protected file keeps no draft (ENT-025).
+ */
+
+/** Why a draft was kept: the editor's conflict with the server, or saving that kept failing. */
+export type DraftReason = "conflict" | "failed";
+
+/** A person's draft of a file, as Drive describes it. `content` comes only when the draft is read. */
+export interface FileDraft {
+  /** The file it is a draft of. */
+  fileId: string;
+  /** The file's name. */
+  name: string;
+  kind: Kind;
+  reason: DraftReason;
+  /** The revision of the file's content the changes were made from, when the editor knew it. */
+  base?: number;
+  /** When it was kept, in milliseconds since 1970. */
+  keptAt: number;
+  /** The characters of its content, as kept. */
+  size: number;
+  /** A few lines of its text, for a card. */
+  preview?: string;
+  /** The editor's content, as it was when the draft was kept: a Univer snapshot for the Office editors. */
+  content?: unknown;
+}
+
+export const DRAFT_REASONS = ["conflict", "failed"] as const satisfies readonly DraftReason[];
+
+/** A draft as programs receive it, as a JSON Schema. */
+export const fileDraftSchema = {
+  type: "object",
+  description: "A person's unsaved changes to a file, kept beside it after a conflict or a failed save.",
+  properties: {
+    fileId: { type: "string", description: "The file it is a draft of." },
+    name: { type: "string", description: "The file's name." },
+    kind: { type: "string", description: "The file's kind: sheet, doc, slide and so on." },
+    reason: { enum: DRAFT_REASONS, description: "conflict: the file moved on while the changes were made; failed: saving kept failing." },
+    base: { type: "number", description: "The revision of the file's content the changes were made from, when known." },
+    keptAt: { type: "number", description: "When it was kept, in milliseconds since 1970." },
+    size: { type: "number", description: "The characters of its content." },
+    preview: { type: "string", description: "A few lines of its text." },
+    content: { description: "The editor's content as kept, a Univer snapshot for the Office editors; only when one draft is read." },
+  },
+  required: ["fileId", "name", "kind", "reason", "keptAt", "size"],
+} as const;
+
+/** The capabilities of drafts, served over HTTP, MCP, the command line and flows. */
+export const draftOperations = {
+  keep: "drive.draft.keep",
+  list: "drive.draft.list",
+  get: "drive.draft.get",
+  discard: "drive.draft.discard",
+  copy: "drive.draft.copy",
+} as const;
+
+/** What a protected file's editor is told when it would keep a draft (ENT-025). */
+export const PROTECTED_DRAFT = "protected: a protected file keeps no draft, in the browser or on the server";

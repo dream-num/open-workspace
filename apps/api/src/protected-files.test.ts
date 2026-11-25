@@ -7,6 +7,7 @@ import { browserRoutes, PROOF_HEADER, PROTECTED_REASON, type BrowserView } from 
 import { teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator, type SoftwareAuthenticator } from "@open-workspace/identity-server/authenticator";
+import type { PersonAccessExplanation } from "@open-workspace/core/operations";
 import { accountsServer, PAGE, type Headers } from "./testing.ts";
 
 /*
@@ -21,6 +22,7 @@ import { accountsServer, PAGE, type Headers } from "./testing.ts";
  * EAT-05: MCP, the command line, a document tool and the index's search refuse the content with the reason; lists keep the name.
  * EAT-09: what a protected file's content is answered with is kept by no cache (the browser's storage is the page's: tests/).
  * EAT-12: a Team Drive's manager sees and revokes only her Drive's approvals; the browser keeps the others.
+ * ENT-045: Admin's "why can or cannot" names the protection above a file and the person's approved browsers (EN3).
  */
 
 type Engine = "sqlite" | "postgres";
@@ -341,5 +343,45 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((revoked.body as BrowserView).approvals.map((approval) => [approval.place.id, approval.state]), [[financeDrive.id, "revoked"]]);
     assert.equal((await content(budget.id, ada, laptop)).status, 403);
     assert.equal((await content(contract.id, ada, laptop)).status, 200, "the browser keeps its approvals for other places");
+  });
+
+  test(`ENT-045 on ${where}: why someone can or cannot names the protection and the person's approved browsers`, async (context) => {
+    const world = await on(context, engine);
+    const { capability, ask } = world;
+    const { ada, mia, hedy, financeDrive, budget } = await finance(world);
+    const explain = async () => {
+      const answer = await capability("admin.access.explain", { user: "ada", file: budget.id }, hedy);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      return answer.body as PersonAccessExplanation;
+    };
+    const browserReasons = (answer: PersonAccessExplanation) => answer.more.filter((reason) => reason.kind === "browser");
+
+    // Protected, and no browser of hers approved: the content opens for her nowhere; sharing is not protection's.
+    const before = await explain();
+    assert.deepEqual(before.more.filter((reason) => reason.kind === "protection").map((reason) => [reason.where, reason.by]), [[`drive.file:${financeDrive.id}`, "mia"]]);
+    assert.match(before.more.find((reason) => reason.kind === "protection")!.message, /verifies again every 1 hours/);
+    assert.deepEqual(browserReasons(before).map((reason) => reason.allows), [false]);
+    assert.deepEqual([before.actions.open.allowed, before.actions.change.allowed, before.actions.download.allowed], [false, false, false]);
+    assert.ok(before.actions.open.reasons.some((reason) => reason.kind === "role" && reason.allows === true), "her role allows it; protection holds the content back");
+
+    // Her laptop asks: it waits for an approver, and still opens nothing.
+    const laptop = browser();
+    await ask(ada, laptop, softwareAuthenticator(), [{ type: "drive.file", id: financeDrive.id }]);
+    const waiting = await explain();
+    assert.ok(browserReasons(waiting).some((reason) => reason.message === "Chrome on Windows waits for an approver to approve it."));
+    assert.equal(waiting.actions.open.allowed, false);
+
+    // Mia approves it: the browser is named with its approval, and she may open the file from there.
+    assert.equal((await capability("authorization.approval.approve", { key: laptop.key, user: "ada" }, mia)).status, 200);
+    const approved = await explain();
+    assert.deepEqual(browserReasons(approved).map((reason) => [reason.allows, /^Chrome on Windows, approved until .+, its key kept in the browser\.$/.test(reason.message)]), [[true, true]]);
+    assert.deepEqual([approved.actions.open.allowed, approved.actions.download.allowed], [true, true]);
+    assert.equal(before.actions.share.allowed, approved.actions.share.allowed, "who may share is the sharing's, approved browser or not");
+
+    // An administrator revokes it: closed again, and said so.
+    assert.equal((await capability("authorization.approval.revoke", { key: laptop.key, user: "ada" }, hedy)).status, 200);
+    const revoked = await explain();
+    assert.equal(revoked.actions.open.allowed, false);
+    assert.deepEqual(browserReasons(revoked).map((reason) => reason.allows), [false]);
   });
 }

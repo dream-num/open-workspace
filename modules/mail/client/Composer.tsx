@@ -127,7 +127,7 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output></div>
       <label className="ml-field"><span>{t("mail.compose.to")}</span>
-        <input value={draft.to} onChange={(event) => set({ to: event.target.value })} autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
+        <input aria-label={t("mail.compose.to")} value={draft.to} onChange={(event) => set({ to: event.target.value })} autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
         {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
       </label>
       {copies && <>

@@ -38,9 +38,10 @@ test("without a media service the device menus are there and say why they are of
 test("Admin › Apps › Calls says what a network that blocks UDP needs, and has the settings of leases and reconnection (RTC-033, RTC-050)", async ({ page }) => {
   await page.goto("/#/admin/p/rtc.settings");
   const checks = page.getByRole("table", { name: "Checks" });
-  const row = checks.getByRole("row").filter({ has: page.getByRole("cell", { name: "STUN and TURN", exact: true }) });
+  const row = checks.getByRole("row").filter({ has: page.locator(".ad-check-name").getByText("STUN and TURN", { exact: true }) });
   await expect(row).toContainText("Degraded");
   await expect(row).toContainText("WORKSPACE_RTC_TURN_URLS");
+  await expect(row.locator(".ad-hint")).toHaveText("The STUN and TURN servers devices are given, and whether a network that blocks UDP still reaches the media through TURN over TCP or TLS.");
   for (const name of ["TURN credential lifetime", "Media authorization lease", "Reconnection grace"]) {
     await expect(page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name, exact: true }) })).toBeVisible();
   }
@@ -50,6 +51,16 @@ test.describe("with the media service", () => {
   test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready",
     "Needs the media service beside the workspace: start services/media, give the workspace WORKSPACE_RTC_MEDIA_URL, and set WORKSPACE_TEST_EXPECT_MEDIA=ready.");
   test.setTimeout(180_000);
+
+  test("Admin › Apps › Calls names the media ports and the media authorization lease, each with what it looks at (RTC-025, RTC-033, RTC-050)", async ({ page }) => {
+    await page.goto("/#/admin/p/rtc.settings");
+    const checks = page.getByRole("table", { name: "Checks" });
+    const row = (name: string) => checks.getByRole("row").filter({ has: page.locator(".ad-check-name").getByText(name, { exact: true }) });
+    // A media service that answers says where browsers reach it and whether it enforces the lease; no check shows its id.
+    await expect(row("Media ports").locator(".ad-hint")).toHaveText("The addresses and ports the media service tells browsers to send media to. The firewall must leave them open to people in calls.");
+    await expect(row("Media authorization lease").locator(".ad-hint")).toContainText("ends a device's audio and video by itself");
+    for (const id of ["network", "lease", "relay"]) await expect(checks.locator(".ad-check-name").getByText(id, { exact: true })).toHaveCount(0);
+  });
 
   test("devices are chosen in the call, one that is unplugged is said, and a dropped connection shows as reconnecting (RAT-06, RAT-17)", async ({ browser }) => {
     const pages = await prepareAccounts(browser, "Ada Lovelace");

@@ -18,6 +18,7 @@ import { contextFor, type Capability } from "@open-workspace/server-core/capabil
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
@@ -738,7 +739,7 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, SERVICE_ACCOUNTS],
     events: Object.values(teamDriveEvents),
   },
   start(_context, services) {
@@ -748,6 +749,7 @@ export const teamDrives: ServerModule = {
         repository: services.get(FILES_REPOSITORY),
         create: services.get(CREATE_TEAM_DRIVE),
         memberships: services.find(MEMBERSHIPS),
+        serviceAccounts: services.find(SERVICE_ACCOUNTS),
         announce: async (caller, type, data, subject) => {
           if (events && caller.context) await events.publish(caller.context, type, data, { subject });
         },

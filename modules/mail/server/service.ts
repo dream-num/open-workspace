@@ -11,6 +11,7 @@ import {
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { cleanHtml, fillPictures } from "./html.ts";
 import { addressesOf, parseMessage } from "./mime.ts";
+import { readMsg } from "./msg.ts";
 import { remoteFetcher, type RemoteFetch } from "./remote.ts";
 import { reconnectError, type MailAccounts } from "./accounts.ts";
 import { gmailReasons } from "./providers/gmail.ts";
@@ -69,8 +70,15 @@ const REFRESHED = 20;
 export const emlName = (subject: string) => `${subject.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "message"}.eml`;
 /** Whether a file is a whole message the workspace reads: an .eml, by its type or its name (MAIL-040). */
 const isEml = (file: MailAttachment) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
-/** Outlook's own format, an OLE compound file, which the workspace passes on as it is and does not read. */
+/** Outlook's own format, an OLE compound file: passed on as it is, and read in place with msg.ts (MAIL-040). */
 const isMsg = (file: MailAttachment) => file.type.toLowerCase() === "application/vnd.ms-outlook" || /\.msg$/i.test(file.name);
+/** A message attached to a message, read: an .eml's or an Outlook .msg's, in one shape for the preview. */
+interface AttachedMessage {
+  from: string; to: string[]; cc: string[]; subject: string; date?: number; text: string;
+  /** Its HTML as written, for cleanHtml. */
+  html?: string;
+  attachments: (MailAttachment & { part: string; bytes: Uint8Array })[];
+}
 const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 
 export function createMail(deps: {
@@ -422,11 +430,22 @@ export function createMail(deps: {
     if (!found) throw new WorkspaceError("not_found", `The message has no file ${input.attachment}.`);
     return { mailbox, access, file: found, bytes: await providerFor(mailbox.provider).download(context.workspace, access, found) };
   }
-  /** An attached message read, or why it is not: an Outlook .msg is passed on as it is (MAIL-040). */
-  function readEml(file: MailAttachment, bytes: Uint8Array) {
-    if (isMsg(file)) throw new WorkspaceError("unsupported", "An Outlook .msg file is passed on as it is: the workspace does not read its format. Download it to open it in Outlook.");
-    if (!isEml(file)) throw new WorkspaceError("unsupported", `${file.name} is not a message: only .eml files are opened in place.`);
-    return parseMessage(bytes);
+  /**
+   * An attached message read, or why it is not (MAIL-040): an .eml with the platform's MIME reader, an Outlook .msg
+   * with its own reader in a worker (msg.ts). Both answer the same: headers, text, HTML as written, files by place.
+   */
+  async function readAttached(file: MailAttachment, bytes: Uint8Array): Promise<AttachedMessage> {
+    if (isMsg(file)) {
+      const read = await readMsg(bytes);
+      return { ...read, attachments: read.files.map((entry, index) => ({ ...entry, part: String(index + 1), blobId: String(index + 1), size: entry.bytes.byteLength })) };
+    }
+    if (!isEml(file)) throw new WorkspaceError("unsupported", `${file.name} is not a message: only .eml and Outlook .msg files are opened in place.`);
+    const parsed = parseMessage(bytes);
+    const date = Date.parse(parsed.header("date") ?? "");
+    return {
+      from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")), cc: addressesOf(parsed.header("cc")),
+      subject: parsed.header("subject") ?? "", ...(Number.isFinite(date) ? { date } : {}), text: parsed.text, ...(parsed.html ? { html: parsed.html } : {}), attachments: parsed.attachments,
+    };
   }
   /** Fetches the given pictures through the workspace, a few at a time, within what they may weigh together. */
   async function fetchPictures(addresses: string[]) {
@@ -545,7 +564,7 @@ export function createMail(deps: {
       const { file, bytes } = await fileOf(context, input);
       if (input.part !== undefined) {
         // E4: a file of an attached message, read from it under the outer message's authorization (MAIL-040, MAIL-061).
-        const inner = readEml(file, bytes).attachments.find((entry) => entry.part === input.part);
+        const inner = (await readAttached(file, bytes)).attachments.find((entry) => entry.part === input.part);
         if (!inner) throw new WorkspaceError("not_found", `The attached message has no part ${input.part}.`);
         return { blobId: file.blobId, part: inner.part, name: inner.name, type: inner.type, size: inner.bytes.byteLength, content: Buffer.from(inner.bytes).toString("base64") };
       }
@@ -561,11 +580,12 @@ export function createMail(deps: {
 
     /**
      * E4: an attached message opened in place (MAIL-040): its headers, text, HTML cleaned as any message's with its
-     * inline pictures given in place, and its own files. An Outlook .msg is not read: it is passed on as it is.
+     * inline pictures given in place, and its own files. An .eml or an Outlook .msg alike; the .msg itself is still
+     * passed on as it is.
      */
     async preview(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string }): Promise<MailPreview & { mailbox: string }> {
       const { mailbox, file, bytes } = await fileOf(context, input);
-      const parsed = readEml(file, bytes);
+      const parsed = await readAttached(file, bytes);
       const cleaned = parsed.html && parsed.html.length <= HTML_LIMIT ? cleanHtml(parsed.html) : undefined;
       const pictures: Record<string, string> = {};
       for (const cid of cleaned?.inline ?? []) {
@@ -573,10 +593,8 @@ export function createMail(deps: {
         if (part && part.bytes.byteLength <= 5 * 1024 * 1024) pictures[cid] = `data:${part.type};base64,${Buffer.from(part.bytes).toString("base64")}`;
       }
       const shownInline = new Set(Object.keys(pictures));
-      const date = Date.parse(parsed.header("date") ?? "");
       return {
-        mailbox: mailbox.address, from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")), cc: addressesOf(parsed.header("cc")),
-        subject: parsed.header("subject") ?? "", ...(Number.isFinite(date) ? { date } : {}), text: parsed.text,
+        mailbox: mailbox.address, from: parsed.from, to: parsed.to, cc: parsed.cc, subject: parsed.subject, ...(parsed.date !== undefined ? { date: parsed.date } : {}), text: parsed.text,
         ...(cleaned?.html ? { html: fillPictures(cleaned.html, { cid: pictures }) } : {}), remote: cleaned?.remote.length ?? 0,
         attachments: parsed.attachments.filter((entry) => !(entry.cid && shownInline.has(entry.cid))).map((entry) => ({ part: entry.part, name: entry.name, type: entry.type, size: entry.bytes.byteLength })),
       };
@@ -591,7 +609,7 @@ export function createMail(deps: {
       let address: string;
       if (input.attachment) {
         const { mailbox, file, bytes } = await fileOf(context, { ...input, attachment: input.attachment });
-        raw = readEml(file, bytes).html;
+        raw = (await readAttached(file, bytes)).html;
         address = mailbox.address;
       } else {
         const { mailbox, access } = await use(context, input.mailbox);

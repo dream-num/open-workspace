@@ -36,6 +36,7 @@ import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-p
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
+import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
 import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
@@ -406,6 +407,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
     .bind(TRANSLATION_REPOSITORY, database.translations)
+    .bind(RECORDING_REPOSITORY, database.recordings)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)

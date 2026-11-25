@@ -32,6 +32,7 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 | `WORKSPACE_RTC_WORKERS` | How many mediasoup workers | One per CPU core |
 | `WORKSPACE_RTC_CONSUMERS_PER_WORKER` | The most consumers a worker carries before it takes no more: mediasoup's documentation puts a worker at roughly 500 | `500` |
 | `WORKSPACE_RTC_NODE` | The node's name in the workspace's records | The host name |
+| `WORKSPACE_RTC_EXIT_ADDRESSES` | Where tracks may be sent to a recorder (R5): IP addresses and IPv4 networks, by commas, such as `127.0.0.1,10.0.4.0/24`, or `none` | `127.0.0.1,::1`, a recorder on this host |
 
 The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service: the workspace gives devices its addresses with short-lived credentials (`WORKSPACE_RTC_TURN_URLS`, `WORKSPACE_RTC_TURN_SECRET`, coturn's `use-auth-secret` with the same `static-auth-secret`), and Admin › Apps › Calls probes it.
 
@@ -61,6 +62,7 @@ A request is signed with HMAC-SHA-256 over the method, its timestamp, its nonce 
 | What happens unasked is reported | A transport whose peer ended it and a room whose worker died are events, read with `events.read`, numbered within one start of the service |
 | Media goes on only while the workspace says so | A room made with `leaseSeconds` gives each endpoint a lease from its first transport. `lease.renew` extends it for the endpoints named, and answers the rooms it does not hold. Checked every second: an endpoint whose lease ran out loses everything it has, and its transports are reported closed with `lease_expired`, whether or not the workspace is there (R4) |
 | What the deployment checks | `node.describe` says that leases are enforced and where browsers reach the media ports: the announced address, or the one bound, the protocols and the ports |
+| A recorder gets media only through an exit (R5) | `exit.create` sends one producer from a plain RTP transport, without comedia, to an address in `WORKSPACE_RTC_EXIT_ADDRESSES`, and a target anywhere else is `forbidden` (403); a target off this host needs SRTP. The exit is made paused, sends once `exit.resume` says the recorder is ready (a video exit asks for a key frame), belongs to the recorder session named as its endpoint, is leased as a device is, and closes with its producer and its room. It counts as a consumer of its worker |
 
 ## Tests
 
@@ -73,4 +75,4 @@ node --experimental-strip-types --test service.test.ts mediasoup.test.ts
 ## Not here yet
 
 - Simulcast and bandwidth adaptation, active speakers, capacity measured on the target hardware (RTC-032, R9).
-- A controlled exit of tracks to a recorder (RTC-038, R5).
+- The exit has run against mediasoup's declarations as written and the fake engine only: no packet has gone to a real recorder from it yet (R5).

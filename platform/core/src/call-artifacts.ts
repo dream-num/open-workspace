@@ -1,6 +1,6 @@
 import type { JsonSchema } from "./capability.ts";
 import type { ResourceRef } from "./resource.ts";
-import type { Transitions } from "./call.ts";
+import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
 export const recordingStates = ["requested", "starting", "recording", "finalizing", "ready", "partial", "failed"] as const;
@@ -86,3 +86,104 @@ export const summarySchema = object({
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),
 }, ["id", "transcriptRef", "sourceRevision", "state", "revision", "structuredResult"]);
+
+/*
+ * A recording in detail (R5; RTC-037 to RTC-042): its separate tracks on one timeline, the marks that explain it, the
+ * objects it delivered and the state of its finalizing. Every time is in milliseconds from `timeline.startedAt`, the
+ * moment capture began by the workspace's clock in UTC, so that offsets survive resampling, joining and silence
+ * removal (RTC-039). Time that was not recorded is a gap and never counted as time of the meeting (RTC-042).
+ */
+
+/** What a recording mark says happened: the timeline's own events, kept with the track and epoch they concern. */
+export const recordingMarkKinds = ["started", "joined", "left", "muted", "unmuted", "epoch", "interrupted", "stopped"] as const;
+export interface RecordingMark {
+  atMs: number;
+  kind: (typeof recordingMarkKinds)[number];
+  /** The recording's track it concerns. */
+  track?: string;
+  /** The call's media epoch at that moment: an `epoch` mark is where the call's media was placed again (RTC-020). */
+  epoch?: number;
+  detail?: string;
+}
+export interface RecordingSegmentView { index: number; startMs: number; endMs: number; state: "valid" | "interrupted" | "invalid"; reason?: string }
+/**
+ * One source on the timeline. Its origin is a device of an account, and says nothing of who spoke (RTC-016, RTC-039).
+ * `sourceTrack` is the original track's id in the call; a track published again after its media was placed again is
+ * a track of its own, at its own epoch.
+ */
+export interface RecordingTrack {
+  id: string;
+  sourceTrack: string;
+  source: TrackSource;
+  kind: "audio" | "video";
+  participant: string;
+  user: { id: string; name: string };
+  endpoint: string;
+  mediaEpoch: number;
+  /** When its first packet came, and when it ended, from the recording's start. */
+  offsetMs?: number;
+  endMs?: number;
+  state: "pending" | "receiving" | "ended" | "failed";
+  codec?: { mimeType: string; clockRate: number; channels?: number };
+  segments: RecordingSegmentView[];
+  /** Spans of the recording without valid media of this track. */
+  gaps: { startMs: number; endMs: number }[];
+  /** Its delivered object, by name, once finalized. */
+  object?: string;
+  reason?: string;
+}
+/** A delivered file of a recording. It is read only through the workspace, which asks for the right every time (RTC-041). */
+export interface RecordingObject { name: string; track?: string; mediaType: string; size: number; sha256: string; durationMs: number }
+export interface RecordingView extends Recording {
+  workspace: string;
+  origin: { type: string; id: string };
+  title?: string;
+  startedBy: { id: string; name: string };
+  requestedAt: number;
+  endedAt?: number;
+  /** Why it stopped, or why it is partial or failed, in words. */
+  reason?: string;
+  /** How the call's media was protected: in transit, never end to end, which a server recorder could not read (RTC-035). */
+  encryption: "transport";
+  tracks: RecordingTrack[];
+  marks: RecordingMark[];
+  objects: RecordingObject[];
+  /** The task that finalizes it, while it does or once it did. */
+  task?: string;
+  /** Whether a transcript follows by the organization's configuration, decided when it ended (RTC-040, RTC-048). */
+  transcription?: "follows" | "not_configured" | "not_for_partial";
+  /** What the caller may do with it. */
+  you: { role?: ArtifactRole | "owner"; read: boolean; export: boolean; share: boolean; delete: boolean };
+}
+/** Whether a call is being recorded, as everyone in it sees it, without any right on the recording (RTC-037). */
+export interface CallRecordingStatus {
+  call: string;
+  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string } };
+  /** What the caller may do now, and why not. */
+  start: { allowed: boolean; reason?: string };
+  stop: { allowed: boolean; reason?: string };
+  encryption: "transport";
+}
+
+const span2 = object({ startMs: number, endMs: number });
+const trackSchema = object({
+  id, sourceTrack: id, source: { enum: ["microphone", "camera", "screen", "screen-audio"] }, kind: { enum: ["audio", "video"] }, participant: id,
+  user: object({ id, name: text }), endpoint: id, mediaEpoch: number, offsetMs: number, endMs: number,
+  state: { enum: ["pending", "receiving", "ended", "failed"] }, codec: object({ mimeType: id, clockRate: number, channels: number }, ["mimeType", "clockRate"]),
+  segments: array(object({ index: number, startMs: number, endMs: number, state: { enum: ["valid", "interrupted", "invalid"] }, reason: text }, ["index", "startMs", "endMs", "state"])),
+  gaps: array(span2), object: id, reason: text,
+}, ["id", "sourceTrack", "source", "kind", "participant", "user", "endpoint", "mediaEpoch", "state", "segments", "gaps"]);
+export const recordingViewSchema = object({
+  ...((recordingSchema as { properties: Record<string, JsonSchema> }).properties),
+  workspace: id, origin: object({ type: id, id }), title: text, startedBy: object({ id, name: text }), requestedAt: number, endedAt: number, reason: text,
+  encryption: { const: "transport" }, tracks: array(trackSchema),
+  marks: array(object({ atMs: number, kind: { enum: recordingMarkKinds }, track: id, epoch: number, detail: text }, ["atMs", "kind"])),
+  objects: array(object({ name: id, track: id, mediaType: id, size: number, sha256: id, durationMs: number }, ["name", "mediaType", "size", "sha256", "durationMs"])),
+  task: id, transcription: { enum: ["follows", "not_configured", "not_for_partial"] },
+  you: object({ role: { enum: ["viewer", "editor", "manager", "owner"] }, read: { type: "boolean" }, export: { type: "boolean" }, share: { type: "boolean" }, delete: { type: "boolean" } }, ["read", "export", "share", "delete"]),
+}, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);
+const permission = object({ allowed: { type: "boolean" }, reason: text }, ["allowed"]);
+export const callRecordingStatusSchema = object({
+  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }) }, ["id", "state", "mode", "startedBy"]),
+  start: permission, stop: permission, encryption: { const: "transport" },
+}, ["call", "start", "stop", "encryption"]);

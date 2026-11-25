@@ -5,6 +5,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALLS, type Calls, type StartCall } from "@open-workspace/server-core/calls";
+import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -29,7 +30,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY], provides: [RTC_PERMISSIONS, CALLS] },
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS] },
     start(server, services) {
       const { app } = server;
       const members = services.find(MEMBERSHIPS);
@@ -109,6 +110,8 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         async answer(ctx, call, accept, options) { await enabled(ctx); return calls.answer(ctx, call, accept, options); },
       };
       services.provide(CALLS, port);
+      // A call's tracks for a recorder, and the exits that send them there (R5; RTC-038).
+      services.provide(CALL_EXITS, running.exits);
       const authorization = services.find(AUTHORIZATION);
       for (const type of [CALL_RESOURCE, LOBBY_RESOURCE]) {
         authorization?.register({ type, async resolve(workspace, ids, ctx) {

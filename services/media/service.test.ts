@@ -276,3 +276,55 @@ test("an endpoint whose lease is not renewed loses its media within the lease, a
   assert.equal(media.expire(), 0);
   assert.equal(media.inspect().find((room) => room.callId === "call-3")!.objects.length, 1);
 });
+
+test("an exit sends one producer to an allowed recorder address only, is paused until resumed, leased, and closes with its producer (RAT-19, RTC-038)", async (context) => {
+  const fake = fakeEngine();
+  let clock = 1_000_000;
+  const media = createMediaService({ engine: fake.engine, nodeId: "node-a", now: () => clock, leaseCheckMs: 0, exitAddresses: ["127.0.0.1", "10.1.0.0/16"] });
+  context.after(() => media.close());
+  const call = <M extends MediaRpcMethod>(method: M, request: MediaRpc[M]["request"]) => media.handle(method, request);
+  await call("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID(), leaseSeconds: 5 });
+  const at = { callId: "call-1", epoch: 1, endpointId: "ada" };
+  const send = await call("transport.create", { ...at, direction: "send", operationId: randomUUID() });
+  await call("transport.connect", { ...at, transportHandle: send.transportHandle, dtlsParameters: dtls });
+  const producer = await call("producer.create", { ...at, transportHandle: send.transportHandle, kind: "audio", source: "microphone", rtpParameters: audio, operationId: randomUUID() });
+  const recorder = { callId: "call-1", epoch: 1, endpointId: "recording:r1" };
+  const exit = (target: { ip: string; port: number; rtcpPort?: number }, more: object = {}) =>
+    call("exit.create", { ...recorder, operationId: randomUUID(), producerHandle: producer.producerHandle, target, ...more });
+
+  assert.deepEqual((await call("node.describe", {})).exits, { addresses: ["127.0.0.1", "10.1.0.0/16"] });
+  // An arbitrary target is refused before anything is made: public, internal but not listed, or not an address at all.
+  for (const ip of ["203.0.113.7", "10.2.0.1", "169.254.169.254", "localhost"]) await assert.rejects(exit({ ip, port: 40000 }), refused("forbidden"), ip);
+  // An allowed address on another host still needs SRTP.
+  await assert.rejects(exit({ ip: "10.1.2.3", port: 40000 }), refused("forbidden"));
+  const key = randomBytes(30).toString("base64");
+  const remote = await exit({ ip: "10.1.2.3", port: 40000, rtcpPort: 40001 }, { srtp: { cryptoSuite: "AES_CM_128_HMAC_SHA1_80", keyBase64: key } });
+  assert.equal(remote.paused, true);
+  await call("exit.close", { ...recorder, exitHandle: remote.exitHandle });
+
+  const operationId = randomUUID();
+  const made = await call("exit.create", { ...recorder, operationId, producerHandle: producer.producerHandle, target: { ip: "127.0.0.1", port: 40002, rtcpPort: 40003 } });
+  assert.deepEqual(await call("exit.create", { ...recorder, operationId, producerHandle: producer.producerHandle, target: { ip: "127.0.0.1", port: 40002, rtcpPort: 40003 } }), made, "the same operation makes one exit");
+  assert.equal(made.kind, "audio");
+  assert.equal(fake.exits().get(made.exitHandle)?.resumed, false, "nothing is sent until the recorder is ready");
+  await assert.rejects(call("exit.resume", { ...at, exitHandle: made.exitHandle }), refused("not_found"), "an exit is its recorder session's");
+  await call("exit.resume", { ...recorder, exitHandle: made.exitHandle });
+  assert.equal(fake.exits().get(made.exitHandle)?.resumed, true);
+
+  // Leased as a device: the device is renewed, the recorder is not, and its exit ends.
+  clock += 3000;
+  await call("lease.renew", { seconds: 5, rooms: [{ callId: "call-1", epoch: 1, endpoints: ["ada", "recording:r1"] }] });
+  clock += 4000;
+  await call("lease.renew", { seconds: 5, rooms: [{ callId: "call-1", epoch: 1, endpoints: ["ada"] }] });
+  clock += 2000;
+  media.expire();
+  assert.equal(fake.exits().size, 0, "the recorder's lease ran out");
+  const events = (await call("events.read", { after: 0 })).events;
+  assert.ok(events.some((event) => event.type === "object.closed" && event.kind === "exit" && event.reason === "lease_expired"));
+
+  // An exit closes with its producer.
+  const again = await exit({ ip: "127.0.0.1", port: 40004 });
+  await call("producer.close", { ...at, producerHandle: producer.producerHandle });
+  assert.equal(fake.exits().has(again.exitHandle), false);
+  await assert.rejects(call("exit.resume", { ...recorder, exitHandle: again.exitHandle }), refused("not_found"));
+});

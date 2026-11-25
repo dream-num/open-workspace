@@ -27,6 +27,7 @@
     "./knowledge": "./src/knowledge.ts",
     "./language-packs": "./src/language-packs.ts",
     "./media-service": "./src/media-service.ts",
+    "./recorder-service": "./src/recorder-service.ts",
     "./meeting-code": "./src/meeting-code.ts",
     "./mention": "./src/mention.ts",
     "./license": "./src/license.ts",

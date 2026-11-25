@@ -250,3 +250,28 @@
 .meet-phone .mc-panel { position: fixed; z-index: 40; inset: 0; width: auto; border-radius: 0; }
 .meet-phone .mc-menu { left: auto; right: 0; transform: none; }
 .meet-phone .mr { left: 8px; right: 8px; bottom: 8px; width: auto; }
+
+/* Recording (R5; docs/ui/meet.md, "Recording"): the pill everyone sees, the panel a host starts and stops it from, its
+   two dialogs, and a meeting's recordings in its details. The dialog's 560px width, 28px radius and #e9eef6 surface, and
+   the Start button's #a8c7fa, are the measured values; the pill's own colors were not measured and take the bar's. */
+.mr-pill { position: absolute; z-index: 5; top: 12px; left: 16px; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border-radius: 16px; background: #3c4043; color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
+.mr-dot { width: 10px; height: 10px; border-radius: 50%; background: #ea4335; }
+.mr { display: flex; flex-direction: column; gap: 12px; padding: 0 24px 24px; overflow: auto; font: 400 14px/20px var(--ow-font-family-body); }
+.mr-title { margin: 0; font: 500 16px/24px var(--ow-font-family-body); }
+.mr p { margin: 0; }
+.mr-note { color: #444746; }
+.mr-problem { color: #b3261e; }
+.mr-action, .mr-confirm { align-self: stretch; height: 48px; border: 0; border-radius: 24px; background: #a8c7fa; color: #062e6f; font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
+.mr-action:disabled, .mr-confirm:disabled { background: #e3e3e3; color: #757575; cursor: default; }
+.mr-dialog { position: fixed; z-index: 60; top: 50%; left: 50%; width: min(560px, calc(100vw - 32px)); padding: 24px; border-radius: 28px; background: #e9eef6; color: #1f1f1f;
+  transform: translate(-50%, -50%); box-shadow: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%); }
+.mr-dialog h2 { margin: 0 0 16px; font: 400 24px/32px var(--ow-font-family-display); }
+.mr-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+.mr-buttons button { height: 40px; padding: 0 24px; border: 0; border-radius: 20px; background: transparent; color: #0b57d0; font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
+.mr-buttons .mr-confirm { align-self: auto; height: 40px; background: #0b57d0; color: #fff; }
+.mr-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.mr-list h3 { margin: 0; font: 500 14px/20px var(--ow-font-family-body); }
+.mr-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid #e3e3e3; }
+.mr-item audio { width: 100%; }
+.mr-state-failed { color: #b3261e; }

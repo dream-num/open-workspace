@@ -1,0 +1,122 @@
+import type { RecordingMark, RecordingObject, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What the recording module keeps (R5; RTC-037 to RTC-042; requirements, sections 2 and 4.1): one row per recording,
+ * with its tracks, marks, delivered objects and gaps, in the workspace database of either kind. No manifest lives
+ * anywhere else: the recorder's files are copies until the workspace kept them, and the bytes the workspace keeps are
+ * in its store under keys only this row names. The SQL is in platform/database; the memory store is for tests.
+ *
+ * - A call has at most one recording in progress (`requested`, `starting` or `recording`): adding a second answers
+ *   the first, which is what makes starting twice start once (RTC-037, RAT-19). The databases hold this with a
+ *   unique index, so two processes racing cannot make two.
+ * - Every change replaces the row at the revision it was read at, and fails when another changed it since, so the
+ *   sweep of one process and a stop through another never overwrite each other.
+ */
+
+/** A track as kept: what the view shows, and the exit that feeds it, which never leaves the server. */
+export interface TrackRecord extends RecordingTrack {
+  /** The media service's exit, once made, and the operation that makes it (RTC-020). */
+  exit?: string;
+  exitOperation: string;
+  /** Whether the exit was resumed, which happens once the recorder said it is ready (RTC-038). */
+  resumed?: boolean;
+  /** Paused at the last look, for the marks of muting. */
+  paused?: boolean;
+}
+/** A delivered object as kept: the view's, and the key of its bytes in the recording module's store. */
+export interface StoredObject extends RecordingObject { key: string }
+
+export interface RecordingRecord {
+  workspace: string;
+  id: string;
+  call: string;
+  origin: { type: string; id: string };
+  title?: string;
+  mode: "audio" | "tracks";
+  state: RecordingState;
+  startedBy: { id: string; name: string };
+  operationId: string;
+  requestedAt: number;
+  /** When capture began, by this server's clock in UTC: every offset of the timeline counts from it. */
+  startedAt?: number;
+  stoppedAt?: number;
+  endedAt?: number;
+  durationMs?: number;
+  reason?: string;
+  revision: number;
+  updatedAt: number;
+  /** The recorder start the session was opened under: a session of another start is gone. */
+  recorderBoot?: string;
+  tracks: TrackRecord[];
+  marks: RecordingMark[];
+  objects: StoredObject[];
+  gaps: { startMs: number; endMs: number }[];
+  task?: string;
+  transcription?: RecordingView["transcription"];
+  /** Deleted: its bytes are gone and nobody reads it again. The row stays so that a retried task finds it gone. */
+  deletedAt?: number;
+}
+
+export const inProgress: readonly RecordingState[] = ["requested", "starting", "recording"];
+
+export interface RecordingRepository {
+  get(workspace: string, id: string): Promise<RecordingRecord | undefined>;
+  /** Adds a recording, unless its call has one in progress: that one is answered instead. */
+  add(recording: RecordingRecord): Promise<RecordingRecord>;
+  /** Replaces a recording read at `expected`. Answers `false`, changing nothing, when it is not at that revision any more. */
+  put(recording: RecordingRecord, expected: number): Promise<boolean>;
+  /** The call's recording in progress, if it has one. */
+  current(workspace: string, call: string): Promise<RecordingRecord | undefined>;
+  /** The recordings of these calls that are not deleted, newest first. */
+  ofCalls(workspace: string, calls: string[], limit: number): Promise<RecordingRecord[]>;
+  /** Recordings in these states of every organization, the longest untouched first: what the sweep follows. */
+  inStates(states: readonly RecordingState[], limit: number): Promise<RecordingRecord[]>;
+  /** Recordings of one organization that ended before a time and are not deleted, oldest first: what retention removes. */
+  endedBefore(workspace: string, before: number, limit: number): Promise<RecordingRecord[]>;
+  /** The organizations with recordings that are not deleted, for the retention sweep. */
+  workspaces(): Promise<string[]>;
+  /** Runs a change in one transaction, which the outbox and the task queue join: the change and its event commit together. */
+  atomically<T>(change: (store: RecordingRepository) => Promise<T>): Promise<T>;
+}
+
+export const RECORDING_REPOSITORY = token<RecordingRepository>("recording.repository", "where recordings, their tracks, timeline and delivered objects are kept");
+
+/** A repository in memory, for the module's own tests and a server without a database. */
+export function memoryRecordings(): RecordingRepository {
+  const rows = new Map<string, RecordingRecord>();
+  const key = (workspace: string, id: string) => JSON.stringify([workspace, id]);
+  const copy = (row: RecordingRecord | undefined) => row && structuredClone(row);
+  const all = () => [...rows.values()];
+  const repository: RecordingRepository = {
+    atomically: (change) => change(repository),
+    async get(workspace, id) { return copy(rows.get(key(workspace, id))); },
+    async add(recording) {
+      const current = all().find((row) => row.workspace === recording.workspace && row.call === recording.call && inProgress.includes(row.state));
+      if (current) return copy(current)!;
+      rows.set(key(recording.workspace, recording.id), structuredClone(recording));
+      return structuredClone(recording);
+    },
+    async put(recording, expected) {
+      const row = rows.get(key(recording.workspace, recording.id));
+      if (!row || row.revision !== expected) return false;
+      if (inProgress.includes(recording.state) && all().some((other) => other !== row && other.workspace === recording.workspace && other.call === recording.call && inProgress.includes(other.state))) return false;
+      rows.set(key(recording.workspace, recording.id), structuredClone(recording));
+      return true;
+    },
+    async current(workspace, call) { return copy(all().find((row) => row.workspace === workspace && row.call === call && inProgress.includes(row.state))); },
+    async ofCalls(workspace, calls, limit) {
+      return all().filter((row) => row.workspace === workspace && calls.includes(row.call) && row.deletedAt === undefined)
+        .sort((a, b) => b.requestedAt - a.requestedAt || b.id.localeCompare(a.id)).slice(0, limit).map((row) => structuredClone(row));
+    },
+    async inStates(states, limit) {
+      return all().filter((row) => states.includes(row.state) && row.deletedAt === undefined).sort((a, b) => a.updatedAt - b.updatedAt).slice(0, limit).map((row) => structuredClone(row));
+    },
+    async endedBefore(workspace, before, limit) {
+      return all().filter((row) => row.workspace === workspace && row.endedAt !== undefined && row.endedAt < before && row.deletedAt === undefined)
+        .sort((a, b) => a.endedAt! - b.endedAt!).slice(0, limit).map((row) => structuredClone(row));
+    },
+    async workspaces() { return [...new Set(all().filter((row) => row.deletedAt === undefined).map((row) => row.workspace))]; },
+  };
+  return repository;
+}

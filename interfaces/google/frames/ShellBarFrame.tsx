@@ -1,5 +1,4 @@
-import { currentPack } from "../interface";
-import type { ShellBarFrameProps } from "./places";
+import type { ShellBarFrameProps } from "@open-workspace/client-core/frames/places";
 
 /**
  * The bar of Google's products (docs/ui/home.md): the mark at the start, the search or the page's navigation in the
@@ -12,6 +11,3 @@ export function ShellBarFrame({ variant, drawer, mark, search, navigation, langu
     <div className="ph-bar-end">{language}{panels}{launcher}{account}</div>
   </header>;
 }
-
-/** The installed pack's frame, or this one. */
-export const shellBarFrame = () => currentPack()?.frames?.bar ?? ShellBarFrame;

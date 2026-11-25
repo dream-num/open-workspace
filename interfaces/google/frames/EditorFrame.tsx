@@ -1,5 +1,4 @@
-import { currentPack } from "../interface";
-import type { EditorFrameProps } from "./places";
+import type { EditorFrameProps } from "@open-workspace/client-core/frames/places";
 
 /**
  * The editor frame of Google's editors (docs/ui/editor.md): the product's mark on the left of a title row over the menu
@@ -27,6 +26,3 @@ export function EditorFrame({
     {overlays}
   </main>;
 }
-
-/** The installed pack's frame, or this one. */
-export const editorFrame = () => currentPack()?.frames?.editor ?? EditorFrame;

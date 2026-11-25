@@ -20,6 +20,7 @@
     "./editor/session": "./src/editor/session.ts",
     "./fonts": "./src/fonts.ts",
     "./form-factor": "./src/formFactor.ts",
+    "./frames/places": "./src/frames/places.ts",
     "./home": "./src/home/index.ts",
     "./home/bar": "./src/home/ProductBar.tsx",
     "./home/dialogs": "./src/home/dialogs.tsx",

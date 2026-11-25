@@ -7,7 +7,7 @@ import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppPanels } from "../panels";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
-import { shellBarFrame } from "../frames/ShellBarFrame";
+import { shellBarFrame } from "../frames/own";
 import "./home.css";
 
 /**

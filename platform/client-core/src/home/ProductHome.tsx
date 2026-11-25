@@ -18,8 +18,7 @@ import { byName, nameFilter } from "../names";
 import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
-import { homeFrame } from "../frames/HomeFrame";
-import { shellBarFrame } from "../frames/ShellBarFrame";
+import { homeFrame, shellBarFrame } from "../frames/own";
 
 const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
 const sorts = {

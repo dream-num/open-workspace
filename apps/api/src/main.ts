@@ -2,6 +2,7 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { ModuleError } from "@open-workspace/server-core/host";
 import { CapabilityRuleError } from "@open-workspace/server-core/capabilities";
 import { SettingError } from "@open-workspace/server-core/module";
+import { createLogger, logConsole } from "./logs.ts";
 import { compose } from "./server.ts";
 
 /*
@@ -21,6 +22,10 @@ const config = (() => {
     stop(error);
   }
 })();
+// The server's log (N7): with WORKSPACE_LOG=json, whatever writes to the console writes a line of it too, so that a
+// collector reads every line of the process the same way.
+const log = createLogger(config.log).with({ ...(config.node ? { node: config.node.node } : {}), roles: config.roles.join(",") });
+if (config.log.format === "json") logConsole(log);
 // The gateway holds none of the stores and starts none of the modules: it only sends requests on (N5).
 if (config.roles.includes("gateway")) {
   const { startGatewayProcess } = await import("./gateway.ts");
@@ -39,7 +44,7 @@ if (config.roles.includes("gateway")) {
   await new Promise(() => undefined);
 }
 const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
-const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined).catch((error: unknown) => {
+const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined, { log }).catch((error: unknown) => {
   if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);
   throw error;
 });

@@ -1,14 +1,19 @@
 /*
  * A message being written, kept in the page per person and per mailbox (MAIL-023): a draft keeps the address it was
- * started from, and the mailbox in use shows only its own. Kept for the browser's session; the provider's Drafts
- * folder is not written yet (modules/mail/DESIGN.md, "Open").
+ * started from, and the mailbox in use shows only its own. The page keeps it for the browser's session, so that
+ * switching mailboxes finds it again; where the mailbox's provider keeps drafts (E2), the composer also writes it to
+ * the mailbox's Drafts as one types, and `id` names it there.
  */
 
-export interface DraftFile { name: string; type: string; size: number; content: string }
+/** A file of a draft: with its content while only the page has it, with `blobId` once the provider keeps it. */
+export interface DraftFile { name: string; type: string; size: number; content?: string; blobId?: string }
 export interface Draft {
   /** The send's id, the same for every attempt to send this message (MAIL-021). */
   send: string;
-  mode: "new" | "reply" | "replyAll" | "forward";
+  /** `draft`: one opened again from the Drafts, sent as it is kept there. */
+  mode: "new" | "reply" | "replyAll" | "forward" | "draft";
+  /** E2: the draft's id in the mailbox's Drafts, as the last save answered it. */
+  id?: string;
   /** The message replied to or forwarded. */
   message?: string;
   /** The mailbox it is sent from, which never changes once the draft is started. */

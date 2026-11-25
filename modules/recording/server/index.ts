@@ -3,7 +3,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { ARTIFACT_PERMISSIONS, RTC_PERMISSIONS } from "@open-workspace/server-core/call-permissions";
-import { CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
+import { CALL_EVENTS, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -40,7 +40,7 @@ const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unaut
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
     requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS], provides: [ARTIFACT_PERMISSIONS, CALL_SCHEDULES] },
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS], provides: [ARTIFACT_PERMISSIONS, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
@@ -52,11 +52,13 @@ export const recording: ServerModule = {
     const schedules = originSchedules();
     services.provide(CALL_SCHEDULES, schedules.registry);
     notifications?.catalog("recording", notificationTexts);
-    const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE);
+    const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE), calendar = services.find(CALL_EVENTS);
     const recordings = createRecordings({
       repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
       events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording") } : {}),
       ...(documents ? { documents } : {}), ...(notifications ? { notifications } : {}), memberships, schedule: schedules.of,
+      // With the calendar installed, a recording filed in Drive is attached to its meeting's event (R5).
+      ...(calendar ? { calendar } : {}),
       log: (error, message) => app.log.error(error, message),
     });
     // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.

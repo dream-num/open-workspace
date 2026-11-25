@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileRef } from "@open-workspace/core/files";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import type { OriginSchedule, OriginScheduleSource, OriginSchedules } from "@open-workspace/server-core/calls";
+import type { OriginEvents, OriginSchedule, OriginScheduleSource, OriginSchedules } from "@open-workspace/server-core/calls";
 import { callerOf, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { DriveFiling, RecordingRecord } from "./repository.ts";
@@ -20,6 +20,9 @@ import type { DriveFiling, RecordingRecord } from "./repository.ts";
  *   who are members of the organizer's organization. Guests, people who joined without an invitation, and every
  *   recording made outside the scheduled time get nothing: the owner shares it as any Drive file.
  * - Whoever started it, when they are not the organizer, keeps access to it, as an editor.
+ * - Started at the scheduled time, it "is automatically attached to the Calendar event": with the calendar installed
+ *   (CALL_EVENTS), each event of the organizer's that holds the meeting and is under way when it started gets the
+ *   Drive file among its attachments. The event's guests see it there and open it only as the file lets them.
  *
  * The Drive file holds no bytes: its id is the recording's, and the recording's files stay in its own store, played
  * and downloaded through the recording's routes, which then ask the Drive file who may (permissions.ts).
@@ -74,6 +77,10 @@ export interface FilingOptions {
   authorization: Authorization;
   memberships?: Memberships;
   schedule(workspace: string, origin: { type: string; id: string }, at: number): Promise<OriginSchedule | undefined>;
+  /** The calendar's events, where the calendar module is installed: a filed recording is attached to its meeting's. */
+  calendar?: OriginEvents;
+  /** Told when attaching to the calendar fails: the recording is filed all the same. */
+  log?(error: unknown, message: string): void;
   now(): number;
 }
 
@@ -127,6 +134,21 @@ export function driveFiling(options: FilingOptions) {
     throw new Error(`No "${RECORDINGS_FOLDER}" folder could be made for ${owner.user}.`);
   }
 
+  /**
+   * Attaches the filed recording to the organizer's events that hold its meeting and were under way when it started,
+   * as the organizer (calendar/server/attachments.ts). A calendar that fails leaves the recording filed without it.
+   */
+  async function attach(owner: ExecutionContext, recording: RecordingRecord): Promise<NonNullable<DriveFiling["events"]>> {
+    if (!options.calendar) return [];
+    try {
+      const attached = await options.calendar.attach(owner, { origin: recording.origin, at: recording.startedAt ?? recording.requestedAt, file: fileRef(owner.workspace, recording.id) });
+      return attached.map(({ calendar, event }) => ({ calendar, event }));
+    } catch (error) {
+      options.log?.(error, "Attaching a recording to its meeting's calendar event failed");
+      return [];
+    }
+  }
+
   /** Files a finished recording in Drive and shares it; asked again, it finds what it made and makes nothing twice. */
   async function file(recording: RecordingRecord): Promise<DriveFiling> {
     const { workspace } = recording;
@@ -145,7 +167,8 @@ export function driveFiling(options: FilingOptions) {
       }
     }
     for (const { user, role } of planned.shared) await authorization.grant(context, fileRef(workspace, recording.id), { kind: "user", id: user }, role);
-    return { file: recording.id, folder, owner: planned.owner, scheduled: planned.scheduled, shared: planned.shared, at: options.now() };
+    const events = await attach(context, recording);
+    return { file: recording.id, folder, owner: planned.owner, scheduled: planned.scheduled, shared: planned.shared, at: options.now(), ...(events.length ? { events } : {}) };
   }
 
   /** What the caller may do with a filed recording: what they may do with its Drive file. */

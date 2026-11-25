@@ -11,7 +11,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
-import type { Calls, OriginSchedule } from "@open-workspace/server-core/calls";
+import type { Calls, OriginEvents, OriginSchedule } from "@open-workspace/server-core/calls";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
@@ -47,8 +47,9 @@ import { transcriptionAfter } from "./settings.ts";
  *   access (RTC-027, RTC-041): its owner is whoever started it, and nobody else reads it without a grant.
  * - With Drive installed, a recording that became `ready` or `partial` is filed in Drive as Google Meet files one, in
  *   the same task (drive.ts): in its meeting's organizer's "Meet Recordings" folder, owned by the organizer, shared with
- *   the organizer's invited colleagues when it started within the meeting's scheduled time. From then on its access is
- *   the Drive file's, and its owner and starter are told. Without Drive, the first point above holds.
+ *   the organizer's invited colleagues when it started within the meeting's scheduled time, and, with the calendar
+ *   installed, attached to the organizer's event that holds the meeting when it started while that event was on. From
+ *   then on its access is the Drive file's, and its owner and starter are told. Without Drive, the first point above holds.
  */
 
 /** How long a recorder session's exits go on without a renewal, in seconds. The sweep renews them every `SWEEP_MS`. */
@@ -81,6 +82,8 @@ export interface RecordingServiceOptions {
   documents?: Documents;
   memberships?: Memberships;
   notifications?: Notifications;
+  /** The calendar's events (CALL_EVENTS): a recording filed in Drive is attached to its meeting's. */
+  calendar?: OriginEvents;
   /** What a call's origin says of its organizer, invitees and schedule (CALL_SCHEDULES). */
   schedule?(workspace: string, origin: { type: string; id: string }, at: number): Promise<OriginSchedule | undefined>;
   log(error: unknown, message: string): void;
@@ -106,8 +109,8 @@ export function createRecordings(options: RecordingServiceOptions) {
   const { repository, configuration, permissions, calls, exits, authorization, events, tasks, blobs, log } = options;
   const now = options.now ?? Date.now;
   const { documents, notifications } = options;
-  const filing = documents && authorization ? driveFiling({ documents, authorization, memberships: options.memberships, now,
-    schedule: async (workspace, origin, at) => options.schedule?.(workspace, origin, at) }) : undefined;
+  const filing = documents && authorization ? driveFiling({ documents, authorization, memberships: options.memberships, now, log,
+    schedule: async (workspace, origin, at) => options.schedule?.(workspace, origin, at), ...(options.calendar ? { calendar: options.calendar } : {}) }) : undefined;
   let cached: { key: string; client: RecorderClient } | undefined;
 
   /** The recorder this deployment has, or nothing: recording is then `not_configured` and calls go on (RTC-059). */

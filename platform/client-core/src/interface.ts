@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
 import type { EditorFrameProps, HomeFrameProps, ShellBarFrameProps } from "./frames/places";
+import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./navigation";
 
 /*
  * What an interface pack is built against (U2, docs/design/interface.md, section 2). A pack decides how the workspace
@@ -53,6 +54,12 @@ export interface InterfacePack {
      * arrangement; `undefined` keeps the editor's own. Checked against the catalog when the editor opens.
      */
     editor?(kind: string, commands: CommandCatalog<unknown>, own: EditorArrangement): EditorArrangement | undefined;
+    /**
+     * Where a place's navigation entries stand, and in which groups (navigation.ts). Given the entries the platform
+     * offers there, which already follow who may see what, and the platform's own order; `undefined` keeps that order.
+     * An entry left out is not drawn in that place, which forbids nothing.
+     */
+    navigation?(place: NavigationPlace, entries: readonly NavigationEntry[], own: NavigationArrangement): NavigationArrangement | undefined;
   };
 }
 

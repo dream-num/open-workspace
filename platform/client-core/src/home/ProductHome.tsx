@@ -3,10 +3,10 @@ import {
   ExternalLink, Folder, FolderClosed, FolderKanban, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
   X,
 } from "../ui/icons";
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { AppPanels } from "../panels";
-import { appName, apps, describe, homeApp, templateText, type AppPageProps } from "../apps";
+import { appName, apps, describe, homeApp, templateText, type AppManifest, type AppPageProps } from "../apps";
 import { nounParams, useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { Cover } from "../covers";
@@ -19,6 +19,7 @@ import { composing, UserText } from "../text";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 import { homeFrame, shellBarFrame } from "../frames/own";
+import { arrangeNavigation, NAVIGATION_SEPARATOR, type NavigationEntry } from "../navigation";
 
 const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
 const sorts = {
@@ -65,6 +66,9 @@ function FilePicker({ kind, files, onClose }: { kind: Kind; files: WorkspaceFile
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button></div>
   </Dialog>;
 }
+
+/** An entry of the drawer, with what draws it. */
+interface DrawerEntry extends NavigationEntry { node: ReactNode }
 
 /**
  * The home page of an app that makes files: a place to start one from a template and to return to recent ones.
@@ -156,20 +160,26 @@ export default function ProductHome({ app, files }: AppPageProps) {
     navButton.current?.focus();
   }
 
+  // What the drawer offers; where each stands is the interface pack's (navigation.ts).
+  const appEntry = (entry: AppManifest): DrawerEntry => ({ id: `app:${entry.id}`, type: "app", makesFiles: Boolean(entry.kinds?.length), home: Boolean(entry.home),
+    node: <a href={appPath(entry)} aria-current={!entry.home && entry.id === app.id ? "page" : undefined}>
+      <ProductIcon kind={entry.id} size={24}/><span>{appName(entry, locale)}</span></a> });
+  const drawerEntries: DrawerEntry[] = [
+    ...apps().filter((entry) => !entry.home && entry.kinds?.length).map(appEntry),
+    ...(phone && !templatesHidden ? [{ id: "action:templates", type: "action" as const,
+      node: <button type="button" onClick={() => setGallery(true)}><LayoutGrid size={22}/><span>{t("workspace.templateGallery")}</span></button> }] : []),
+    { id: "action:settings", type: "action", node: <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button> },
+    { id: "action:help", type: "action", node: <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button> },
+    appEntry(homeApp()),
+  ];
+
   const navigation = <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("workspace.mainMenu")} onClick={(event) => {
       if ((event.target as HTMLElement).closest("a, button")) closeDrawer();
     }}>
       <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{product}</span></a>
       <hr/>
-      {/* The apps that make files, then the home app below the settings, as the drawer of the Google editors has them. */}
-      {apps().filter((entry) => !entry.home && entry.kinds?.length).map((entry) => <a key={entry.id} href={appPath(entry)} aria-current={entry.id === app.id ? "page" : undefined}>
-        <ProductIcon kind={entry.id} size={24}/><span>{appName(entry, locale)}</span></a>)}
-      <hr/>
-      {phone && !templatesHidden && <button type="button" onClick={() => setGallery(true)}><LayoutGrid size={22}/><span>{t("workspace.templateGallery")}</span></button>}
-      <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button>
-      <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button>
-      <hr/>
-      <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{appName(homeApp(), locale)}</span></a>
+      {/* The apps that make files, the page's own actions and the home app, in the groups the interface pack arranges. */}
+      {arrangeNavigation("drawer", drawerEntries).map((entry, index) => entry === NAVIGATION_SEPARATOR ? <hr key={`separator-${index}`}/> : <Fragment key={entry.id}>{entry.node}</Fragment>)}
       <hr/>
       <p className="ph-drawer-foot">{t(filesPlace().name)} · {t(filesPlace().kept)}</p>
     </nav>;

@@ -33,12 +33,16 @@
 // failed for now, with the next try due; an "expire" recipient, which the submission still shows as waiting, has
 // failed for good after its tries ran out. A submission's envelope is kept as it was given, and its MAIL FROM's
 // ENVID parameter (RFC 3461) becomes the entry's `envId`, as Stalwart keeps it; without one the entry has none.
+// For the workspace's own mail (E1, through K3's outbound port) it takes a body given whole (bodyStructure) with an
+// iCalendar part and its method, keeps header fields given one by one (Auto-Submitted) and writes them in the raw
+// message, destroys a message once submitted where onSuccessDestroyEmail asks, and keeps DKIM signatures
+// (x:DkimSignature) with a public key it makes.
 // For drafts, labels, archive and the Trash (E2's second part) each account keeps its own mailboxes: Inbox, Drafts,
 // Sent, Deleted Items (role trash) and Junk Mail (role junk) as Stalwart makes them, and those Mailbox/set makes,
 // renames and destroys, each with how many messages it holds and how many are unread.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 
 const args = process.argv.slice(2);
 const configAt = args.indexOf("--config");
@@ -73,6 +77,7 @@ state.blobs ??= {};
 state.submissions ??= [];
 state.queue ??= [];
 state.identities ??= [];
+state.dkim ??= [];
 if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
   addAccount("alice", domain.id, "alice-secret");
@@ -220,6 +225,9 @@ function registryGet(list, args, shape) {
   return { list: wanted.map(shape), notFound: (args.ids ?? []).filter((wantedId) => !list.some((entry) => entry.id === wantedId)), state: String(state.next) };
 }
 
+/** The leaves of a body given whole: the parts with content, in order. */
+const partsOf = (part) => part.subParts?.length ? part.subParts.flatMap(partsOf) : [part];
+
 /** Whether an email meets an Email/query FilterCondition (RFC 8621, section 4.4.1): every property given, together. */
 function matches(email, filter) {
   if (!filter) return true;
@@ -288,6 +296,30 @@ function run(name, args, who, responses, created) {
       case "x:QueuedMessage/get": {
         const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids;
         return registryGet(state.queue, { ...args, ids }, (entry) => entry);
+      }
+      // DKIM signatures (x:DkimSignature): the public key is the server's, made from a key pair it generates here.
+      case "x:DkimSignature/query": {
+        const found = state.dkim.filter((entry) => !args.filter?.domainId || entry.domainId === args.filter.domainId);
+        return { ids: found.map((entry) => entry.id), position: 0, total: found.length, queryState: String(state.next), canCalculateChanges: false };
+      }
+      case "x:DkimSignature/get": {
+        const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids;
+        return registryGet(state.dkim, { ...args, ids }, (entry) => entry);
+      }
+      case "x:DkimSignature/set": {
+        const out = { created: {}, notCreated: {} };
+        for (const [key, value] of Object.entries(args.create ?? {})) {
+          const ed25519 = value["@type"] === "Dkim1Ed25519Sha256" || value["@type"] === "Dkim2Ed25519Sha256";
+          if (!state.domains.some((domain) => domain.id === value.domainId) || !value.selector) { out.notCreated[key] = { type: "invalidProperties" }; continue; }
+          const { publicKey } = ed25519 ? generateKeyPairSync("ed25519") : generateKeyPairSync("rsa", { modulusLength: 2048 });
+          const der = publicKey.export({ type: "spki", format: "der" });
+          const entry = { id: id("k"), "@type": value["@type"] ?? "Dkim1RsaSha256", domainId: value.domainId, selector: String(value.selector), stage: value.stage ?? "active",
+            publicKey: (ed25519 ? der.subarray(der.length - 32) : der).toString("base64") };
+          state.dkim.push(entry);
+          out.created[key] = { id: entry.id, publicKey: entry.publicKey };
+        }
+        save();
+        return out;
       }
       case "x:MtaStageRcpt/get": return { list: [{ id: "singleton", allowRelaying: { match: {}, else: state.relay } }], notFound: [], state: String(state.next) };
       case "x:Domain/set": case "x:Account/set": case "x:NetworkListener/set": case "x:MtaStageRcpt/set": {
@@ -417,7 +449,19 @@ function run(name, args, who, responses, created) {
       const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {}, destroyed: [], notDestroyed: {} };
       for (const [key, value] of Object.entries(args.create ?? {})) {
         const htmlPart = (value.htmlBody ?? []).find((part) => part.type === "text/html")?.partId;
-        const text = Object.entries(value.bodyValues ?? {}).filter(([partId]) => partId !== htmlPart).map(([, part]) => part.value).join("\n");
+        // A body given whole (bodyStructure): its text parts are the text, and an iCalendar part is kept with its method.
+        const leaves = value.bodyStructure ? partsOf(value.bodyStructure) : [];
+        const calendarPart = leaves.find((part) => /^text\/calendar/i.test(part["header:Content-Type"] ?? part.type ?? ""));
+        const textParts = value.bodyStructure ? leaves.filter((part) => part !== calendarPart && /^text\/plain/i.test(part.type ?? part["header:Content-Type"] ?? "text/plain")) : undefined;
+        const text = textParts
+          ? textParts.map((part) => value.bodyValues?.[part.partId]?.value ?? "").join("\n")
+          : Object.entries(value.bodyValues ?? {}).filter(([partId]) => partId !== htmlPart).map(([, part]) => part.value).join("\n");
+        const language = (textParts ?? value.textBody ?? [])[0]?.language;
+        const calendar = calendarPart ? {
+          method: /method=([A-Za-z-]+)/.exec(calendarPart["header:Content-Type"] ?? "")?.[1] ?? null, content: value.bodyValues?.[calendarPart.partId]?.value ?? "",
+        } : undefined;
+        // Header fields given one by one (RFC 8621, section 4.1.3), such as Auto-Submitted, kept as they were given.
+        const headers = Object.fromEntries(Object.entries(value).filter(([key]) => key.startsWith("header:")).map(([key, given]) => [key.split(":")[1], String(given).trim()]));
         const files = [];
         for (const file of value.attachments ?? []) {
           const blob = state.blobs[file.blobId];
@@ -432,7 +476,8 @@ function run(name, args, who, responses, created) {
           from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], subject: value.subject ?? "", text, preview: text.slice(0, 256),
           attachments: files, receivedAt: value.receivedAt ? new Date(value.receivedAt).toISOString() : new Date().toISOString(),
           // Its own Date as written, with the sender's offset, and the languages its text declares (G7).
-          ...(value.sentAt ? { sentAt: value.sentAt } : {}), ...(value.textBody?.[0]?.language ? { language: value.textBody[0].language } : {}),
+          ...(value.sentAt ? { sentAt: value.sentAt } : {}), ...(language ? { language } : {}),
+          ...(calendar ? { calendar } : {}), ...(Object.keys(headers).length ? { headers } : {}),
           ...(htmlPart ? { html: value.bodyValues?.[htmlPart]?.value ?? "" } : {}),
         });
         out.created[key] = { id: email.id, threadId: email.threadId, blobId: `blob-${email.id}` };
@@ -523,6 +568,11 @@ function run(name, args, who, responses, created) {
           }
           extra.push(["Email/set", { accountId: account.id, updated: { [email.id]: null } }]);
         }
+        // RFC 8621, section 7.5: the message destroyed once submitted, as one that should not be kept.
+        if ((args.onSuccessDestroyEmail ?? []).includes(`#${key}`)) {
+          account.emails = account.emails.filter((entry) => entry.id !== email.id);
+          extra.push(["Email/set", { accountId: account.id, destroyed: [email.id] }]);
+        }
       }
       save();
       return [out, ...extra];
@@ -548,8 +598,13 @@ function rawOf(email) {
   const list = (people) => (people ?? []).map((entry) => entry.name ? `"${entry.name}" <${entry.email}>` : entry.email).join(", ");
   const head = [`From: ${list(email.from)}`, `To: ${list(email.to)}`, ...(email.cc?.length ? [`Cc: ${list(email.cc)}`] : []),
     `Subject: =?UTF-8?B?${Buffer.from(email.subject ?? "", "utf8").toString("base64")}?=`, `Date: ${new Date(email.receivedAt).toUTCString()}`,
-    ...(email.messageId?.length ? [`Message-ID: <${bare(email.messageId[0])}>`] : []), ...(email.inReplyTo?.length ? [`In-Reply-To: <${bare(email.inReplyTo[0])}>`] : []), "MIME-Version: 1.0"];
-  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(email.text ?? "", "utf8").toString("base64")].join(CRLF);
+    ...(email.messageId?.length ? [`Message-ID: <${bare(email.messageId[0])}>`] : []), ...(email.inReplyTo?.length ? [`In-Reply-To: <${bare(email.inReplyTo[0])}>`] : []), "MIME-Version: 1.0",
+    ...Object.entries(email.headers ?? {}).map(([name, value]) => `${name}: ${value}`)];
+  const textPart = ["Content-Type: text/plain; charset=UTF-8", ...(email.language?.length ? [`Content-Language: ${email.language.join(", ")}`] : []), "Content-Transfer-Encoding: base64", "", Buffer.from(email.text ?? "", "utf8").toString("base64")].join(CRLF);
+  if (email.calendar) {
+    const calendarPart = [`Content-Type: text/calendar; charset=UTF-8${email.calendar.method ? `; method=${email.calendar.method}` : ""}`, "Content-Transfer-Encoding: base64", "", Buffer.from(email.calendar.content, "utf8").toString("base64")].join(CRLF);
+    return Buffer.from([...head, `Content-Type: multipart/alternative; boundary="alt"`, "", "--alt", textPart, "--alt", calendarPart, "--alt--", ""].join(CRLF));
+  }
   const htmlPart = email.html ? ["Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(email.html, "utf8").toString("base64")].join(CRLF) : undefined;
   const files = (email.attachments ?? []).map((file) => [`Content-Type: ${file.type ?? "application/octet-stream"}`, "Content-Transfer-Encoding: base64",
     ...(file.cid ? [`Content-ID: <${file.cid}>`] : []), `Content-Disposition: ${file.disposition === "inline" ? "inline" : "attachment"}${file.name ? `; filename="${file.name}"` : ""}`, "",

@@ -59,6 +59,10 @@ export interface EventView {
   invited?: true;
   /** A private event of a calendar the caller only reads: they see that it is busy, and nothing else. */
   hidden?: true;
+  /** G7: people invited to one occurrence only. */
+  occurrences?: { recurrenceId: string; attendees: PersonView[] }[];
+  /** G7: what invitees answered, for the whole event or one occurrence. */
+  responses?: { person: string; recurrenceId?: string; response: "accepted" | "declined" | "tentative" }[];
 }
 
 export interface OccurrenceView {
@@ -82,6 +86,8 @@ export interface OccurrenceView {
   applied?: string;
   invited?: true;
   hidden?: true;
+  /** G7: what the caller answered for this occurrence, or for the whole event. */
+  response?: "accepted" | "declined" | "tentative";
 }
 
 const calendarId = { type: "string", minLength: 1, maxLength: 200, pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]*$", description: "A calendar's id. A person's own calendar is primary:<their id>." };
@@ -121,6 +127,11 @@ export const calendarSchema: JsonSchema = {
     owner: person, access: level, organization, version,
   },
 };
+const responseValue = { type: "string", enum: ["accepted", "declined", "tentative"], description: "Going (accepted), not going (declined) or maybe (tentative)." };
+const responseSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["person", "response"],
+  properties: { person: { type: "string" }, recurrenceId: { type: "string", description: "The occurrence answered for; absent, the whole event." }, response: responseValue },
+};
 export const eventSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   required: ["id", "calendar", "uid", "time", "title", "attendees", "attachments", "busy", "visibility", "version", "createdBy", "createdAt", "updatedAt", "canEdit"],
@@ -134,6 +145,11 @@ export const eventSchema: JsonSchema = {
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },
     version, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
     invited: { type: "boolean", description: "Seen because the caller is invited." }, hidden: { type: "boolean", description: "A private event the caller sees only as busy." },
+    occurrences: {
+      type: "array", description: "People invited to one occurrence only, by the occurrence's recurrenceId.",
+      items: { type: "object", additionalProperties: false, required: ["recurrenceId", "attendees"], properties: { recurrenceId: { type: "string" }, attendees: { type: "array", items: person } } },
+    },
+    responses: { type: "array", items: responseSchema, description: "What invitees answered, for the whole event or for one occurrence." },
   },
 };
 const occurrenceSchema: JsonSchema = {
@@ -145,6 +161,7 @@ const occurrenceSchema: JsonSchema = {
     visibility: { type: "string", enum: ["default", "public", "private"] }, recurring: { type: "boolean" }, color, canEdit: { type: "boolean" },
     changed: { type: "boolean", description: "Changed apart from its series." }, applied: { type: "string", description: "What the event's policy made of a start the clocks skipped or repeated." },
     invited: { type: "boolean" }, hidden: { type: "boolean" },
+    response: { ...responseValue, description: "What the caller answered for this occurrence: its own answer, else the one for the whole event." },
   },
 };
 const accessListSchema: JsonSchema = {
@@ -246,7 +263,7 @@ export const eventOperations = {
   },
   updateEvent: {
     ...command, id: "calendar.event.update",
-    description: "Changes an event, from the version the change was made from. For an event that repeats, scope says which occurrences: all of them, only this one (its time; named by recurrenceId) or this and the following ones, which become an event of their own. A change of the series' time drops the changes made to single occurrences and names them in dropped. Answers with the event changed (the new one for following) and what was dropped.",
+    description: "Changes an event, from the version the change was made from. For an event that repeats, scope says which occurrences: all of them, only this one (named by recurrenceId: its time, and its guests, which invites people to that occurrence only and sends them an invitation for it alone) or this and the following ones, which become an event of their own. A change of the series' time drops the changes made to single occurrences and names them in dropped. Answers with the event changed (the new one for following) and what was dropped.",
     input: {
       type: "object", additionalProperties: false, required: ["event", "expectedVersion"],
       properties: {
@@ -264,12 +281,28 @@ export const eventOperations = {
   },
   deleteEvent: {
     ...command, id: "calendar.event.delete", effect: "destructive",
-    description: "Deletes an event, or for one that repeats only the occurrence named by recurrenceId (scope this) or it and the ones after it (scope following). Needs write access to its calendar. Answers with what is left of the event, if anything.",
+    description: "Deletes an event, or for one that repeats only the occurrence named by recurrenceId (scope this) or it and the ones after it (scope following). Whoever is invited is told: of the whole event, or of that one occurrence only. Needs write access to its calendar. Answers with what is left of the event, if anything.",
     input: {
       type: "object", additionalProperties: false, required: ["event"],
       properties: { event: eventId, scope, recurrenceId: { type: "string", description: "The occurrence, by the start its rule gave it." }, expectedVersion: version },
     },
     output: { type: "object", additionalProperties: false, required: ["deleted"], properties: { deleted: { type: "boolean", description: "The whole event is gone." }, event: eventSchema } },
+  },
+  respond: {
+    ...command, id: "calendar.event.respond",
+    description: "Answers an invitation as the caller: going (accepted), not going (declined) or maybe (tentative), for the whole event or, with recurrenceId, for that one occurrence only. Or takes the iTIP reply (RFC 5546) a mail program wrote to the invitation it was sent, given as ics: its ATTENDEE must be the caller's own address, and a RECURRENCE-ID in it answers for that occurrence only. Needs an invitation to what is answered for. Answers with the event.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        event: { ...eventId, description: "The event. With ics, left out for an event made here: its UID names it." },
+        recurrenceId: { type: "string", description: "One occurrence, by the start its rule gave it. Left out: the whole event." },
+        response: responseValue, ics: { type: "string", maxLength: 200_000, description: "An iTIP REPLY as a mail program writes it, instead of event, recurrenceId and response." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["event", "response"],
+      properties: { event: eventSchema, recurrenceId: { type: "string" }, response: responseValue },
+    },
   },
   importEvents: {
     ...command, id: "calendar.event.import",
@@ -365,6 +398,13 @@ export const calendarEvents = {
   eventCreated: changedEvent("calendar.event.created", "An event was made in a calendar, by a person, a program or an import."),
   eventUpdated: changedEvent("calendar.event.updated", "An event, one of its occurrences, or its following occurrences changed."),
   eventDeleted: changedEvent("calendar.event.deleted", "An event, or one or more of its occurrences, was deleted."),
+  eventResponded: {
+    type: "calendar.event.responded", version: 1, resource: calendarResource, description: "An invitee answered an invitation, for the whole event or for one occurrence.",
+    data: {
+      type: "object", additionalProperties: false, required: ["calendar", "event", "person", "response"],
+      properties: { calendar: calendarId, event: eventId, person: { type: "string" }, recurrenceId: { type: "string", description: "The occurrence answered for; absent, the whole event." }, response: responseValue },
+    },
+  },
   accessChanged: {
     type: "calendar.access.changed", version: 1, resource: calendarResource, description: "A calendar was shared with someone, at another level, or no longer.",
     data: {

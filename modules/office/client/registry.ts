@@ -4,6 +4,7 @@ import type { EditorEvents, EditorModule } from "@open-workspace/client-core/edi
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, ProductModule } from "./session";
+import { comparisonOf } from "./compare";
 
 // The menus and toolbars of every editor keep their English beside their entries; their translations come here.
 registerMessages("office.menu", { "zh-CN": () => import("./menus.zh-CN") });
@@ -49,6 +50,8 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
     ...product,
     // Every Office editor can be mounted on the workspace server's collaboration (collaboration.ts).
     collaborates: true,
+    // A draft kept on a conflict is compared with the file cell by cell or paragraph by paragraph (ENT-001).
+    ...(comparisonOf(kind) ? { compare: comparisonOf(kind) } : {}),
     async mount(container, file, data, options) {
       const session: EditorSession = await product.mount(container, file, data, options);
       // In development the Facade is reachable from the console, so a result can be read back from the model.

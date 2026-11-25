@@ -4,7 +4,7 @@ import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
 import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
-import { catchError, from, map, of, startWith, switchMap } from "rxjs";
+import { catchError, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import { flushCollaborationCache } from "./collaboration-cache";
@@ -91,7 +91,9 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
       wsSessionTicketUrl: `${base()}/user/session-ticket`,
       sendChangesetTimeout: 200,
     }],
-    [UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: true }],
+    // The editor shell answers a conflict itself (ENT-001): it keeps what the person changed as a draft and offers to
+    // compare, keep theirs or keep theirs as a copy, where the SDK's own notice would only offer to reload.
+    [UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false }],
     [UniverThreadCommentDataSourcePlugin, undefined],
     ...(history ? [[history.plugin, { univerContainerId: container.id, historyServerUrl: `${base()}/history` }] as Entry] : []),
   ];
@@ -185,6 +187,15 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
     },
     pending,
     pendingCache,
+    // Told once a unit enters the SDK's conflict, after its offline cache was cleared: the local edits the server had not
+    // acknowledged are what the shell keeps as a draft (Editor.tsx).
+    conflicts(listener) {
+      const subscription = controller.getCollabEntity$(unitId).pipe(switchMap((entity) => entity?.conflict$ ?? EMPTY)).subscribe((conflict) => {
+        const local = conflict.localChanges;
+        listener({ reason: conflict.reason, unsaved: Boolean(local && (local.awaitingChangeset || local.mutations.length)) });
+      });
+      return () => subscription.unsubscribe();
+    },
     // The history viewer registers its command once it has started, and not at all on phones: until it has, the
     // button says it is not available.
     get history() {

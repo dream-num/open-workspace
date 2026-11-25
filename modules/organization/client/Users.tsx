@@ -155,7 +155,8 @@ function Reading({ member, self, onClose, onDone }: { member: Member; self: bool
 
 /**
  * Removing a member, with Google's "Transfer data" step of deleting a user (ENT-014): everything they own in My Drive,
- * and their place as the last manager of a shared drive, goes to a successor first, then the membership ends. The
+ * Sites and flows among it, their place as the last manager of a shared drive, and what other modules keep in their
+ * name, such as their flows, goes to a successor first, then the membership ends. The
  * handing over is Drive's capability; it runs first, so a refusal leaves the member as they were.
  */
 function Remove({ member, members, onClose, onDone }: { member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
@@ -163,11 +164,11 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
   const [transfer, setTransfer] = useState(true);
   const [successor, setSuccessor] = useState("");
   const others = members.filter((candidate) => candidate.userId !== member.userId && candidate.state === "active" && candidate.role !== "guest");
-  const [handed, setHanded] = useState<{ files: number; drives: number; kept: number }>();
+  const [handed, setHanded] = useState<{ files: number; drives: number; kept: number; more: number }>();
   const remove = async () => {
     if (transfer && !handed) {
-      const answer = await capability<{ files: unknown[]; drives: unknown[]; kept: unknown[] }>("drive.admin.owner.transfer", { from: member.userId, to: successor });
-      setHanded({ files: answer.files.length, drives: answer.drives.length, kept: answer.kept.length });
+      const answer = await capability<{ files: unknown[]; drives: unknown[]; kept: unknown[]; more?: unknown[] }>("drive.admin.owner.transfer", { from: member.userId, to: successor });
+      setHanded({ files: answer.files.length, drives: answer.drives.length, kept: answer.kept.length, more: answer.more?.length ?? 0 });
     }
     await capability("organization.member.remove", { userId: member.userId });
     onDone();
@@ -185,7 +186,8 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
           {others.map((candidate) => <option key={candidate.userId} value={candidate.userId}>{candidate.name}{candidate.email ? ` (${candidate.email})` : ""}</option>)}
         </select></label>}
       <p className="og-hint">{t("organization.users.transferLead")}</p>
-      {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}</p>}
+      {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}
+        {handed.more > 0 && ` ${t("organization.users.transferredMore", { count: handed.more })}`}</p>}
     </fieldset>
   </FormDialog>;
 }

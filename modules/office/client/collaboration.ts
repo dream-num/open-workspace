@@ -117,6 +117,12 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: MountOp
   if (file?.protected) {
     const cache = injector.get(ILocalCacheService);
     cache.disableLocalCache();
+    // Turned off, the SDK's cache still saves a tab's waiting changes, and copies them aside, when a change meets a
+    // conflict: for a protected file nothing is kept, on this instance alone, whatever path asks (EAT-09).
+    cache.saveOfflineData = async () => false;
+    cache.updateOfflineData = () => undefined;
+    cache.backupOfflineData = async () => undefined;
+    cache.loadOfflineData = async () => null;
     await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });

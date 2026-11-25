@@ -91,8 +91,8 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres") 
   const hedy = await server.person("hedy", "owner");
   const versions = new Map<string, number>();
   const set = async (key: string, value: unknown) => {
-    const state = await ok<{ version: number }>("admin.setting.change", { key, value, expectedVersion: versions.get(key) ?? 0 }, hedy);
-    versions.set(key, state.version);
+    const state = await ok<{ own: { version: number } }>("admin.setting.change", { key, value, expectedVersion: versions.get(key) ?? 0 }, hedy);
+    versions.set(key, state.own.version);
   };
   const verify = (domain: string, at: number) => server.database.organization.putDomain({ domain, workspace: "default", verification: "v", addedAt: at, verifiedAt: at });
   // Each test sets the fixture's server as it needs it; it is shared by the process.

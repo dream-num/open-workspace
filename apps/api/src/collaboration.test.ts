@@ -14,14 +14,14 @@ import { compose } from "./server.ts";
  * newest content a moment later, and Univer's own questions about what someone may do are answered by the workspace.
  */
 
-function settings(context: TestContext) {
+function settings(context: TestContext, more: Record<string, string> = {}) {
   const data = mkdtempSync(join(tmpdir(), "workspace-collaboration-"));
   context.after(() => rmSync(data, { recursive: true, force: true }));
-  return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process" });
+  return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...more });
 }
 
 test("a program's change goes through collaboration, and Drive gets the newest content (AT-08)", async (context) => {
-  const server = await compose(settings(context));
+  const server = await compose(settings(context, { WORKSPACE_METRICS: "127.0.0.1:0" }));
   context.after(() => server.close());
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
@@ -42,6 +42,13 @@ test("a program's change goes through collaboration, and Drive gets the newest c
   assert.deepEqual((await call("POST", `/workspace-api/files/${id}/unit`, {})).body, { type: 2, revision: 2 });
   const read = await call("POST", "/workspace-api/capabilities/office.sheet.read", { id, range: "A1:B3" });
   assert.deepEqual(read.body.values, [["Item", "Cost"], ["Paper", 12], ["Total", 24]]);
+
+  // The change is counted and timed as it was kept (N7): Prometheus reads the rate and the persistence lag.
+  const where = (await server.notes()).map((note) => /Metrics for Prometheus at (http:\S+\/metrics)\./.exec(note)?.[1]).find(Boolean);
+  const metrics = await (await fetch(where!)).text();
+  assert.match(metrics, /^workspace_collaboration_changes_total\{outcome="committed"\} [1-9]\d*$/m);
+  assert.match(metrics, /^workspace_collaboration_persist_seconds_count [1-9]\d*$/m);
+  assert.match(metrics, /^workspace_collaboration_rooms 0$/m, "no editor has a WebSocket open here");
 
   // Drive's copy follows a moment later.
   let content: { sheets?: Record<string, { cellData?: Record<number, Record<number, { v?: unknown }>> }> } | undefined;

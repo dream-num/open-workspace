@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { storeRoles } from "@open-workspace/core/cluster";
 import type { NodeIdentity } from "@open-workspace/server-core/cluster/control";
 import { callNode, startAgent } from "@open-workspace/server-core/cluster/control";
@@ -5,13 +6,18 @@ import { startGateway, type Gateway } from "@open-workspace/server-core/cluster/
 import type { Routes } from "@open-workspace/server-core/cluster";
 import type { Config } from "@open-workspace/server-core/config";
 import { SettingError } from "@open-workspace/server-core/module";
+import { createMetrics, gatewayMetrics, processMetrics, serveMetrics } from "./metrics.ts";
 
 /*
  * A process that runs the `gateway` role (N5; docs/design/cluster.md, section 9): `open-workspace start --roles gateway`
  * on a machine that joined for it. It has no database: it keeps its row in the roster through a control listener of the
  * machines that hold the stores, as the optional services do, reads the routes from the same listeners every few
- * seconds, and sends people's requests on (server-core/src/cluster/gateway.ts).
+ * seconds, and sends people's requests on (server-core/src/cluster/gateway.ts). Where WORKSPACE_METRICS says, it has a
+ * metrics listener of its own, as every process has (N7): what it sent where and how it was answered.
  */
+
+/** The release, from the workspace's package as server.ts reads it, without loading the server. */
+const release = () => (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /**
  * The routes, from the first control listener that answers: those the heartbeat names, and those of the machines that
@@ -37,7 +43,7 @@ export function rosterRoutes(identity: NodeIdentity, control: () => string[]) {
   };
 }
 
-export async function startGatewayProcess(config: Config, log: { error(error: unknown): void; warn(message: string): void } = console): Promise<{ gateway: Gateway; port: number; close(): Promise<void> }> {
+export async function startGatewayProcess(config: Config, log: { error(error: unknown): void; warn(message: string): void } = console): Promise<{ gateway: Gateway; port: number; metricsPort?: number; close(): Promise<void> }> {
   const node = config.node;
   if (!node || !node.roles.includes("gateway")) {
     throw new SettingError("The gateway sends requests where its cluster's roster says: join this machine with a token for the gateway role first (open-workspace join <address> --token owj_… --roles gateway).");
@@ -52,17 +58,29 @@ export async function startGatewayProcess(config: Config, log: { error(error: un
       void gateway?.close(0);
     },
   });
+  const metrics = createMetrics();
+  const measured = gatewayMetrics(metrics, { version: release(), node: node.node }, () => gateway!.stats());
+  const processGauges = processMetrics(metrics);
+  let scraped: Awaited<ReturnType<typeof serveMetrics>> | undefined;
   try {
-    gateway = await startGateway({ routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error) });
+    gateway = await startGateway({ routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error), onAnswered: measured.answered });
+    scraped = config.metrics ? await serveMetrics(config.metrics, metrics).catch((error: unknown) => {
+      throw new SettingError(`The metrics listener could not start at ${config.metrics!.host}:${config.metrics!.port} (WORKSPACE_METRICS): ${error instanceof Error ? error.message : String(error)}`);
+    }) : undefined;
     const port = await gateway.listen(config.port, config.host);
     return {
-      gateway, port,
+      gateway, port, ...(scraped ? { metricsPort: scraped.port } : {}),
       async close() {
         await gateway!.close(config.drainMs);
+        await scraped?.close();
+        processGauges.stop();
         await agent.close();
       },
     };
   } catch (error) {
+    await gateway?.close(0).catch(() => {});
+    await scraped?.close();
+    processGauges.stop();
     await agent.close();
     throw error;
   }

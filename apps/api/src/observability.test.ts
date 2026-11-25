@@ -78,6 +78,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     has(/^workspace_capability_calls_total\{capability="workspace.module.turn",channel="http",outcome="done"\} 1$/m);
     has(/^workspace_capability_calls_total\{capability="workspace.module.turn",channel="http",outcome="not_found"\} 1$/m);
     has(/^workspace_websocket_connections\{kind="live"\} 0$/m);
+    has(/^workspace_collaboration_rooms 0$/m);
+    has(/^workspace_collaboration_participants 0$/m);
     has(/^workspace_module_measure\{module="workspace",measure="live"\} 0$/m);
     has(/^# TYPE workspace_tasks gauge$/m);
     has(/^nodejs_heap_used_bytes \d+$/m);

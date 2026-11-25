@@ -1,6 +1,6 @@
 # 0010 PostgreSQL in practice: the floor, the turns, the tests
 
-Date: 2026-11-20. Status: accepted. Builds [decision 0004](0004-postgresql.md) (package D1) and settles the two questions it left open in [platform/database/DESIGN.md](../../platform/database/DESIGN.md).
+Date: 2026-11-20. Status: accepted; item 2 superseded by [decision 0067](0067-postgresql-locks-per-store.md), which has transactions take turns by store. Builds [decision 0004](0004-postgresql.md) (package D1) and settles the two questions it left open in [platform/database/DESIGN.md](../../platform/database/DESIGN.md).
 
 ## Context
 

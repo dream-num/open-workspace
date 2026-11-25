@@ -10,15 +10,18 @@ import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
-import { can, type Kind, type WorkspaceFile } from "../model";
+import { can, formatActivity, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
 import { composing, limited, limitedInput, NAME_LENGTH } from "../text";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { contentRevision } from "@open-workspace/core/files";
+import { CHANGED_ELSEWHERE, contentRevision, type DraftReason, type FileDraft } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
+import {
+  createFile, discardDraft, draftAsCopy, draftOf, duplicateFile, fileAsNow, filesChanged, filesPlace, keepDraft, listFiles, openForCollaboration, readContent, readDraft,
+  saveContent, sharingHere, updateFile,
+} from "../storage";
 import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
 import { editorFrame } from "../frames/EditorFrame";
@@ -28,11 +31,22 @@ import "../ui/ui.css";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
+import { DraftDialog, type DraftPlace } from "./DraftDialog";
 
 type Control = () => unknown;
 /** `connecting`: a collaborated document waits for its connection to the server, as after a reload. */
 type SaveState = "saved" | "saving" | "connecting" | "error";
 interface Loaded { session: EditorSession; product: EditorModule }
+/**
+ * What the person changed when saving was refused or kept failing (ENT-001, ENT-002): the editor's content then, where it
+ * is kept, and whether this open editor is the one that met it. Held in memory only, never in the browser's storage: the
+ * server keeps it as a draft beside the file (storage.ts).
+ */
+interface Unsaved { reason: DraftReason; place: DraftPlace; content?: unknown; preview: string; live: boolean; open: boolean }
+/** How many failed saves in a row count as saving that keeps failing (ENT-002). */
+const FAILING = 3;
+/** How often changes not yet kept as a draft are handed to the server again, in milliseconds. */
+const DRAFT_RETRY = 10_000;
 
 /** Finds a menu entry by ID, so a title bar button can run the same action as its menu entry. */
 function findEntry<C>(entries: MenuEntry<C>[], id: string): MenuAction<C> | undefined {
@@ -197,6 +211,32 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     return () => { live = false; window.clearInterval(timer); };
   }, [file.id, file.role, permissions]);
   const [note, setNote] = useState("");
+  // A draft of the person's beside the file (ENT-001): found when the file opens, or kept on a conflict here.
+  const [unsaved, setUnsaved] = useState<Unsaved>();
+  const [offered, setOffered] = useState<FileDraft>();
+  const unsavedRef = useRef<Unsaved>(undefined);
+  unsavedRef.current = unsaved;
+  useEffect(() => {
+    if (!sharingHere() || file.protected) return;
+    let live = true;
+    void draftOf(file.id).then((found) => { if (live) setOffered(found); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [file.id, file.protected]);
+  // Changes the server has not kept yet are handed to it again until it takes them (ENT-002); this tab holds them meanwhile.
+  const handing = unsaved?.place === "pending" ? unsaved : undefined;
+  useEffect(() => {
+    if (!handing) return;
+    let live = true;
+    const hand = () => keepDraft(file.id, handing.content, handing.preview, handing.reason).then((kept) => {
+      if (!live) return;
+      live = false;
+      setOffered(kept);
+      setUnsaved((now) => now?.place === "pending" ? { ...now, place: "kept" } : now);
+    }, () => undefined);
+    void hand();
+    const timer = window.setInterval(() => { if (live) void hand(); }, DRAFT_RETRY);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [handing, file.id]);
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
   useEffect(() => {
@@ -229,10 +269,35 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     let timer: number | undefined;
     let frame = 0;
     let pending: Promise<void> | undefined;
+    /** Failed saves in a row; set back by one that works. */
+    let failures = 0;
+    /** Set once saving was refused for good: nothing more is saved until the person chooses what to keep. */
+    let held = false;
+    /** Keeps what the editor holds as the person's draft and asks them what to keep (ENT-001, ENT-002). */
+    function holdChanges(reason: DraftReason, active: EditorSession) {
+      if (held || !alive) return;
+      held = true;
+      window.clearTimeout(timer);
+      let content: unknown;
+      let preview = "";
+      try {
+        active.prepareSave?.();
+        content = active.save();
+        preview = active.preview();
+      } catch (error) {
+        console.error(error);
+      }
+      // A protected file keeps nothing, in this browser or on the server (ENT-025); without a server there is no place
+      // beside the file, and the page offers to download the changes instead.
+      const place: DraftPlace = entry.protected ? "protected" : together ? "pending" : "local";
+      void active.readOnly?.(true);
+      setSaveState("error");
+      setUnsaved({ reason, place, content: place === "protected" ? undefined : content, preview, live: true, open: true });
+    }
 
     async function flush(finalize = false): Promise<void> {
       window.clearTimeout(timer);
-      if (!engine || !alive) return;
+      if (!engine || !alive || held) return;
       if (finalize) {
         engine.prepareSave?.();
         window.clearTimeout(timer);
@@ -247,11 +312,16 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       const active = engine;
       pending = Promise.resolve().then(() => saveContent(entry.id, active.save(), active.preview())).then(() => {
         committed = revision;
+        failures = 0;
         if (alive && committed === version) setSaveState("saved");
       }).catch((error: unknown) => {
         if (alive) {
           setSaveState("error");
           setActionError(error instanceof Error ? error.message : String(error));
+          // Refused because the file moved on, or failing again and again: what was changed here is kept (ENT-001, ENT-002).
+          failures += 1;
+          const refused = error instanceof Error && error.message === CHANGED_ELSEWHERE;
+          if (refused || failures >= FAILING) holdChanges(refused ? "conflict" : "failed", active);
         }
         throw error;
       }).finally(() => { pending = undefined; });
@@ -289,7 +359,9 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     }
     function warnUnsaved(event: BeforeUnloadEvent) {
       const collaboration = engine?.collaboration;
-      if (version > committed || collaboration?.pending() || collaboration?.pendingCache?.()) {
+      // Changes the server has not kept as a draft yet go with the tab: no storage of the browser holds them.
+      const notKept = unsavedRef.current?.live && unsavedRef.current.place !== "kept";
+      if (notKept || (!held && (version > committed || collaboration?.pending() || collaboration?.pendingCache?.()))) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -359,8 +431,10 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       session.watermark?.(entry.watermark);
       if (!writable && !session.collaboration) void session.readOnly?.(true);
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
-      const following = session.collaboration?.watch((state) => {
+      let following = session.collaboration?.watch((state) => {
         if (!alive) return;
+        // An editor that tells its conflicts is answered there, where it says whether changes of the person's waited.
+        if (state === "conflict" && session.collaboration!.conflicts) return;
         // A document out of step with the server (the SDK's conflict: a change it could not apply, as one a closing
         // tab sent arriving after the new tab read the document) opens again from the server's copy, when nothing
         // of the person's waits to be sent. Twice at most, so that a document that cannot be opened says so.
@@ -371,6 +445,20 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         }
         setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
       });
+      // A conflict with changes of the person's that the server had not taken keeps them as a draft (ENT-001); one
+      // without opens the document again from the server's copy, twice at most.
+      const conflicts = session.collaboration?.conflicts?.((conflict) => {
+        if (!alive) return;
+        if (conflict.unsaved) return holdChanges("conflict", session);
+        if (reopened.current < 2) {
+          reopened.current += 1;
+          setAttempt((count) => count + 1);
+        } else setSaveState("error");
+      });
+      if (conflicts) {
+        const watching = following;
+        following = () => { conflicts(); watching?.(); };
+      }
       const collaboration = session.collaboration;
       if (collaboration) flushRef.current = async () => {
         session.prepareSave?.();
@@ -387,9 +475,10 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       setLoaded({ session, product });
       // A new file is saved once so it has content; a converted one so its card gets a preview.
       if ((!snapshot || converted) && writable && !session.collaboration) markDirty();
-      if (following) {
+      const stopFollowing = following;
+      if (stopFollowing) {
         const stopWatching = unwatch;
-        unwatch = () => { following(); stopWatching?.(); };
+        unwatch = () => { stopFollowing(); stopWatching?.(); };
       }
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
         if (alive) setActionError(error instanceof Error ? error.message : String(error));
@@ -411,7 +500,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       let savedSnapshot = Promise.resolve();
       try {
         active?.prepareSave?.();
-        if (active && version > committed) {
+        if (active && version > committed && !held) {
           const data = active.save();
           const preview = active.preview();
           savedSnapshot = Promise.resolve(pending).catch(() => {}).then(() => {
@@ -548,6 +637,41 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       download(result, `${file.name}.${extension}`);
     }),
   };
+  /** The draft's content: what this tab holds, or what the server kept. */
+  async function draftContent() {
+    const holding = unsavedRef.current?.content;
+    return holding !== undefined ? holding : (await readDraft(file.id)).content;
+  }
+  const copyName = translate("workspace.draft.copyName", locale, { name: file.name });
+  // The choices of ENT-001 and ENT-002 for the person's draft.
+  const drafts = {
+    contents: async () => ({ theirs: await readContent(file.id), mine: await draftContent() }),
+    keepTheirs: async () => {
+      const now = unsavedRef.current;
+      if (now ? now.place === "kept" : offered) await discardDraft(file.id);
+      setOffered(undefined);
+      setUnsaved(undefined);
+      // The editor that met the conflict takes no more edits: it opens again from what the server keeps.
+      if (now?.live) {
+        reopened.current = 0;
+        setActionError("");
+        setAttempt((count) => count + 1);
+      }
+    },
+    keepMine: async () => {
+      const copy = await draftAsCopy(file.id, copyName);
+      setOffered(undefined);
+      setUnsaved(undefined);
+      window.location.hash = `#/file/${copy.id}`;
+    },
+    // Taking the changes out as a file is a download: the file's settings decide it, and the server is asked again.
+    download: async () => {
+      await requireFileAccess("canDownload");
+      download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: await draftContent() }, null, 2)], { type: "application/json" }),
+        `${copyName}.univer.json`);
+    },
+    review: () => setUnsaved({ reason: offered?.reason ?? "conflict", place: "kept", preview: offered?.preview ?? "", live: false, open: true }),
+  };
   /** Shows a status while a conversion runs on the server, which can take a few seconds. */
   async function working<T>(label: string, task: () => Promise<T>) {
     setBusy(label);
@@ -651,7 +775,14 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
     toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
-    error={actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
+    error={(actionError || (offered && !unsaved?.open && !lost)) && <>
+      {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
+      {offered && !unsaved?.open && !lost && <div className="editor-draft" role="region" aria-label={t("workspace.draft.label")}>
+        <span>{translate("workspace.draft.offered", locale, { time: formatActivity(offered.keptAt, locale) })}</span>
+        <button type="button" className="text-button" onClick={drafts.review}>{t("workspace.draft.review")}</button>
+        <button type="button" className="text-button" onClick={() => run(drafts.keepTheirs)}>{t("workspace.draft.discard")}</button>
+      </div>}
+    </>}
     status={initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
@@ -660,6 +791,9 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
         <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
       {note && <div className="editor-toast" role="note">{t(note)}</div>}
+      {unsaved?.open && !lost && <DraftDialog reason={unsaved.reason} place={unsaved.place} contents={drafts.contents} compare={loaded?.product.compare}
+        canDownload={can(file, "canDownload") && !file.protected} onKeepTheirs={drafts.keepTheirs} onKeepMine={drafts.keepMine} onDownload={drafts.download}
+        onLater={unsaved.place === "kept" ? () => setUnsaved({ ...unsaved, open: false }) : undefined} run={run}/>}
       {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
       {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
         onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}

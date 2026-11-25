@@ -37,6 +37,7 @@ import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./searc
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
+import { draftEvents, draftsOf } from "./drafts.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -98,7 +99,7 @@ const settings: ConfigDefinition[] = [{
 export const files: ServerModule = {
   manifest: {
     id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES],
-    configuration: settings, events: fileEvents,
+    configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
     knowledge: { facts: [{ event: "files.file.created", source: { resource: "drive.file", id: "id" }, when: { field: "kind", notIn: ["folder", "project"] },
@@ -707,6 +708,8 @@ export const files: ServerModule = {
     capabilities.push(...uploadCapabilities(uploads, repository));
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
+    // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
+    capabilities.push(...draftsOf({ repository, access, announce, allowed, besides, taken }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

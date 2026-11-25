@@ -6,7 +6,7 @@ import {
   cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
-  type DeliveryRecord, type DeliveryStatus, type MailCard, type MailCardCheck, type MailDelivery, type MailPreview,
+  type DeliveryRecord, type MailCard, type ReportedDelivery, type MailCardCheck, type MailDelivery, type MailPreview,
 } from "@open-workspace/mail-contracts";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { cleanHtml, fillPictures } from "./html.ts";
@@ -335,18 +335,26 @@ export function createMail(deps: {
 
   /**
    * Keeps what the mail server reported for each recipient of a send. A record changes only when the server says
-   * something new; each new answer counts as an attempt, and a new state is published as mail.delivery.changed.
+   * something new; each new answer counts as an attempt, and a new state is published as mail.delivery.changed. What
+   * its queue said (MAIL-031) is kept once the message has left the queue, but for when it would try next.
    */
-  async function recordDelivery(context: ExecutionContext, send: MailSendRecord, reported: { recipient: string; status: DeliveryStatus; reason?: string }[]) {
+  async function recordDelivery(context: ExecutionContext, send: MailSendRecord, reported: ReportedDelivery[]) {
     const before = new Map((await repository.deliveries(send.workspace, send.id)).map((entry) => [entry.recipient, entry]));
     const at = now();
     for (const entry of reported) {
       const recipient = entry.recipient.toLowerCase();
       const was = before.get(recipient);
-      if (was && was.status === entry.status && (was.reason ?? "") === (entry.reason ?? "")) continue;
+      const final = finalDeliveryStatuses.includes(entry.status);
+      const queue = {
+        tries: entry.tries ?? was?.tries, nextAt: final ? undefined : entry.nextAt, queue: entry.queue ?? was?.queue, host: entry.host ?? was?.host,
+      };
+      const answered = !was || was.status !== entry.status || (was.reason ?? "") !== (entry.reason ?? "");
+      const queueChanged = !was || was.tries !== queue.tries || was.nextAt !== queue.nextAt || was.queue !== queue.queue || was.host !== queue.host;
+      if (!answered && !queueChanged) continue;
       await repository.putDelivery({
         workspace: send.workspace, send: send.id, recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
-        attempts: (was?.attempts ?? 0) + 1, firstAt: was?.firstAt ?? at, updatedAt: at,
+        attempts: (was?.attempts ?? 0) + (answered ? 1 : 0), firstAt: was?.firstAt ?? at, updatedAt: at,
+        ...Object.fromEntries(Object.entries(queue).filter(([, value]) => value !== undefined)),
       });
       if (was?.status !== entry.status) {
         await deps.events?.publish(context, "mail.delivery.changed", {
@@ -380,6 +388,8 @@ export function createMail(deps: {
     send: send.id, mailbox: send.mailbox, messageId: send.messageId, user: send.user, sentAt: send.createdAt, available: true,
     recipients: records.map((entry): DeliveryRecord => ({
       send: send.id, recipient: entry.recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}), attempts: entry.attempts, at: entry.updatedAt, firstAt: entry.firstAt,
+      ...(entry.tries !== undefined ? { tries: entry.tries } : {}), ...(entry.nextAt !== undefined ? { nextAt: entry.nextAt } : {}),
+      ...(entry.queue ? { queue: entry.queue } : {}), ...(entry.host ? { host: entry.host } : {}),
     })),
   });
   /** Forgets the sends older than the organization keeps delivery records, with them (MAIL-031). */

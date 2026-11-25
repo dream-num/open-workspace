@@ -113,6 +113,15 @@ const delivery = (big: string) => `
 /** E4's step: each recipient's delivery of a send. */
 export const mailDeliveryMigration: Migration = { id: 208, name: "each recipient's delivery of a sent message, without its content", sqlite: delivery("INTEGER"), postgres: delivery("BIGINT") };
 
+const queue = (big: string) => `
+  ALTER TABLE mail_delivery ADD COLUMN tries INTEGER;
+  ALTER TABLE mail_delivery ADD COLUMN next_at ${big};
+  ALTER TABLE mail_delivery ADD COLUMN queue_id TEXT;
+  ALTER TABLE mail_delivery ADD COLUMN host TEXT;
+`;
+/** E4's step: what the mail server's own queue says of each recipient (MAIL-031), beside its JMAP delivery status. */
+export const mailQueueMigration: Migration = { id: 224, name: "what the mail server's queue says of each recipient's delivery", sqlite: queue("INTEGER"), postgres: queue("BIGINT") };
+
 export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
 
 type Big = number | string;
@@ -159,11 +168,19 @@ export const sendRow = (row: MailSendRow): MailSendRecord => ({
   fingerprint: row.fingerprint, state: row.state as MailSendRecord["state"], ...(row.outcome !== null ? { outcome: JSON.parse(row.outcome) } : {}), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
 });
 
-export interface MailDeliveryRow { workspace_id: string; send_id: string; recipient: string; status: string; reason: string | null; attempts: Big; first_at: Big; updated_at: Big }
-export const deliveryValues = (record: MailDeliveryRecord) => [record.workspace, record.send, record.recipient, record.status, record.reason ?? null, record.attempts, record.firstAt, record.updatedAt];
+export interface MailDeliveryRow {
+  workspace_id: string; send_id: string; recipient: string; status: string; reason: string | null; attempts: Big; first_at: Big; updated_at: Big;
+  tries: Big | null; next_at: Big | null; queue_id: string | null; host: string | null;
+}
+export const deliveryValues = (record: MailDeliveryRecord) => [
+  record.workspace, record.send, record.recipient, record.status, record.reason ?? null, record.attempts, record.firstAt, record.updatedAt,
+  record.tries ?? null, record.nextAt ?? null, record.queue ?? null, record.host ?? null,
+];
 export const deliveryRow = (row: MailDeliveryRow): MailDeliveryRecord => ({
   workspace: row.workspace_id, send: row.send_id, recipient: row.recipient, status: row.status as MailDeliveryRecord["status"], ...(row.reason !== null ? { reason: row.reason } : {}),
   attempts: Number(row.attempts), firstAt: Number(row.first_at), updatedAt: Number(row.updated_at),
+  ...(row.tries !== null && row.tries !== undefined ? { tries: Number(row.tries) } : {}), ...(row.next_at !== null && row.next_at !== undefined ? { nextAt: Number(row.next_at) } : {}),
+  ...(row.queue_id !== null && row.queue_id !== undefined ? { queue: row.queue_id } : {}), ...(row.host !== null && row.host !== undefined ? { host: row.host } : {}),
 });
 
 /** A delivery search's conditions as SQL, with `?` for each value: each database numbers them its own way. */

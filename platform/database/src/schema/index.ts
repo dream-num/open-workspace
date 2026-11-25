@@ -1,5 +1,5 @@
 import { knowledgeGraphMigration, knowledgeGraphTables, knowledgeMigration } from "./knowledge.ts";
-import { mailConnectedMigration, mailDeliveryMigration, mailMigration, mailTables } from "./mail.ts";
+import { mailConnectedMigration, mailDeliveryMigration, mailMigration, mailQueueMigration, mailTables } from "./mail.ts";
 import { meetMigrations, meetTables } from "./meet.ts";
 import { accessMigrations } from "./access.ts";
 import { accountsMigrations } from "./accounts.ts";
@@ -30,7 +30,7 @@ import { recordingDriveMigration, recordingMigration, recordingTables } from "./
 import { workMigrations } from "./work.ts";
 
 /** Every module's steps, in one list: the ids are unique across modules, and each database runs them in order. */
-export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, officeMigration, eventsMigration, todosMigration, translationMigration, operationsMigration, languagePackMigration, mailMigration, mailConnectedMigration, clusterMigration, mailDeliveryMigration, clusterEndpointsMigration, recordingMigration, recordingDriveMigration];
+export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, officeMigration, eventsMigration, todosMigration, translationMigration, operationsMigration, languagePackMigration, mailMigration, mailConnectedMigration, clusterMigration, mailDeliveryMigration, clusterEndpointsMigration, recordingMigration, recordingDriveMigration, mailQueueMigration];
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
   "account_logins", "account_passwords", "account_passkeys", "account_second_steps", "account_recovery_codes", "account_links", "browser_keys", "browser_authenticators",

@@ -3,7 +3,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { writeMsg } from "../modules/mail/server/msg-fixture.ts";
+import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
@@ -290,13 +290,13 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     const composer = ada.getByRole("dialog", { name: "Fwd: Notes" });
     await expect(composer.getByRole("list", { name: "Attached messages" })).toContainText("Notes.eml");
     await composer.getByLabel("To", { exact: true }).fill(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test, carol@outside.example`);
-    await composer.getByRole("button", { name: "Insert a sheet from Drive" }).click();
-    const picker = ada.getByRole("dialog", { name: "Insert a sheet from Drive" });
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
     await picker.getByRole("button", { name: "Budget 2027" }).click();
-    const cards = composer.getByRole("list", { name: "Sheets in this message" });
+    const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText("Budget 2027");
     // The composer says who cannot open it, and that sending outside follows the organization's rules.
-    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this sheet.`);
+    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this file.`);
     await expect(cards).toContainText("carol@outside.example is outside your organization");
     await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
     await composer.getByRole("button", { name: "Send", exact: true }).click();
@@ -308,6 +308,9 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     const delivery = ada.getByRole("region", { name: "Delivery" });
     await expect(delivery.getByRole("listitem").filter({ hasText: BOB })).toContainText("Delivered to a local mailbox");
     await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("Retrying");
+    // The mail server's queue says how many times it tried and when it tries next (MAIL-031).
+    await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("2 tries");
+    await expect(delivery.getByRole("listitem").filter({ hasText: "defer@openworkspace.test" })).toContainText("Next try");
     await expect(delivery.getByRole("listitem").filter({ hasText: "nobody@openworkspace.test" })).toContainText("Bounced");
 
     // The administrator finds it in Admin › Apps › Mail by its recipient.
@@ -400,6 +403,79 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     sender.close();
     if (sheet) await remove(ada, sheet).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
+    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
+    }
+    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+/*
+ * What E4 left (MAIL-051, MAIL-040): a document put in from the composer as a card, which a reader without access sees
+ * restricted and, once Drive shares it, as the document; and an Outlook .msg whose only body is compressed RTF with
+ * HTML in it, opened in place.
+ */
+test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .msg whose body is only compressed RTF", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  let doc: string | undefined;
+  try {
+    const address = await startStandIn();
+    await setting(hedy, "mail.stalwart.mode", "test");
+    await setting(hedy, "mail.stalwart.url", address);
+    await setting(hedy, "mail.stalwart.secret", SECRET);
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
+    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    doc = await make(ada, "doc", "Plan notes");
+
+    // Ada puts the document in from Drive: any Drive file, not only a sheet, with its own icon and the same warning.
+    await visit(ada, "#/mail");
+    await ada.getByRole("button", { name: "Compose" }).click();
+    const composer = ada.getByRole("dialog", { name: "New Message" });
+    await composer.getByLabel("To", { exact: true }).fill(BOB);
+    await composer.getByPlaceholder("Subject").fill("The plan");
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
+    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill("Plan notes");
+    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: "Plan notes" }).click();
+    const cards = composer.getByRole("list", { name: "Drive files in this message" });
+    await expect(cards).toContainText("Plan notes");
+    await expect(cards).toContainText(`${BOB} can't open this file.`);
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ada.getByRole("status").filter({ hasText: "Message sent" })).toBeVisible();
+
+    // Grace may not open it: restricted, with nothing of it. Shared through Drive, it is the document, in a new tab.
+    await visit(grace, "#/mail");
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
+    const files = grace.getByRole("group", { name: "Files in this message" });
+    await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText("Plan notes");
+    await call(ada, "drive.access.grant", { id: doc, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
+    await grace.reload();
+    const open = files.getByRole("link", { name: "Open Plan notes in a new tab" });
+    await expect(open).toHaveAttribute("data-kind", "doc");
+    await expect(open).toHaveAttribute("target", "_blank");
+    await expect(open).toHaveAttribute("href", new RegExp(`/#/file/${doc}$`));
+
+    // An Outlook .msg with no body but its compressed RTF, which carries HTML, opens in place with that HTML.
+    const rtf = "{\\rtf1\\ansi\\ansicpg1252\\fromhtml1 {\\*\\htmltag64 <p>}Figures from {\\*\\htmltag0 <b>}Outlook RTF{\\*\\htmltag0 </b>}{\\*\\htmltag72 </p>}}";
+    const outlook = await writeMsg({ subject: "RTF figures", from: { address: "dan@outlook.example" }, to: [ALICE], rtf: compressRtf(rtf) });
+    await call(ada, "mail.message.send", { mailbox: ALICE, to: [BOB], subject: "Outlook RTF", text: "Attached.", attachments: [
+      { name: "Figures.msg", type: "application/vnd.ms-outlook", content: Buffer.from(outlook).toString("base64") },
+    ] });
+    await visit(grace, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Outlook RTF/ }).click();
+    await grace.getByRole("button", { name: "Open Figures.msg" }).click();
+    const fromOutlook = grace.getByRole("dialog", { name: "RTF figures" });
+    const body = fromOutlook.frameLocator('iframe[title="Body of the message from dan@outlook.example"]');
+    await expect(body.locator("b")).toHaveText("Outlook RTF");
+    await expect(body.locator("p")).toContainText("Figures from");
+    await fromOutlook.getByRole("button", { name: "Close" }).click();
+  } finally {
+    if (doc) await remove(ada, doc).catch(() => undefined);
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }

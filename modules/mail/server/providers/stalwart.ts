@@ -1,7 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
-  OutgoingMessage, RecipientOutcome, SendOutcome,
+  OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import { sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
@@ -75,6 +75,45 @@ export function deliveryOf(entry: JmapDelivery | undefined, local: boolean): { s
   if (entry.delivered === "queued") return { status: "queued" };
   if (entry.delivered === "yes") return { status: local ? "delivered" : "accepted" };
   return { status: "accepted" };
+}
+
+/**
+ * One recipient of a message in Stalwart's queue (`x:QueuedMessage`, its Community edition's management object; the
+ * delivery history, `x:Trace`, is its Enterprise edition's). A status is a variant, named by `@type`.
+ */
+interface QueuedRecipient {
+  retryCount?: number;
+  retryDue?: string;
+  status?: string | {
+    "@type"?: string; responseHostname?: string | null; responseCode?: number | null; responseEnhanced?: string | null; responseMessage?: string | null;
+    errorType?: string; errorMessage?: string | null;
+  };
+}
+interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; recipients?: Record<string, QueuedRecipient> }
+/** How long after a submission its message may appear in the queue, to join the two by sender, recipients and time. */
+const QUEUE_WINDOW_MS = 15 * 60_000;
+
+/**
+ * What Stalwart's queue says of each recipient of one message (MAIL-031): the tries, the next one, the server that
+ * answered, and a state where it is surer than the submission's (a completed delivery, a temporary or permanent
+ * failure). A recipient still only scheduled keeps the submission's state.
+ */
+export function queuedDeliveryOf(entry: QueuedMessage, recipient: string, local: boolean): Omit<ReportedDelivery, "recipient" | "status"> & { status?: DeliveryStatus } {
+  const found = Object.entries(entry.recipients ?? {}).find(([address]) => address.toLowerCase() === recipient)?.[1];
+  if (!found) return {};
+  const variant = typeof found.status === "string" ? { "@type": found.status } : found.status ?? {};
+  const kind = variant["@type"] ?? "Scheduled";
+  const answer = [variant.responseCode, variant.responseEnhanced, variant.responseMessage].filter((part) => part !== undefined && part !== null && part !== "").join(" ").trim();
+  const reason = answer || variant.errorMessage?.trim() || variant.errorType;
+  const next = Date.parse(found.retryDue ?? "");
+  const base = {
+    queue: entry.id, ...(typeof found.retryCount === "number" ? { tries: found.retryCount } : {}),
+    ...(variant.responseHostname ? { host: variant.responseHostname } : {}),
+  };
+  if (kind === "Completed") return { ...base, status: local ? "delivered" : "accepted" };
+  if (kind === "PermanentFailure") return { ...base, status: "bounced", ...(reason ? { reason } : {}) };
+  if (kind === "TemporaryFailure") return { ...base, status: "retrying", ...(reason ? { reason } : {}), ...(Number.isFinite(next) ? { nextAt: next } : {}) };
+  return { ...base, ...(Number.isFinite(next) ? { nextAt: next } : {}) };
 }
 
 /** A Message-ID as JMAP keeps it: without its angle brackets. */
@@ -249,6 +288,31 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   /** Management, as the instance's administrator. */
   const admin = (methodCalls: Invocation[]) => call(connection.user, "/jmap/", [STALWART], methodCalls);
 
+  /**
+   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). The queue names no
+   * Message-ID, so a submission is joined to it by its envelope: the same sender, recipients among the submission's,
+   * and made within QUEUE_WINDOW_MS of it; two such entries are left alone rather than guessed between. Nothing when
+   * the instance's administrator may not read the queue or its release has none.
+   */
+  async function queueEntryOf(sender: string, recipients: string[], sentAt: number): Promise<QueuedMessage | undefined> {
+    try {
+      const responses = await admin([
+        ["x:QueuedMessage/query", { filter: { returnPath: sender }, limit: 50 }, "q"],
+        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "recipients"] }, "g"],
+      ]);
+      const wanted = new Set(recipients);
+      const found = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => {
+        const created = Date.parse(entry.createdAt ?? "");
+        const queued = Object.keys(entry.recipients ?? {}).map((address) => address.toLowerCase());
+        return (entry.returnPath ?? sender).toLowerCase() === sender && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
+          && queued.length > 0 && queued.every((address) => wanted.has(address));
+      });
+      return found.length === 1 ? found[0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The instance's accounts as the administrator sees them: people and groups. */
   async function registry() {
     return result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
@@ -414,15 +478,32 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     },
     /**
      * Each recipient's delivery of a submission now (E4; RFC 8621, section 7): the instance updates a submission's
-     * delivery status as its queue works. Nothing when the instance no longer keeps the submission.
+     * delivery status as its queue works. While the message is still in the instance's queue, the queue adds how many
+     * times it tried, when it tries next and the server that answered (MAIL-031). Nothing when the instance no longer
+     * keeps the submission.
      */
-    async delivery(access: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined> {
+    async delivery(access: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined> {
       const where = await reach(access);
       const own = { ...where, accountId: where.own };
-      const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+      const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as {
+        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: { mailFrom?: { email?: string } } | null;
+      }[])[0];
       if (!found?.deliveryStatus) return undefined;
       const local = await localDomains();
-      return Object.entries(found.deliveryStatus).map(([recipient, entry]) => ({ recipient: recipient.toLowerCase(), ...deliveryOf(entry, local.has(domainOf(recipient)))! }));
+      const recipients = Object.keys(found.deliveryStatus).map((recipient) => recipient.toLowerCase());
+      const sentAt = Date.parse(found.sendAt ?? "");
+      const sender = (found.envelope?.mailFrom?.email ?? access.address).trim().toLowerCase();
+      const queued = Number.isFinite(sentAt) ? await queueEntryOf(sender, recipients, sentAt) : undefined;
+      return Object.entries(found.deliveryStatus).map(([address, entry]) => {
+        const recipient = address.toLowerCase();
+        const isLocal = local.has(domainOf(recipient));
+        const submitted = deliveryOf(entry, isLocal)!;
+        const fromQueue = queued ? queuedDeliveryOf(queued, recipient, isLocal) : {};
+        const status = fromQueue.status ?? submitted.status;
+        const reason = fromQueue.status ? fromQueue.reason ?? (fromQueue.status === submitted.status ? submitted.reason : undefined) : submitted.reason;
+        const { status: _status, reason: _reason, ...queue } = fromQueue;
+        return { recipient, status, ...(reason ? { reason } : {}), ...queue };
+      });
     },
     /** The message as it is, RFC 5322 (MAIL-040): the blob JMAP names the whole message by. */
     async original(access: MailboxAccess, id: string): Promise<Uint8Array | undefined> {

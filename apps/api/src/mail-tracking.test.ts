@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { writeMsg } from "@open-workspace/mail-server/msg-fixture";
+import { compressRtf, writeMsg } from "@open-workspace/mail-server/msg-fixture";
 import { accountsServer, PAGE, type Headers } from "./testing.ts";
 
 /*
@@ -125,6 +125,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(opened.html!, /<p>The <i>figures<\/i><\/p>/);
     assert.deepEqual(await tool<Preview>("mail_attachment_preview", { mailbox: BOB, message: received.id, attachment: msg.blobId }, grace), opened);
     assert.doesNotMatch(opened.html!, /script|alert/);
+    // An Outlook .msg whose only body is compressed RTF opens with the HTML encapsulated in it, over HTTP and MCP.
+    const rtfOnly = Buffer.from(await writeMsg({
+      subject: "RTF only", from: { address: "dan@outlook.example" }, to: [ALICE],
+      rtf: compressRtf("{\\rtf1\\ansi\\ansicpg1252\\fromhtml1 {\\*\\htmltag64 <p>}From {\\*\\htmltag0 <b>}RTF{\\*\\htmltag0 </b>}{\\*\\htmltag0 <script>}alert(1){\\*\\htmltag0 </script>}{\\*\\htmltag72 </p>}}"),
+    })).toString("base64");
+    await ok("mail.message.send", { mailbox: ALICE, to: [BOB], subject: "RTF attached", text: "Attached.", attachments: [{ name: "Rtf.msg", type: "application/vnd.ms-outlook", content: rtfOnly }] }, ada);
+    const [withRtf] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: BOB, subject: "RTF attached" }, grace)).messages;
+    const rtfFile = (await ok<{ messages: { attachments?: { name: string; blobId: string }[] }[] }>("mail.thread.get", { mailbox: BOB, message: withRtf.id }, grace))
+      .messages.flatMap((message) => message.attachments ?? []).find((file) => file.name === "Rtf.msg")!;
+    const fromRtf = await ok<Preview>("mail.attachment.preview", { mailbox: BOB, message: withRtf.id, attachment: rtfFile.blobId }, grace);
+    assert.deepEqual([fromRtf.subject, fromRtf.text], ["RTF only", "From RTF"]);
+    assert.match(fromRtf.html!, /<p>From <b>RTF<\/b>/);
+    assert.doesNotMatch(fromRtf.html!, /script/);
+    assert.deepEqual(await tool<Preview>("mail_attachment_preview", { mailbox: BOB, message: withRtf.id, attachment: rtfFile.blobId }, grace), fromRtf);
     const figures = await tool<{ name: string; content: string }>("mail_attachment_get", { mailbox: BOB, message: received.id, attachment: msg.blobId, part: opened.attachments[0].part }, grace);
     assert.deepEqual([figures.name, Buffer.from(figures.content, "base64").toString()], ["figures.csv", "a,b\n1,2"]);
     assert.equal((await capability("mail.attachment.preview", { mailbox: BOB, message: received.id, attachment: msg.blobId }, ada)).status, 403);
@@ -146,11 +160,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Ada sees each recipient's delivery over HTTP and MCP; Grace sees none of Ada's sent mail.
     const [mine] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: ALICE, folder: "sent", subject: "budget" }, ada)).messages;
-    const delivery = await tool<{ available: boolean; recipients: { recipient: string; status: string; reason?: string }[] }>("mail_delivery_get", { mailbox: ALICE, message: mine.id }, ada);
+    type DeliveryRow = { recipient: string; status: string; reason?: string; tries?: number; nextAt?: number; queue?: string; host?: string };
+    const delivery = await tool<{ available: boolean; recipients: DeliveryRow[] }>("mail_delivery_get", { mailbox: ALICE, message: mine.id }, ada);
     assert.equal(delivery.available, true);
     assert.deepEqual(delivery.recipients.map((record) => `${record.recipient} ${record.status}`), [`${BOB} delivered`, "defer@openworkspace.test retrying", "nobody@openworkspace.test bounced"]);
     assert.match(delivery.recipients[2].reason!, /^550 /);
-    assert.equal((await ok<{ recipients: unknown[] }>("mail.delivery.get", { mailbox: ALICE, message: mine.id }, ada)).recipients.length, 3);
+    // While it waits in Stalwart's queue, the queue says how many times it tried, when next and who answered (MAIL-031).
+    const deferred = delivery.recipients[1];
+    assert.deepEqual([deferred.tries, deferred.host, typeof deferred.nextAt, typeof deferred.queue], [2, "localhost", "number", "string"]);
+    const overHttp = await ok<{ recipients: DeliveryRow[] }>("mail.delivery.get", { mailbox: ALICE, message: mine.id }, ada);
+    assert.equal(overHttp.recipients.length, 3);
+    assert.deepEqual(overHttp.recipients[1], deferred);
     assert.equal((await capability("mail.delivery.get", { mailbox: ALICE, message: mine.id }, grace)).status, 403);
 
     // The administrator finds it by recipient; a member may not search; the search is audited.

@@ -98,7 +98,7 @@ const cardSchema: JsonSchema = {
   properties: {
     file: { type: "string", description: "The file's id in Drive." }, link: { type: "string", description: "The link in the message, which opens it in the workspace." },
     access: { type: "string", enum: ["open", "restricted"], description: "open when the caller may open it now; restricted, with nothing of the file, when not." },
-    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind, such as sheet." },
+    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind: sheet, doc, slide, another app's kind, or upload for any other file (MAIL-051)." },
   },
 };
 const deliveryRecordSchema: JsonSchema = {
@@ -109,6 +109,10 @@ const deliveryRecordSchema: JsonSchema = {
     reason: { type: "string", description: "The mail server's answer for a failure." },
     attempts: { type: "integer", description: "How many different answers the mail server gave for this recipient." },
     at: { type: "integer", description: "When it last changed, in milliseconds since 1970." }, firstAt: { type: "integer", description: "When the first answer came." },
+    tries: { type: "integer", description: "How many times the mail server tried to deliver it, from its own queue, where it reports one (Stalwart)." },
+    nextAt: { type: "integer", description: "When the mail server tries next, in milliseconds since 1970, while it is still trying." },
+    queue: { type: "string", description: "The mail server's queue entry the send was joined to, for a diagnosis on the server." },
+    host: { type: "string", description: "The receiving server that answered last, where the queue names it." },
   },
 };
 const deliverySchema: JsonSchema = {

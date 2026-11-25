@@ -942,6 +942,8 @@ export default {
   "admin.restore.invalidated.appCodes": "应用的授权码",
   "admin.restore.invalidated.appTokens": "应用的令牌",
   "admin.restore.invalidated.embeddedSessions": "嵌入式编辑器的会话",
+  "admin.restore.invalidated.browserApprovals": "浏览器对受保护文件的批准",
+  "admin.restore.invalidated.browserCredentials": "绑定到浏览器密钥的凭据",
   "admin.restore.paused": "已暂停的外部订阅",
   "admin.restore.problems": "日志的问题",
   "admin.restore.applied": "已重新应用",

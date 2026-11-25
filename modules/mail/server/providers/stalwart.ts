@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
@@ -91,9 +92,23 @@ interface QueuedRecipient {
     errorType?: string; errorMessage?: string | null;
   };
 }
-interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; recipients?: Record<string, QueuedRecipient> }
+interface QueuedMessage { id: string; createdAt?: string; returnPath?: string; envId?: string | null; recipients?: Record<string, QueuedRecipient> }
 /** How long after a submission its message may appear in the queue, to join the two by sender, recipients and time. */
 const QUEUE_WINDOW_MS = 15 * 60_000;
+
+/** A submission's envelope as JMAP gives it back (RFC 8621, section 7). */
+interface JmapEnvelope { mailFrom?: { email?: string; parameters?: Record<string, string | null> | null }; rcptTo?: { email: string }[] }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The envelope id a send is submitted with (RFC 3461's ENVID, MAIL-031): the send's own id where it is one the
+ * workspace could have made, a UUID, and otherwise a new random UUID kept with the send's outcome. A send's id may be
+ * chosen by its caller and could name a person or a subject, and the ENVID travels with the message to every server
+ * on its way and comes back in delivery status notifications (Original-Envelope-Id), so it is never anything but an
+ * opaque id. A UUID is also within the 100 characters of xtext RFC 3461 allows, with no character to encode.
+ */
+export function envIdOf(send: string) {
+  return UUID.test(send) ? send : randomUUID();
+}
 
 /**
  * What Stalwart's queue says of each recipient of one message (MAIL-031): the tries, the next one, the server that
@@ -312,7 +327,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         ["EmailSubmission/query", { accountId: where.own, filter: { emailIds: [emailId] }, limit: 1 }, "q"],
         ["EmailSubmission/get", { accountId: where.own, "#ids": { resultOf: "q", name: "EmailSubmission/query", path: "/ids" } }, "g"],
       ], [MAIL, SUBMISSION]);
-      return (result(responses, "g", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+      return (result(responses, "g", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery>; envelope?: JmapEnvelope | null }[])[0];
     } catch {
       return undefined;
     }
@@ -322,22 +337,27 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   const admin = (methodCalls: Invocation[]) => call(connection.user, "/jmap/", [STALWART], methodCalls);
 
   /**
-   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). The queue names no
-   * Message-ID, so a submission is joined to it by its envelope: the same sender, recipients among the submission's,
-   * and made within QUEUE_WINDOW_MS of it; two such entries are left alone rather than guessed between. Nothing when
-   * the instance's administrator may not read the queue or its release has none.
+   * The queue entry of a submitted message, where the instance still keeps one (MAIL-031). A send submitted with an
+   * envelope id (ENVID, RFC 3461) is joined by it exactly: Stalwart keeps it as the entry's `envId`. The queue names no
+   * Message-ID, so a send made before the workspace gave one is joined by its envelope instead: the same sender,
+   * recipients among the submission's, made within QUEUE_WINDOW_MS of it, and no envelope id of its own (an entry with
+   * one belongs to a send joined by it); two such entries are left alone rather than guessed between. Nothing when the
+   * instance's administrator may not read the queue or its release has none.
    */
-  async function queueEntryOf(sender: string, recipients: string[], sentAt: number): Promise<QueuedMessage | undefined> {
+  async function queueEntryOf(sender: string, recipients: string[], sentAt: number, envId?: string): Promise<QueuedMessage | undefined> {
     try {
       const responses = await admin([
         ["x:QueuedMessage/query", { filter: { returnPath: sender }, limit: 50 }, "q"],
-        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "recipients"] }, "g"],
+        ["x:QueuedMessage/get", { "#ids": { resultOf: "q", name: "x:QueuedMessage/query", path: "/ids" }, properties: ["createdAt", "returnPath", "envId", "recipients"] }, "g"],
       ]);
+      const list = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => (entry.returnPath ?? sender).toLowerCase() === sender);
+      if (envId) return list.find((entry) => entry.envId === envId);
+      if (!Number.isFinite(sentAt)) return undefined;
       const wanted = new Set(recipients);
-      const found = (result(responses, "g", "x:QueuedMessage/get").list as QueuedMessage[]).filter((entry) => {
+      const found = list.filter((entry) => {
         const created = Date.parse(entry.createdAt ?? "");
         const queued = Object.keys(entry.recipients ?? {}).map((address) => address.toLowerCase());
-        return (entry.returnPath ?? sender).toLowerCase() === sender && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
+        return !entry.envId && Number.isFinite(created) && Math.abs(created - sentAt) <= QUEUE_WINDOW_MS
           && queued.length > 0 && queued.every((address) => wanted.has(address));
       });
       return found.length === 1 ? found[0] : undefined;
@@ -564,6 +584,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
      * kept. Sent as a shared mailbox, it is submitted from the member's own account, which Stalwart lets members do,
      * and then moved into the shared mailbox's Sent, since Stalwart keeps it only in the member's (MAIL-024).
      * With `retry`, the Message-ID is looked for first, so that a send that timed out is never delivered twice.
+     * The submission's envelope carries an envelope id (ENVID, see envIdOf) by which its entry in Stalwart's queue is
+     * found later (MAIL-031); the outcome keeps it.
      */
     async send(mailbox: string | MailboxAccess, message: OutgoingMessage, options: { retry?: boolean } = {}): Promise<SendOutcome> {
       const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
@@ -580,8 +602,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           const first = await submissionOf(own, mine.find((email) => !email.draft)?.id);
           if (shared && !filed.length) await fileInShared(where, submitted.id);
           const local = await localDomains();
+          // The first attempt's own envelope id, where it gave one: the queue knows the message by that.
+          const firstEnvId = first?.envelope?.mailFrom?.parameters?.ENVID;
           return {
-            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), state: "submitted", found: true,
+            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), ...(firstEnvId ? { envId: firstEnvId } : {}), state: "submitted", found: true,
             recipients: recipients.map((address) => {
               const delivery = deliveryOf(first?.deliveryStatus?.[address], local.has(domainOf(address)));
               return { address, state: "accepted" as const, ...(first?.deliveryStatus?.[address]?.smtpReply ? { reply: first.deliveryStatus[address].smtpReply } : {}), ...(delivery ? { status: delivery.status } : {}) };
@@ -606,6 +630,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         else files.push(file);
       }
       // A forwarded file lives in the shared mailbox's account: the member's account needs its own handle on it.
+      const envId = envIdOf(message.send);
       const borrowed = shared ? (message.attachments ?? []).filter((file): file is MailAttachment => !("bytes" in file)).map((file) => file.blobId) : [];
       if (borrowed.length) await jmap(own, [["Blob/copy", { fromAccountId: where.accountId, accountId: where.own, blobIds: borrowed }, "b"]]);
       const responses = await jmap(own, [
@@ -619,7 +644,11 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           ...(files.length ? { attachments: files.map((file) => ({ blobId: file.blobId, type: file.type, name: file.name, disposition: "attachment" })) } : {}),
         } } }, "e"],
         ["EmailSubmission/set", {
-          accountId: where.own, create: { submission: { identityId: identity, emailId: "#draft" } },
+          accountId: where.own, create: { submission: {
+            identityId: identity, emailId: "#draft",
+            // Given whole, since an envelope names its recipients too: the same as the message's, each once (RFC 8621, section 7).
+            envelope: { mailFrom: { email: message.from.toLowerCase(), parameters: { ENVID: envId } }, rcptTo: [...new Set(recipients)].map((email) => ({ email, parameters: null })) },
+          } },
           onSuccessUpdateEmail: { "#submission": { [`mailboxIds/${drafts}`]: null, ...(sent ? { [`mailboxIds/${sent}`]: true } : {}), "keywords/$draft": null } },
         }, "s"],
       ], [MAIL, SUBMISSION]);
@@ -645,28 +674,28 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       });
       const accepted = outcomes.filter((outcome) => outcome.state === "accepted").length;
       return {
-        send: message.send, messageId: message.messageId, ...(created ? { submission: created.id } : {}),
+        send: message.send, messageId: message.messageId, ...(created ? { submission: created.id, envId } : {}),
         state: accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused", recipients: outcomes,
       };
     },
     /**
      * Each recipient's delivery of a submission now (E4; RFC 8621, section 7): the instance updates a submission's
      * delivery status as its queue works. While the message is still in the instance's queue, the queue adds how many
-     * times it tried, when it tries next and the server that answered (MAIL-031). Nothing when the instance no longer
-     * keeps the submission.
+     * times it tried, when it tries next and the server that answered (MAIL-031), found by the send's envelope id where
+     * it was submitted with one. Nothing when the instance no longer keeps the submission.
      */
-    async delivery(access: MailboxAccess, submission: string): Promise<ReportedDelivery[] | undefined> {
+    async delivery(access: MailboxAccess, submission: string, envId?: string): Promise<ReportedDelivery[] | undefined> {
       const where = await reach(access);
       const own = { ...where, accountId: where.own };
       const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as {
-        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: { mailFrom?: { email?: string } } | null;
+        id: string; deliveryStatus?: Record<string, JmapDelivery>; sendAt?: string; envelope?: JmapEnvelope | null;
       }[])[0];
       if (!found?.deliveryStatus) return undefined;
       const local = await localDomains();
       const recipients = Object.keys(found.deliveryStatus).map((recipient) => recipient.toLowerCase());
       const sentAt = Date.parse(found.sendAt ?? "");
       const sender = (found.envelope?.mailFrom?.email ?? access.address).trim().toLowerCase();
-      const queued = Number.isFinite(sentAt) ? await queueEntryOf(sender, recipients, sentAt) : undefined;
+      const queued = await queueEntryOf(sender, recipients, sentAt, envId);
       return Object.entries(found.deliveryStatus).map(([address, entry]) => {
         const recipient = address.toLowerCase();
         const isLocal = local.has(domainOf(recipient));
@@ -774,7 +803,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
       if (!found) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${id}.`);
       return found;
     },
-    async delivery(workspace, mailbox, submission) { return (await client(workspace)).delivery(mailbox, submission); },
+    async delivery(workspace, mailbox, submission, envId) { return (await client(workspace)).delivery(mailbox, submission, envId); },
     async folders(workspace, mailbox) { return (await client(workspace)).folders(mailbox); },
     async createLabel(workspace, mailbox, name) { return (await client(workspace)).createLabel(mailbox, name); },
     async renameLabel(workspace, mailbox, label, name) { return (await client(workspace)).renameLabel(mailbox, label, name); },

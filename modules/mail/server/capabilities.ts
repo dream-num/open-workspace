@@ -168,6 +168,7 @@ const outcomeSchema: JsonSchema = {
     state: { type: "string", enum: ["submitted", "partial", "refused"], description: "Whether the mail server took it for every recipient, some or none." },
     recipients: { type: "array", items: { type: "object", required: ["address", "state"], properties: { address: { type: "string" }, state: { type: "string", enum: ["accepted", "refused"] }, reply: { type: "string", description: "The mail server's answer for this recipient." } } } },
     found: { type: "boolean", description: "True when a send tried again found the message the first attempt had sent, and did not send it again." },
+    envId: { type: "string", description: "The envelope id (ENVID, RFC 3461) the message was submitted with, where the mail server takes one: an opaque id by which its queue is read for delivery tracking. It comes back in delivery status notifications as Original-Envelope-Id." },
   },
 };
 const writing: Record<string, JsonSchema> = {

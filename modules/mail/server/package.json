@@ -8,6 +8,7 @@
     ".": "./index.ts",
     "./fixture": "./fixture.ts",
     "./memory": "./memory.ts",
+    "./msg-fixture": "./msg-fixture.ts",
     "./repository": "./repository.ts",
     "./stalwart": "./providers/stalwart.ts",
     "./testing": "./testing.ts"

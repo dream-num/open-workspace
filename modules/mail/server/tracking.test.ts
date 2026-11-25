@@ -11,6 +11,7 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { Documents } from "@open-workspace/server-core/documents";
 import { memoryMail } from "./memory.ts";
 import { parseMessage } from "./mime.ts";
+import { writeMsg } from "./msg-fixture.ts";
 import { REMOTE_USER_AGENT, remoteFetcher, testRemoteHosts } from "./remote.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { createMail } from "./service.ts";
@@ -19,8 +20,8 @@ import { mailSettingsOf } from "./settings.ts";
 /*
  * E4 against the JMAP stand-in of tests/support, not a running Stalwart: each recipient's delivery and the Admin
  * search, with a success, a temporary and a permanent failure, and a retry after a timeout that sends once (MAT-03);
- * a message as an .eml, attached whole and opened in place with its inline picture and its file, a .msg passed on as
- * it is, and a sheet card drawn for each reader with nothing of the sheet in the message (MAT-04, MAT-09); remote
+ * a message as an .eml, attached whole and opened in place with its inline picture and its file, an Outlook .msg passed
+ * on as it is and opened in place the same way, a damaged one refused with why, and a sheet card drawn for each reader with nothing of the sheet in the message (MAT-04, MAT-09); remote
  * pictures held back and fetched by the workspace on request (MAT-10). What a person sees is in tests/mail.spec.ts.
  */
 
@@ -124,7 +125,7 @@ test("MAT-03: each recipient's delivery is kept and found by administrators, and
   assert.doesNotMatch(JSON.stringify(await repository.deliveries("default", "tracked-1")), /Quarterly|See the sheet/);
 });
 
-test("MAT-04, MAT-09: a message as an .eml, attached whole and opened in place, a .msg passed on, and a sheet card for each reader", async (t) => {
+test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole and opened in place, and a sheet card for each reader", async (t) => {
   const url = await launch(t);
   const { mail } = setUp(url);
   const hedy = as("hedy", "owner");
@@ -143,19 +144,24 @@ test("MAT-04, MAT-09: a message as an .eml, attached whole and opened in place, 
   assert.equal(parseMessage(Buffer.from(original.content, "base64")).header("subject"), "Logo and notes");
   await assert.rejects(mail.original(grace, { mailbox: ALICE, message: earlier }), { code: "forbidden" });
 
-  // Alice attaches it whole, with an Outlook .msg file and a sheet card; Bob reads it.
-  const msg = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 1, 2, 3]);
+  // Alice attaches it whole, with an Outlook .msg file, a damaged one and a sheet card; Bob reads it.
+  const msg = Buffer.from(await writeMsg({
+    subject: "Outlook plan", from: { name: "Dan", address: "Dan@outlook.example" }, to: [ALICE], cc: ["erin@outlook.example"], date: new Date("2026-11-20T10:00:00Z"),
+    text: "The plan, from Outlook.", html: "<p>The <b>plan</b> <img src=\"cid:chart@outlook\" alt=\"chart\"><img src=\"https://tracker.example/pixel.gif\"></p><script>alert(1)</script>",
+    files: [{ name: "plan.txt", type: "text/plain", bytes: Buffer.from("step two") }, { name: "chart.png", type: "image/png", bytes: Buffer.from("chart-bytes"), cid: "chart@outlook" }],
+  }));
+  const broken = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 1, 2, 3]);
   const link = `${ORIGIN}/#/file/${sheet.id}`;
   await mail.send(ada, {
     mailbox: ALICE, to: [BOB], subject: "Forwarded with the budget", text: `Here it is.\n\n${sheet.name}\n${link}\n`, messages: [earlier],
-    attachments: [{ name: "Outlook note.msg", type: "application/vnd.ms-outlook", content: msg.toString("base64") }],
+    attachments: [{ name: "Outlook note.msg", type: "application/vnd.ms-outlook", content: msg.toString("base64") }, { name: "Broken.msg", type: "application/vnd.ms-outlook", content: broken.toString("base64") }],
   });
   const [received] = (await mail.search(grace, { mailbox: BOB })).messages;
   const [message] = (await mail.thread(grace, { mailbox: BOB, message: received.id })).messages;
-  assert.deepEqual(message.attachments.map((file) => [file.name, file.type]), [["Outlook note.msg", "application/vnd.ms-outlook"], ["Logo and notes.eml", "message/rfc822"]]);
+  assert.deepEqual(message.attachments.map((file) => [file.name, file.type]), [["Outlook note.msg", "application/vnd.ms-outlook"], ["Broken.msg", "application/vnd.ms-outlook"], ["Logo and notes.eml", "message/rfc822"]]);
   assert.equal(message.protection, "ordinary");
 
-  const [outlook, eml] = message.attachments;
+  const [outlook, damaged, eml] = message.attachments;
   const preview = await mail.preview(grace, { mailbox: BOB, message: message.id, attachment: eml.blobId });
   assert.equal(preview.from, "carol@sender.example");
   assert.equal(preview.subject, "Logo and notes");
@@ -164,10 +170,24 @@ test("MAT-04, MAT-09: a message as an .eml, attached whole and opened in place, 
   assert.deepEqual(preview.attachments.map((file) => file.name), ["notes.txt"]);
   const inner = await mail.attachment(grace, { mailbox: BOB, message: message.id, attachment: eml.blobId, part: preview.attachments[0].part });
   assert.equal(Buffer.from(inner.content, "base64").toString(), "step one");
-  // The .msg goes on as it is, and is not opened in place.
+  // The .msg goes on as it is, and is opened in place as the .eml is: its people, date, text, cleaned HTML with its
+  // inline picture in place and its remote picture held back, and its own file.
   const passed = await mail.attachment(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId });
   assert.deepEqual(Buffer.from(passed.content, "base64"), msg);
-  await assert.rejects(mail.preview(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId }), { code: "unsupported", message: /Outlook \.msg/ });
+  const opened = await mail.preview(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId });
+  assert.deepEqual([opened.from, opened.to, opened.cc, opened.subject, opened.date, opened.text], [
+    "dan@outlook.example", [ALICE], ["erin@outlook.example"], "Outlook plan", Date.parse("2026-11-20T10:00:00Z"), "The plan, from Outlook.",
+  ]);
+  assert.match(opened.html!, /<p>The <b>plan<\/b> <img alt="chart" src="data:image\/png;base64,/);
+  assert.doesNotMatch(opened.html!, /script|alert|tracker\.example/);
+  assert.equal(opened.remote, 1);
+  assert.deepEqual(opened.attachments.map((file) => [file.name, file.type, file.size]), [["plan.txt", "text/plain", 8]]);
+  const plan = await mail.attachment(grace, { mailbox: BOB, message: message.id, attachment: outlook.blobId, part: opened.attachments[0].part });
+  assert.deepEqual([plan.name, Buffer.from(plan.content, "base64").toString()], ["plan.txt", "step two"]);
+  // A damaged one is passed on as it is too, and its preview is refused with why.
+  assert.deepEqual(Buffer.from((await mail.attachment(grace, { mailbox: BOB, message: message.id, attachment: damaged.blobId })).content, "base64"), broken);
+  await assert.rejects(mail.preview(grace, { mailbox: BOB, message: message.id, attachment: damaged.blobId }), { code: "unsupported", message: /Outlook \.msg .*not an Outlook message/ });
+  await assert.rejects(mail.preview(ada, { mailbox: BOB, message: message.id, attachment: outlook.blobId }), { code: "forbidden" });
 
   // The card is the sheet as each reader may see it: Grace may not open it, Hedy may.
   assert.deepEqual(message.cards, [{ file: sheet.id, link, access: "restricted" }]);

@@ -1,5 +1,6 @@
 import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, MESSAGE } from "@open-workspace/chat-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -67,6 +68,8 @@ export const chat: ServerModule = {
     const rtc = services.find(CALLS);
     const service = createChat({
       repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
+      // Turned off for the organization, a conversation offers its call disabled with the reason (R8, RAT-01).
+      ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
     });

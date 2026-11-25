@@ -20,7 +20,6 @@ import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
-import "@open-workspace/client-core/home/home.css";
 import "./mail.css";
 
 /*

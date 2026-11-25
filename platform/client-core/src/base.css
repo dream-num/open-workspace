@@ -1,0 +1,13 @@
+/*
+ * What every interface pack needs, whatever its look: rules the components' behavior depends on, not their look. The
+ * application loads it after the pack's tokens and before the pack's skin (apps/web/src/main.tsx).
+ */
+
+/* Text for screen readers only, such as a label that a picture stands for on the screen. */
+.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
+
+/* Direction (GLB-044). Icons are not turned with a right-to-left language, except the few that point along the reading
+   direction: back, forward, into a folder or a submenu. */
+[dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
+/* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
+bdi { unicode-bidi: isolate; }

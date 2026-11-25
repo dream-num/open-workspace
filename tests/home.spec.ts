@@ -67,6 +67,20 @@ test("starts, finds and manages files from a product home page", async ({ page }
   await expect(cell(page, "Inventory")).toBeVisible();
 });
 
+test("the drawer of a product home keeps its groups as the interface pack arranges them", async ({ page }) => {
+  await page.goto("/#/doc");
+  await page.getByRole("button", { name: "Main menu" }).click();
+  const drawer = page.getByRole("navigation", { name: "Main menu" });
+  await expect(drawer.getByRole("button", { name: "Settings" })).toBeVisible();
+  // Google's drawer (interfaces/google/arrange/navigation.ts): the product's head, the apps that make files, the
+  // page's own actions, then Drive, each group divided, and the note on where files are kept.
+  const shape = await drawer.evaluate((nav) => [...nav.children].map((child) => child.tagName === "HR" ? "|" : child.tagName.toLowerCase())
+    .filter((tag, index, all) => tag === "|" || tag !== all[index - 1]));
+  expect(shape).toEqual(["a", "|", "a", "|", "button", "|", "a", "|", "p"]);
+  await expect(drawer.getByRole("link").last()).toHaveAccessibleName("Drive");
+  await expect(drawer.getByRole("button")).toHaveText(["Settings", "Help & Feedback"]);
+});
+
 test("an app that is planned is greyed in the launcher, and its page says what is coming", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Apps").click();

@@ -1,6 +1,6 @@
 # The sign-in page, compared with Google's
 
-The page a workspace with accounts shows to someone it does not know yet ([SignIn.tsx](../../platform/client-core/src/SignIn.tsx), styles under `.sign-in` in [styles.css](../../platform/client-core/src/styles.css)). It follows Google's sign-in pages: the account chooser and the password step.
+The page a workspace with accounts shows to someone it does not know yet ([SignIn.tsx](../../platform/client-core/src/SignIn.tsx), styles under `.sign-in` in [shell.css](../../interfaces/google/skin/shell.css)). It follows Google's sign-in pages: the account chooser and the password step.
 
 Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, light theme. The steps of K7 (address, passkey, second step, recovery, links) follow the measures of the password step below and were not read from Google again. Nothing was typed and nothing was changed; the names and addresses on the page are not recorded. This application's column comes from its stylesheet and was not measured side by side in a browser.
 
@@ -24,7 +24,7 @@ Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, li
 
 ## An app asking for access
 
-When an app or a program asks for access to the account (K1), the same card asks the person ([Consent.tsx](../../platform/client-core/src/Consent.tsx), styles under `.consent` in [styles.css](../../platform/client-core/src/styles.css)), after Google's consent screen. It was not measured side by side with Google's.
+When an app or a program asks for access to the account (K1), the same card asks the person ([Consent.tsx](../../platform/client-core/src/Consent.tsx), styles under `.consent` in [shell.css](../../interfaces/google/skin/shell.css)), after Google's consent screen. It was not measured side by side with Google's.
 
 | Part | Google | This application |
 | --- | --- | --- |

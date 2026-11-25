@@ -24,7 +24,7 @@ import {
 } from "../storage";
 import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
-import { editorFrame } from "../frames/EditorFrame";
+import { editorFrame } from "../frames/own";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import "../ui/ui.css";

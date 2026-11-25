@@ -561,6 +561,18 @@ export function createRecordings(options: RecordingServiceOptions) {
     return recording;
   }
 
+  /**
+   * A recording already kept is held to the residency policy as it stands now, as a new one is: when a narrower policy
+   * no longer allows keeping it here, it is not played, downloaded or shared, and says why, until an administrator
+   * moves or deletes it. What it is stays readable, so that its owner and the administrators see why.
+   */
+  async function usable(context: ExecutionContext, id: string, action: "recording.read" | "recording.export" | "recording.share") {
+    const recording = await readable(context, id, action);
+    const refused = await options.residency?.storing(context, recording.call);
+    if (refused) throw new WorkspaceError(refused.code === "unavailable" ? "unavailable" : "forbidden", `Your organization's residency policy no longer allows keeping this recording here: ${refused.message}`);
+    return recording;
+  }
+
   async function get(context: ExecutionContext, id: string) {
     const recording = await readable(context, id);
     return viewOf(recording, await rightsOn(context, recording));
@@ -593,21 +605,21 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   /** The object a player or a download reads, after the right to it is asked again now (RTC-041): never a lasting address. */
   async function object(context: ExecutionContext, id: string, name: string, download: boolean) {
-    const recording = await readable(context, id, download ? "recording.export" : "recording.read");
+    const recording = await usable(context, id, download ? "recording.export" : "recording.read");
     const stored = recording.objects.find((candidate) => candidate.name === name);
     if (!stored || !blobs) throw notFound();
     return { stored, blobs };
   }
 
   async function exportOf(context: ExecutionContext, id: string, name?: string) {
-    const recording = await readable(context, id, "recording.export");
+    const recording = await usable(context, id, "recording.export");
     const chosen = recording.objects.filter((candidate) => !name || candidate.name === name);
     if (!chosen.length) throw new WorkspaceError(recording.state === "finalizing" ? "conflict" : "not_found", recording.state === "finalizing" ? "This recording is still being finished." : "This recording has no such object.");
     return { recording: recording.id, objects: chosen.map(({ key: _key, ...object }) => ({ ...object, url: playbackRoute(recording.id, object.name) + "?download=1" })) };
   }
 
   async function share(context: ExecutionContext, id: string, user: string, role: "viewer" | "editor" | "manager") {
-    const recording = await readable(context, id, "recording.share");
+    const recording = await usable(context, id, "recording.share");
     if (!authorization) throw new WorkspaceError("not_configured", "Sharing needs the authorization module.");
     // Filed in Drive, it is shared as its Drive file is, by Drive's rules.
     await authorization.grant(context, recording.drive && filing ? fileRef(recording.workspace, recording.drive.file) : ref(recording.workspace, recording.id), { kind: "user", id: user }, role);

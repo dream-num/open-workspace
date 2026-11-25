@@ -9,6 +9,7 @@ import type { Calls } from "@open-workspace/server-core/calls";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { memoryRecordings } from "./repository.ts";
 import { RecorderError, type RecorderClient } from "./recorder-client.ts";
+import type { RecordingResidency } from "./residency.ts";
 import { createRecordings, gapsOf } from "./service.ts";
 
 /*
@@ -18,7 +19,7 @@ import { createRecordings, gapsOf } from "./service.ts";
  */
 
 const ada: ExecutionContext = { workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" };
-function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}) {
+function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}, residency?: RecordingResidency) {
   const asked: string[] = [];
   const configuration = {
     async value(key: string) { return ({ "recording.recorderUrl": "http://recorder.internal", "recording.allowed": true, "recording.exitAddresses": ["127.0.0.1"], ...settings })[key]; },
@@ -35,7 +36,7 @@ function harness(tracks: Partial<CallTracks> | undefined, settings: Record<strin
   } as unknown as CallExits;
   const recorder = { async call(method: string) { asked.push(method); throw new RecorderError("unreachable", "The recorder did not answer."); } } as unknown as RecorderClient;
   const repository = memoryRecordings();
-  const recordings = createRecordings({ repository, configuration, permissions, calls, exits, events: { async publish() { return {} as never; } }, log() {}, recorder });
+  const recordings = createRecordings({ repository, configuration, permissions, calls, exits, events: { async publish() { return {} as never; } }, log() {}, recorder, ...(residency ? { residency } : {}) });
   return { recordings, repository, asked };
 }
 
@@ -71,4 +72,22 @@ test("gaps are the spans no valid segment covers, and nothing outside the span a
   assert.deepEqual(gapsOf([{ startMs: 0, endMs: 100 }], 0, 100), []);
   assert.deepEqual(gapsOf([{ startMs: 60, endMs: 80 }, { startMs: 10, endMs: 40 }], 0, 100), [{ startMs: 0, endMs: 10 }, { startMs: 40, endMs: 60 }, { startMs: 80, endMs: 100 }]);
   assert.deepEqual(gapsOf([{ startMs: 10, endMs: 50 }, { startMs: 30, endMs: 70 }], 20, 60), []);
+});
+
+test("a recording already kept is held to the residency policy as it stands now: read, but not played, exported or shared", async () => {
+  let narrowed = false;
+  const residency = {
+    async refusal() { return undefined; },
+    async storing() { return narrowed ? new WorkspaceError("forbidden", "Data of acme may not be stored in region eu-central.") : undefined; },
+    async placements() { return []; }, async region() { return undefined; },
+  } as unknown as RecordingResidency;
+  const { recordings, repository } = harness({}, {}, residency);
+  await recordings.start(ada, { call: "c1", operationId: randomUUID() });
+  const [kept] = await repository.ofCalls("acme", ["c1"], 10);
+  assert.ok(kept);
+  narrowed = true;
+  assert.equal((await recordings.get(ada, kept.id)).id, kept.id);
+  for (const attempt of [() => recordings.object(ada, kept.id, "audio", false), () => recordings.export(ada, kept.id), () => recordings.share(ada, kept.id, "bob", "viewer")]) {
+    await assert.rejects(attempt(), (error: WorkspaceError) => error.code === "forbidden" && /no longer allows keeping this recording here: .*eu-central/.test(error.message));
+  }
 });

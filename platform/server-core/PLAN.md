@@ -99,9 +99,9 @@ Needs: N2, K2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), s
 1. The interface `Bus` and `BUS`, the bus of one machine, a network of buses in memory for the tests (`bus/bus.ts`): done
 2. Committed events relayed to every machine; the live hub caught up from the outbox when the bus is back (`events/bus.ts`, `events/live.ts`): done
 3. Notices and caches (`bus/notices.ts`); the configuration service tells changed settings; the server's copy of the services turned off: done
-4. The bus on the Redis protocol through the `redis` client, `WORKSPACE_BUS`, tests on Valkey standalone and in cluster mode, Valkey in CI: waits for the dependency
+4. The bus on the Redis protocol through the `redis` client (`bus/redis.ts`), `WORKSPACE_BUS`, tests on Valkey standalone and in cluster mode, Valkey in CI: done
 
-Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two servers on PostgreSQL); the bus and notices in `bus/bus.test.ts` and `config/notices.test.ts`.
+Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two servers on PostgreSQL, on the bus in memory and on the bus `WORKSPACE_BUS` names at the RESP stand-in, which the test stops and starts); the bus and notices in `bus/bus.test.ts` and `config/notices.test.ts`; the bus on the Redis protocol in `bus/redis.test.ts`, on the RESP stand-in (`tests/support/resp-server.mjs`) always, on a real Valkey through a TCP gate with `WORKSPACE_TEST_REDIS_URL` (CI's Valkey 8 service), and in cluster mode with `WORKSPACE_TEST_REDIS_CLUSTER_URL`.
 
 Leaves to: N4 (collaboration asks `BUS.ready()` before a new session, and the SDK's own pub/sub), N5 (the worker woken and a removal heard through the bus), N6 (learning of a commit without the one lock).
 

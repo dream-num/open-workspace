@@ -338,7 +338,7 @@ export function createChat(deps: ChatDeps) {
     if (!added.length) return [];
     const at = now();
     const firsts = new Map<string, number>();
-    await repository.atomically(async (store) => {
+    await repository.atomically(workspace, async (store) => {
       for (const { user, grant } of added) firsts.set(user, await firstPositionFor(store, conversation, grant));
     });
     const next: StoredMember[] = [...existing.filter((member) => !added.some((entry) => entry.user === member.user)), ...added.map(({ user, grant }): StoredMember => ({
@@ -346,7 +346,7 @@ export function createChat(deps: ChatDeps) {
       notify: "default", muted: false, starred: false, changedAt: at,
     }))];
     await carryMembers(conversation, next);
-    await repository.atomically(async (store) => {
+    await repository.atomically(workspace, async (store) => {
       for (const { user, grant } of added) {
         const member = next.find((entry) => entry.user === user)!;
         await store.putMember(member);
@@ -383,7 +383,7 @@ export function createChat(deps: ChatDeps) {
       }
     }
     await carryMembers(conversation, next);
-    await repository.atomically(async (store) => {
+    await repository.atomically(workspace, async (store) => {
       await store.putMember(next.find((member) => member.user === user)!);
       await publish(context, "chat.member.removed", { conversation: conversation.id, user, reason }, conversation.id);
       await publish(context, "chat.membership.changed", { conversation: conversation.id, member: false }, user);
@@ -400,7 +400,7 @@ export function createChat(deps: ChatDeps) {
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal) {
     const { workspace } = conversation;
-    const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(async (store) => {
+    const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
       return project(store, { events, roles, now }, fresh, event, context, removal);
     });
@@ -458,7 +458,7 @@ export function createChat(deps: ChatDeps) {
 
   /** Where a transcript ends when there is none to read: the index says so, and the pages hear of it. */
   async function settleTranscript(context: ExecutionContext, conversation: StoredConversation, id: string, state: "none" | "failed") {
-    await repository.atomically(async (store) => {
+    await repository.atomically(conversation.workspace, async (store) => {
       const fresh = await store.message(conversation.workspace, id);
       if (!fresh?.voice || fresh.removedAt || fresh.voice.transcript !== "pending") return;
       await store.putMessage({ ...fresh, voice: { ...fresh.voice, transcript: state } });
@@ -570,7 +570,7 @@ export function createChat(deps: ChatDeps) {
       }));
       conversation.room = await provider.createRoom(workspace, { id, kind: input.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}) },
         await providerMembers(workspace, members));
-      await repository.atomically(async (store) => {
+      await repository.atomically(workspace, async (store) => {
         await store.putConversation(conversation);
         for (const member of members) await store.putMember(member);
         await publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, id);
@@ -640,7 +640,7 @@ export function createChat(deps: ChatDeps) {
       // A group made a space gives the one who made it its management (CHAT-003).
       const promoted = input.space ? { ...member, role: "manager" as const, changedAt: now() } : undefined;
       if (promoted) await carryMembers(next, (await repository.members(context.workspace, conversation.id)).map((entry) => entry.user === promoted.user ? promoted : entry));
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         await store.putConversation(next);
         if (promoted) await store.putMember(promoted);
         await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields }, conversation.id);
@@ -658,7 +658,7 @@ export function createChat(deps: ChatDeps) {
       } else if (conversation.kind !== "space") throw new WorkspaceError("invalid_input", "Administrators delete spaces; direct and group conversations stay with their people.");
       const members = (await repository.members(context.workspace, id)).filter((member) => member.state === "active");
       if (conversation.room) await provider.setMembers(context.workspace, conversation.room, []).catch(() => undefined);
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         await store.putConversation({ ...conversation, deletedAt: now(), changedAt: now(), version: conversation.version + 1 });
         for (const member of members) {
           await store.putMember({ ...member, state: "removed", changedAt: now() });
@@ -751,7 +751,7 @@ export function createChat(deps: ChatDeps) {
       if (target.role === input.role) return { conversation: conversation.id, user: input.user, role: input.role };
       const changed = { ...target, role: input.role, changedAt: now() };
       await carryMembers(conversation, members.map((member) => member.user === input.user ? changed : member));
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         await store.putMember(changed);
         await publish(context, "chat.member.changed", { conversation: conversation.id, user: input.user, role: input.role }, conversation.id);
       });
@@ -761,7 +761,7 @@ export function createChat(deps: ChatDeps) {
     async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) {
       await callerRole(context);
       if (input.pausedUntil !== undefined) {
-        await repository.atomically(async (store) => {
+        await repository.atomically(context.workspace, async (store) => {
           await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > now() ? input.pausedUntil : undefined);
           await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
         });
@@ -772,7 +772,7 @@ export function createChat(deps: ChatDeps) {
           ...member, ...(input.starred !== undefined ? { starred: input.starred } : {}), ...(input.muted !== undefined ? { muted: input.muted } : {}),
           ...(input.notify !== undefined ? { notify: input.notify } : {}), changedAt: now(),
         };
-        await repository.atomically(async (store) => {
+        await repository.atomically(context.workspace, async (store) => {
           await store.putMember(changed);
           await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
         });
@@ -942,14 +942,14 @@ export function createChat(deps: ChatDeps) {
       const draft = await checkDraft(context, conversation, member, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
       const message: ProviderMessage = { id: stored.id, ...draft };
       const transaction = `edit-${randomUUID()}`;
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
         if (!state || state.retaining) throw messageNotFound();
         await store.putEditState(context.workspace, stored.id, { ...state, pending: [...state.pending, transaction] });
       });
       const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, transaction);
       const roles = await rolesBefore(repository, rolesOf, context.workspace, [conversation.id]);
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
         if (!state || state.retaining) throw messageNotFound();
         await project(store, { events, roles, now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
@@ -1019,7 +1019,7 @@ export function createChat(deps: ChatDeps) {
         const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, limit: 1, order: "desc" });
         position = latest?.position ?? 0;
       }
-      const moved = await repository.atomically(async (store) => {
+      const moved = await repository.atomically(context.workspace, async (store) => {
         const changed = await store.putRead({ workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now() });
         if (changed) {
           await store.readNotifications(context.workspace, context.actor.id, conversation.id, thread, position, now());
@@ -1040,7 +1040,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const root = await oneMessage(context, conversation, member, input.thread);
       if (root.thread) throw new WorkspaceError("invalid_input", "Follow a thread by its first message.");
-      await repository.atomically(async (store) => {
+      await repository.atomically(context.workspace, async (store) => {
         await store.putFollow({ workspace: context.workspace, conversation: conversation.id, thread: root.id, user: context.actor.id, following: input.following, at: now() });
         await publish(context, "chat.preference.changed", { conversation: conversation.id, thread: root.id }, context.actor.id);
       });
@@ -1217,7 +1217,7 @@ export function createChat(deps: ChatDeps) {
               if (!conversation) throw notFound();
               const roomId = room(conversation);
               // The index only names the latest edit. Older edits, even of manually removed messages, can still hold text.
-              const state = await repository.atomically(async (store) => {
+              const state = await repository.atomically(workspace, async (store) => {
                 const fresh = await store.editState(workspace, message.id);
                 if (fresh && !fresh.retaining) await store.putEditState(workspace, message.id, { ...fresh, retaining: true });
                 return fresh;
@@ -1234,7 +1234,7 @@ export function createChat(deps: ChatDeps) {
               }
             }
             // A failed provider request leaves the index for the next pass. Overlapping workers report only the rows they removed.
-            removed += await repository.atomically(async (store) => {
+            removed += await repository.atomically(workspace, async (store) => {
               const deleted = await store.deleteMessages(workspace, [message.id]);
               for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
                 await events?.publish(systemContext(workspace), "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });

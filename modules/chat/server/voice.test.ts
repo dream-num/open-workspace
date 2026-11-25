@@ -237,7 +237,7 @@ test("CAT-41: retention removes a voice message with its transcript", async () =
   await setup.chat.settled();
   const stored = (await setup.repository.message("acme", sent.id))!;
   assert.equal(stored.voice?.transcript, "ready");
-  await setup.repository.atomically((store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
+  await setup.repository.atomically("default", (store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
   assert.equal((await setup.chat.retain("acme")).removed, 1);
   assert.deepEqual((await setup.call<Found>("chat.message.search", { query: "Quarterly" }, as("grace"))).results, []);
   const roomId = (await setup.repository.conversation("acme", room.id))!.room!;

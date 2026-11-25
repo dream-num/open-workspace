@@ -16,7 +16,7 @@ async function moveIntoChatFolder(context: TestContext, url?: string) {
     settings: { membersMayAdd: true, everyone: "members" }, createdBy: "ada", createdAt: 1, changedAt: 1, lastPosition: 0, lastActivityAt: 1, version: 1 });
   const member = { workspace: "default", conversation: "room", user: "grace", role: "member", state: "active", firstPosition: 0,
     history: { mode: "all" }, addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1 } as const;
-  await chat.atomically((store) => store.putMember(member));
+  await chat.atomically("default", (store) => store.putMember(member));
   const folder = await call("POST", routes.files, { kind: "folder", name: "Planning", parentId: null }, ada);
   assert.equal(folder.status, 201, JSON.stringify(folder.body));
   const grant = await capability("drive.access.grant", { id: folder.body.id, subject: { kind: "chat.conversation", id: "room" }, role: "editor" }, ada);
@@ -30,7 +30,7 @@ async function moveIntoChatFolder(context: TestContext, url?: string) {
   const allowed = await move("Before leaving");
   assert.equal(allowed.result.status, 200, JSON.stringify(allowed.result.body));
   assert.equal(allowed.file.parentId, folder.body.id);
-  await chat.atomically((store) => store.putMember({ ...member, state: "left", changedAt: 2 }));
+  await chat.atomically("default", (store) => store.putMember({ ...member, state: "left", changedAt: 2 }));
   const denied = await move("After leaving");
   assert.equal(denied.result.status, 404, JSON.stringify(denied.result.body));
   assert.equal(denied.file.parentId, null);

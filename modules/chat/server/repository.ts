@@ -100,7 +100,12 @@ export interface UnreadCounts { conversation: string; unread: number; mentions: 
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
 export interface ChatRepository {
-  atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T>;
+  /**
+   * One transaction of the organizations it names, usually one. On PostgreSQL Chat's transactions take turns by
+   * organization, and take those locks when they begin, so a statement that reaches an organization it did not name is
+   * refused (decision 0068).
+   */
+  atomically<T>(organization: string | readonly string[], change: (store: ChatRepository) => Promise<T>): Promise<T>;
 
   conversation(workspace: string, id: string): Promise<StoredConversation | undefined>;
   /** The conversation a provider's room carries. */

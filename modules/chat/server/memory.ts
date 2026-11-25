@@ -54,7 +54,7 @@ export function memoryChat(): ChatRepository {
     const unreadFor = (message: StoredMessage, user: string, read: number) =>
       message.position > read && message.sender !== user && !message.removedAt && !message.notice;
     const repository: ChatRepository = {
-      atomically: async (change) => change(repository),
+      atomically: async (_organization, change) => change(repository),
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
       conversationByRoom: async (workspace, room) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.room === room)),
       direct: async (workspace, directKey) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.directKey === directKey)),
@@ -245,7 +245,7 @@ export function memoryChat(): ChatRepository {
     (...input: unknown[]) => transacting.getStore() === token ? Promise.reject(refusal()) : (method as (...input: unknown[]) => unknown)(...input)])) as unknown as ChatRepository;
   return {
     ...guarded,
-    atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T> {
+    atomically<T>(_organization: string | readonly string[], change: (store: ChatRepository) => Promise<T>): Promise<T> {
       if (transacting.getStore() === token) return Promise.reject(refusal());
       const run = busy.then(() => transacting.run(token, async () => {
         const working: Tables = structuredClone(tables);

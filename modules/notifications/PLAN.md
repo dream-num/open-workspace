@@ -21,6 +21,13 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 - [x] The page: the bell in every header, its panel, desktop notifications, the page with the list, the settings and the phones
 - [x] Acceptance: a mention reaches a phone that is closed; a revoked device gets nothing; rendered in the recipient's language and zone
 
+## G7, in progress
+
+- [x] `NotificationRequest.mail` in the core, a language and an iTIP part in `OUTBOUND_MAIL` in server-core
+- [x] The task `notifications.mail.send`: rendered for the recipient when it leaves, sent once, recorded among the deliveries, not sent once taken back, retried when refused
+- [x] `notifications.mail.enabled`; the fixture's outbox for the tests (`notificationsfixture.mail.catch`, `.list`)
+- [ ] A provider of `OUTBOUND_MAIL` (DESIGN.md, "Open")
+
 ## What needs the real services
 
 The providers are written from each service's published server API and run against the stand-in. Before a release that ships the native apps, each is run once against the real service with the accounts [docs/preparation.md](../../docs/preparation.md) lists: an APNs key with VoIP pushes, an FCM project, and the app's accounts with Huawei, Honor, Xiaomi, OPPO and vivo. What to check there: that a token of each kind is accepted, the exact answers for a token that is gone, and the makers' message classifications for calls.

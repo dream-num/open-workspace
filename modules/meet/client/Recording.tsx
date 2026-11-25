@@ -52,7 +52,7 @@ export function RecordingPanel({ status, refresh }: { status: CallRecordingStatu
     setBusy(true); setProblem(undefined);
     try { await callCapability(`recording.recording.${what}`, { call: status.call }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
-  return <div className="mr">
+  return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
     <p>{t("meet.recording.tracks")}</p>
     <p>{t("meet.recording.private")}</p>

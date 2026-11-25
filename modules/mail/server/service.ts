@@ -226,7 +226,8 @@ export function createMail(deps: {
       const kind = binding.kind ?? "personal";
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
-        // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call (MAIL-025).
+        // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call; one
+        // delegated in Gmail is read and sent from as Gmail lets delegates, which Google is asked about each hour (MAIL-025).
         rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider), ...await regionalFor(context, binding.provider),
         state: binding.state,
       });
@@ -352,7 +353,7 @@ export function createMail(deps: {
     const draft = input.draft && outcome.state !== "refused" ? input.draft : undefined;
     if (draft) await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, draft).catch(() => undefined);
     await deps.events?.publish(context, "mail.message.sent", {
-      mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind === "shared",
+      mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind !== "personal",
       ...(draft ? { draft } : {}),
     }, { subject: from });
     if (draft) await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft, state: "sent" }, { subject: from });
@@ -362,8 +363,8 @@ export function createMail(deps: {
       if (reported.length) await recordDelivery(context, record, reported);
     }
     await prune(context.workspace);
-    if (target.mailbox.kind === "shared") {
-      // MAIL-024, MAIL-062: who really sent as the shared address, and which one, without the message's content.
+    if (target.mailbox.kind !== "personal") {
+      // MAIL-024, MAIL-062: who really sent as the shared or delegated address, and which one, without the message's content.
       await deps.audit?.add({
         id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
         ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),

@@ -234,6 +234,11 @@ export interface MailConnectOption {
   provider: MailConnectKind; available: boolean; reason?: string;
   /** G7: the region the organization declared its mail is kept in at this provider (G9), when it did. */
   region?: string;
+  /**
+   * For IMAP (E3): true where the organization set an OAuth application for its IMAP and SMTP servers, so that a
+   * person may sign in there (XOAUTH2 or OAUTHBEARER) instead of giving a password for applications. Left out otherwise.
+   */
+  oauth?: boolean;
 }
 
 /** How a connection to an IMAP or SMTP server is protected. `none` is taken only for a server on this machine. */
@@ -255,8 +260,17 @@ export interface MailAccount {
   via?: string;
   imap?: MailServerAddress;
   smtp?: MailServerAddress;
+  /** For IMAP (E3): whether the servers are signed in to with a password for applications or an OAuth token. */
+  auth?: "password" | "oauth";
   createdAt: number;
 }
+
+/**
+ * A mailbox Microsoft 365 lets a person open through their own (E3, MAIL-025), as `mail.account.shared.find` found it:
+ * one of the shared mailboxes the organization's administrators named, which Microsoft answered for with the person's
+ * own sign-in. `opened` when it is in their menu already.
+ */
+export interface MailSharedCandidate { address: string; name?: string; opened: boolean }
 
 /** A message to send. `send` is the id the workspace keeps until the outcome is known (MAIL-021). */
 export interface OutgoingMessage {
@@ -616,7 +630,7 @@ export const mailEvents: EventDefinition[] = [{
       kind: { type: "string", enum: ["new", "reply", "forward"], description: "Whether it is a new message, a reply or a forward." },
       state: { type: "string", enum: ["submitted", "partial", "refused"], description: "Whether the mail server took it for every recipient, some or none." },
       recipients: { type: "integer", description: "How many recipients it was addressed to." },
-      shared: { type: "boolean", description: "Whether it was sent as a shared mailbox, by one of its members." },
+      shared: { type: "boolean", description: "Whether it was sent as a shared mailbox, by one of its members, or as a mailbox delegated to the sender." },
       draft: string("The draft it was written in, kept in the mailbox's Drafts until it was sent and now gone."),
     },
   },
@@ -664,7 +678,7 @@ export const mailEvents: EventDefinition[] = [{
     properties: {
       user: string("The person's id."), address: string("The mailbox's address."),
       provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "Where the mailbox lives." },
-      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, or one the provider shares with them." },
+      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "The person's own, one Microsoft 365 shares with them, or one delegated to them in Gmail." },
       state: { type: "string", enum: ["connected", "reconnect", "removed"], description: "connected: it works; reconnect: the person signs in or gives the password again; removed: it is gone from the workspace." },
     },
   },

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
@@ -12,7 +13,9 @@ import { accountsServer, type Headers } from "./testing.ts";
  * databases: a mailbox by IMAP and SMTP added over HTTP and MCP with a password for applications, which no answer, audit
  * record or row holds, a wrong password and a server not allowed refused; Gmail bound through the organization's
  * application by the workspace's own callback address, revoked at Google and reconnected; a Microsoft 365 shared mailbox
- * sent as where Microsoft allows and refused where it does not; an administrator ending a person's connections. The
+ * sent as where Microsoft allows and refused where it does not; an administrator ending a person's connections. E3's
+ * second part: a mailbox by IMAP connected by OAuth through the callback, the shared mailboxes Microsoft 365 gives found
+ * among those administrators named, a mailbox delegated in Gmail opened through the organization's service account. The
  * providers are the stand-in of tests/support/mail-providers.mjs, not Google, Microsoft or a mail server of the market.
  */
 
@@ -140,6 +143,91 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(ended.ended.sort(), ["grace@gmail.test", "grace@imap.test"]);
     assert.deepEqual((await ok<{ mailboxes: unknown[] }>("mail.mailbox.list", {}, grace)).mailboxes, []);
     assert.deepEqual((await database.mail.bindings("default", "grace")), []);
+  });
+
+  test(`${engine}: a mailbox by IMAP connected by OAuth, shared mailboxes of Microsoft 365 found and a Gmail mailbox delegated, over HTTP and MCP (MAIL-007, MAIL-025)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const stand = await launch(t);
+    const { capability, mcp, person, call, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`,
+      WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http, WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: `${stand.http}/microsoft`, WORKSPACE_MAIL_MICROSOFT_GRAPH_ENDPOINT: stand.http,
+      ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const hedy = await person("hedy", "owner");
+    const grace = await person("grace", "member");
+    const ada = await person("ada", "member");
+    const ok = async <T = Record<string, unknown>>(id: string, input: object, actor: Headers) => {
+      const answer = await capability(id, input, actor);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const tool = async (name: string, input: object, actor: Headers) => (await mcp("tools/call", { name, arguments: input }, actor)).body.result as ToolAnswer;
+    const setting = async (key: string, value: unknown) => {
+      const settings = await ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, hedy) as unknown as { key: string; own?: { version: number } }[];
+      await ok("admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 }, hedy);
+    };
+    const finishAt = async (url: string, actor: Headers) => {
+      const back = new URL((await fetch(url, { redirect: "manual" })).headers.get("location")!);
+      return (await call("GET", `${back.pathname}${back.search}`, undefined, { cookie: actor.cookie })).headers.location;
+    };
+    const servers = { imap: { host: "127.0.0.1", port: stand.imap, security: "none" }, smtp: { host: "127.0.0.1", port: stand.smtp, security: "none" } };
+    await setting("mail.imap.servers", ["127.0.0.1"]);
+    for (const prefix of ["mail.google", "mail.microsoft"]) {
+      await setting(`${prefix}.clientId`, "org-app");
+      await setting(`${prefix}.clientSecret`, APP_SECRET);
+    }
+    await setting("mail.microsoft.tenant", "contoso.test");
+
+    // OAuth for IMAP: offered only once the organization set its servers' sign-in service, then over MCP through the callback.
+    const option = async () => (await ok<{ connect: { provider: string; oauth?: boolean }[] }>("mail.status.get", {}, grace)).connect.find((entry) => entry.provider === "imap");
+    assert.equal((await option())?.oauth, undefined);
+    assert.equal((await capability("mail.account.imap.connect", { address: "grace@imap.test", ...servers }, grace)).status, 503);
+    await setting("mail.imap.oauth.authorizeEndpoint", `${stand.http}/imap-oauth/authorize`);
+    await setting("mail.imap.oauth.tokenEndpoint", `${stand.http}/imap-oauth/token`);
+    await setting("mail.imap.oauth.clientId", "org-app");
+    await setting("mail.imap.oauth.clientSecret", APP_SECRET);
+    await setting("mail.imap.oauth.scope", "imap smtp offline_access");
+    assert.equal((await option())?.oauth, true);
+    const started = await tool("mail_account_imap_connect", { address: "grace@imap.test", ...servers }, grace);
+    assert.ok(!started.isError, started.content[0]?.text);
+    assert.equal(await finishAt((JSON.parse(started.content[0].text) as { authorizationUrl: string }).authorizationUrl, grace), "/#/mail/grace%40imap.test/inbox");
+    assert.deepEqual((await ok<{ accounts: { address: string; auth?: string }[] }>("mail.account.list", {}, grace)).accounts.map((account) => [account.address, account.auth]), [["grace@imap.test", "oauth"]]);
+    await control(stand, "deliver", { provider: "imap", to: "grace@imap.test", from: "carol@example.com", subject: "By token", text: "Read by OAUTHBEARER." });
+    const read = JSON.parse((await tool("mail_message_search", { mailbox: "grace@imap.test" }, grace)).content[0].text) as { messages: { subject: string }[] };
+    assert.deepEqual(read.messages.map((message) => message.subject), ["By token"]);
+    assert.equal((await ok<{ state: string }>("mail.message.send", { mailbox: "grace@imap.test", to: ["carol@example.com"], subject: "By XOAUTH2", text: "Hi" }, grace)).state, "submitted");
+    assert.ok(!JSON.stringify(await database.mail.bindings("default")).includes("access"));
+
+    // Microsoft 365's shared mailboxes found among those the administrators named, over HTTP and MCP.
+    await setting("mail.microsoft.sharedMailboxes", ["Team <team@contoso.test>", "board@contoso.test", "payroll@contoso.test"]);
+    assert.equal(await finishAt((await ok<{ authorizationUrl: string }>("mail.account.connect", { provider: "microsoft" }, ada)).authorizationUrl, ada), "/#/mail/ada%40contoso.test/inbox");
+    const found = await ok<{ mailboxes: { address: string; opened: boolean }[]; asked: number }>("mail.account.shared.find", { mailbox: "ada@contoso.test" }, ada);
+    assert.deepEqual([found.mailboxes.map((entry) => entry.address), found.asked], [["team@contoso.test", "board@contoso.test"], 3]);
+    await ok("mail.account.shared.add", { mailbox: "ada@contoso.test", address: "team@contoso.test" }, ada);
+    const overMcp = JSON.parse((await tool("mail_account_shared_find", { mailbox: "ada@contoso.test" }, ada)).content[0].text) as { mailboxes: { address: string; name?: string; opened: boolean }[] };
+    assert.deepEqual(overMcp.mailboxes[0], { address: "team@contoso.test", name: "Team", opened: true });
+
+    // A mailbox delegated in Gmail, through the organization's service account once Google says the delegation is accepted.
+    assert.equal(await finishAt((await ok<{ authorizationUrl: string }>("mail.account.connect", { provider: "gmail" }, ada)).authorizationUrl, ada), "/#/mail/ada%40gmail.test/inbox");
+    const before = await capability("mail.account.shared.add", { mailbox: "ada@gmail.test", address: "boss@gmail.test" }, ada);
+    assert.equal(before.body.code, "not_configured");
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    await control(stand, "service-account", { clientEmail: "mail@org.iam.gserviceaccount.test", publicKey: publicKey.export({ type: "spki", format: "pem" }) });
+    await setting("mail.google.serviceAccount", JSON.stringify({ type: "service_account", client_email: "mail@org.iam.gserviceaccount.test", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }));
+    assert.equal((await ok<{ account: { kind: string } }>("mail.account.shared.add", { mailbox: "ada@gmail.test", address: "boss@gmail.test" }, ada)).account.kind, "delegated");
+    const pending = await tool("mail_account_shared_add", { mailbox: "ada@gmail.test", address: "ceo@gmail.test" }, ada);
+    assert.ok(pending.isError);
+    assert.match(pending.content[0].text, /has not accepted yet/);
+    await control(stand, "deliver", { provider: "gmail", to: "boss@gmail.test", from: "client@example.com", subject: "Contract", text: "Please sign." });
+    const sent = JSON.parse((await tool("mail_message_send", { mailbox: "boss@gmail.test", to: ["client@example.com"], subject: "Signed", text: "Done." }, ada)).content[0].text) as { state: string };
+    assert.equal(sent.state, "submitted");
+    assert.deepEqual((await ok<{ mailboxes: { address: string; kind: string }[] }>("mail.mailbox.list", {}, ada)).mailboxes.map((mailbox) => [mailbox.address, mailbox.kind]),
+      [["ada@contoso.test", "personal"], ["team@contoso.test", "shared"], ["ada@gmail.test", "personal"], ["boss@gmail.test", "delegated"]]);
+    // Gmail's delegations are not found the way Microsoft's shared mailboxes are, and the service account's key is in no answer.
+    assert.equal((await capability("mail.account.shared.find", { mailbox: "ada@gmail.test" }, ada)).body.code, "unsupported");
+    const audit = await ok("admin.audit.list", {}, hedy);
+    assert.ok(!JSON.stringify(audit).includes("PRIVATE KEY") && !JSON.stringify(await ok("admin.setting.list", { scope: "organization" }, hedy)).includes("PRIVATE KEY"));
   });
 
   test(`${engine}: each outside mail provider says where it keeps the organization's mail, and its residency policy is checked before a mailbox is connected or mail sent there (G7, GLB-054)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {

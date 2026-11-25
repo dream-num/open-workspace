@@ -28,7 +28,8 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
  * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
  * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
- * (SECRETS), and the address Google and Microsoft send people back to after they signed in (OAUTH_CALLBACK). E4 adds
+ * (SECRETS), and the address Google, Microsoft and an IMAP server's sign-in service send people back to after they
+ * signed in (OAUTH_CALLBACK); Gmail's delegated mailboxes through the organization's service account. E4 adds
  * each recipient's delivery, messages as .eml files, cleaned HTML with remote pictures fetched by the workspace on
  * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
  * E2's second part adds drafts kept at the provider, labels, archive and the Trash, counts, and new mail told to an
@@ -58,7 +59,7 @@ export const mail: ServerModule = {
     region?.declareProviders("mail", (workspace) => regions.placements(workspace));
     const accounts = createAccounts({
       settings, repository, secrets: services.find(SECRETS), events, audit, origin, regions,
-      checkImap: (server, password) => imap!.check(server, password),
+      checkImap: (server, secret) => imap!.check(server, secret),
       probeShared: (workspace, access) => microsoft!.probe(workspace, access),
     });
     imap = imapProvider(accounts.credentials);
@@ -87,8 +88,8 @@ export const mail: ServerModule = {
     context.app.get<{ Querystring: { state?: string; code?: string; error?: string } }>(OAUTH_CALLBACK, {
       preHandler: context.allow("write"),
       schema: {
-        summary: "Come back from signing in at Google or Microsoft", tags: ["mail"],
-        description: "Where the organization's application at Google or Microsoft sends its person back with a code, or an error, and the state mail.account.connect gave. Finishes the connection as mail.account.finish does and goes on to Web Mail.",
+        summary: "Come back from signing in at Google, Microsoft or the IMAP servers' sign-in service", tags: ["mail"],
+        description: "Where the organization's application at Google, Microsoft or its IMAP servers' sign-in service sends its person back with a code, or an error, and the state mail.account.connect or mail.account.imap.connect gave. Finishes the connection as mail.account.finish does and goes on to Web Mail.",
         querystring: { type: "object", properties: { state: { type: "string", maxLength: 200 }, code: { type: "string", maxLength: 4000 }, error: { type: "string", maxLength: 200 } } },
       },
     }, async (request, reply) => {

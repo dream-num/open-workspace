@@ -30,7 +30,8 @@ const statusProperties: Record<string, JsonSchema> = {
   provider: { type: "string", enum: [...mailProviderKinds] }, abilities,
   connect: {
     type: "array", description: "Where the caller may connect a mailbox of their own (Gmail, Microsoft 365, IMAP with SMTP), each with why not where they cannot.",
-    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." } } },
+    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." },
+      oauth: { type: "boolean", description: "For imap: true where the organization set an OAuth application for its IMAP servers, so that mail.account.imap.connect signs in there instead of a password." } } },
   },
 };
 const mailbox: JsonSchema = {
@@ -74,9 +75,10 @@ const accountSchema: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "state", "createdAt"], description: "A mailbox the person connected. Never its credential.",
   properties: {
     address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailConnectKinds] },
-    kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Their own, or one the provider shares with them." },
+    kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Their own, one Microsoft 365 shares with them, or one delegated to them in Gmail." },
     state: { type: "string", enum: ["active", "reconnect"] }, reason: { type: "string", description: "Why it waits to be reconnected." },
-    via: { type: "string", description: "The person's own mailbox through which a shared one is reached." },
+    via: { type: "string", description: "The person's own mailbox through which a shared or delegated one is reached." },
+    auth: { type: "string", enum: ["password", "oauth"], description: "For IMAP: signed in to with a password for applications or an OAuth token." },
     imap: { type: "object", description: "The IMAP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     smtp: { type: "object", description: "The SMTP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     createdAt: { type: "integer", description: "When it was first connected, in milliseconds since 1970." },
@@ -232,7 +234,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.account.list",
-        description: "Lists the mailboxes the caller connected themselves at Gmail, Microsoft 365 or by IMAP and SMTP, and the ones Microsoft 365 shares with them that they opened: each with its address, provider, whether it works or waits to be reconnected and why, and its servers. Never a password or a token.",
+        description: "Lists the mailboxes the caller connected themselves at Gmail, Microsoft 365 or by IMAP and SMTP, the ones Microsoft 365 shares with them and the ones delegated to them in Gmail that they opened: each with its address, provider, whether it works or waits to be reconnected and why, and its servers with how they are signed in to. Never a password or a token.",
         input: empty, output: { type: "object", required: ["accounts"], properties: { accounts: { type: "array", items: accountSchema } } },
       },
       run: async (_input: Input, context: ExecutionContext) => ({ accounts: await accounts.list(context) }),
@@ -256,7 +258,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
       definition: {
         ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.finish",
         channels: ["http"], leftOut: { mcp: browserOnly, cli: browserOnly, automation: browserOnly },
-        description: "Finishes connecting a Gmail or Microsoft 365 mailbox when the provider sends its person back with a code and the state mail.account.connect gave: the code is exchanged for a grant, which is sealed, and the mailbox the provider names is bound to the caller, or reconnected. Called by the workspace's own callback address; answers the mailbox, and publishes mail.account.changed.",
+        description: "Finishes connecting a Gmail or Microsoft 365 mailbox, or one on an IMAP server by OAuth, when the provider sends its person back with a code and the state mail.account.connect or mail.account.imap.connect gave: the code is exchanged for a grant, which is sealed, and the mailbox the provider names is bound to the caller, or reconnected; for IMAP, the mailbox asked for once both of its servers took the token. Called by the workspace's own callback address; answers the mailbox, and publishes mail.account.changed.",
         input: { type: "object", additionalProperties: false, required: ["state"], properties: {
           state: { type: "string", minLength: 16, maxLength: 200, description: "The state the provider sent back." }, code: { type: "string", minLength: 1, maxLength: 4000, description: "The code it sent back." },
           error: { type: "string", maxLength: 200, description: "The error it sent back instead of a code." },
@@ -281,15 +283,49 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     },
     {
       definition: {
+        ...base, kind: "command", effect: "write", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.imap.connect",
+        channels: ["http", "mcp", "cli"], leftOut: { automation: "A flow has nobody to sign in at the IMAP servers' sign-in service: a person connects their mailbox in the browser." },
+        description: "Starts connecting a mailbox on an IMAP and SMTP server the organization allows by OAuth instead of a password (MAIL-007), or reconnecting one: where the organization set an OAuth application for its IMAP servers (mail.status.get says oauth for imap), answers the address the person opens in their browser, valid for ten minutes. After they sign in there, the workspace signs in to both servers with the token (OAUTHBEARER, RFC 7628, or XOAUTH2, whichever each offers) and only then keeps the grant sealed; mail.account.list then shows the mailbox. A server the organization does not allow is refused with forbidden; one that offers neither mechanism with precondition_failed.",
+        input: { type: "object", additionalProperties: false, required: ["address", "imap", "smtp"], properties: {
+          address: { ...address, description: "The mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+          user: { type: "string", maxLength: 320, description: "The user name both servers take with the token; the address when left out. Offered to the sign-in service as the account to sign in as." },
+          imap: serverSchema("The IMAP server."), smtp: serverSchema("The SMTP server."),
+        } },
+        output: { type: "object", required: ["provider", "authorizationUrl", "expiresAt"], properties: {
+          provider: { type: "string" }, authorizationUrl: { type: "string", description: "Where the person signs in, in their browser." }, expiresAt: { type: "integer", description: "Until when the sign-in may be finished." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.connectImap(context, input as never),
+    },
+    {
+      definition: {
         ...base, kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.account.shared.add",
-        description: "Opens a mailbox Microsoft 365 shares with the caller, through their own connected Microsoft 365 mailbox (MAIL-025): Microsoft is asked with their sign-in whether they may read it, and it is refused with forbidden where they may not. It then appears in the menu of mailboxes; whether they may send as it Microsoft decides at each send. Gmail's delegated mailboxes cannot be opened this way and are refused with unsupported. Answers the mailbox, and publishes mail.account.changed.",
+        description: "Opens a mailbox shared with or delegated to the caller, through their own connected mailbox (MAIL-025). At Microsoft 365, Microsoft is asked with their sign-in whether they may read it, and it is refused with forbidden where they may not; whether they may send as it Microsoft decides at each send. At Gmail, a mailbox its owner delegated to the caller's Gmail address in Gmail: the organization's Google service account with domain-wide delegation (mail.google.serviceAccount) is given a token for it, Google is asked whether the delegation is accepted, and it is refused with forbidden where it is not, or not_configured where the organization set no service account; the caller then reads, sends (with their own address as its Sender) and deletes there as Gmail lets delegates, and Google is asked again each hour. A mailbox by IMAP has none: unsupported. It then appears in the menu of mailboxes. Answers the mailbox, and publishes mail.account.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "address"], properties: {
-          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 mailbox, through which the shared one is reached." },
-          address: { ...address, description: "The shared mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
+          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 or Gmail mailbox, through which the shared or delegated one is reached." },
+          address: { ...address, description: "The shared or delegated mailbox's address." }, name: { type: "string", maxLength: 200, description: "Its name in the menu of mailboxes." },
         } },
         output: accountAnswer,
       },
       run: (input: Input, context: ExecutionContext) => accounts.addShared(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["read"] }, id: "mail.account.shared.find",
+        description: "Finds the shared mailboxes Microsoft 365 lets the caller open through their own connected Microsoft 365 mailbox (MAIL-025), so that they need not type an address. Microsoft Graph has no call that lists the mailboxes shared with a person, so each of the shared mailboxes the organization's administrators named (mail.microsoft.sharedMailboxes, the first 100) is asked about with the caller's own sign-in, and only those Microsoft lets them read are answered, each with whether it is in their menu already; open one with mail.account.shared.add. A Gmail mailbox is refused with unsupported: Gmail tells only the mailbox that delegates who its delegates are.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
+          mailbox: { ...mailboxField, description: "The caller's own connected Microsoft 365 mailbox, through which shared ones are reached." },
+        } },
+        output: { type: "object", required: ["mailbox", "mailboxes", "asked", "named"], properties: {
+          mailbox: { type: "string", description: "The caller's own mailbox they were looked for through." },
+          mailboxes: { type: "array", items: { type: "object", required: ["address", "opened"], properties: {
+            address: { type: "string" }, name: { type: "string", description: "Its name, as the administrators named it." }, opened: { type: "boolean", description: "Whether it is in the caller's menu of mailboxes already." },
+          } } },
+          asked: { type: "integer", description: "How many of the named shared mailboxes Microsoft was asked about." },
+          named: { type: "integer", description: "How many the organization's administrators named." },
+        } },
+      },
+      run: (input: Input, context: ExecutionContext) => accounts.findShared(context, input as never),
     },
     {
       definition: {

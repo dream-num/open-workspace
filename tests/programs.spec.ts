@@ -112,9 +112,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
-    // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP (E3); finishing a sign-in is the
-    // callback's alone. The fixture points Google's and Microsoft's addresses at the tests' stand-in.
-    "mail_account_list", "mail_account_connect", "mail_account_imap_add", "mail_account_shared_add", "mail_account_remove", "mailfixture_provider_point",
+    // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
+    // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
+    // fixture points Google's and Microsoft's addresses at the tests' stand-in.
+    "mail_account_list", "mail_account_connect", "mail_account_imap_add", "mail_account_imap_connect", "mail_account_shared_add", "mail_account_shared_find",
+    "mail_account_remove", "mailfixture_provider_point",
     // A message as an .eml, an attached one opened in place, remote pictures fetched by the workspace, each recipient's
     // delivery and who may open a sheet put in a message (E4); the Admin search of deliveries is administration.
     "mail_message_original_get", "mail_attachment_preview", "mail_remote_get", "mail_delivery_get", "mail_card_check",

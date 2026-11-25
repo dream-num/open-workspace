@@ -18,6 +18,7 @@ import { compareReleases, openPostgres, repositoryOf, withTransactionReads, type
 import { postgresFiles } from "./files.ts";
 import { postgresModels } from "./models.ts";
 import { postgresOrganization } from "./organization.ts";
+import { postgresRtc } from "./rtc.ts";
 import { postgresAudit, postgresOutbox, postgresTasks } from "./work.ts";
 
 /*
@@ -272,6 +273,11 @@ test("postgres: another store's transaction that read a part holds up that part'
 
 /* ---- Every lock when a transaction begins (decision 0068): parts are named, never reached unannounced ---- */
 
+const member = (workspace: string, user: string) => ({
+  workspace, conversation: "c1", user, role: "member", state: "active", firstPosition: 0, history: { mode: "all" },
+  addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1,
+}) as const;
+
 test("postgres: two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock", { timeout: 15_000 }, async () => {
   const { database } = await fresh();
   await withOther(database);
@@ -326,6 +332,32 @@ test("postgres: a statement that reaches an organization its transaction did not
   const lax = postgresChat(lenient);
   await lax.atomically("default", async (store) => { await store.putConversation(space("other", "c1")); });
   assert.equal((await lax.conversation("other", "c1"))?.id, "c1");
+});
+
+test("postgres: a call's transaction holds the organization's Chat from when it begins, and answers by the members it began with (3b)", { timeout: 15_000 }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const chat = postgresChat(database);
+  const rtc = postgresRtc(database);
+  for (const workspace of ["default", "other"]) await chat.putConversation(space(workspace, "c1"));
+  const held = gate();
+  const begun = gate();
+  // Admission to a call from a conversation reads its members in the call's transaction (rtc/server/call-service.ts).
+  const admit = rtc.atomically("default", async (store) => {
+    begun.open();
+    await held.opened;
+    return (await store.readRules(() => chat.memberships("default", "ada"))).map((entry) => entry.conversation);
+  });
+  await begun.opened;
+  // Ada joins after the call's transaction began and before it read: she waits for it, as a change of groups waits for a move (W15).
+  const joining = chat.atomically("default", (store) => store.putMember(member("default", "ada")));
+  assert.ok(await pending(joining), "a change of the organization's members waits for the call's transaction");
+  // Another organization's Chat goes on.
+  await chat.atomically("other", (store) => store.putMember(member("other", "ada")));
+  held.open();
+  assert.deepEqual(await admit, []);
+  await joining;
+  assert.deepEqual((await chat.memberships("default", "ada")).map((entry) => entry.conversation), ["c1"]);
 });
 
 test("postgres: a cursor over the outbox never steps past an event whose transaction has not ended", { timeout: 15_000 }, async () => {

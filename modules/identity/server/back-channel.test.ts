@@ -26,7 +26,7 @@ function signed(claims: Record<string, unknown>, options: { alg?: string; kid?: 
 const claims = (change: Record<string, unknown> = {}) => ({
   iss: ISSUER, aud: "workspace", iat: Math.floor(now / 1000), jti: randomUUID(), sub: "ada-at-company", sid: "s-1", events: { [LOGOUT_EVENT]: {} }, ...change,
 });
-const expected = (keys = published) => ({ issuer: ISSUER, audience: "workspace", now, keys: async () => keys, seen: seenTokens() });
+const expected = (keys = published) => ({ issuer: ISSUER, audience: "workspace", now, keys: async () => keys, seen: seenTokens(() => now) });
 
 test("a logout token signed by a published key, for this workspace, names whom to sign out", async () => {
   for (const alg of ["RS256", "PS256", "ES256"]) {

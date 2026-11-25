@@ -1,6 +1,6 @@
 # 0037 The live channel: a WebSocket server of the platform's own, events confirmed after commit by a transaction's turn, resumed from the outbox
 
-Date: 2026-11-22. Status: accepted with K2, for the owner to confirm on its pull request.
+Date: 2026-11-22. Status: accepted with K2, for the owner to confirm on its pull request; item 2 superseded by [decision 0067](0067-postgresql-locks-per-store.md), under which the outbox's readers wait behind what is still being published.
 
 ## Context
 

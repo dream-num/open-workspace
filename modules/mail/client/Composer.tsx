@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { describe } from "@open-workspace/client-core/apps";
+import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
-import { CircleAlert, FileSpreadsheet, Mail, Minus, Paperclip, Search, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, type Mailbox, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
+import { kindIcon } from "./cards";
 import type { Draft } from "./drafts";
 
 /*
@@ -15,27 +17,34 @@ import type { Draft } from "./drafts";
  * answer in time is tried again with the same send id, so it never goes twice (MAIL-021). Formatting, emoji and the
  * other tools of Gmail's bar are not offered: Web Mail sends text.
  *
- * E4: Insert a sheet from Drive puts it in as a card: the message carries only its title and link (MAIL-050), and the
- * composer says which recipients cannot open it, with Share to let them in through Drive. A message forwarded as an
+ * E4: Insert files using Drive puts a sheet, a document, a presentation or any other Drive file in as a card: the
+ * message carries only its title and link (MAIL-050, MAIL-051), and the composer says which recipients cannot open
+ * it, with Share to let them in through Drive. A message forwarded as an
  * attachment is listed as a file and sent whole (MAIL-040).
  */
 
-/** Drive's sheets the person may put in a message, newest first, found by name. */
-function SheetPicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
+/** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
+function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
   const t = useT();
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [query, setQuery] = useState("");
-  useEffect(() => { void listFiles().then((all) => setFiles(all.filter((file) => file.kind === "sheet" && !file.trashedAt).sort((left, right) => (right.savedAt ?? 0) - (left.savedAt ?? 0))), () => setFiles([])); }, []);
+  useEffect(() => {
+    void listFiles().then((all) => setFiles(all.filter((file) => !isContainer(file.kind) && !isTrashed(all, file))
+      .sort((left, right) => (right.savedAt ?? right.modifiedAt ?? 0) - (left.savedAt ?? left.modifiedAt ?? 0))), () => setFiles([]));
+  }, []);
   const shown = (files ?? []).filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertSheet")}>
-      <header><h2>{t("mail.compose.insertSheet")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
+    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertFiles")}>
+      <header><h2>{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
       <div className="ml-dialog-body">
-        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findSheet")} aria-label={t("mail.compose.findSheet")} onChange={(event) => setQuery(event.target.value)}/></label>
+        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
         {!files && <p role="status">{t("mail.web.loading")}</p>}
-        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noSheets")}</p>}
-        <ul className="ml-picker" aria-label={t("mail.compose.sheets")}>
-          {shown.map((file) => <li key={file.id}><button type="button" onClick={() => onPick(file)}><FileSpreadsheet size={20} aria-hidden="true"/><span>{file.name}</span></button></li>)}
+        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
+        <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
+          {shown.map((file) => {
+            const Icon = kindIcon(file.kind);
+            return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
+          })}
         </ul>
       </div>
     </section>
@@ -153,17 +162,18 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
             onClick={() => set({ messages: draft.messages!.filter((other) => other.id !== entry.id) })}><X size={16}/></button>
         </li>)}
       </ul> : null}
-      {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cards")}>
+      {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cardFiles")}>
         {cards.map((card) => {
           const check = checks[card.file];
           const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access" || recipient.access === "unknown") : [];
           const outside = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "outside") : [];
+          const Icon = kindIcon(card.kind);
           return <li key={card.file}>
-            <div className="ml-compose-card"><FileSpreadsheet size={20} aria-hidden="true"/><span className="ml-file-name">{card.name}</span>
+            <div className="ml-compose-card"><Icon size={20} aria-hidden="true" style={card.kind ? { color: describe(card.kind).color } : undefined}/><span className="ml-file-name">{card.name}</span>
               <button type="button" className="ml-round small" aria-label={t("mail.compose.removeCard", { name: card.name })} title={t("mail.compose.removeCard", { name: card.name })}
                 onClick={() => set({ cards: cards.filter((other) => other.file !== card.file) })}><X size={16}/></button></div>
             {typeof check === "string" && <p className="ml-why">{check}</p>}
-            {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpen", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
+            {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpenFile", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
             {outside.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.outside", { addresses: outside.map((recipient) => recipient.address).join(", ") })}</p>}
             {typeof check === "object" && check.share && (blocked.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
           </li>;
@@ -174,14 +184,14 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
         <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : "mail.compose.send")}</button>
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
         <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
-        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertSheet")} title={t("mail.compose.insertSheet")}><FileSpreadsheet size={20}/></button>
+        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
         <span className="ml-toolbar-gap"/>
         <button type="button" className="ml-round" onClick={() => onClose(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
       </footer>
     </form>}
-    {choosing && <SheetPicker onClose={() => setChoosing(false)} onPick={(file) => {
+    {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
       setChoosing(false);
-      if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name }] });
+      if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });
     }}/>}
     {sharing && <ShareDialog file={sharing.file} files={sharing.files} onClose={() => { setSharing(undefined); setChecks({}); set({ cards: [...cards] }); }}/>}
   </section>;

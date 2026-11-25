@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { describe } from "@open-workspace/client-core/apps";
 import { Cover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
-import { Download, FileSpreadsheet, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
+import { Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
 import type { MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
+import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
 
 /*
@@ -106,9 +108,13 @@ export function FileCard({ card }: { card: MailCard }) {
     </a>;
   }
   const name = file?.name ?? card.name ?? "";
-  return <a className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")}>
-    <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><FileSpreadsheet size={40}/></Cover> : <FileSpreadsheet size={40}/>}</span>
-    <span className="ml-card-name"><FileSpreadsheet size={16} aria-hidden="true"/><span>{name}</span></span>
+  // A sheet, a document, a presentation or any other Drive file: its cover where its app draws one, else its icon.
+  const kind = file?.kind ?? card.kind;
+  const Icon = kindIcon(kind);
+  const color = kind ? describe(kind).color : undefined;
+  return <a className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")} data-kind={kind}>
+    <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><Icon size={40} style={{ color }}/></Cover> : <Icon size={40} style={{ color }}/>}</span>
+    <span className="ml-card-name"><Icon size={16} aria-hidden="true" style={{ color }}/><span>{name}</span></span>
   </a>;
 }
 

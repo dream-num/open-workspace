@@ -98,7 +98,7 @@ const cardSchema: JsonSchema = {
   properties: {
     file: { type: "string", description: "The file's id in Drive." }, link: { type: "string", description: "The link in the message, which opens it in the workspace." },
     access: { type: "string", enum: ["open", "restricted"], description: "open when the caller may open it now; restricted, with nothing of the file, when not." },
-    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind, such as sheet." },
+    name: { type: "string", description: "Its current name, for a caller who may open it." }, kind: { type: "string", description: "Its kind: sheet, doc, slide, another app's kind, or upload for any other file (MAIL-051)." },
   },
 };
 const deliveryRecordSchema: JsonSchema = {

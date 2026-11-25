@@ -22,7 +22,7 @@ export interface Draft {
   /** E4: messages of the mailbox attached whole, as Forward as attachment does. */
   messages?: { id: string; subject: string }[];
   /** E4: workspace files put in as cards: only their title and link go out (MAIL-050). */
-  cards?: { file: string; name: string }[];
+  cards?: { file: string; name: string; kind?: string }[];
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;

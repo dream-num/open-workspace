@@ -53,6 +53,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     // A move's files checked against its source (EN1).
     "drive_move_verify",
+    // A person's unsaved changes kept beside a file after a conflict or a failed save (EN1).
+    "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).

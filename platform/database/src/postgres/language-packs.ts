@@ -23,5 +23,5 @@ export function postgresLanguagePacks(database: PostgresDatabase): LanguagePackR
     async add(on, workspace, pack) {
       await on.query(`INSERT INTO language_packs (${packColumns}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, packValues(workspace, pack));
     },
-  });
+  }, { lock: "language-packs" });
 }

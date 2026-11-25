@@ -60,6 +60,9 @@ export interface ParsedMessage {
   headers: Map<string, string[]>;
   header(name: string): string | undefined;
   text: string;
+  /** E4: the HTML part as it is, for the service to clean (html.ts); the text above is taken from it when there is no text part. */
+  html?: string;
+  /** Its files; a picture its HTML shows by Content-ID is `inline` and carries its `cid`. */
   attachments: (MailAttachment & { part: string; bytes: Uint8Array })[];
 }
 
@@ -158,8 +161,14 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
     }
     const name = disposition.params.get("filename") ?? type.params.get("name");
     const decoded = decodeBody(partBody, partHeaders.get("content-transfer-encoding")?.[0]);
-    if (disposition.value === "attachment" || (name && !type.value.startsWith("text/"))) {
-      attachments.push({ part: path || "1", blobId: path || "1", name: name ?? "attachment", type: type.value || "application/octet-stream", size: decoded.byteLength, bytes: new Uint8Array(decoded) });
+    const cid = partHeaders.get("content-id")?.[0]?.trim().replace(/^<|>$/g, "");
+    // A part that is not text is a file: a picture the HTML shows by its Content-ID, or one attached (E4).
+    if (disposition.value === "attachment" || (name && !type.value.startsWith("text/")) || (type.value && !type.value.startsWith("text/"))) {
+      const inline = disposition.value !== "attachment" && Boolean(cid);
+      attachments.push({
+        part: path || "1", blobId: path || "1", name: name ?? (type.value === "message/rfc822" ? "message.eml" : "attachment"), type: type.value || "application/octet-stream",
+        size: decoded.byteLength, bytes: new Uint8Array(decoded), ...(cid ? { cid } : {}), ...(inline ? { inline: true } : {}),
+      });
       return;
     }
     if (type.value === "text/html") htmls.push(decodeCharset(decoded, type.params.get("charset")));
@@ -167,7 +176,7 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
   };
   walk(headers, body, "");
   const text = texts.length ? texts.join("\n").replace(/\r\n/g, "\n").trim() : htmls.length ? textOfHtml(htmls.join("\n")) : "";
-  return { headers, header: (name) => headers.get(name.toLowerCase())?.[0], text, attachments };
+  return { headers, header: (name) => headers.get(name.toLowerCase())?.[0], text, ...(htmls.length ? { html: htmls.join("\n") } : {}), attachments };
 }
 
 /** The addresses of a header such as To, in lower case: `Name <a@b>` and bare `a@b` alike. */

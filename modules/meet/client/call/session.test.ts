@@ -355,3 +355,85 @@ test("what the device's own engine cannot use is said, closed at the server, and
   await listener.publish("microphone", track("local-mic"));
   assert.deepEqual(Object.keys(listener.state().local), ["microphone"]);
 });
+
+test("a device whose network changed restarts ICE in place with fresh TURN credentials, and sets up anew only when that fails (RTC-033, RTC-034, RAT-17)", async () => {
+  const server = call([producer("mic", "microphone")]);
+  const { device, did } = deviceOf();
+  /** By transport: what its peer connection says of itself, as a browser's does. */
+  const say = new Map<string, Required<Pick<import("./session.ts").TransportHandlers, "failed" | "disconnected" | "connected">>>();
+  const restarted: string[] = [];
+  let restartFails = false;
+  const restartable: MediaDevice = {
+    ...device,
+    recvTransport(description, handlers) {
+      say.set(description.id, handlers as never);
+      return { ...device.recvTransport(description, handlers), async restartIce(iceParameters, iceServers) {
+        if (restartFails) throw new Error("The peer connection could not restart.");
+        restarted.push(`${description.id} ${String(iceParameters.usernameFragment)} ${iceServers?.[0]?.username ?? "-"}`);
+      } };
+    },
+    sendTransport(description, handlers) {
+      say.set(description.id, handlers as never);
+      return { ...device.sendTransport(description, handlers), async restartIce(iceParameters) { restarted.push(`${description.id} ${String(iceParameters.usernameFragment)}`); } };
+    },
+  };
+  const restartIce = server.signaling;
+  // The server answers a restart with new ICE parameters and a TURN credential made now.
+  server.signaling = (options) => {
+    const channel = restartIce(options);
+    const ask = channel.request.bind(channel);
+    channel.request = (async (method: string, payload: Record<string, unknown>) => {
+      if (method !== "transport.restartIce") return ask(method as never, payload as never);
+      await ask(method as never, payload as never);
+      return { iceParameters: { usernameFragment: "fresh-" + payload.transport }, iceServers: [{ urls: ["turn:turn.test?transport=tcp"], username: "9999999999:ada-desk", credential: "c" }] };
+    }) as typeof channel.request;
+    return channel;
+  };
+  const media = start(server, { device: restartable, iceWaits: { restart: 50, disconnected: 20 } });
+  await settled();
+  await media.publish("microphone", track("local-mic"));
+  const opened = server.opened.length, before = server.asked.length;
+
+  // The network changes: the receiving connection fails. ICE is restarted on the same transport; nothing is set up anew.
+  say.get("recv-1")!.failed();
+  assert.equal(media.state().phase, "reconnecting");
+  await settled();
+  assert.deepEqual(server.asked.slice(before), ["transport.restartIce"]);
+  assert.deepEqual(restarted, ["recv-1 fresh-recv-1 9999999999:ada-desk"], "the device takes the new parameters and the fresh credential");
+  say.get("recv-1")!.connected();
+  assert.equal(media.state().phase, "live");
+  assert.equal(server.opened.length, opened, "no new session, no new grant");
+  assert.deepEqual([media.state().remote.map((entry) => !!entry.track), Object.keys(media.state().local)], [[true], ["microphone"]], "what was received and sent goes on");
+
+  // A connection that is only disconnected for a moment is left alone; one that stays so is restarted.
+  say.get("send-2")!.disconnected();
+  say.get("send-2")!.connected();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(restarted.length, 1);
+  say.get("send-2")!.disconnected();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await settled();
+  assert.deepEqual(restarted.at(-1), "send-2 fresh-send-2");
+  say.get("send-2")!.connected();
+  assert.equal(media.state().phase, "live");
+
+  // A restart that does not bring the connection back within its wait gives way to setting everything up anew.
+  server.state.own.transports = [];
+  say.get("recv-1")!.failed();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  await settled();
+  assert.equal(server.opened.length, opened + 1, "joined again, once");
+  assert.deepEqual(server.opened.at(-1), { grant: "grant-2" });
+  assert.ok(did.includes("close recv-1"));
+  assert.equal(media.state().phase, "live");
+
+  // A device whose engine cannot restart ICE sets up anew at once.
+  restartFails = true;
+  const recvNow = [...say.keys()].filter((id) => id.startsWith("recv")).at(-1)!;
+  server.state.own.transports = [];
+  say.get(recvNow)!.failed();
+  await settled();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
+  assert.equal(server.opened.length, opened + 2);
+});

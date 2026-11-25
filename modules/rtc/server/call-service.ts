@@ -54,12 +54,27 @@ export interface RtcCallService extends Calls {
    */
   unstop(ctx: ExecutionContext, id: string, kind: "audio" | "video" | "screen"): Promise<void>;
   sweep(): Promise<void>;
+  /**
+   * The endpoints of a call whose media may go on now (R4; RTC-022, RTC-025): asked again of the call's origin and,
+   * where the organization module is installed, of the person's membership, as the media lease is renewed. Whoever
+   * the origin no longer admits, or who is no longer an active member, is removed from the call here, so that a
+   * revocation whose notice was lost still reaches the media.
+   */
+  authorize(workspace: string, id: string): Promise<string[]>;
+  /**
+   * A device's signaling connection dropped without its leaving (RTC-034): it is `reconnecting` and keeps its place
+   * for the grace period. Nothing is done when a newer connection of the device took over meanwhile.
+   */
+  dropped(workspace: string, id: string, endpoint: string, connectionEpoch: number): Promise<void>;
+  /** Devices that stayed away longer than the grace period leave the call, as leaving would (RTC-034). */
+  expireReconnecting(workspace: string, id: string, graceMs: number): Promise<number>;
 }
 /** What a join answers once its media is ready: the grant and the way to signaling (media.ts). */
 export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise<JoinAnswer>;
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
-  events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer): RtcCallService {
+  events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
+  options: { membership?: boolean } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
@@ -94,6 +109,24 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   async function closeInvitation(store: RtcRepository, ctx: ExecutionContext, i: InvitationRecord, state: "accepted" | "declined" | "expired" | "cancelled", endpoint?: string) {
     await store.putInvitation({ ...i, state, answeredAt: now(), revision: i.revision + 1, ...(endpoint && { answeredEndpoint: endpoint }) });
     await emit(ctx, state === "accepted" || state === "declined" ? "rtc.invitation.answered" : "rtc.invitation.closed", i.call, { invitee: i.invitee, state, ...(endpoint && { endpoint }) });
+  }
+  const systemContext = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "page", requestId: randomUUID() });
+  /** One endpoint leaves, and its participant with it when it was their last; a direct call ends with them. */
+  async function endpointLeaves(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, e: EndpointRecord, reason: string) {
+    const at = now();
+    await store.putEndpoint({ ...e, state: "left", leftAt: at });
+    await emit(ctx, "rtc.endpoint.changed", c.id, { participant: e.participant, endpoint: e.id, state: "left", reason });
+    const p = await store.participant(c.workspace, e.participant);
+    const others = (await store.endpoints(c.workspace, c.id)).filter(other => other.participant === e.participant && other.id !== e.id && live(other));
+    if (p && !others.length && p.admission === "admitted") {
+      await store.putParticipant({ ...p, admission: "left", leftAt: at, revision: p.revision + 1 });
+      await emit(ctx, "rtc.participant.left", c.id, { participant: p.id, user: p.user });
+      if (c.mode === "direct" || (c.policy.endsWithStarter && p.user === c.createdBy)) return finish(store, ctx, c, "left");
+    }
+    const changed = { ...c, revision: c.revision + 1 };
+    await trackEmptyRoom(store, changed);
+    await store.putCall(changed);
+    return changed;
   }
   async function finish(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, reason: string) {
     if (callOver(c.state)) return c;
@@ -173,6 +206,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         await store.putEndpoint({ ...seat, mode: "listen", connectionEpoch: seat.connectionEpoch + 1 });
       }
     }
+    if (endpoint?.state === "reconnecting") await emit(ctx, "rtc.endpoint.changed", c.id, { participant: p.id, endpoint: endpoint.id, state: "connected", reason: "returned" });
     if (endpoint) endpoint = { ...endpoint, mode, state: "connected", seenAt: at, connectionEpoch: endpoint.connectionEpoch + 1 };
     else endpoint = { id: randomUUID(), workspace: c.workspace, call: c.id, participant: p.id, user: ctx.actor.id,
       deviceRef: randomUUID(), clientKind: options.clientKind ?? "page", mode, state: "connected", createdAt: at, seenAt: at, connectionEpoch: 1, protocolVersion: 1 };
@@ -443,6 +477,49 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         }
       });
     },
+    authorize: (workspace, id) => repository.atomically(async store => {
+      const c = await store.call(workspace, id);
+      if (!c || callOver(c.state)) return [];
+      const ctx = systemContext(workspace);
+      const endpoints = await store.endpoints(workspace, id);
+      const keep = new Set<string>();
+      let removed = false;
+      for (const p of await store.participants(workspace, id)) {
+        if (p.admission !== "admitted") continue;
+        const member = await store.readRules(async () => (await directory.of(p.user)).find(w => w.id === workspace));
+        const decision = options.membership && !member ? undefined : await participantDecision(store, ctx, c, p);
+        if (decision && decision.outcome !== "deny") { keep.add(p.id); continue; }
+        // The notice of this change never came, or came to nobody: the lease's look finds it all the same (RAT-11).
+        removed = true;
+        await store.putParticipant({ ...p, admission: "removed", revision: p.revision + 1 });
+        for (const e of endpoints.filter(e => e.participant === p.id && live(e))) await store.putEndpoint({ ...e, state: "left", leftAt: now() });
+        await emit(ctx, "rtc.participant.removed", id, { participant: p.id, user: p.user });
+      }
+      if (removed) {
+        const changed = { ...c, policyRevision: c.policyRevision + 1, revision: c.revision + 1 };
+        await trackEmptyRoom(store, changed);
+        await store.putCall(changed);
+      }
+      return endpoints.filter(e => live(e) && keep.has(e.participant)).map(e => e.id);
+    }),
+    dropped: (workspace, id, endpointId, connectionEpoch) => repository.atomically(async store => {
+      const c = await store.call(workspace, id), e = await store.endpoint(workspace, endpointId);
+      if (!c || callOver(c.state) || !e || e.call !== id || e.state !== "connected" || e.connectionEpoch !== connectionEpoch) return;
+      await store.putEndpoint({ ...e, state: "reconnecting", seenAt: now() });
+      await store.putCall({ ...c, revision: c.revision + 1 });
+      await emit(systemContext(workspace), "rtc.endpoint.changed", id, { participant: e.participant, endpoint: e.id, state: "reconnecting", reason: "connection_lost" });
+    }),
+    expireReconnecting: (workspace, id, graceMs) => repository.atomically(async store => {
+      let c = await store.call(workspace, id);
+      if (!c || callOver(c.state)) return 0;
+      let gone = 0;
+      for (const e of await store.endpoints(workspace, id)) {
+        if (e.state !== "reconnecting" || e.seenAt > now() - graceMs || callOver(c.state)) continue;
+        c = await endpointLeaves(store, systemContext(workspace), c, e, "grace_ended");
+        gone++;
+      }
+      return gone;
+    }),
     authority: {
       membership: (workspace, id, user, context) => repository.atomically(async store => {
         const c = await store.call(workspace, id);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MailRepository, MailSendRecord } from "./repository.ts";
+import type { MailDeliveryRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
 
 /* What every store of Mail's records does, run against each (memory here, both databases in platform/database). */
 
@@ -91,5 +91,45 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.takeSignIn("h1"), undefined);
     assert.deepEqual((await store.expiredSignIns(500)).map((entry) => entry.id), ["h2"]);
     assert.equal(await store.takeSignIn("h2"), undefined);
+  });
+
+  test(`${name}: a send's delivery records are kept per recipient, found with their send, and forgotten with it`, async () => {
+    const store = await make();
+    await store.addSend(send("s1", { createdAt: 1_000, messageId: "m1@openworkspace.test" }));
+    await store.addSend(send("s2", { createdAt: 2_000, mailbox: "bob@openworkspace.test", from: "bob@openworkspace.test", messageId: "m2@openworkspace.test" }));
+    await store.addSend(send("s3", { createdAt: 3_000, messageId: "m3@openworkspace.test" }));
+    await store.addSend(send("s4", { createdAt: 4_000, workspace: "other", messageId: "m4@openworkspace.test" }));
+    const record = (sendId: string, recipient: string, change: Partial<MailDeliveryRecord> = {}): MailDeliveryRecord => ({
+      workspace: "default", send: sendId, recipient, status: "delivered", attempts: 1, firstAt: 1_100, updatedAt: 1_100, ...change,
+    });
+    await store.putDelivery(record("s1", "bob@openworkspace.test"));
+    await store.putDelivery(record("s1", "defer@openworkspace.test", { status: "retrying", reason: "451 4.3.0 Try again later" }));
+    await store.putDelivery(record("s2", "carol@example.com", { status: "bounced", reason: "550 5.1.1 No such user" }));
+    await store.putDelivery(record("s4", "bob@openworkspace.test", { workspace: "other" }));
+    // s3 has no records: a send whose provider says nothing of delivery is not among them.
+    assert.deepEqual(await store.deliveries("default", "s1"), [record("s1", "bob@openworkspace.test"), record("s1", "defer@openworkspace.test", { status: "retrying", reason: "451 4.3.0 Try again later" })]);
+    // Changed, it keeps when it was first seen and loses a reason it no longer has.
+    await store.putDelivery(record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, firstAt: 9_999, updatedAt: 1_500 }));
+    assert.deepEqual((await store.deliveries("default", "s1"))[1], record("s1", "defer@openworkspace.test", { status: "delivered", attempts: 2, updatedAt: 1_500 }));
+
+    const ids = async (search: Partial<MailDeliverySearch>) => (await store.searchDeliveries("default", { limit: 10, ...search })).map((entry) => entry.id);
+    assert.deepEqual(await ids({}), ["s2", "s1"]);
+    assert.deepEqual(await ids({ from: "BOB@" }), ["s2"]);
+    assert.deepEqual(await ids({ recipient: "defer" }), ["s1"]);
+    assert.deepEqual(await ids({ recipient: "100%_" }), []);
+    assert.deepEqual(await ids({ messageId: "m2@openworkspace.test" }), ["s2"]);
+    assert.deepEqual(await ids({ after: 1_500, before: 2_500 }), ["s2"]);
+    assert.deepEqual(await ids({ mailboxes: ["alice@openworkspace.test"] }), ["s1"]);
+    assert.deepEqual(await ids({ limit: 1 }), ["s2"]);
+    assert.equal((await store.sendByMessageId("default", "alice@openworkspace.test", "m3@openworkspace.test"))?.id, "s3");
+    assert.equal(await store.sendByMessageId("default", "bob@openworkspace.test", "m3@openworkspace.test"), undefined);
+
+    // Kept as long as the administrators set: what is older goes with its records, another organization's stays.
+    assert.equal(await store.pruneSends("default", 2_500), 2);
+    assert.equal(await store.send("default", "s1"), undefined);
+    assert.deepEqual(await store.deliveries("default", "s1"), []);
+    assert.deepEqual(await ids({}), []);
+    assert.ok(await store.send("default", "s3"));
+    assert.equal((await store.deliveries("other", "s4")).length, 1);
   });
 }

@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
+  DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailProviderState, MailSearch, MailSummary, MailThread,
   OutgoingMessage, RecipientOutcome, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import { textOfHtml } from "../text.ts";
@@ -51,14 +51,31 @@ type Fetch = typeof fetch;
 const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "preview", "keywords", "hasAttachment"];
 const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues"];
 interface JmapAddress { email: string; name?: string | null }
-interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number }
+interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null }
 interface JmapEmail {
   id: string; threadId?: string; messageId?: string[] | null; from?: JmapAddress[] | null; to?: JmapAddress[] | null; cc?: JmapAddress[] | null; bcc?: JmapAddress[] | null;
   replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
-  inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; attachments?: JmapPart[];
+  inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; htmlBody?: JmapPart[]; attachments?: JmapPart[];
   bodyValues?: Record<string, { value: string }>;
 }
 const emails = (list: JmapAddress[] | null | undefined) => (list ?? []).map((entry) => entry.email.toLowerCase());
+const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).toLowerCase();
+/** One recipient's delivery as a JMAP submission reports it (RFC 8621, section 7). */
+interface JmapDelivery { smtpReply?: string; delivered?: "queued" | "yes" | "no" | "unknown"; displayed?: string }
+/**
+ * MAIL-030's state of a recipient from a submission's delivery status: a permanent refusal or `no` bounced, a temporary
+ * one retrying, `queued` waiting, `yes` delivered to a mailbox of the instance itself or accepted by the receiving server.
+ */
+export function deliveryOf(entry: JmapDelivery | undefined, local: boolean): { status: DeliveryStatus; reason?: string } | undefined {
+  if (!entry) return undefined;
+  const reply = entry.smtpReply?.trim();
+  if (entry.delivered === "no" || reply?.startsWith("5")) return { status: "bounced", ...(reply ? { reason: reply } : {}) };
+  if (reply?.startsWith("4")) return { status: "retrying", reason: reply };
+  if (entry.delivered === "queued") return { status: "queued" };
+  if (entry.delivered === "yes") return { status: local ? "delivered" : "accepted" };
+  return { status: "accepted" };
+}
+
 /** A Message-ID as JMAP keeps it: without its angle brackets. */
 const bareId = (messageId: string) => messageId.trim().replace(/^<|>$/g, "");
 
@@ -164,10 +181,16 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const value = part.partId ? email.bodyValues?.[part.partId]?.value ?? "" : "";
       return part.type === "text/html" ? textOfHtml(value) : value;
     }).join("\n");
+    // E4: the HTML as it is, which the service cleans before it leaves the server (MAIL-060).
+    const html = (email.htmlBody ?? []).filter((part) => part.type === "text/html" && part.partId).map((part) => email.bodyValues?.[part.partId!]?.value ?? "").join("\n");
     const known = new Set<MailFolder>(["inbox", "sent", "drafts"]);
     return {
       ...summary(email), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
-      attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({ blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0 })),
+      attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({
+        blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0,
+        ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
+      })),
+      ...(html ? { html } : {}),
       inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
       folders: Object.keys(email.mailboxIds ?? {}).map(roleOf).filter((role): role is MailFolder => known.has(role as MailFolder)),
     };
@@ -199,6 +222,24 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     }, "c"]]);
     const copied = result(responses, "c", "Email/copy") as { notCreated?: Record<string, { type: string; description?: string }> };
     if (copied.notCreated?.copy) throw unavailable(`The mail server would not keep the message in the shared mailbox's sent mail: ${copied.notCreated.copy.description ?? copied.notCreated.copy.type}.`);
+  }
+
+  /** The domains the instance delivers to itself, for telling "delivered" from "accepted" (MAIL-030). */
+  async function localDomains() {
+    try { return new Set((result(await admin([["x:Domain/get", { ids: null, properties: ["name"] }, "d"]]), "d").list as { name: string }[]).map((domain) => domain.name.toLowerCase())); } catch { return new Set<string>(); }
+  }
+  /** The submission that sent a message of the account, with its delivery status, where the instance still keeps it. */
+  async function submissionOf(where: Reached, emailId: string | undefined) {
+    if (!emailId) return undefined;
+    try {
+      const responses = await jmap(where, [
+        ["EmailSubmission/query", { accountId: where.own, filter: { emailIds: [emailId] }, limit: 1 }, "q"],
+        ["EmailSubmission/get", { accountId: where.own, "#ids": { resultOf: "q", name: "EmailSubmission/query", path: "/ids" } }, "g"],
+      ], [MAIL, SUBMISSION]);
+      return (result(responses, "g", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+    } catch {
+      return undefined;
+    }
   }
 
   /** Management, as the instance's administrator. */
@@ -256,7 +297,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!threadId) return undefined;
       const responses = await jmap(where, [
         ["Thread/get", { accountId: where.accountId, ids: [threadId] }, "t"],
-        ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "t", name: "Thread/get", path: "/list/*/emailIds" }, properties: FULL, fetchTextBodyValues: true }, "g"],
+        ["Email/get", { accountId: where.accountId, "#ids": { resultOf: "t", name: "Thread/get", path: "/list/*/emailIds" }, properties: FULL, fetchTextBodyValues: true, fetchHTMLBodyValues: true }, "g"],
       ]);
       const { roleOf } = await folders(where);
       const messages = (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => message(email, roleOf)).sort((left, right) => left.receivedAt - right.receivedAt);
@@ -295,8 +336,16 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         const submitted = filed[0] ?? mine.find((email) => !email.draft);
         if (submitted) {
           // The first attempt went out; a copy still in the member's account is filed where the shared mailbox keeps it.
+          const first = await submissionOf(own, mine.find((email) => !email.draft)?.id);
           if (shared && !filed.length) await fileInShared(where, submitted.id);
-          return { send: message.send, messageId: message.messageId, state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })), found: true };
+          const local = await localDomains();
+          return {
+            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), state: "submitted", found: true,
+            recipients: recipients.map((address) => {
+              const delivery = deliveryOf(first?.deliveryStatus?.[address], local.has(domainOf(address)));
+              return { address, state: "accepted" as const, ...(first?.deliveryStatus?.[address]?.smtpReply ? { reply: first.deliveryStatus[address].smtpReply } : {}), ...(delivery ? { status: delivery.status } : {}) };
+            }),
+          };
         }
         const unsent = mine.filter((email) => email.draft).map((email) => email.id);
         if (unsent.length) await jmap(own, [["Email/set", { accountId: where.own, destroy: unsent }, "d"]]);
@@ -336,22 +385,49 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const draft = result(responses, "e", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
       if (draft.notCreated?.draft) throw unavailable(`The mail server would not keep the message: ${draft.notCreated.draft.description ?? draft.notCreated.draft.type}.`);
       const submitted = result(responses, "s", "EmailSubmission/set") as {
-        created?: Record<string, { id: string; deliveryStatus?: Record<string, { smtpReply: string }> }>;
+        created?: Record<string, { id: string; deliveryStatus?: Record<string, JmapDelivery> }>;
         notCreated?: Record<string, { type: string; description?: string }>;
       };
       const created = submitted.created?.submission;
       if (created && shared && draft.created?.draft) await fileInShared(where, draft.created.draft.id);
+      const local = await localDomains();
       const outcomes: RecipientOutcome[] = recipients.map((recipient) => {
-        if (!created) return { address: recipient, state: "refused", reply: submitted.notCreated?.submission?.description ?? submitted.notCreated?.submission?.type };
+        if (!created) {
+          const reply = submitted.notCreated?.submission?.description ?? submitted.notCreated?.submission?.type;
+          return { address: recipient, state: "refused", ...(reply ? { reply } : {}), status: "bounced" };
+        }
         const reply = created.deliveryStatus?.[recipient]?.smtpReply;
-        // No answer for a recipient means the instance took the submission without saying more: it was accepted.
-        return { address: recipient, state: !reply || reply.startsWith("2") ? "accepted" : "refused", ...(reply ? { reply } : {}) };
+        const delivery = deliveryOf(created.deliveryStatus?.[recipient], local.has(domainOf(recipient)));
+        // No answer for a recipient means the instance took the submission without saying more: it was accepted. A
+        // temporary refusal stays in the instance's queue: taken, and retried (E4).
+        return { address: recipient, state: !reply || reply.startsWith("2") || reply.startsWith("4") ? "accepted" : "refused", ...(reply ? { reply } : {}), ...(delivery ? { status: delivery.status } : {}) };
       });
       const accepted = outcomes.filter((outcome) => outcome.state === "accepted").length;
       return {
         send: message.send, messageId: message.messageId, ...(created ? { submission: created.id } : {}),
         state: accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused", recipients: outcomes,
       };
+    },
+    /**
+     * Each recipient's delivery of a submission now (E4; RFC 8621, section 7): the instance updates a submission's
+     * delivery status as its queue works. Nothing when the instance no longer keeps the submission.
+     */
+    async delivery(access: MailboxAccess, submission: string): Promise<{ recipient: string; status: DeliveryStatus; reason?: string }[] | undefined> {
+      const where = await reach(access);
+      const own = { ...where, accountId: where.own };
+      const found = (result(await jmap(own, [["EmailSubmission/get", { accountId: where.own, ids: [submission] }, "g"]], [MAIL, SUBMISSION]), "g").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[])[0];
+      if (!found?.deliveryStatus) return undefined;
+      const local = await localDomains();
+      return Object.entries(found.deliveryStatus).map(([recipient, entry]) => ({ recipient: recipient.toLowerCase(), ...deliveryOf(entry, local.has(domainOf(recipient)))! }));
+    },
+    /** The message as it is, RFC 5322 (MAIL-040): the blob JMAP names the whole message by. */
+    async original(access: MailboxAccess, id: string): Promise<Uint8Array | undefined> {
+      const where = await reach(access);
+      const found = (result(await jmap(where, [["Email/get", { accountId: where.accountId, ids: [id], properties: ["id", "blobId", "subject"] }, "e"]]), "e").list as { id: string; blobId?: string }[])[0];
+      if (!found?.blobId) return undefined;
+      const response = await http(fill(where.session.downloadUrl, { accountId: where.accountId, blobId: found.blobId, name: "message.eml", type: "message/rfc822" }), as(where.login));
+      if (!response.ok) throw unavailable(`The mail server did not give the message (${response.status}).`);
+      return new Uint8Array(await response.arrayBuffer());
     },
     /** Whether the instance holds a person's mailbox at this address. */
     async hasMailbox(address: string) {
@@ -434,5 +510,11 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
     async setSharedMember(workspace, shared, member, belongs) { return (await client(workspace)).setSharedMember(shared, member, belongs); },
     async removeShared(workspace, address) { return (await client(workspace)).removeShared(address); },
     async hasMailbox(workspace, address) { return (await client(workspace)).hasMailbox(address); },
+    async original(workspace, mailbox, id) {
+      const found = await (await client(workspace)).original(mailbox, id);
+      if (!found) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${id}.`);
+      return found;
+    },
+    async delivery(workspace, mailbox, submission) { return (await client(workspace)).delivery(mailbox, submission); },
   };
 }

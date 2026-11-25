@@ -3,10 +3,15 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
+  type DeliveryRecord, type DeliveryStatus, type MailCard, type MailCardCheck, type MailDelivery, type MailPreview,
 } from "@open-workspace/mail-contracts";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { cleanHtml, fillPictures } from "./html.ts";
+import { addressesOf, parseMessage } from "./mime.ts";
+import { remoteFetcher, type RemoteFetch } from "./remote.ts";
 import { reconnectError, type MailAccounts } from "./accounts.ts";
 import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
@@ -14,7 +19,7 @@ import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
-import type { MailRepository, MailSendRecord } from "./repository.ts";
+import type { MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
 import type { MailSettings } from "./settings.ts";
 
 /*
@@ -43,6 +48,8 @@ export interface SendInput {
   subject?: string;
   text?: string;
   attachments?: { name: string; type?: string; content: string }[];
+  /** E4: messages of the same mailbox to attach whole, each as an .eml file (MAIL-040). */
+  messages?: string[];
 }
 export interface ReplyInput extends SendInput { message: string; all?: boolean }
 export interface ForwardInput extends SendInput { message: string }
@@ -50,6 +57,21 @@ export interface ForwardInput extends SendInput { message: string }
 const normalized = (list: string[] | undefined) => [...new Set((list ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean))];
 const prefixed = (prefix: string, subject: string) => new RegExp(`^${prefix}:`, "i").test(subject.trim()) ? subject.trim() : `${prefix}: ${subject.trim()}`;
 const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
+const DAY = 24 * 60 * 60 * 1000;
+/** HTML larger than this is not cleaned and shown: the message's text is, as a mail program shows a message too large. */
+const HTML_LIMIT = 2 * 1024 * 1024;
+/** How many of a message's remote pictures are fetched on one request, and how much they may weigh together. */
+const REMOTE_PICTURES = 50;
+const REMOTE_TOTAL = 20 * 1024 * 1024;
+/** How many sends of an Admin search ask the mail server again for deliveries still under way. */
+const REFRESHED = 20;
+/** A file name for a message: its subject without what file systems refuse, and .eml. */
+export const emlName = (subject: string) => `${subject.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "message"}.eml`;
+/** Whether a file is a whole message the workspace reads: an .eml, by its type or its name (MAIL-040). */
+const isEml = (file: MailAttachment) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
+/** Outlook's own format, an OLE compound file, which the workspace passes on as it is and does not read. */
+const isMsg = (file: MailAttachment) => file.type.toLowerCase() === "application/vnd.ms-outlook" || /\.msg$/i.test(file.name);
+const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 
 export function createMail(deps: {
   settings: MailSettings;
@@ -64,10 +86,17 @@ export function createMail(deps: {
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; name: string }[]>;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** E4: Drive, for the cards of the files a message links to and whether recipients may open them (MAIL-050). */
+  documents?: Documents;
+  /** E4: the workspace's own address, which a card's link starts with. */
+  origin?: () => string | undefined;
+  /** E4: how the workspace fetches a remote picture a reader asked for (MAIL-060); tests give their own. */
+  fetchRemote?: RemoteFetch;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const fetchRemote = deps.fetchRemote ?? remoteFetcher();
 
   /** Why a provider cannot do something, as each declares it (COM-08). */
   const REASONS: Partial<Record<MailProviderKind, Partial<Record<string, string>>>> = { gmail: gmailReasons, microsoft: microsoftReasons, imap: imapReasons };
@@ -272,6 +301,12 @@ export function createMail(deps: {
     await deps.events?.publish(context, "mail.message.sent", {
       mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind === "shared",
     }, { subject: from });
+    // E4: what the mail server said of each recipient, where it says anything (MAIL-030, MAIL-032).
+    if (providerFor(target.mailbox.provider).abilities.deliveryStatus) {
+      const reported = reportedOf(outcome);
+      if (reported.length) await recordDelivery(context, record, reported);
+    }
+    await prune(context.workspace);
     if (target.mailbox.kind === "shared") {
       // MAIL-024, MAIL-062: who really sent as the shared address, and which one, without the message's content.
       await deps.audit?.add({
@@ -281,6 +316,132 @@ export function createMail(deps: {
       }).catch(() => undefined);
     }
     return outcome;
+  }
+
+  // --- E4: delivery records (MAIL-030, MAIL-031) ---------------------------------------------------------------------
+
+  /**
+   * Keeps what the mail server reported for each recipient of a send. A record changes only when the server says
+   * something new; each new answer counts as an attempt, and a new state is published as mail.delivery.changed.
+   */
+  async function recordDelivery(context: ExecutionContext, send: MailSendRecord, reported: { recipient: string; status: DeliveryStatus; reason?: string }[]) {
+    const before = new Map((await repository.deliveries(send.workspace, send.id)).map((entry) => [entry.recipient, entry]));
+    const at = now();
+    for (const entry of reported) {
+      const recipient = entry.recipient.toLowerCase();
+      const was = before.get(recipient);
+      if (was && was.status === entry.status && (was.reason ?? "") === (entry.reason ?? "")) continue;
+      await repository.putDelivery({
+        workspace: send.workspace, send: send.id, recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
+        attempts: (was?.attempts ?? 0) + 1, firstAt: was?.firstAt ?? at, updatedAt: at,
+      });
+      if (was?.status !== entry.status) {
+        await deps.events?.publish(context, "mail.delivery.changed", {
+          mailbox: send.mailbox, send: send.id, messageId: send.messageId, recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
+        }, { subject: send.mailbox });
+      }
+    }
+  }
+  /** What the provider reported for each recipient as a send was submitted, for the records. */
+  const reportedOf = (outcome: SendOutcome) => outcome.recipients.filter((recipient) => recipient.status).map((recipient) => ({
+    recipient: recipient.address, status: recipient.status!,
+    ...(recipient.reply && (recipient.status === "bounced" || recipient.status === "retrying") ? { reason: recipient.reply } : {}),
+  }));
+  /** How the mail server is asked about a send: as its mailbox, or for a shared one through the sender's own. */
+  async function accessOfSend(send: MailSendRecord): Promise<MailboxAccess> {
+    if (!await repository.sharedMailbox(send.workspace, send.mailbox)) return { address: send.mailbox };
+    const via = await viaOf(send.workspace, send.user);
+    return via ? { address: send.mailbox, via } : { address: send.mailbox };
+  }
+  /** A send's records, asking the mail server again first where a delivery is still under way. */
+  async function refreshed(context: ExecutionContext, send: MailSendRecord) {
+    const records = await repository.deliveries(send.workspace, send.id);
+    const waiting = records.some((entry) => !finalDeliveryStatuses.includes(entry.status));
+    if (!waiting || !send.outcome?.submission || !provider.delivery) return records;
+    const reported = await provider.delivery(send.workspace, await accessOfSend(send), send.outcome.submission).catch(() => undefined);
+    if (!reported) return records;
+    await recordDelivery(context, send, reported.filter((entry) => records.some((record) => record.recipient === entry.recipient)));
+    return repository.deliveries(send.workspace, send.id);
+  }
+  const deliveryOf = (send: MailSendRecord, records: Awaited<ReturnType<MailRepository["deliveries"]>>): MailDelivery => ({
+    send: send.id, mailbox: send.mailbox, messageId: send.messageId, user: send.user, sentAt: send.createdAt, available: true,
+    recipients: records.map((entry): DeliveryRecord => ({
+      send: send.id, recipient: entry.recipient, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}), attempts: entry.attempts, at: entry.updatedAt, firstAt: entry.firstAt,
+    })),
+  });
+  /** Forgets the sends older than the organization keeps delivery records, with them (MAIL-031). */
+  async function prune(workspace: string) {
+    await repository.pruneSends(workspace, now() - (await settings.deliveryDays(workspace)) * DAY).catch(() => 0);
+  }
+
+  // --- E4: originals, cards, cleaning and remote content (MAIL-040, MAIL-050, MAIL-060, MAIL-064) --------------------
+
+  /** The workspace's files a text links to, each as this reader may see it now (MAIL-050). Nothing of a file they may not open. */
+  async function cardsOf(context: ExecutionContext, text: string): Promise<MailCard[]> {
+    const origin = deps.origin?.();
+    if (!origin) return [];
+    const cards: MailCard[] = [];
+    for (const { file, link } of cardLinksOf(text, origin).slice(0, 10)) {
+      const found = await deps.documents?.find(callerOf(context), file).catch(() => undefined);
+      cards.push(found ? { file, link, access: "open", name: found.name, kind: found.kind } : { file, link, access: "restricted" });
+    }
+    return cards;
+  }
+  /** A message as it leaves the server: its HTML cleaned, its remote pictures counted, its cards for the reader, what protects it. */
+  async function shownMessage(context: ExecutionContext, message: MailMessage): Promise<MailMessage> {
+    const { html: raw, ...rest } = message;
+    const cleaned = raw && raw.length <= HTML_LIMIT ? cleanHtml(raw) : undefined;
+    const cards = await cardsOf(context, `${message.text}\n${raw ?? ""}`);
+    return { ...rest, ...(cleaned?.html ? { html: cleaned.html, remote: cleaned.remote.length } : {}), ...(cards.length ? { cards } : {}), protection: "ordinary" };
+  }
+  /** A message as an .eml file, read with the caller's right to read its mailbox. */
+  async function emlOf(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string) {
+    const kind = providerFor(mailbox.provider);
+    if (!kind.original || !kind.abilities.original) throw new WorkspaceError("unsupported", `${mailbox.provider} does not give a message as it is.`);
+    const message = await original(context, mailbox, access, id);
+    const bytes = await kind.original(context.workspace, access, id);
+    return { name: emlName(message.subject), type: "message/rfc822", bytes };
+  }
+  /** Messages of a mailbox attached whole while writing (MAIL-040). */
+  async function attachedMessages(context: ExecutionContext, address: string, ids: string[] | undefined) {
+    if (!ids?.length) return [];
+    const { mailbox, access } = await use(context, address, "read");
+    const found = [];
+    for (const id of [...new Set(ids)].slice(0, 20)) found.push(await emlOf(context, mailbox, access, id));
+    return found;
+  }
+  /** A file of a message with its bytes, checked against the message each time (MAIL-061). */
+  async function fileOf(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string }) {
+    const { mailbox, access } = await use(context, input.mailbox);
+    const found = (await original(context, mailbox, access, input.message)).attachments.find((file) => file.blobId === input.attachment);
+    if (!found) throw new WorkspaceError("not_found", `The message has no file ${input.attachment}.`);
+    return { mailbox, access, file: found, bytes: await providerFor(mailbox.provider).download(context.workspace, access, found) };
+  }
+  /** An attached message read, or why it is not: an Outlook .msg is passed on as it is (MAIL-040). */
+  function readEml(file: MailAttachment, bytes: Uint8Array) {
+    if (isMsg(file)) throw new WorkspaceError("unsupported", "An Outlook .msg file is passed on as it is: the workspace does not read its format. Download it to open it in Outlook.");
+    if (!isEml(file)) throw new WorkspaceError("unsupported", `${file.name} is not a message: only .eml files are opened in place.`);
+    return parseMessage(bytes);
+  }
+  /** Fetches the given pictures through the workspace, a few at a time, within what they may weigh together. */
+  async function fetchPictures(addresses: string[]) {
+    const images: ({ index: number; type: string; content: string } | { index: number; problem: string })[] = [];
+    let total = 0;
+    let next = 0;
+    const worker = async () => {
+      for (let index = next++; index < addresses.length; index = next++) {
+        try {
+          const picture = await fetchRemote(addresses[index]);
+          total += picture.bytes.byteLength;
+          if (total > REMOTE_TOTAL) { images.push({ index, problem: `The message's pictures weigh more than ${REMOTE_TOTAL / 1024 / 1024} MB together.` }); continue; }
+          images.push({ index, type: picture.type, content: Buffer.from(picture.bytes).toString("base64") });
+        } catch (error) {
+          images.push({ index, problem: (error as Error).message });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, addresses.length) }, worker));
+    return images.sort((left, right) => left.index - right.index);
   }
 
   /** What the caller may manage of a shared mailbox: administrators all of them, members with the right theirs. */
@@ -361,7 +522,9 @@ export function createMail(deps: {
       const { mailbox, access } = await use(context, input.mailbox);
       const thread = await providerFor(mailbox.provider).thread(context.workspace, access, input.message);
       if (!thread) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${input.message}.`);
-      return { mailbox: mailbox.address, ...thread };
+      const messages = [];
+      for (const message of thread.messages) messages.push(await shownMessage(context, message));
+      return { mailbox: mailbox.address, ...thread, messages };
     },
 
     async mark(context: ExecutionContext, input: { mailbox: string; messages: string[]; seen: boolean }) {
@@ -373,18 +536,137 @@ export function createMail(deps: {
     },
 
     /** A file of a message, checked against the message each time it is read (MAIL-061). */
-    async attachment(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string }) {
+    async attachment(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string; part?: string }) {
+      const { file, bytes } = await fileOf(context, input);
+      if (input.part !== undefined) {
+        // E4: a file of an attached message, read from it under the outer message's authorization (MAIL-040, MAIL-061).
+        const inner = readEml(file, bytes).attachments.find((entry) => entry.part === input.part);
+        if (!inner) throw new WorkspaceError("not_found", `The attached message has no part ${input.part}.`);
+        return { blobId: file.blobId, part: inner.part, name: inner.name, type: inner.type, size: inner.bytes.byteLength, content: Buffer.from(inner.bytes).toString("base64") };
+      }
+      return { ...file, size: bytes.byteLength, content: Buffer.from(bytes).toString("base64") };
+    },
+
+    /** E4: a message as it is, an .eml file (MAIL-040), read with the caller's right to read its mailbox. */
+    async original(context: ExecutionContext, input: { mailbox: string; message: string }) {
       const { mailbox, access } = await use(context, input.mailbox);
-      const found = (await original(context, mailbox, access, input.message)).attachments.find((file) => file.blobId === input.attachment);
-      if (!found) throw new WorkspaceError("not_found", `The message has no file ${input.attachment}.`);
-      const bytes = await providerFor(mailbox.provider).download(context.workspace, access, found);
-      return { ...found, size: bytes.byteLength, content: Buffer.from(bytes).toString("base64") };
+      const eml = await emlOf(context, mailbox, access, input.message);
+      return { mailbox: mailbox.address, name: eml.name, type: eml.type, size: eml.bytes.byteLength, content: Buffer.from(eml.bytes).toString("base64") };
+    },
+
+    /**
+     * E4: an attached message opened in place (MAIL-040): its headers, text, HTML cleaned as any message's with its
+     * inline pictures given in place, and its own files. An Outlook .msg is not read: it is passed on as it is.
+     */
+    async preview(context: ExecutionContext, input: { mailbox: string; message: string; attachment: string }): Promise<MailPreview & { mailbox: string }> {
+      const { mailbox, file, bytes } = await fileOf(context, input);
+      const parsed = readEml(file, bytes);
+      const cleaned = parsed.html && parsed.html.length <= HTML_LIMIT ? cleanHtml(parsed.html) : undefined;
+      const pictures: Record<string, string> = {};
+      for (const cid of cleaned?.inline ?? []) {
+        const part = parsed.attachments.find((entry) => entry.cid === cid && entry.type.startsWith("image/"));
+        if (part && part.bytes.byteLength <= 5 * 1024 * 1024) pictures[cid] = `data:${part.type};base64,${Buffer.from(part.bytes).toString("base64")}`;
+      }
+      const shownInline = new Set(Object.keys(pictures));
+      const date = Date.parse(parsed.header("date") ?? "");
+      return {
+        mailbox: mailbox.address, from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")), cc: addressesOf(parsed.header("cc")),
+        subject: parsed.header("subject") ?? "", ...(Number.isFinite(date) ? { date } : {}), text: parsed.text,
+        ...(cleaned?.html ? { html: fillPictures(cleaned.html, { cid: pictures }) } : {}), remote: cleaned?.remote.length ?? 0,
+        attachments: parsed.attachments.filter((entry) => !(entry.cid && shownInline.has(entry.cid))).map((entry) => ({ part: entry.part, name: entry.name, type: entry.type, size: entry.bytes.byteLength })),
+      };
+    },
+
+    /**
+     * E4: the remote pictures of a message, or of a message attached to it, fetched by the workspace for a reader who
+     * asked (MAIL-060, MAT-10): only those its HTML names, in their order, as data the page puts in place.
+     */
+    async remote(context: ExecutionContext, input: { mailbox: string; message: string; attachment?: string }) {
+      let raw: string | undefined;
+      let address: string;
+      if (input.attachment) {
+        const { mailbox, file, bytes } = await fileOf(context, { ...input, attachment: input.attachment });
+        raw = readEml(file, bytes).html;
+        address = mailbox.address;
+      } else {
+        const { mailbox, access } = await use(context, input.mailbox);
+        raw = (await original(context, mailbox, access, input.message)).html;
+        address = mailbox.address;
+      }
+      const pictures = raw && raw.length <= HTML_LIMIT ? cleanHtml(raw).remote.slice(0, REMOTE_PICTURES) : [];
+      return { mailbox: address, images: await fetchPictures(pictures) };
+    },
+
+    /**
+     * E4: what became of each recipient of a message sent from a mailbox the caller may read (MAIL-030): theirs, or a
+     * shared one's sent mail. Where the provider says nothing, or the workspace kept no record, it says so and why.
+     */
+    async delivery(context: ExecutionContext, input: { mailbox: string; message: string }) {
+      const { mailbox, access } = await use(context, input.mailbox);
+      const message = await original(context, mailbox, access, input.message);
+      const unavailable = (reason: string) => ({ mailbox: mailbox.address, ...(message.messageId ? { messageId: message.messageId } : {}), available: false, reason, recipients: [] as DeliveryRecord[] });
+      const why = mailbox.abilities?.find((entry) => entry.ability === "deliveryStatus" && !entry.available)?.reason;
+      if (why) return unavailable(why);
+      const send = message.messageId ? await repository.sendByMessageId(context.workspace, mailbox.address, message.messageId) : undefined;
+      const records = send ? await refreshed(context, send) : [];
+      if (!send || !records.length) return unavailable("The workspace has no delivery record of this message: it was not sent through the workspace, or it is older than the organization keeps delivery records.");
+      const { mailbox: _mailbox, ...delivery } = deliveryOf(send, records);
+      return { mailbox: mailbox.address, ...delivery };
+    },
+
+    /**
+     * E4: for administrators, the organization's sent mail with each recipient's delivery (MAIL-030), by sender,
+     * recipient, time or Message-ID together, newest first. Asks the mail server again for those still under way.
+     */
+    async deliverySearch(context: ExecutionContext, input: Omit<MailDeliverySearch, "limit" | "mailboxes"> & { limit?: number }) {
+      administrator(context, "search the organization's delivery records");
+      await prune(context.workspace);
+      const sends = await repository.searchDeliveries(context.workspace, {
+        ...(input.from?.trim() ? { from: input.from.trim().toLowerCase() } : {}), ...(input.recipient?.trim() ? { recipient: input.recipient.trim().toLowerCase() } : {}),
+        ...(input.messageId?.trim() ? { messageId: input.messageId.trim().replace(/^<|>$/g, "") } : {}),
+        ...(input.after !== undefined ? { after: input.after } : {}), ...(input.before !== undefined ? { before: input.before } : {}),
+        limit: Math.min(Math.max(input.limit ?? 50, 1), 200),
+      });
+      const found: MailDelivery[] = [];
+      for (const [index, send] of sends.entries()) found.push(deliveryOf(send, index < REFRESHED ? await refreshed(context, send) : await repository.deliveries(send.workspace, send.id)));
+      return { sends: found, keptDays: await settings.deliveryDays(context.workspace) };
+    },
+
+    /**
+     * E4: whether each recipient may open a file the caller puts in a message as a card (MAIL-050), before it is sent:
+     * a person of the organization with a mailbox here who may or may not, an address in the organization's domains
+     * the workspace cannot tell, or one outside it. Says whether the caller may share the file to let them in.
+     */
+    async cardCheck(context: ExecutionContext, input: { mailbox: string; file: string; recipients: string[] }): Promise<MailCardCheck & { mailbox: string }> {
+      const { mailbox } = await use(context, input.mailbox, "sendAs");
+      if (!deps.documents) throw new WorkspaceError("not_configured", "This server has no Drive to check sharing with.");
+      const documents = deps.documents;
+      const caller = callerOf(context);
+      const file = await documents.find(caller, input.file);
+      if (!file) throw new WorkspaceError("not_found", "You cannot open that file, so it cannot go into a message as a card.");
+      const recipients = addresses(input.recipients, "recipients");
+      const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.state === "active");
+      const domains = new Set(bindings.map((binding) => domainOf(binding.address)));
+      if (await settings.mode(context.workspace) !== "off") {
+        for (const domain of await provider.client(context.workspace).then((client) => client.domains()).catch(() => [])) domains.add(domain.name);
+      }
+      const answer: MailCardCheck["recipients"] = [];
+      for (const address of recipients) {
+        const users = [...new Set(bindings.filter((binding) => binding.address === address).map((binding) => binding.user))];
+        if (users.length) {
+          let open: string | undefined;
+          for (const user of users) if (!open && await documents.allowed({ workspace: context.workspace, user }, file.id, "read")) open = user;
+          answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0] });
+        } else answer.push({ address, access: domains.has(domainOf(address)) ? "unknown" : "outside" });
+      }
+      return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
     },
 
     async send(context: ExecutionContext, input: SendInput): Promise<SendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
       return deliver(context, "mail.message.send", "new", target, input, {
-        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "", attachments: files(input.attachments),
+        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
+        attachments: [...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
 
@@ -403,7 +685,7 @@ export function createMail(deps: {
         to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
         text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
         ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
-        attachments: files(input.attachments),
+        attachments: [...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
 
@@ -416,7 +698,7 @@ export function createMail(deps: {
       return deliver(context, "mail.message.forward", "forward", target, input, {
         to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
         text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
-        attachments: [...message.attachments as MailAttachment[], ...files(input.attachments)],
+        attachments: [...message.attachments as MailAttachment[], ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
       });
     },
 

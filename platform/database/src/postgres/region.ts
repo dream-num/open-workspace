@@ -46,5 +46,5 @@ export function postgresRegions(database: PostgresDatabase): RegionRepository {
     },
   // The residency check is asked by other modules wherever they are, also inside a change of their own: its reads
   // take part in that transaction instead of being refused there.
-  }, { joins: true });
+  }, { lock: "region", joins: true });
 }

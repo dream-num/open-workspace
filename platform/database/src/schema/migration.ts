@@ -8,4 +8,10 @@ export interface Migration {
   name: string;
   sqlite: string;
   postgres: string;
+  /**
+   * A step that removes or renames what an earlier release reads: the second of the two releases a change of the
+   * schema is made in (docs/design/cluster.md section 11). `since` is the first release whose code no longer reads
+   * it; on PostgreSQL the step runs only once every other machine of the cluster runs that release or a later one.
+   */
+  removes?: { since: string };
 }

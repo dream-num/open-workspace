@@ -111,6 +111,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP (E3); finishing a sign-in is the
     // callback's alone. The fixture points Google's and Microsoft's addresses at the tests' stand-in.
     "mail_account_list", "mail_account_connect", "mail_account_imap_add", "mail_account_shared_add", "mail_account_remove", "mailfixture_provider_point",
+    // A message as an .eml, an attached one opened in place, remote pictures fetched by the workspace, each recipient's
+    // delivery and who may open a sheet put in a message (E4); the Admin search of deliveries is administration.
+    "mail_message_original_get", "mail_attachment_preview", "mail_remote_get", "mail_delivery_get", "mail_card_check",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",

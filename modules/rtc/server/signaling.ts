@@ -30,7 +30,9 @@ import { SignalingFailure, type CallMedia, type CallMediaState, type MediaSessio
  *   call's media version and tells each session what changed since the version it has. A change made by this process
  *   is told at once; one made by another is found on the next look, a second later at most. The same look ends the
  *   session of an endpoint that left, was removed, or was superseded by a newer connection (RTC-025, RTC-034).
- * - A connection that drops closes nothing: media does not stop because signaling did (RTC-034).
+ * - A connection that drops closes nothing: media does not stop because signaling did (RTC-034). The endpoint is told
+ *   `reconnecting` to the others (`dropped`), and keeps its place for the grace period; joining again in time makes
+ *   it `connected`, staying away longer makes it leave (R4).
  */
 
 interface Session extends MediaSession {
@@ -43,7 +45,15 @@ interface Session extends MediaSession {
 }
 interface Watch { workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean }
 
-export function serveSignaling(server: ServerContext, options: { media: CallMedia; permissions: RtcPermissions; configuration: ConfigurationService; watchMs?: number }) {
+export interface SignalingOptions {
+  media: CallMedia;
+  permissions: RtcPermissions;
+  configuration: ConfigurationService;
+  watchMs?: number;
+  /** A session's connection dropped without `session.leave`, while this server goes on running. */
+  dropped?(session: MediaSession): Promise<void>;
+}
+export function serveSignaling(server: ServerContext, options: SignalingOptions) {
   const { app, http, config, identify, isOn } = server;
   const { media, permissions, configuration, watchMs = 1000 } = options;
   const ajv = new Ajv({ allErrors: false, allowUnionTypes: true });
@@ -150,6 +160,8 @@ export function serveSignaling(server: ServerContext, options: { media: CallMedi
     const context = contextFor(principal, request.headers.authorization ? "http" : "page");
 
     let session: Session | undefined;
+    /** Whether the session ended by its own `session.leave`, or was ended by the server: then nothing dropped. */
+    let departed = false;
     let tokens = burst, filled = Date.now(), refusedInARow = 0;
     const answers = new Map<string, string>();
     let queue: Promise<void> = Promise.resolve();
@@ -253,14 +265,17 @@ export function serveSignaling(server: ServerContext, options: { media: CallMedi
         } catch (error) {
           const refused = errorOf(error);
           refuse(request, refused);
-          if (refused.reason === "stale_session") { if (session) leave(session); end(websocket, refused); }
+          if (refused.reason === "stale_session") { departed = true; if (session) leave(session); end(websocket, refused); }
         }
-        if (request.method === "session.leave" && session) { leave(session); websocket.close(closeCodes.normal); }
+        if (request.method === "session.leave" && session) { departed = true; leave(session); websocket.close(closeCodes.normal); }
       });
     });
     websocket.on("close", () => {
       clearTimeout(unopened);
-      if (session) leave(session);
+      if (!session) return;
+      leave(session);
+      // A connection that dropped, not one that left or that the server ended: the others see the device reconnecting.
+      if (!departed && !closed && options.dropped) void options.dropped(session).catch((error: unknown) => app.log.error(error, "Marking a device as reconnecting failed"));
     });
   }
 

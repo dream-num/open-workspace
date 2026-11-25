@@ -223,3 +223,56 @@ test("only the holder of the secret is answered, once per request, and the answe
   clock += 10 * 60_000;
   assert.equal((await post("node.describe", {})).status, 200, "the clock moved on, and so do the nonces kept");
 });
+
+test("an endpoint whose lease is not renewed loses its media within the lease, and the others keep theirs (RAT-11, RTC-025)", async (context) => {
+  let clock = 1_000_000;
+  const fake = fakeEngine();
+  const media = createMediaService({ engine: fake.engine, nodeId: "node-a", now: () => clock, leaseCheckMs: 0 });
+  context.after(() => media.close());
+  const call = <M extends MediaRpcMethod>(method: M, request: MediaRpc[M]["request"]) => media.handle(method, request);
+  assert.equal((await call("node.describe", {})).leases, true, "the service says it enforces leases");
+  await call("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID(), leaseSeconds: 5 });
+  await assert.rejects(call("room.create", { callId: "call-2", epoch: 1, workspace: "acme", operationId: randomUUID(), leaseSeconds: 0 }), refused("invalid_request"));
+  const open = async (endpointId: string) => {
+    const at = { callId: "call-1", epoch: 1, endpointId };
+    const send = await call("transport.create", { ...at, direction: "send", operationId: randomUUID() });
+    await call("transport.connect", { ...at, transportHandle: send.transportHandle, dtlsParameters: dtls });
+    const recv = await call("transport.create", { ...at, direction: "recv", operationId: randomUUID() });
+    const mic = await call("producer.create", { ...at, transportHandle: send.transportHandle, kind: "audio", source: "microphone", rtpParameters: audio, operationId: randomUUID() });
+    return { at, send: send.transportHandle, recv: recv.transportHandle, mic: mic.producerHandle };
+  };
+  const ada = await open("ada"), bob = await open("bob");
+  await call("consumer.create", { ...bob.at, transportHandle: bob.recv, producerHandle: ada.mic, rtpCapabilities: audio, operationId: randomUUID() });
+  const lease = (endpoints: string[], callId = "call-1", epoch = 1) => call("lease.renew", { seconds: 5, rooms: [{ callId, epoch, endpoints }] });
+
+  // The workspace renews Ada and leaves Bob out, as it does once Bob is no longer admitted and the notice never reached the service.
+  clock += 3000;
+  assert.deepEqual(await lease(["ada"]), { renewed: 1, missing: [] });
+  assert.equal(media.expire(), 0, "nobody's lease ran out yet");
+  clock += 2500;
+  assert.equal(media.expire(), 1, "Bob's lease ran out, five seconds after his first object");
+  const left = media.inspect()[0];
+  assert.deepEqual(left.objects.map((entry) => entry.endpointId), ["ada", "ada", "ada"], "Bob publishes and receives nothing any more");
+  assert.deepEqual(Object.keys(left.leases), ["ada"]);
+  const { events } = await call("events.read", { after: 0 });
+  assert.deepEqual(events.map((event) => event.type === "object.closed" && [event.endpointId, event.kind, event.handle, event.reason]).sort(),
+    [["bob", "transport", bob.recv, "lease_expired"], ["bob", "transport", bob.send, "lease_expired"]].sort());
+  await assert.rejects(call("producer.pause", { ...bob.at, producerHandle: "anything" }), refused("not_found"));
+
+  // The workspace is gone: nobody is renewed, and the media stops within the lease all the same.
+  clock += 5000;
+  assert.equal(media.expire(), 1);
+  assert.equal(media.inspect()[0].objects.length, 0);
+  assert.equal(fake.open().filter((id) => !id.startsWith("router")).length, 0, "the engine holds nothing of them");
+
+  // A room the service does not hold at that epoch is named back, so that the workspace places the call again.
+  assert.deepEqual(await lease(["ada"], "call-9"), { renewed: 0, missing: [{ callId: "call-9", epoch: 1 }] });
+  assert.deepEqual(await lease(["ada"], "call-1", 2), { renewed: 0, missing: [{ callId: "call-1", epoch: 2 }] });
+  await assert.rejects(call("lease.renew", { seconds: 0, rooms: [] }), refused("invalid_request"));
+  // A room made without a lease is the workspace's to close, as before.
+  await call("room.create", { callId: "call-3", epoch: 1, workspace: "acme", operationId: randomUUID() });
+  await call("transport.create", { callId: "call-3", epoch: 1, endpointId: "cho", direction: "send", operationId: randomUUID() });
+  clock += 60_000;
+  assert.equal(media.expire(), 0);
+  assert.equal(media.inspect().find((room) => room.callId === "call-3")!.objects.length, 1);
+});

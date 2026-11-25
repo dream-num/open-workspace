@@ -124,6 +124,54 @@
 .ml-send { min-width: 72px; height: 36px; padding: 0 20px; border: 0; border-radius: 18px; background: #0b57d0; color: #fff; font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
 .ml-send:disabled { opacity: .6; cursor: default; }
 
+/* E4: a message's HTML, its pictures bar, cards, delivery, attached messages and the original. */
+.ml-message-actions { display: flex; gap: 4px; }
+.ml-protection { display: flex; align-items: center; gap: 6px; margin: 4px 0 0 56px; color: #5e5e5e; font-size: 12px; }
+.ml-html { margin: 12px 0 0 56px; }
+.ml-html-frame { display: block; width: 100%; height: 40px; border: 0; background: #fff; }
+.ml-images-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 8px; padding: 4px 12px; border-radius: 8px; background: #f2f6fc; color: #444746; font-size: 13px; }
+.ml-cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 56px; }
+.ml-card { display: flex; flex-direction: column; width: 200px; overflow: hidden; border: 1px solid #c4c7c5; border-radius: 8px; color: #1f1f1f; text-decoration: none; }
+.ml-card:hover, .ml-card:focus-visible { border-color: #0b57d0; box-shadow: 0 1px 2px rgba(60, 64, 67, .3); outline: 0; }
+.ml-card-cover { display: grid; place-items: center; height: 120px; overflow: hidden; background: #f8fafd; color: #188038; }
+.ml-card-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.ml-card.restricted .ml-card-cover { color: #5e5e5e; }
+.ml-card-name { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-top: 1px solid #e3e3e3; font: 500 14px/20px var(--ow-font-family-display); }
+.ml-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-card-name svg { flex: none; color: #188038; }
+.ml-card.restricted .ml-card-name svg { color: #5e5e5e; }
+.ml-delivery { margin: 12px 0 0 56px; }
+.ml-delivery h3 { margin: 0 0 4px; color: #444746; font: 500 12px/16px var(--ow-font-family-display); }
+.ml-delivery ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.ml-delivery li { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.ml-delivery-status { font-weight: 500; }
+.ml-delivery-bounced .ml-delivery-status { color: var(--ow-color-error, #b3261e); }
+.ml-delivery-retrying .ml-delivery-status, .ml-delivery-queued .ml-delivery-status { color: #8a5a00; }
+.ml-delivery li .ml-why { flex-basis: 100%; margin: 0; }
+.ml-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .32); }
+.ml-dialog { display: flex; flex-direction: column; width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow: hidden; border-radius: 28px; background: #fff; box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .3); }
+.ml-dialog.wide { width: min(880px, 100%); }
+.ml-dialog > header { display: flex; align-items: center; gap: 8px; padding: 16px 16px 8px 24px; }
+.ml-dialog > header h2 { flex: 1; margin: 0; overflow: hidden; color: #1f1f1f; font: 400 22px/28px var(--ow-font-family-display); text-overflow: ellipsis; white-space: nowrap; }
+.ml-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 24px; }
+.ml-dialog-body .ml-html, .ml-dialog-body .ml-body-text, .ml-dialog-body .ml-attachments { margin-left: 0; }
+.ml-dialog-actions { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.ml-preview-head { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
+.ml-preview-head dt { color: #5e5e5e; }
+.ml-preview-head dd { margin: 0; overflow-wrap: anywhere; }
+.ml-original { margin: 0; padding: 12px; border-radius: 8px; background: #f8fafd; color: #1f1f1f; font: 12px/18px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ml-picker-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 20px; background: #e9eef6; color: #444746; }
+.ml-picker-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 14px var(--ow-font-family-body); }
+.ml-picker { margin: 8px 0 0; padding: 0; list-style: none; }
+.ml-picker button { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; color: #1f1f1f; font: 14px var(--ow-font-family-body); text-align: start; cursor: pointer; }
+.ml-picker button:hover, .ml-picker button:focus-visible { background: var(--ow-color-state-hover, rgba(68, 71, 70, .08)); outline: 0; }
+.ml-picker svg { flex: none; color: #188038; }
+.ml-compose-cards { display: grid; gap: 8px; margin: 8px 16px; padding: 0; list-style: none; }
+.ml-compose-card { display: flex; align-items: center; gap: 8px; max-width: 320px; height: 36px; padding: 0 4px 0 12px; border: 1px solid #c4c7c5; border-radius: 8px; }
+.ml-compose-card svg { flex: none; color: #188038; }
+.ml-card-warning { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; color: #8a5a00; font-size: 12px; }
+.ml-card-warning svg { flex: none; margin-top: 2px; }
+
 /* A phone: the navigation over the list when opened, the search narrower, the composer the screen's width. */
 @media (max-width: 720px) {
   /* Above the navigation laid over the list, so that the mailboxes' menu opened from the bar is not under it. */
@@ -136,7 +184,8 @@
   .ml-panel { margin: 0; border-radius: 0; }
   .ml-row-who { flex-basis: 120px; padding-right: 8px; }
   .ml-subject, .ml-answers, .ml-thread > .ml-why { margin-left: 16px; }
-  .ml-body-text, .ml-attachments { margin-left: 0; }
+  .ml-body-text, .ml-attachments, .ml-html, .ml-cards, .ml-delivery, .ml-protection { margin-left: 0; }
+  .ml-dialog { border-radius: 16px; }
   .ml-composer { right: 0; left: 0; width: auto; max-height: calc(100dvh - 64px); border-radius: 20px 20px 0 0; }
   .ml-option { grid-template-columns: 96px 1fr; }
   .ml-option-dates { grid-template-columns: 1fr; gap: 0; }

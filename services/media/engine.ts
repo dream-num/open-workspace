@@ -1,4 +1,4 @@
-import type { MediaDtlsParameters, MediaIceCandidate, MediaIceParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import type { MediaDtlsParameters, MediaIceCandidate, MediaIceParameters, MediaNodeNetwork, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
 
 /*
  * What the service needs of a media engine (RTC-005): rooms that forward media between transports. mediasoup.ts
@@ -45,6 +45,8 @@ export interface MediaEngine {
   readonly name: string;
   readonly version: string;
   readonly workers: number;
+  /** Where browsers reach its media ports, for the deployment's checks (RTC-033, RTC-050). */
+  readonly network?: MediaNodeNetwork;
   /** Makes a room on the worker of that index. `lost` is called when it ends without the service asking: its worker died. */
   createRoom(worker: number, lost: (reason: string) => void): Promise<EngineRoom>;
   close(): Promise<void>;

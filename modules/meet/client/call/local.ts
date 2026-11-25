@@ -19,13 +19,18 @@ import type { CallMedia } from "./session.ts";
  *   paused, and goes on by itself when the browser delivers again (RTC-058).
  * - A track that ends on its own, a device unplugged or a share stopped from the browser's own bar, closes its
  *   producer (RTC-011).
+ * - Choosing another microphone or camera in the call (R4; RTC-010) is the person's own act too: the device in use
+ *   is closed first, as a phone opens one camera at a time, the chosen one is opened and goes out through the same
+ *   producer, and a muted microphone stays muted. A choice made while a source is off is used when it is turned on.
+ *   Where the chosen device cannot be opened, the source is off and the page says why. The speaker is the page's
+ *   to play through; nothing is captured for it.
  * - A track lives no longer than the session it was published in: when the call ends, the media session is replaced
  *   or the page leaves, everything captured is stopped, and what was being opened meanwhile is closed as it arrives.
  */
 
 export type LocalSource = "microphone" | "camera" | "screen";
 /** Which devices to open: what was chosen before joining, and on a phone which way the camera faces. */
-export interface LocalChoice { microphone?: string; camera?: string; facing?: "user" | "environment" }
+export interface LocalChoice { microphone?: string; camera?: string; speaker?: string; facing?: "user" | "environment" }
 /** What the browser gave: the tracks by what they are, or why there are none. Neither: the person changed their mind. */
 export interface Captured { tracks: Partial<Record<TrackSource, MediaStreamTrack>>; problem?: DeviceProblem }
 /** Why something did not work: a message of the page by its id, or the server's own words. */
@@ -44,6 +49,8 @@ export interface LocalMediaState {
   tracks: { camera?: MediaStreamTrack; screen?: MediaStreamTrack };
   /** Which way the camera faces, where that was chosen. */
   facing?: "user" | "environment";
+  /** The devices chosen, by the browser's id: what is opened next, and the speaker the call is played through. */
+  chosen: { microphone?: string; camera?: string; speaker?: string };
   problem?: LocalProblem;
 }
 
@@ -69,6 +76,8 @@ export interface LocalMedia {
   share(): Promise<void>;
   /** Turns a phone's camera to face the other way, in the same producer. */
   flip(): Promise<void>;
+  /** Chooses the microphone, the camera or the speaker by the browser's id; a source that is on switches to it at once. */
+  choose(kind: "microphone" | "camera" | "speaker", device: string): Promise<void>;
   /** The call ended or the page leaves: everything captured is stopped, and nothing is captured until a session is attached again. */
   stop(): void;
 }
@@ -188,6 +197,43 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
     for (const key of sent) await using.unpublish(key);
   }
 
+  /**
+   * Sends another device's track through a source's producer: the one in use is closed first, as a phone opens one
+   * camera at a time, then the chosen one is opened and replaces it. A muted microphone stays muted.
+   */
+  async function switchTo(source: "microphone" | "camera", change: LocalChoice, using: CallMedia) {
+    const before = tracks.get(source);
+    if (!before) return;
+    unwatch.get(before)?.();
+    unwatch.delete(before);
+    before.stop();
+    const merged: LocalChoice = { ...choice, ...change };
+    for (const key of Object.keys(merged) as (keyof LocalChoice)[]) if (merged[key] === undefined) delete merged[key];
+    const captured = await options.capture(source, merged);
+    const next = captured.tracks[source];
+    if (session !== using || tracks.get(source) !== before) { next?.stop(); return; }
+    if (!next) {
+      // The chosen device could not be opened, and the one before is closed: the source is off, and the page says why.
+      tracks.delete(source);
+      suspended.delete(source);
+      if (source === "microphone") muted = false;
+      problem = { source, id: `meet.device.${captured.problem ?? "failed"}` };
+      await using.unpublish(source);
+      return;
+    }
+    choice = merged;
+    tracks.set(source, next);
+    suspended.delete(source);
+    watch(source, next);
+    changed();
+    try { await using.replace(source, next); } catch (error) {
+      release(source);
+      await using.unpublish(source).catch(() => undefined);
+      throw error;
+    }
+    await settle(source, using);
+  }
+
   /** One act at a time on a control: a second press while the first is under way does nothing. */
   async function act(source: LocalSource, work: (using: CallMedia) => Promise<void>) {
     const using = session;
@@ -236,6 +282,7 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
         busy: [...busy], suspended: [...suspended],
         tracks: { ...(tracks.has("camera") ? { camera: tracks.get("camera") } : {}), ...(tracks.has("screen") ? { screen: tracks.get("screen") } : {}) },
         ...(choice.facing ? { facing: choice.facing } : {}),
+        chosen: { ...(choice.microphone ? { microphone: choice.microphone } : {}), ...(choice.camera ? { camera: choice.camera } : {}), ...(choice.speaker ? { speaker: choice.speaker } : {}) },
         ...(problem ? { problem } : {}),
       };
       return snapshot;
@@ -268,37 +315,13 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
       try { await settle(source, using); } catch (error) { if (tracks.has(source)) muted = true; throw error; }
     }),
     share: () => act("screen", (using) => tracks.has("screen") ? turnOff("screen", using) : turnOn("screen", using)),
-    flip: () => act("camera", async (using) => {
-      const before = tracks.get("camera");
-      if (!before) return;
-      const facing = choice.facing === "environment" ? "user" : "environment";
-      // A phone opens one camera at a time: the one in use is closed before the other is asked for.
-      unwatch.get(before)?.();
-      unwatch.delete(before);
-      before.stop();
-      const captured = await options.capture("camera", { ...choice, facing });
-      const next = captured.tracks.camera;
-      if (session !== using || tracks.get("camera") !== before) { next?.stop(); return; }
-      if (!next) {
-        // The other camera could not be opened, and the first is closed: the camera is off, and the page says why.
-        tracks.delete("camera");
-        suspended.delete("camera");
-        problem = { source: "camera", id: `meet.device.${captured.problem ?? "failed"}` };
-        await using.unpublish("camera");
-        return;
-      }
-      choice = { ...choice, facing };
-      tracks.set("camera", next);
-      suspended.delete("camera");
-      watch("camera", next);
-      changed();
-      try { await using.replace("camera", next); } catch (error) {
-        release("camera");
-        await using.unpublish("camera").catch(() => undefined);
-        throw error;
-      }
-      await settle("camera", using);
-    }),
+    flip: () => act("camera", (using) => switchTo("camera", { camera: undefined, facing: choice.facing === "environment" ? "user" : "environment" }, using)),
+    async choose(kind, device) {
+      if (kind === "speaker") { choice = { ...choice, speaker: device }; changed(); return; }
+      if (choice[kind] === device && !tracks.has(kind)) return;
+      if (!tracks.has(kind)) { choice = { ...choice, [kind]: device }; changed(); return; }
+      await act(kind, (using) => switchTo(kind, { [kind]: device }, using));
+    },
     stop() {
       wanted = [];
       unsubscribe?.();

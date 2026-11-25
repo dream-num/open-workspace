@@ -145,5 +145,5 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       await on.query(`INSERT INTO copilot_skill_states (workspace_id, person_id, skill_id, state, at) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (workspace_id, person_id, skill_id) DO UPDATE SET state = excluded.state, at = excluded.at`, [entry.workspace, entry.person, entry.skill, entry.state, entry.at]);
     },
-  });
+  }, { lock: "copilot" });
 }

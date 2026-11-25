@@ -84,3 +84,20 @@ Built on 2026-11-25 from the measures above, at default density, without a new c
 | A phone | Under 720px: the navigation opens over the list from the menu button, the address beside the picture is hidden, the composer takes the screen's width | Not compared: Gmail's narrow window was not measured |
 
 The pages were not put side by side with Gmail: that comparison, with the screenshots, is left to the review of the pull request.
+
+## Web Mail as built (E4)
+
+Built on 2026-11-25 without a capture of Gmail: the screens the work package names (a message with a Google Sheets chip, Show original, Download message, images blocked from an unknown sender) were not captured, since the machine E4 was built on had no access to Google's products. The parts below follow the measures above and the workspace's tokens ([modules/mail/client/mail.css](../../modules/mail/client/mail.css)); their comparison side by side is left to the review of the pull request.
+
+| Part | Web Mail | Against Gmail |
+| --- | --- | --- |
+| A message's HTML | Drawn at 56px, as the text is, in a frame without scripts whose height follows its content; 14px/20px Arial `#1f1f1f`, pictures no wider than the pane | Not measured. Gmail draws HTML in the page itself; here it is a sandboxed frame, so that what the cleaning missed still runs nothing |
+| Pictures not displayed | A bar above the body on `#f2f6fc`, radius 8px, 13px `#444746`: "Images are not displayed." and "Display images below" as a text button | Gmail's wording; its look, and "Always display images from …" (MAIL-060's P1), not measured or built |
+| Message actions | Download message, Show original and Forward as attachment as 32px round buttons at the right of the message's header | Gmail has them in the message's ⋮ menu; the menu was not measured, so they stand as buttons |
+| Show original | A dialog, radius 28px, up to 880px wide: Download original, then the message in 12px/18px monospace on `#f8fafd` | Gmail opens a page of its own with a summary table above the source; not measured |
+| What protects a message | Under the header, 12px `#5e5e5e` with a shield: "Ordinary mail: encrypted between servers only where both support it, and not end-to-end encrypted." | Gmail says "security: Standard encryption (TLS)" in the header's details, which needs the receiving server's record; this says what always holds (MAIL-064) |
+| Sheet card | 200px wide, 1px `#c4c7c5`, radius 8px: the sheet's cover 120px high on `#f8fafd`, then a 40px line with the sheet's icon in `#188038` and its name in 500 14px/20px; the border `#0b57d0` on hover. Restricted: a lock instead of the cover and "You don't have access to this file". Opens in a new tab | Gmail's Drive chip was not measured |
+| Composer | Insert a sheet from Drive beside Attach; a dialog to find a sheet by name; each card as a 36px chip, with "… can't open this sheet." and "… is outside your organization" in 12px `#8a5a00` and Share in Drive; a message forwarded as an attachment as a chip "<subject>.eml" | Gmail's Insert files using Drive dialog and its sharing prompt at sending were not measured; here the check is shown while writing |
+| Delivery | Under a sent message, "Delivery" in 500 12px `#444746`, then each recipient in 12px with its state (bounced in the error color, queued and retrying in `#8a5a00`), the time and the server's answer | Gmail shows no delivery per recipient; this is the workspace's own (MAIL-030) |
+| Admin › Apps › Mail › Delivery | The console's filters (sender, recipient, Message-ID, two dates) and table (sent, sender, recipient, state, the server's answer, last change) | The console's own pattern, as the audit log's |
+| A phone | Under 720px the body, cards and delivery lose their 56px indent and dialogs their large radius | Not compared |

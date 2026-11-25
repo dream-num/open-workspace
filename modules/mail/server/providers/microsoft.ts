@@ -177,6 +177,14 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     async mark(workspace, access, messages, seen) {
       for (const id of messages) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ isRead: seen }) }, "change mail in");
     },
+    /** The message in its MIME form, which Graph gives as the message's $value (MAIL-040). */
+    async original(workspace, access, id) {
+      const response = await graph(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}/$value`, { headers: { accept: "message/rfc822" } });
+      if (response.status === 404) throw new WorkspaceError("not_found", `Microsoft 365 has no such message in ${access.address}.`);
+      if (response.status === 403) throw new WorkspaceError("forbidden", `Microsoft 365 does not let you read ${access.address}.`);
+      if (!response.ok) throw new WorkspaceError("unavailable", `Microsoft 365 answered ${response.status} to reading the message.`, { retryable: response.status >= 500 });
+      return new Uint8Array(await response.arrayBuffer());
+    },
     async download(workspace, access, attachment: MailAttachment) {
       // Graph's ids are base64, which may hold a slash but never a bar.
       const at = attachment.blobId.indexOf("|");

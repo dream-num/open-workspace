@@ -9,13 +9,14 @@ import {
 } from "@open-workspace/core/call-signaling";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { MEDIA_RPC, type MediaConsumer, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
+import { MEDIA_RPC, type MediaConsumer, type MediaLease, type MediaDtlsParameters, type MediaEvent, type MediaRtpCapabilities, type MediaRtpParameters, type MediaTransport } from "@open-workspace/core/media-service";
 import type { CallMembership, RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { callView } from "./call-service.ts";
 import { MediaServiceError, mediaServiceClient, type MediaServiceClient } from "./media-client.ts";
 import type { EndpointRecord, MediaObjectRecord, RoomBindingRecord, RtcRepository } from "./repository.ts";
+import { iceServersFor } from "./turn.ts";
 
 /*
  * A call's media, as the control plane holds it (R3; docs/requirements-rtc-meet.md, RTC-015, RTC-018 to RTC-021,
@@ -100,9 +101,14 @@ export interface CallMediaOptions {
   now?: () => number;
   /** Replaces the client of the media service, for tests of this file alone. */
   client?: MediaServiceClient;
+  /**
+   * The endpoints of a call whose media may go on now, by the call's current admission (R4; RTC-025): what the lease
+   * renews. Without it, every endpoint that has not left is renewed.
+   */
+  authorized?(workspace: string, call: string): Promise<string[]>;
 }
 
-export function createCallMedia({ repository, configuration, permissions, events, unstop, log, now = Date.now, client: fixed }: CallMediaOptions) {
+export function createCallMedia({ repository, configuration, permissions, events, unstop, log, now = Date.now, client: fixed, authorized }: CallMediaOptions) {
   const listeners = new Set<(workspace: string, call: string) => void>();
   const poke = (workspace: string, call: string) => { for (const listener of [...listeners]) listener(workspace, call); };
   const placing = new Map<string, Promise<RoomBindingRecord | undefined>>();
@@ -122,6 +128,14 @@ export function createCallMedia({ repository, configuration, permissions, events
     return cached.client;
   }
   const required = async () => await service() ?? (() => { throw noMedia(); })();
+  const leaseSeconds = async () => (await configuration.value<number>("rtc.mediaLeaseSeconds")) ?? CALL_DEFAULTS.leaseSeconds;
+  /** The STUN and TURN servers for one endpoint, with a TURN credential made now (RTC-033). */
+  async function iceServers(endpoint: string) {
+    const urls = await configuration.value<string[]>("rtc.turnUrls") ?? [];
+    if (!urls.length) return [];
+    const seconds = (await configuration.value<number>("rtc.turnCredentialSeconds")) ?? CALL_DEFAULTS.turnCredentialSeconds;
+    return iceServersFor(urls, await configuration.secret("rtc.turnSecret"), endpoint, now(), seconds);
+  }
   const system = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "page", requestId: randomUUID() });
 
   /** Raises the call's media version, for a change the others in the call see. */
@@ -228,14 +242,14 @@ export function createCallMedia({ repository, configuration, permissions, events
         if (!binding || binding.state === "ready") return binding;
         poke(workspace, callId);
         try {
-          const room = await client.settled("room.create", { callId, epoch: binding.mediaEpoch, workspace, operationId: binding.operationId });
+          const room = await client.settled("room.create", { callId, epoch: binding.mediaEpoch, workspace, operationId: binding.operationId, leaseSeconds: await leaseSeconds() });
           boot = room.bootId;
           const ready = await repository.atomically(async (store) => {
             const current = await store.binding(workspace, callId);
             // Another process confirmed it, or the call moved on while the service worked: what is there now stands.
             if (!current || current.operationId !== binding.operationId || current.state !== "placing") return current;
             const confirmed: RoomBindingRecord = { ...current, state: "ready", node: room.nodeId, boot: room.bootId, roomHandle: room.roomHandle,
-              capabilities: room.routerRtpCapabilities, leaseExpiresAt: now() + CALL_DEFAULTS.leaseSeconds * 1000, updatedAt: now() };
+              capabilities: room.routerRtpCapabilities, leaseExpiresAt: now() + await leaseSeconds() * 1000, updatedAt: now() };
             await store.putBinding(confirmed);
             return confirmed;
           });
@@ -566,7 +580,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       if (!call) return answer;
       try {
         const grant = await permissions.issue(context, call.id, answer.endpoint);
-        return { ...answer, call: callView(call), grant, signaling: SIGNALING_ROUTE, iceServers: [], media: { state: "ready" } };
+        return { ...answer, call: callView(call), grant, signaling: SIGNALING_ROUTE, iceServers: await iceServers(answer.endpoint), media: { state: "ready" } };
       } catch (error) {
         if (isWorkspaceError(error) && error.code === "not_configured") return { ...answer, call: callView(call), media: { state: "not_configured", reason: error.message } };
         throw error;
@@ -648,7 +662,10 @@ export function createCallMedia({ repository, configuration, permissions, events
     },
     async restartIce(session: MediaSession, epoch: number, id: string) {
       await permissions.check(session.context, session.call, "call.join");
-      return act(session, epoch, id, "transport", (client, object, at) => client.call("transport.restartIce", { ...at, transportHandle: object.handle! }));
+      const restarted = await act(session, epoch, id, "transport", (client, object, at) => client.call("transport.restartIce", { ...at, transportHandle: object.handle! }));
+      // A device that restarts ICE may have been in the call longer than its TURN credential lasts: it gets one made now.
+      const servers = await iceServers(session.endpoint);
+      return { iceParameters: restarted.iceParameters, ...(servers.length ? { iceServers: servers } : {}) };
     },
 
     async produce(session: MediaSession, epoch: number, operationId: string, input: { transport: string; source: TrackSource; rtpParameters: MediaRtpParameters; paused?: boolean }) {
@@ -739,7 +756,48 @@ export function createCallMedia({ repository, configuration, permissions, events
       await close(session, (open) => open.filter((other) => other.id === id), "closed");
     },
 
-    /** Reconciles the calls that have media, places again the ones whose room is gone, and renews the leases (RTC-019). */
+    /**
+     * Renews the media authorization of every endpoint that may go on, in one request for all calls with media
+     * (R4; RTC-025, section 9.1). An endpoint no longer admitted is left out, and the media service ends its media
+     * when its lease runs out, whether or not the revocation itself ever reached it. A room the service does not hold
+     * any more is placed again under a new epoch (RTC-019, RTC-020). Answers how many endpoints were renewed.
+     */
+    async renew(): Promise<number> {
+      const client = await service();
+      if (!client) return 0;
+      const leases: MediaLease[] = [];
+      const bound = new Map<string, RoomBindingRecord>();
+      const keyOf = (call: string, epoch: number) => JSON.stringify([call, epoch]);
+      for (const binding of await repository.bindings(["ready"], 1000)) {
+        try {
+          const endpoints = authorized ? await authorized(binding.workspace, binding.call)
+            : (await repository.endpoints(binding.workspace, binding.call)).filter(live).map((endpoint) => endpoint.id);
+          leases.push({ callId: binding.call, epoch: binding.mediaEpoch, endpoints });
+          bound.set(keyOf(binding.call, binding.mediaEpoch), binding);
+        } catch (error) {
+          // A call whose admission cannot be read now is not renewed: its media stops within the lease, as a revocation's would.
+          log(error, "Reading who may keep a call's media failed");
+        }
+      }
+      if (!leases.length) return 0;
+      const seconds = await leaseSeconds();
+      const answer = await client.call("lease.renew", { seconds, rooms: leases });
+      const at = now(), missing = new Set(answer.missing.map((room) => keyOf(room.callId, room.epoch)));
+      await repository.atomically(async (store) => {
+        for (const [key, binding] of bound) {
+          if (missing.has(key)) continue;
+          const fresh = await store.binding(binding.workspace, binding.call);
+          if (fresh?.state === "ready" && fresh.mediaEpoch === binding.mediaEpoch) await store.putBinding({ ...fresh, leaseExpiresAt: at + seconds * 1000, updatedAt: at });
+        }
+      });
+      for (const key of missing) {
+        const binding = bound.get(key);
+        if (binding) await place(binding.workspace, binding.call, { lostEpoch: binding.mediaEpoch, reason: "room_lost" }).catch((error) => log(error, "Placing a call's media again failed"));
+      }
+      return answer.renewed;
+    },
+
+    /** Reconciles the calls that have media and places again the ones whose room is gone (RTC-019). */
     async sweep() {
       for (const binding of await repository.bindings(["placing", "ready", "closing"], 200)) {
         try {
@@ -747,10 +805,7 @@ export function createCallMedia({ repository, configuration, permissions, events
           const current = await repository.binding(binding.workspace, binding.call);
           if (current?.state === "placing") await place(binding.workspace, binding.call);
           else if (current?.state === "ready" && boot && current.boot !== boot) await place(binding.workspace, binding.call, { lostEpoch: current.mediaEpoch, reason: "node_restarted" });
-          else if (current?.state === "ready") await repository.atomically(async (store) => {
-            const fresh = await store.binding(binding.workspace, binding.call);
-            if (fresh?.state === "ready") await store.putBinding({ ...fresh, leaseExpiresAt: now() + CALL_DEFAULTS.leaseSeconds * 1000, updatedAt: now() });
-          });
+
         } catch (error) {
           if (!(error instanceof MediaServiceError) && !(error instanceof SignalingFailure)) log(error, "Reconciling a call's media failed");
         }

@@ -149,7 +149,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { app, http, refusal, tool, tools } = await start(t, engine, {
       WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet", WORKSPACE_RTC_GRANT_KEY: GRANT,
       WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
-      WORKSPACE_RTC_TURN_URLS: "stun:stun.example.com:3478",
+      // A STUN address on a port nothing answers at, so that the check's probe is located there and nowhere else.
+      WORKSPACE_RTC_TURN_URLS: "stun:127.0.0.1:9",
     });
     const ada = await app.person("ada", "owner"), bob = await app.person("bob", "member");
     const program = await app.app("Bob's assistant", bob);
@@ -160,14 +161,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       id: "mediasoup", name: "Media service (mediasoup)", protocols: { signaling: "open-workspace.rtc.v1", media: 1 }, media: ["audio", "video", "screen"], interoperation: [], runs: "media-service",
     });
     assert.deepEqual(service.media, { state: "ready" });
-    assert.deepEqual(service.turn, { configured: true, delivered: false });
+    // STUN needs no credential: devices are given it as it is (R4).
+    assert.deepEqual(service.turn, { configured: true, delivered: true });
     assert.deepEqual(service.defaults, { screenSharing: "everyone" });
     assert.deepEqual((await tool("rtc.service.get", {}, program.headers)).body, service);
 
     // The engine behind the protocol is whatever answers at the address: here not mediasoup, and the contracts hold.
     const checked = await http("rtc.deployment.check", {}, ada);
     const states = Object.fromEntries((checked.checks as { id: string; state: string }[]).map((entry) => [entry.id, entry.state]));
-    assert.deepEqual(states, { provider: "ok", media: "ok", grantKey: "ok", turn: "degraded" });
+    // A stand-in that says nothing of its ports or of leases is checked for neither; only STUN, which does not answer, is set.
+    assert.deepEqual(states, { provider: "ok", media: "ok", grantKey: "ok", network: "degraded", lease: "degraded", turn: "degraded", relay: "degraded" });
     assert.deepEqual(checked.node.engine, { name: "stand-in", version: "0" });
     assert.match(checked.checks[0].message, /No outside client can join its calls: not Matrix clients, SIP or the telephone network/);
     assert.equal(media.count("node.describe"), 1);

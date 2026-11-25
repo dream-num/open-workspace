@@ -1,8 +1,8 @@
-import type { MailBindingRecord, MailRepository, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailBindingRecord, MailDeliveryRecord, MailRepository, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
-  let state = { bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[], members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>() };
+  let state = { bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[], members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[] };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const store: MailRepository = {
@@ -70,8 +70,36 @@ export function memoryMail(): MailRepository {
       for (const entry of gone) state.signIns.delete(entry.id);
       return copy(gone);
     },
+    async sendByMessageId(workspace, mailbox, messageId) {
+      return copy([...state.sends.values()].find((entry) => entry.workspace === workspace && entry.mailbox === mailbox && entry.messageId === messageId));
+    },
+    async deliveries(workspace, send) {
+      return copy(state.deliveries.filter((entry) => entry.workspace === workspace && entry.send === send).sort((left, right) => left.recipient.localeCompare(right.recipient)));
+    },
+    async putDelivery(record) {
+      const there = state.deliveries.find((entry) => entry.workspace === record.workspace && entry.send === record.send && entry.recipient === record.recipient);
+      if (there) {
+        delete there.reason;
+        Object.assign(there, copy(record), { firstAt: there.firstAt });
+      } else state.deliveries.push(copy(record));
+    },
+    async searchDeliveries(workspace, search) {
+      const has = (value: string, part: string | undefined) => !part || value.includes(part.toLowerCase());
+      return copy([...state.sends.values()].filter((entry) => entry.workspace === workspace
+        && has(entry.mailbox, search.from) && (!search.messageId || entry.messageId === search.messageId)
+        && (!search.mailboxes || search.mailboxes.includes(entry.mailbox))
+        && (search.after === undefined || entry.createdAt >= search.after) && (search.before === undefined || entry.createdAt < search.before)
+        && state.deliveries.some((delivery) => delivery.workspace === workspace && delivery.send === entry.id && has(delivery.recipient, search.recipient)))
+        .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id)).slice(0, search.limit));
+    },
+    async pruneSends(workspace, before) {
+      const gone = [...state.sends.values()].filter((entry) => entry.workspace === workspace && entry.createdAt < before);
+      for (const entry of gone) state.sends.delete(sendKey(workspace, entry.id));
+      state.deliveries = state.deliveries.filter((entry) => !(entry.workspace === workspace && gone.some((send) => send.id === entry.send)));
+      return gone.length;
+    },
     async atomically(change) {
-      const before = { bindings: copy(state.bindings), shared: copy(state.shared), members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns) };
+      const before = { bindings: copy(state.bindings), shared: copy(state.shared), members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries) };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },
   };

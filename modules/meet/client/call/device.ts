@@ -20,8 +20,9 @@ import type { MediaDevice, TransportHandlers } from "./session.ts";
  *   captured (call/local.ts), so a track can be published again after the media was set up anew.
  * - Nothing here captures, and nothing is sent that the session did not ask for.
  *
- * Simulcast and bandwidth adaptation are R9's: one encoding per track is sent. TURN servers arrive with the join
- * (R4) and are handed to both transports.
+ * Simulcast and bandwidth adaptation are R9's: one encoding per track is sent. STUN and TURN servers arrive with the
+ * join and are handed to both transports; an ICE restart hands them the servers it was answered, with fresh TURN
+ * credentials (R4).
  */
 
 /** What this needs of mediasoup-client: the one call that makes a device for the browser it runs in. */
@@ -59,9 +60,18 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     transport.on("connect", ({ dtlsParameters }, done, failed) => {
       handlers.connect(dtlsParameters as unknown as MediaDtlsParameters).then(done, failed);
     });
-    // `disconnected` may recover by itself; `failed` does not (R4 restarts ICE instead of setting everything up anew).
-    transport.on("connectionstatechange", (state) => { if (state === "failed") handlers.failed(); });
+    // The session decides: `disconnected` may come back by itself, `failed` does not; both may be restarted in place.
+    transport.on("connectionstatechange", (state) => {
+      if (state === "failed") handlers.failed();
+      else if (state === "disconnected") handlers.disconnected?.();
+      else if (state === "connected") handlers.connected?.();
+    });
   }
+  /** A restart keeps the transport: new ICE parameters, and the servers to gather candidates from from now on. */
+  const restarter = (transport: types.Transport) => async (iceParameters: unknown, servers?: IceServer[]) => {
+    if (servers?.length) await transport.updateIceServers({ iceServers: servers });
+    await transport.restartIce({ iceParameters: iceParameters as types.IceParameters });
+  };
   const optionsOf = (description: { id: string; iceParameters: unknown; iceCandidates: unknown; dtlsParameters: unknown }): types.TransportOptions => ({
     id: description.id,
     iceParameters: description.iceParameters as types.IceParameters,
@@ -92,6 +102,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
             close: () => producer.close(),
           };
         },
+        restartIce: restarter(transport),
         close: () => transport.close(),
       };
     },
@@ -103,6 +114,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
           const made = await transport.consume({ id: consumer.id, producerId: consumer.producer, kind: consumer.kind, rtpParameters: consumer.rtpParameters as unknown as types.RtpParameters });
           return { track: made.track, close: () => made.close() };
         },
+        restartIce: restarter(transport),
         close: () => transport.close(),
       };
     },

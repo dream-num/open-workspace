@@ -1,11 +1,13 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { testRemoteHosts } from "./remote.ts";
 import { testEndpoints } from "./settings.ts";
 
 /*
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. It points the
  * addresses of Google's and Microsoft's services, which are the deployment's settings and so cannot be changed in
- * Admin, at the tests' stand-in (tests/support/mail-providers.mjs) until the server stops.
+ * Admin, at the tests' stand-in (tests/support/mail-providers.mjs) until the server stops. E4: it also names the hosts on
+ * this machine the workspace may fetch remote pictures from, standing for a sender's server (remote.ts).
  */
 
 const MODULE = "mailfixture";
@@ -14,8 +16,11 @@ const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mai
 const definition: CapabilityDefinition = {
   id: `${MODULE}.provider.point`, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: true, execution: "inline",
   channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["write"] },
-  description: "Points Mail at the tests' stand-in for Google and Microsoft: the addresses given, by setting key such as mail.google.tokenEndpoint, replace the deployment's until the server stops; none given puts them back. A fixture of the tests.",
-  input: { type: "object", required: ["endpoints"], additionalProperties: false, properties: { endpoints: { type: "object", description: "Addresses by setting key." } } },
+  description: "Points Mail at the tests' stand-in for Google and Microsoft: the addresses given, by setting key such as mail.google.tokenEndpoint, replace the deployment's until the server stops; none given puts them back; remoteHosts names hosts on this machine remote pictures may be fetched from. A fixture of the tests.",
+  input: { type: "object", required: ["endpoints"], additionalProperties: false, properties: {
+    endpoints: { type: "object", description: "Addresses by setting key." },
+    remoteHosts: { type: "array", items: { type: "string" }, description: "Hosts on this machine the workspace may fetch remote pictures from, standing for a sender's server; none given puts the rule back." },
+  } },
   output: { type: "object", required: ["pointed"], properties: { pointed: { type: "integer", description: "How many addresses were replaced." } } },
 };
 
@@ -26,7 +31,8 @@ export const mailFixture: ServerModule = {
       capabilities: [{
         definition,
         run(input) {
-          const { endpoints } = input as { endpoints: Record<string, unknown> };
+          const { endpoints, remoteHosts } = input as { endpoints: Record<string, unknown>; remoteHosts?: unknown[] };
+          testRemoteHosts.splice(0, testRemoteHosts.length, ...(remoteHosts ?? []).filter((host): host is string => typeof host === "string").map((host) => host.toLowerCase()));
           for (const key of Object.keys(testEndpoints)) delete testEndpoints[key];
           for (const [key, value] of Object.entries(endpoints)) if (keys.includes(key) && typeof value === "string") testEndpoints[key] = value;
           return { pointed: Object.keys(testEndpoints).length };

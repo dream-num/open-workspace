@@ -95,5 +95,5 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await on.query(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`, deliveryValues(entry));
     },
-  }, { joins: true });
+  }, { lock: "notifications", joins: true });
 }

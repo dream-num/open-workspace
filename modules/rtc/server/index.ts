@@ -1,4 +1,4 @@
-import { CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
+import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { JOIN_GRANT_USES, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
 import type { Availability } from "@open-workspace/core/capability";
@@ -32,7 +32,8 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY], provides: [RTC_PERMISSIONS, CALLS] },
     start(server, services) {
       const { app } = server;
-      const directory = services.find(MEMBERSHIPS) ?? { async of() { return []; }, async people() { return []; } };
+      const members = services.find(MEMBERSHIPS);
+      const directory = members ?? { async of() { return []; }, async people() { return []; } };
       const repository = services.get(RTC_REPOSITORY), bus = services.get(EVENTS), configuration = services.get(CONFIGURATION);
       // The media needs the calls and the permissions, and a join needs the media: it is bound once all three exist.
       let media: CallMedia | undefined;
@@ -46,15 +47,18 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           if (refused) return { ...answer, media: refused };
         }
         return media.prepare(ctx, answer);
-      });
+      }, { membership: Boolean(members) });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
-        log: (error, message) => app.log.error(error, message) });
+        log: (error, message) => app.log.error(error, message),
+        // What the lease renews: nothing where the organization turned calls off, and otherwise whom the call admits now (RTC-025).
+        authorized: async (workspace, call) => await server.isOn(workspace) ? calls.authorize(workspace, call) : [] });
       const running = media;
       // The ownership of media objects is this module's rows (RTC-024), also where the calls themselves are a test's.
       permissions.register({ ...(authority ?? calls.authority), ...(authority ? {} : { mediaObject: running.mediaObject }) });
-      const signaling = serveSignaling(server, { media: running, permissions, configuration });
+      const signaling = serveSignaling(server, { media: running, permissions, configuration,
+        dropped: (session) => calls.dropped(session.workspace, session.call, session.endpoint, session.connectionEpoch) });
       // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
       const unlisten = bus.listen((event) => {
         if (!event.type.startsWith("rtc.") || event.type === "rtc.call.media" || typeof event.subject !== "string") return;
@@ -66,6 +70,24 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         mediaSweep ??= running.sweep().catch(err => app.log.error(err, "Reconciling calls' media failed")).finally(() => { mediaSweep = undefined; });
       }, MEDIA_SWEEP_MS);
       mediaTimer.unref();
+      // The media authorization lease (R4; section 9.1): renewed three times within each lease, so that one lost
+      // renewal ends no media. Devices that stayed away past the reconnection grace leave on the same beat.
+      let leasing: NodeJS.Timeout | undefined, renewing: Promise<void> | undefined, stopped = false;
+      const lease = async () => {
+        const seconds = (await configuration.value<number>("rtc.mediaLeaseSeconds")) ?? CALL_DEFAULTS.leaseSeconds;
+        const grace = ((await configuration.value<number>("rtc.reconnectGraceSeconds")) ?? CALL_DEFAULTS.reconnectGraceSeconds) * 1000;
+        if (stopped) return;
+        renewing = (async () => {
+          await running.renew().catch(err => app.log.warn(err, "Renewing calls' media leases failed"));
+          for (const binding of await repository.bindings(["ready"], 1000)) {
+            await calls.expireReconnecting(binding.workspace, binding.call, grace).catch(err => app.log.error(err, "Ending a device that did not come back failed"));
+          }
+        })().catch(err => app.log.error(err, "Renewing calls' media leases failed")).finally(() => { renewing = undefined; });
+        await renewing;
+        if (!stopped) { leasing = setTimeout(() => void lease(), Math.max(1000, seconds * 1000 / 3)); leasing.unref(); }
+      };
+      leasing = setTimeout(() => void lease(), 1000);
+      leasing.unref();
       services.provide(RTC_PERMISSIONS, permissions);
       // What the modules that start calls reach (RTC-001, RTC-006). Starting, joining and answering are refused where the
       // organization turned calls off, though Chat and Meet reach them through this port and not through rtc's own
@@ -113,10 +135,11 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         capabilities: [...rtcCapabilities(calls), ...statusCapabilities(rtcStatus({ configuration, residency }))],
         async close() {
           clearInterval(timer); clearInterval(mediaTimer);
+          stopped = true; clearTimeout(leasing);
           unlisten();
           await signaling.close();
           await running.close();
-          await Promise.all([sweep, mediaSweep]);
+          await Promise.all([sweep, mediaSweep, renewing]);
         },
       };
     },

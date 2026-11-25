@@ -43,6 +43,11 @@ export interface ArtifactPlacement {
   revision: number;
   /** Required for any wider share. The call's origin is the source of its recording. */
   source: ResourceRef;
+  /**
+   * The Drive file that holds the artifact, when it was filed in Drive (R5, as Google Meet saves a recording in its
+   * organizer's Drive): its access is then the file's, read through DOCUMENTS, and `owner` is the file's owner.
+   */
+  file?: string;
 }
 export interface ArtifactAuthority {
   get(workspace: string, id: string): Promise<ArtifactPlacement | undefined>;

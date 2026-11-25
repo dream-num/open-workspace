@@ -88,7 +88,7 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
   test(`${name}: positions rise, messages are indexed by id and event, and timelines page in order`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));
-    const positions = await store.atomically(async (inside) => [await inside.nextPosition("default"), await inside.nextPosition("default")]);
+    const positions = await store.atomically("default", async (inside) => [await inside.nextPosition("default"), await inside.nextPosition("default")]);
     assert.ok(positions[1] > positions[0]);
     for (let index = 1; index <= 5; index++) await store.putMessage(message(`m${index}`, index, { files: index === 2 ? ["f1", "f2"] : [] }));
     await store.putMessage(message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
@@ -259,12 +259,12 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
 
   test(`${name}: a transaction keeps all of its changes or none`, async () => {
     const store = await make();
-    await assert.rejects(store.atomically(async (inside) => {
+    await assert.rejects(store.atomically("default", async (inside) => {
       await inside.putConversation(conversation("c9"));
       throw new Error("stop");
     }));
     assert.equal(await store.conversation("default", "c9"), undefined);
-    await store.atomically(async (inside) => {
+    await store.atomically("default", async (inside) => {
       await inside.putConversation(conversation("c9"));
       await inside.putMember(member("c9", "ada"));
     });

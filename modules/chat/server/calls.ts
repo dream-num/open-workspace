@@ -58,7 +58,7 @@ export function chatCalls(deps: {
 
   /** Brings a card in line with what is known of its call. Answers whether it changed. */
   async function project(workspace: string, call: string, known: { startedAt?: number; endedAt?: number; reason?: CallEnd }, cause?: string) {
-    await repository.atomically(async (store) => {
+    await repository.atomically(workspace, async (store) => {
       const message = await store.message(workspace, callCard(call));
       const notice = message?.notice;
       // A call that did not start from a conversation has no card.
@@ -78,7 +78,7 @@ export function chatCalls(deps: {
 
   async function post(context: ExecutionContext, conversation: StoredConversation, call: CallView) {
     const id = callCard(call.id);
-    await repository.atomically(async (store) => {
+    await repository.atomically(context.workspace, async (store) => {
       if (await store.message(context.workspace, id)) return;
       const position = await store.nextPosition(context.workspace);
       await store.putMessage({

@@ -148,7 +148,6 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)
 - Confidential clients, with a secret of their own, for servers that act for people. An app's own account, for work nobody asked for in person, is the service account of K6
-- Whether a shared drive's "allow guests" should govern an organization's own service accounts. Drive now takes a service account as a member, asking `SERVICE_ACCOUNTS`, and lets the guest setting govern it, since its standing is a guest's and Google Drive likewise puts a service account outside the organization ([modules/drive/DESIGN.md](../drive/DESIGN.md), Open); letting it in regardless is the owner's choice
 - What becomes of a service account when the member who answers for it leaves the organization. Today it goes on working and the page still names them
 - Whether a rotation's overlap may be shortened afterwards without revoking, and whether an administrator should be told when a credential nears its end unused
 - The address attempts are counted by is the connection's. Behind a proxy that is the proxy's unless the server is told to trust its forwarding header, which is the server entry's setting to add
@@ -170,3 +169,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - EN2: DBSC is implemented after the W3C draft as Chrome ships it (`Secure-Session-Registration`, `Secure-Session-Challenge`, `Secure-Session-Response`, and the earlier `Sec-Session-*` names) and tested with a simulated browser only; no Chrome with DBSC ran against it.
 - EN2: revoking one's own browser asks for a sign-in within `identity.browserRevokeSignInMinutes` (10 by default). The published source of that number is to be named; it is a setting meanwhile.
 - EN2: a once-only proof id and a nonce are kept in the database (`browser_once`), so that several machines share them; each protected request costs a read and a write there. ENT-051's 10 ms at the 95th percentile was not measured.
+
+## Settled by the owner
+
+- **A shared drive's "allow guests" does not govern the organization's own service accounts** (2026-11-25). A service account keeps a guest's standing in its organization (nothing of the directory), but Drive counts the organization's own as internal members: a shared drive that keeps guests out still takes one, and turning guests off does not take it out of reach. One of another organization stays an outsider ([modules/drive/DESIGN.md](../drive/DESIGN.md), "Settled by the owner").

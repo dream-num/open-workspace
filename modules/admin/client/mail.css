@@ -1,0 +1,11 @@
+/* Apps › Workspace mail's guide and Directory › Notices (K3): numbered steps and a form, on the console's own measures (docs/ui/admin.md). */
+.om-steps { max-width: 720px; margin: 0 0 16px; padding-left: 24px; }
+.om-steps li { margin-bottom: 16px; }
+.om-steps h3 { margin: 0 0 4px; font: 500 14px/20px var(--ph-heading); color: #1f1f1f; }
+.om-steps p { margin: 0 0 4px; }
+.om-form { display: flex; flex-direction: column; gap: 12px; max-width: 720px; margin-bottom: 32px; }
+.om-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
+.om-form legend { margin-bottom: 4px; color: #444746; font: 500 12px/16px var(--ph-heading); }
+.om-form .ad-field { max-width: none; }
+.om-form textarea.ad-input { height: auto; min-height: 120px; padding: 8px 12px; max-width: none; }
+.om-actions { display: flex; gap: 8px; }

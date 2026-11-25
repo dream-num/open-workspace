@@ -1,4 +1,4 @@
-import type { NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -28,6 +28,40 @@ export interface StoredNotification {
   expiresAt?: number;
   at: number;
   readAt?: number;
+  /**
+   * False for one that is kept only to be sent to phones or by mail, as a notice sent without the bell is (K3): it is
+   * not in its person's list and not counted. Absent, it is listed.
+   */
+  listed?: false;
+}
+
+/** A notice an administrator sent (K3): written once, in one language, and told to each person in theirs. */
+export interface StoredNotice {
+  id: string;
+  workspace: string;
+  author: { id: string; name: string };
+  /** Who it is for, with the group's or the person's name as it was when it was sent. */
+  audience: NoticeAudience & { name?: string };
+  channels: NoticeChannel[];
+  title: string;
+  text: string;
+  urgency: NotificationUrgency;
+  state: "sending" | "sent" | "failed";
+  recipients?: number;
+  createdAt: number;
+  sentAt?: number;
+  detail?: string;
+}
+
+/**
+ * What became of the workspace's own mail for one organization, or for mail of no organization (scope ""): when a
+ * message was last handed over, and when one last could not be, with what the server said.
+ */
+export interface StoredMailState {
+  scope: string;
+  sentAt?: number;
+  failedAt?: number;
+  failure?: string;
 }
 
 export interface StoredPreference {
@@ -110,6 +144,16 @@ export interface NotificationsRepository {
   deliveries(notification: string): Promise<StoredDelivery[]>;
   /** Records one, replacing an earlier one of the same notification and device. */
   putDelivery(delivery: StoredDelivery): Promise<void>;
+
+  /** Keeps a notice, or its new state. */
+  putNotice(notice: StoredNotice): Promise<void>;
+  notice(workspace: string, id: string): Promise<StoredNotice | undefined>;
+  /** An organization's notices, newest first; `before` an id answers the older ones. */
+  notices(workspace: string, filter: { before?: string; limit: number }): Promise<StoredNotice[]>;
+
+  mailState(scope: string): Promise<StoredMailState | undefined>;
+  /** Records that a message was handed over, or could not be: only the newer of each is kept. */
+  recordMail(scope: string, outcome: { sentAt: number } | { failedAt: number; failure: string }): Promise<void>;
 
   atomically<T>(change: (store: NotificationsRepository) => Promise<T>): Promise<T>;
 }

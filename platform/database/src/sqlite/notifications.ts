@@ -1,7 +1,7 @@
 import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import {
-  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, notificationColumns, notificationRow, notificationValues, preferenceRow, preferenceValues,
-  type DeliveryRow, type DeviceRow, type NotificationRow, type PreferenceRow,
+  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
+  notificationRow, notificationValues, preferenceRow, preferenceValues, type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PreferenceRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -12,9 +12,9 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 export function sqliteNotifications(database: SqliteDatabase): NotificationsRepository {
   const sql = (text: string) => database.prepare(text);
   const marks = (count: number) => Array.from({ length: count }, () => "?").join(", ");
-  const add = sql(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(17)}) ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`);
+  const add = sql(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(notificationColumnCount)}) ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`);
   const get = sql("SELECT * FROM notifications WHERE workspace_id = ? AND id = ?");
-  const unread = sql("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND read_at IS NULL");
+  const unread = sql("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND read_at IS NULL AND listed = 1");
   const preferences = sql("SELECT * FROM notification_preferences WHERE workspace_id = ? AND user_id = ? ORDER BY app");
   const putPreference = sql(`INSERT INTO notification_preferences (workspace_id, user_id, app, in_app, push, changed_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id, app) DO UPDATE SET in_app = excluded.in_app, push = excluded.push, changed_at = excluded.changed_at`);
@@ -32,6 +32,16 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const deliveries = sql("SELECT * FROM notification_deliveries WHERE notification_id = ? ORDER BY at, device_id");
   const putDelivery = sql(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`);
+  const putNotice = sql(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
+    ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,
+      audience = excluded.audience, channels = excluded.channels, title = excluded.title, body = excluded.body, urgency = excluded.urgency`);
+  const notice = sql("SELECT * FROM notification_notices WHERE workspace_id = ? AND id = ?");
+  const mailState = sql("SELECT * FROM notification_mail_state WHERE scope = ?");
+  const mailSent = sql(`INSERT INTO notification_mail_state (scope, sent_at) VALUES (?, ?)
+    ON CONFLICT (scope) DO UPDATE SET sent_at = MAX(COALESCE(sent_at, excluded.sent_at), excluded.sent_at)`);
+  const mailFailed = sql(`INSERT INTO notification_mail_state (scope, failed_at, failure) VALUES (?, ?, ?)
+    ON CONFLICT (scope) DO UPDATE SET failure = CASE WHEN failed_at IS NULL OR failed_at < excluded.failed_at THEN excluded.failure ELSE failure END,
+      failed_at = MAX(COALESCE(failed_at, excluded.failed_at), excluded.failed_at)`);
   /** Removes these notifications with their deliveries. */
   const drop = (ids: string[]) => {
     if (!ids.length) return;
@@ -42,7 +52,7 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     add: (entry) => add.run(...notificationValues(entry)).changes === 1,
     get: (workspace, id) => { const row = get.get(workspace, id) as NotificationRow | undefined; return row && notificationRow(row); },
     list: (workspace, user, { before, unread: onlyUnread, app, limit }) => {
-      const where = ["workspace_id = ?", "user_id = ?"];
+      const where = ["workspace_id = ?", "user_id = ?", "listed = 1"];
       const values: unknown[] = [workspace, user];
       if (before !== undefined) {
         where.push("(at, id) < (SELECT at, id FROM notifications WHERE id = ? AND workspace_id = ? AND user_id = ?)");
@@ -57,8 +67,8 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       if (ids && !ids.length) return [];
       const which = ids ? ` AND id IN (${marks(ids.length)})` : "";
       const statement = readAt === null
-        ? sql(`UPDATE notifications SET read_at = NULL WHERE workspace_id = ? AND user_id = ? AND read_at IS NOT NULL${which} RETURNING id`)
-        : sql(`UPDATE notifications SET read_at = ? WHERE workspace_id = ? AND user_id = ? AND read_at IS NULL${which} RETURNING id`);
+        ? sql(`UPDATE notifications SET read_at = NULL WHERE workspace_id = ? AND user_id = ? AND listed = 1 AND read_at IS NOT NULL${which} RETURNING id`)
+        : sql(`UPDATE notifications SET read_at = ? WHERE workspace_id = ? AND user_id = ? AND listed = 1 AND read_at IS NULL${which} RETURNING id`);
       return (statement.all(...(readAt === null ? [] : [readAt]), workspace, user, ...(ids ?? [])) as { id: string }[]).map((row) => row.id);
     },
     remove: (workspace, user, ids) => {
@@ -98,5 +108,17 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     },
     deliveries: (notification) => (deliveries.all(notification) as DeliveryRow[]).map(deliveryRow),
     putDelivery: (entry) => void putDelivery.run(...deliveryValues(entry)),
+    putNotice: (entry) => void putNotice.run(...noticeValues(entry)),
+    notice: (workspace, id) => { const row = notice.get(workspace, id) as NoticeRow | undefined; return row && noticeRow(row); },
+    notices: (workspace, { before, limit }) => {
+      const older = before === undefined ? "" : " AND (created_at, id) < (SELECT created_at, id FROM notification_notices WHERE id = ? AND workspace_id = ?)";
+      return (sql(`SELECT * FROM notification_notices WHERE workspace_id = ?${older} ORDER BY created_at DESC, id DESC LIMIT ?`)
+        .all(workspace, ...(before === undefined ? [] : [before, workspace]), limit) as NoticeRow[]).map(noticeRow);
+    },
+    mailState: (scope) => { const row = mailState.get(scope) as MailStateRow | undefined; return row && mailStateRow(row); },
+    recordMail: (scope, outcome) => {
+      if ("sentAt" in outcome) mailSent.run(scope, outcome.sentAt);
+      else mailFailed.run(scope, outcome.failedAt, outcome.failure);
+    },
   }, { joins: true });
 }

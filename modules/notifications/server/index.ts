@@ -1,5 +1,6 @@
-import { NOTIFICATION_INBOX, notificationEvents } from "@open-workspace/core/notification";
+import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -16,6 +17,7 @@ import { createApns } from "./push/apns.ts";
 import { testEndpoints } from "./push/endpoints.ts";
 import { createFcm } from "./push/fcm.ts";
 import { createHonor, createHuawei, createOppo, createVivo, createXiaomi } from "./push/makers.ts";
+import { NOTICE_APP, noticeCapabilities } from "./notices.ts";
 import { createRenderer, loadRenderer } from "./render.ts";
 import { NOTIFICATIONS_REPOSITORY } from "./repository.ts";
 import { createNotifications } from "./service.ts";
@@ -35,8 +37,8 @@ import { appOf, handleEvent, listenedTypes } from "./sources.ts";
 export const notifications: ServerModule = {
   manifest: {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
-    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL],
-    provides: [NOTIFICATIONS], configuration: notificationSettings, events: notificationEvents,
+    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES],
+    provides: [NOTIFICATIONS], configuration: notificationSettings, events: [...notificationEvents, ...noticeEvents],
   },
   async start({ config, app, isOn, modules = [] }, services) {
     const configuration = services.get(CONFIGURATION);
@@ -49,12 +51,15 @@ export const notifications: ServerModule = {
       localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
       // Only a server run for the tests lets its fixture point the push services at a stand-in.
       ...(config.testing ? { endpoints: () => testEndpoints } : {}),
-      // Notification mail goes through whatever sends the deployment's mail; in a server for the tests, to the fixture's outbox.
-      mail: () => services.find(OUTBOUND_MAIL) ?? (config.testing && testOutbox.on ? testOutbox : undefined),
+      // Notification mail goes through whatever sends the workspace's own mail; in a server for the tests whose fixture
+      // catches it, to the fixture's outbox instead.
+      mail: () => (config.testing && testOutbox.on ? testOutbox : undefined) ?? services.find(OUTBOUND_MAIL),
       origin: () => config.url ? new URL(config.url).origin : `http://localhost:${config.port}`,
       log: (error) => app.log.error(error),
     });
     service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
+    // Administrators' notices are listed under an app of their own, which each person can choose about (K3).
+    service.source(NOTICE_APP);
     services.provide(NOTIFICATIONS, service);
 
     // A person's notifications are theirs alone: events about an inbox reach its person and nobody else (K2).
@@ -71,8 +76,12 @@ export const notifications: ServerModule = {
     if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: (event) => handleEvent(event, service) });
 
     const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
+    const notices = noticeCapabilities({
+      service, repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), events, memberships: services.find(MEMBERSHIPS),
+      registry: () => services.find(CAPABILITIES),
+    });
     return {
-      capabilities: notificationCapabilities(service, pushAllowed),
+      capabilities: [...notificationCapabilities(service, pushAllowed), ...notices],
       close() { for (const provider of providers) provider.close?.(); },
     };
   },

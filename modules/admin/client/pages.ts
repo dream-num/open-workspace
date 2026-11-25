@@ -13,6 +13,10 @@ export const reportPages: AdminPage[] = [
   { id: "region.settings", section: "account", name: "Data regions", messages: "admin", order: 40, Page: lazy(() => import("./regions")) },
   // The RTC module's page (R8), which has no client side either: how calls are set up, above its settings.
   { id: "rtc.settings", section: "apps", name: "Calls", messages: "admin", order: 34, Page: lazy(() => import("./calls")) },
+  // The notifications package's pages (K3), kept here beside its other administration: how the organization's own mail
+  // leaves, above the outbound module's settings, and the notices administrators send.
+  { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, Page: lazy(() => import("./mail-sending")) },
+  { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
   // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
   { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },
   // Operations the customer's IT runs alone (EN3): the last restore with its release, and the journal; why someone can or cannot.

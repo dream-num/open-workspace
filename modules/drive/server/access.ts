@@ -10,6 +10,7 @@ import type { AccessBoundary, Authorization, Placement, Reach } from "@open-work
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { FileMark, FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
 
 /*
@@ -76,7 +77,9 @@ const mountBoundary = (file: OwnedFile, caller: Caller): AccessBoundary => {
 
 export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined, memberships?: Memberships,
   /** Says why a mounted file refuses a change, by the name of where it is kept (sources.ts). */
-  mountRefusal?: (file: OwnedFile) => WorkspaceError) {
+  mountRefusal?: (file: OwnedFile) => WorkspaceError,
+  /** Which ids are the organization's service accounts, which a shared drive counts as its own members (K6). */
+  serviceAccounts?: ServiceAccounts) {
   async function placements(caller: Caller, catalog: OwnedFile[], store = repository) {
     const placed = await placedInDrives(caller, catalog, store);
     for (const file of catalog) {
@@ -93,7 +96,9 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const root = file.id === drive.id;
       const manages = drive.role === "manager";
       const organizes = manages || drive.role === "contentManager";
-      const guest = caller.context?.role === "guest";
+      // The organization's own service accounts are not its guests to a shared drive (K6, the owner's choice); their
+      // tokens act only in their own organization, so one of another never gets here as a member.
+      const guest = caller.context?.role === "guest" && caller.context.actor.kind !== "service";
       const outsideOrganization = Boolean(caller.context && (!caller.context.role || caller.context.actor.kind === "system"));
       return {
         id: drive.id, role, hidden: drive.removed || outsideOrganization ||
@@ -111,7 +116,10 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
           if (!recipient || recipient.removed || (!recipient.role && !drive.settings.allowNonMembers)) return false;
           if (drive.settings.allowGuests || !memberships) return true;
           const organization = (await memberships.of(subject.id)).find((entry) => entry.id === caller.workspace);
-          return Boolean(organization && organization.role !== "guest");
+          if (organization) return organization.role !== "guest";
+          // Nobody's member, a service account of this organization is still one of its own; one of another is not.
+          const account = await serviceAccounts?.of(subject.id);
+          return Boolean(account?.active && account.workspace === caller.workspace);
         },
       };
     });
@@ -266,8 +274,14 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         if (!directory) return checkBoth(caller);
         // The principal was established before the transaction. Use the current role without widening scopes.
         const role = (await directory.of(caller.user)).find((entry) => entry.id === caller.workspace)?.role;
-        if (!role) throw unknown();
-        await checkBoth({ ...caller, context: { ...context, role } });
+        if (role) return checkBoth({ ...caller, context: { ...context, role } });
+        // The organization's own service account is nobody's member (K6): it passes as a member with its drive role
+        // does, on the standing its token was given. SERVICE_ACCOUNTS cannot be asked here, since its store is not
+        // one the catalog's transaction may read (SQLite refuses it); identity read the account's state and its
+        // organization again when this call began, and its token acts only in that organization, so one of another
+        // never gets here as this organization's.
+        if (context.actor.kind !== "service" || context.workspace !== caller.workspace) throw unknown();
+        await checkBoth(caller);
       });
     },
     async may(caller: Caller, id: string, action: Action) {

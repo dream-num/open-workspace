@@ -43,7 +43,7 @@ In `platform/core/src/notification.ts`: `NotificationRequest` (what a module han
 
 ## Data
 
-Migration 130, in `platform/database/src/schema/notifications.ts`, for both databases.
+Migrations 130, 131 and 229, in `platform/database/src/schema/notifications.ts`, for both databases.
 
 | Table | Holds |
 | --- | --- |
@@ -51,6 +51,8 @@ Migration 130, in `platform/database/src/schema/notifications.ts`, for both data
 | `notification_preferences` | A person's choice per app: in the list, on phones |
 | `notification_devices` | One row per organization, service and token: whose it is, the PushKit token, the app id, the app's client and grant, when revoked and by what |
 | `notification_deliveries` | That one notification went to one device, with what the service said |
+| `notification_notices` | An administrator's notice: who wrote it, for whom, where it shows, its words, how far its sending got and to how many |
+| `notification_mail_state` | Per organization: when the workspace's own mail last left, and the last failure with what the server said |
 
 The repository joins the transaction it is called in, as the outbox does, so a module's change and the notification about it are kept together.
 
@@ -70,9 +72,25 @@ The repository joins the transaction it is called in, as the outbox does, so a m
 
 **Settings.** `notifications.push.enabled` and `notifications.retentionDays` (30, the number Microsoft publishes for the Teams activity feed) are the organization's to narrow; `notifications.push.ttlSeconds` (four weeks, FCM's default and maximum) is the deployment's. Each service's credentials are settings of type secret that the deployment sets by its variables and an organization may set for an app of its own. The services' addresses are the deployment's alone.
 
+**The workspace's own mail** (K3, the owner's decision of 2026-11-25). The module `outbound` of this package provides `OUTBOUND_MAIL` (`server/outbound/`). It is a module of its own, not part of `notifications`, because of the order modules start in: identity and organization name the port as optional and so start after its provider, while `notifications` needs both (who is calling, who belongs where); a provider inside it would close a circle the host refuses. `outbound` needs only what the server binds (settings, tasks, this package's repository, secrets, events, audit). What it cannot read itself is registered with it while the others start (`OUTBOUND_MAIL.register`, as the directory's sources register): the organization module answers an organization's name and its verified domains, the first verified being the primary one; a module that runs the organization's own mail server offers it with its state, a way to submit and the DNS records it knows.
+
+| File | Holds |
+| --- | --- |
+| `server/outbound/settings.ts` | `outbound.route` (`off`, `server`, `smtp`), `outbound.from.address`, `.name`, `outbound.smtp.host`, `.port` (587), `.security`, `.user`, `.password` (secret) |
+| `server/outbound/sender.ts` | What `OUTBOUND_MAIL` runs: how a message would leave now and why not, the queue and task, the view Admin shows, the DNS records |
+| `server/outbound/smtp.ts` | Submission to a relay (RFC 5321, 6409, 4954, 3207, 8314) on node:net and node:tls, and the message (RFC 5322, 2045 to 2047, 3834) |
+| `server/outbound/index.ts` | The module, its two capabilities and their messages |
+
+`send` refuses with `not_configured` where the organization chose nothing or something is missing (the relay's host or password, the server not ready, no sender address), and `ready` says the same beforehand. Otherwise it seals the subject, text and invitation among the secrets and queues `outbound.message.send` (queue `outbound.mail`, eight attempts, interactive). The task resolves the route again, hands the message over, records the outcome per organization (`notification_mail_state`), audits it, publishes `outbound.message.sent` or `.failed`, and forgets the sealed copy once it is sent or given up. A 4xx reply, a broken connection or a timeout is tried again later; a 5xx reply is final. A test message is tried once. The DNS records: SPF, DKIM and DMARC for the sender's domain; DMARC's value is Google's recommended first record (`p=none` with reports); SPF and DKIM are given where the route knows them (the organization's server), otherwise named with where the value comes from.
+
+**Notices** (K3, the same decision). `notifications.notice.send` keeps the notice (`notification_notices`) and queues `notifications.notice.send` as the administrator who sent it, which reads the people through the directory's capabilities (`organization.member.list`, `organization.group.members`, `organization.organization.get`) with that administrator's sight and calls `notify` in batches of 200 under the key `notice:<id>`, so a retry tells nobody twice; a checkpoint counts how many were told. The text is a parameter of `notifications.notice.title` and `.body`, so the organization's name, the app (`notices`) and the mail's footer are in each reader's language while the administrator's words go as written. The channels: `bell` keeps it in the list; without it the notification is kept unlisted (`listed = 0`), only for push and mail; `push` follows the person's choice for the app; `mail` sets `NotificationRequest.mail`, so it leaves as other notification mail does.
+
 ## Open
 
-- **Who sends notification mail.** The port `OUTBOUND_MAIL` has no provider yet: neither the mail module nor a relay of the deployment answers it, so mail is queued nowhere and only the tests' outbox receives it. Which of the two sends the workspace's own mail, and from which address, is for the owner.
+- **Mail that belongs to no organization.** A link to get back into an account names no organization, and a task belongs to one, so `ready()` without one answers false and such mail is not sent. Identity still answers `mail: true` to a recovery request while the port is present, because it asks the port's presence and not `ready()`; that two-line change is identity's (outside this package), and until it is made `apps/api/src/own-accounts.test.ts` (ACT-04's "without mail") fails.
+- **The organization's own mail server.** The Mail module registers its Stalwart through `OUTBOUND_MAIL.register` (E1; modules/mail/DESIGN.md, "Workspace mail through Stalwart"), with its host and DKIM keys; without Mail the route `server` says no app offers it. Where both are loaded, the last module to register wins: in a server for the tests the fixture's stand-in, which starts after Mail. Whether several modules may offer a server, and how an administrator would choose among them, is not settled.
+- **Notices over MCP and flows.** The owner asked for notices on every channel, so `notifications.notice.*` are not marked administrative (which would keep them off MCP until an organization opens administration to apps, and off flows). They are refused to anyone who is not an owner or an administrator, and an app acts as one only with the `administer` scope.
+- **A person turning notices off.** Notices are the app `notices` in a person's choices, like any app: turned off for the list, they tell that person nothing, by mail either. Google's announcements in its admin console cannot be turned off by their readers; whether they should here is for the owner.
 - **A person's choice about mail.** Mail follows the list: an app turned off for the list sends no mail either, and an organization turns notification mail off with `notifications.mail.enabled`. A switch per app for mail, as Google Calendar's "Email" notifications have, would need a column beside `in_app` and `push`.
 
 - **Group and agent mentions.** A mention of a group or of an agent is not told to anyone yet: the directory port answers who a person's groups are, not who is in a group. Taken as the reversible reading of PEO-006; to settle with PE1.

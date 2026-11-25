@@ -153,15 +153,14 @@ test("Admin can recover an archived team Drive without returning it to the activ
   assert.deepEqual(await execute(operations.list.id, {}, as("sol")), []);
 });
 
-test("a shared drive takes a service account of its organization as a member with a role, where it lets guests in (K6, AGT-25)", async () => {
+test("a shared drive takes a service account of its organization as an internal member with a role, even where it keeps guests out (K6, AGT-25)", async () => {
   const { execute, as, events } = setup();
   const made = await execute(operations.create.id, { name: "Accounting" }, as("ada")) as TeamDrive;
   const id = made.id;
-  // A service account has a guest's standing: a drive that keeps guests out keeps it out, with the reason.
-  await assert.rejects(execute(operations.addMember.id, { id, userId: "sa-invoices", role: "viewer" }, as("ada")),
-    (error: unknown) => isError("forbidden")(error) && /service account/.test((error as Error).message));
-  await execute(operations.update.id, { id, settings: { allowGuests: true }, expectedVersion: 0 }, as("ada"));
-  // One of another organization is no one here; neither is an id nobody has.
+  // The drive keeps guests out: an organization guest is refused, the organization's own service account is not.
+  assert.equal(made.settings.allowGuests, false);
+  await assert.rejects(execute(operations.addMember.id, { id, userId: "gus", role: "viewer" }, as("ada")), isError("forbidden"));
+  // One of another organization is no one here, whatever the drive lets in; neither is an id nobody has.
   for (const userId of ["sa-elsewhere", "nobody"]) {
     await assert.rejects(execute(operations.addMember.id, { id, userId, role: "viewer" }, as("ada", "mcp")), isError("invalid_input"));
   }
@@ -179,13 +178,15 @@ test("a shared drive takes a service account of its organization as a member wit
   assert.equal(changed.members?.find((member) => member.userId === "sa-invoices")?.role, "contentManager");
   assert.equal((await execute(operations.get.id, { id }, as("sa-invoices")) as TeamDrive).role, "contentManager");
 
-  // Turning guests off again takes it out of the drive's reach and its list, and Admin still sees it, inactive.
-  const settingsVersion = (await execute(operations.get.id, { id }, as("ada")) as TeamDrive).settingsVersion;
-  await execute(operations.update.id, { id, settings: { allowGuests: false }, expectedVersion: settingsVersion }, as("ada"));
-  assert.deepEqual(await execute(operations.list.id, {}, as("sa-invoices")), []);
-  assert.equal((await execute(operations.get.id, { id }, as("ada")) as TeamDrive).members?.some((member) => member.userId === "sa-invoices"), false);
+  // Letting guests in and turning them off again leaves it in the drive's reach and its list, active in Admin.
+  for (const allowGuests of [true, false]) {
+    const { settingsVersion } = await execute(operations.get.id, { id }, as("ada")) as TeamDrive;
+    await execute(operations.update.id, { id, settings: { allowGuests }, expectedVersion: settingsVersion }, as("ada"));
+  }
+  assert.deepEqual((await execute(operations.list.id, {}, as("sa-invoices")) as TeamDrive[]).map((drive) => [drive.id, drive.role]), [[id, "contentManager"]]);
+  assert.equal((await execute(operations.get.id, { id }, as("ada")) as TeamDrive).members?.some((member) => member.userId === "sa-invoices"), true);
   const administered = await execute("drive.admin.drive.get", { id }, as("mel")) as Omit<TeamDrive, "members"> & { members: { userId: string; inactive?: true; kind?: string }[] };
-  assert.deepEqual(administered.members.find((member) => member.userId === "sa-invoices"), { userId: "sa-invoices", role: "contentManager", name: "Invoices import", kind: "service", inactive: true });
+  assert.deepEqual(administered.members.find((member) => member.userId === "sa-invoices"), { userId: "sa-invoices", role: "contentManager", name: "Invoices import", kind: "service" });
   // Admin removes it; the files stay with the drive.
   await execute("drive.admin.drive.member.remove", { id, userId: "sa-invoices" }, as("mel"));
   assert.deepEqual(events.at(-1), { type: teamDriveEvents.memberRemoved.type, data: { id, userId: "sa-invoices" } });
@@ -194,7 +195,6 @@ test("a shared drive takes a service account of its organization as a member wit
 test("a disabled service account keeps its place in a shared drive and reaches nothing through it", async () => {
   const { execute, as } = setup();
   const { id } = await execute(operations.create.id, { name: "Imports" }, as("ada")) as TeamDrive;
-  await execute(operations.update.id, { id, settings: { allowGuests: true }, expectedVersion: 0 }, as("ada"));
   await execute(operations.addMember.id, { id, userId: "sa-off", role: "contributor" }, as("ada"));
   accounts["sa-off"].active = false;
   try {

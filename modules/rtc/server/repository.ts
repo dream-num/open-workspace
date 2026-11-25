@@ -197,7 +197,13 @@ export interface RtcRepository {
 
   /** Current admission rules and membership reads share the write transaction. */
   readRules<T>(read: () => Promise<T>): Promise<T>;
+  /**
+   * One transaction. A transaction that may read Chat's conversations and members, as admission to a call from a
+   * conversation does, names the organization it reads them in: on PostgreSQL that part of Chat is locked when the
+   * transaction begins, and a read of a part it did not name is refused (decision 0068).
+   */
   atomically<T>(change: (store: RtcRepository) => Promise<T>): Promise<T>;
+  atomically<T>(organization: string, change: (store: RtcRepository) => Promise<T>): Promise<T>;
 }
 
 export const RTC_REPOSITORY = token<RtcRepository>("rtc.repository", "where calls, invitations, participants, device endpoints and their media are kept");

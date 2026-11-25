@@ -496,7 +496,7 @@ export function createMail(deps: {
     const records = await repository.deliveries(send.workspace, send.id);
     const waiting = records.some((entry) => !finalDeliveryStatuses.includes(entry.status));
     if (!waiting || !send.outcome?.submission || !provider.delivery) return records;
-    const reported = await provider.delivery(send.workspace, await accessOfSend(send), send.outcome.submission).catch(() => undefined);
+    const reported = await provider.delivery(send.workspace, await accessOfSend(send), send.outcome.submission, send.outcome.envId).catch(() => undefined);
     if (!reported) return records;
     await recordDelivery(context, send, reported.filter((entry) => records.some((record) => record.recipient === entry.recipient)));
     return repository.deliveries(send.workspace, send.id);

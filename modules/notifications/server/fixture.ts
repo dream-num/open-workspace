@@ -3,8 +3,9 @@ import { instantSchema, timeZoneSchema } from "@open-workspace/core/localization
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { testEndpoints } from "./push/endpoints.ts";
-import { testOutbox } from "./test-mail.ts";
+import { testOutbox, testServer } from "./test-mail.ts";
 
 /*
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. It does what the
@@ -12,6 +13,8 @@ import { testOutbox } from "./test-mail.ts";
  * mention event of its own, as every module with mentions does (PEO-006), and it uses the port, with a text of its own
  * catalog that carries a time, as the calendar would for a meeting, and with a call that rings and stops. It also
  * points the push providers at the tests' stand-in, and catches the notification mail a server for the tests sends.
+ * For the workspace's own mail (K3) it offers a stand-in of an organization's own mail server, as the mail module
+ * would offer its Stalwart, and keeps what is submitted through it.
  */
 
 const MODULE = "notificationsfixture";
@@ -23,7 +26,7 @@ const told = { type: "object", required: ["told"], properties: { told: { type: "
 
 export const notificationsFixture: ServerModule = {
   manifest: {
-    id: MODULE, version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [NOTIFICATIONS, EVENTS],
+    id: MODULE, version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [NOTIFICATIONS, EVENTS], optional: [OUTBOUND_MAIL],
     events: [{
       type: `${MODULE}.mention.created`, version: 1, resource: "drive.file",
       description: "Someone was mentioned in a comment the test fixture pretends was written. Declared by the notifications module's test fixture.",
@@ -39,6 +42,22 @@ export const notificationsFixture: ServerModule = {
   start(_context, services) {
     const notifications = services.get(NOTIFICATIONS);
     const events = services.get(EVENTS);
+    services.find(OUTBOUND_MAIL)?.register?.({
+      server: {
+        module: MODULE,
+        async state() { return testServer.ready ? { ready: true, host: "mail.example.test" } : { ready: false, reason: "The test fixture's mail server is off." }; },
+        async submit(_workspace, message) {
+          if (!testServer.ready) throw new Error("The test fixture's mail server is off.");
+          testServer.sent.push(structuredClone(message));
+        },
+        async records(_workspace, domain) {
+          return [
+            { purpose: "spf", type: "TXT", name: domain, value: "v=spf1 a:mail.example.test ~all" },
+            { purpose: "dkim", type: "TXT", name: `ow._domainkey.${domain}`, value: "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=" },
+          ];
+        },
+      },
+    });
     notifications.catalog(MODULE, {
       "en-US": { "notificationsfixture.meeting.title": "{organizer} invited you to {title}", "notificationsfixture.meeting.body": "Starts {start}", "notificationsfixture.call.title": "{caller} is calling" },
       "zh-CN": { "notificationsfixture.meeting.title": "{organizer}邀请你参加{title}", "notificationsfixture.meeting.body": "开始时间：{start}", "notificationsfixture.call.title": "{caller}来电" },
@@ -91,6 +110,19 @@ export const notificationsFixture: ServerModule = {
           { type: "object", additionalProperties: false, properties: {} },
           { type: "object", required: ["sent"], properties: { sent: { type: "array", items: { type: "object" } } } }),
         run() { return { sent: [...testOutbox.sent] }; },
+      }, {
+        definition: definition(`${MODULE}.server.offer`, "Turns the stand-in of an organization's own mail server on or off for the workspace's own mail, and forgets what it kept. A fixture of the tests.",
+          { type: "object", additionalProperties: false, properties: { ready: { type: "boolean" } } }, { type: "object", required: ["ready"], properties: { ready: { type: "boolean" } } }),
+        run(input) {
+          testServer.ready = (input as { ready?: boolean }).ready !== false;
+          testServer.sent.length = 0;
+          return { ready: testServer.ready };
+        },
+      }, {
+        definition: definition(`${MODULE}.server.list`, "The messages submitted through the stand-in of an organization's own mail server since server.offer, in order, each with its sender. A fixture of the tests.",
+          { type: "object", additionalProperties: false, properties: {} },
+          { type: "object", required: ["sent"], properties: { sent: { type: "array", items: { type: "object" } } } }),
+        run() { return { sent: [...testServer.sent] }; },
       }, {
         definition: definition(`${MODULE}.push.point`, "Points the push providers at the tests' stand-in: the addresses given replace the settings' until the server stops. A fixture of the tests.",
           { type: "object", required: ["endpoints"], additionalProperties: false, properties: { endpoints: { type: "object", description: "Addresses by setting key, such as notifications.apns.endpoint." } } },

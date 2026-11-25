@@ -132,6 +132,41 @@ export interface Config {
    * reach. None writes no journal: a restore then cannot apply again what was taken away after its backup.
    */
   journal?: JournalSettings;
+  /**
+   * The server's log (N7): `text` lines for a person, the default, or `json`, one object a line for a collector, from
+   * WORKSPACE_LOG; and the least level written, from WORKSPACE_LOG_LEVEL: `info` by default.
+   */
+  log: LogSettings;
+  /**
+   * Where this process answers Prometheus (N7), from WORKSPACE_METRICS, `host:port` of a listener of its own that only
+   * serves `/metrics`; none by default. With WORKSPACE_METRICS_TOKEN, a scrape brings that token as a bearer.
+   */
+  metrics?: MetricsSettings;
+}
+
+export interface LogSettings { format: "text" | "json"; level: "error" | "warn" | "info" | "debug" }
+export interface MetricsSettings { host: string; port: number; token?: string }
+
+/** WORKSPACE_LOG and WORKSPACE_LOG_LEVEL, read. */
+export function logOf(format: string | undefined, level: string | undefined): LogSettings {
+  const chosen = { format: format?.trim() || "text", level: level?.trim() || "info" };
+  if (chosen.format !== "text" && chosen.format !== "json") throw new Error(`WORKSPACE_LOG=${chosen.format} is not one of text and json.`);
+  if (!["error", "warn", "info", "debug"].includes(chosen.level)) throw new Error(`WORKSPACE_LOG_LEVEL=${chosen.level} is not one of error, warn, info and debug.`);
+  return chosen as LogSettings;
+}
+
+/**
+ * WORKSPACE_METRICS, read: off when unset or `off`, else `host:port` (`[::1]:9464` for IPv6), or a port alone for
+ * 127.0.0.1. The token is a secret: never printed.
+ */
+export function metricsOf(value: string | undefined, token: string | undefined): MetricsSettings | undefined {
+  const given = value?.trim();
+  if (!given || given === "off") return undefined;
+  const found = /^(?:(\[[^\]]+\]|[^\s:\[\]]+):)?(\d{1,5})$/.exec(given);
+  const port = Number(found?.[2]);
+  if (!found || port > 65535) throw new Error(`WORKSPACE_METRICS=${given} is not host:port, such as 127.0.0.1:9464, nor off.`);
+  const host = (found[1] ?? "127.0.0.1").replace(/^\[|\]$/g, "");
+  return { host, port, ...(token?.trim() ? { token: token.trim() } : {}) };
 }
 
 export type JournalSettings = { kind: "directory"; path: string } | { kind: "syslog"; address: string } | { kind: "s3"; bucket: string; prefix: string | undefined };
@@ -306,6 +341,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   const env = withNodeEnvironment(node, given);
   const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
   const deploymentFile = readDeploymentFile(configFile);
+  const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
   return {
     host: env.HOST ?? "127.0.0.1",
     port: Number(env.PORT ?? 3010),
@@ -340,6 +376,8 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     drainMs: Math.max(0, Number(env.WORKSPACE_DRAIN_SECONDS?.trim() || 30) || 0) * 1000,
     gatewayTls: gatewayTlsOf(env.WORKSPACE_GATEWAY_TLS_CERT, env.WORKSPACE_GATEWAY_TLS_KEY),
     journal: journalOf(env.WORKSPACE_JOURNAL),
+    log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
+    ...(metrics ? { metrics } : {}),
     serverLicense: serverLicense(env),
     ...(node ? { node } : {}),
   };

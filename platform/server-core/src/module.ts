@@ -88,6 +88,12 @@ export interface RunningModule {
   status?(): unknown;
   /** Lines to print once the server listens, for anything a person should set up before the module is of use. */
   notes?(): string[] | Promise<string[]>;
+  /**
+   * What the module counts of itself in this process now, by short names such as `rooms` (N7): read when Prometheus
+   * scrapes, as `workspace_module_measure`, and sent with the machine's heartbeat as part of its load. Counts only,
+   * never who or what.
+   */
+  measures?(): Record<string, number>;
   /** Lets go of what the module holds. Modules close in the reverse of the order they started in. */
   close?(): void | Promise<void>;
 }

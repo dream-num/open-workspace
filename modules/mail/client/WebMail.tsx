@@ -8,7 +8,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileArchive, FileCode, FileText, FolderInput, Mail, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Tag, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
@@ -285,9 +285,9 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
         const labelsWhy = why("labels");
         const carried = new Set((labels ?? []).filter((label) => thread.messages.every((message) => message.labels?.includes(label.id))).map((label) => label.id));
         return <>
-          {!inTrash && inInbox && <button type="button" className="ml-round" disabled={Boolean(why("archive"))} onClick={() => onMove("archive")} aria-label={t("mail.web.archive")} title={why("archive") ?? t("mail.web.archive")}><FileArchive size={20}/></button>}
+          {!inTrash && inInbox && <button type="button" className="ml-round" disabled={Boolean(why("archive"))} onClick={() => onMove("archive")} aria-label={t("mail.web.archive")} title={why("archive") ?? t("mail.web.archive")}><Archive size={20}/></button>}
           {!inTrash && <button type="button" className="ml-round" disabled={Boolean(why("trash"))} onClick={() => onMove("trash")} aria-label={t("mail.web.delete")} title={why("trash") ?? t("mail.web.delete")}><Trash2 size={20}/></button>}
-          {(inTrash || !inInbox) && <button type="button" className="ml-round" disabled={Boolean(why("trash") && why("archive"))} onClick={() => onMove("inbox")} aria-label={t("mail.web.moveToInbox")} title={t("mail.web.moveToInbox")}><FolderInput size={20}/></button>}
+          {(inTrash || !inInbox) && <button type="button" className="ml-round" disabled={Boolean(why("trash") && why("archive"))} onClick={() => onMove("inbox")} aria-label={t("mail.web.moveToInbox")} title={t("mail.web.moveToInbox")}><MoveToInbox size={20}/></button>}
           {labelsWhy ? <button type="button" className="ml-round" disabled aria-label={t("mail.label.labels")} title={labelsWhy}><Tag size={20}/></button>
             : <LabelsMenu labels={labels ?? []} carried={carried} onToggle={onLabel} onCreate={onCreateLabel}/>}
         </>;

@@ -524,6 +524,8 @@ export default {
   "admin.restore.invalidated.appCodes": "Apps' codes",
   "admin.restore.invalidated.appTokens": "Apps' tokens",
   "admin.restore.invalidated.embeddedSessions": "Embedded editors' sessions",
+  "admin.restore.invalidated.browserApprovals": "Browsers' approvals for protected files",
+  "admin.restore.invalidated.browserCredentials": "Credentials bound to browsers' keys",
   "admin.restore.paused": "Outside subscriptions paused",
   "admin.restore.problems": "Problems with the journal",
   "admin.restore.applied": "Applied again",

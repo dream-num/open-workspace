@@ -91,6 +91,8 @@ export function accessCapabilities(options: { authorization?: () => Authorizatio
       }
       const more = await options.reasons?.of(context.workspace, input.user, resource) ?? [];
       const blocking = more.filter((reason) => reason.allows === false);
+      // Protection and approved browsers hold the content back, never who may share it (AUTH-12, decision 0044).
+      const contentOnly = new Set<AccessReason["kind"]>(["protection", "browser"]);
       const roleReason: AccessReason = explained
         ? {
           kind: "role", allows: true, role: explained.role ?? undefined,
@@ -109,7 +111,8 @@ export function accessCapabilities(options: { authorization?: () => Authorizatio
           });
         }
         reasons.push(...more);
-        return [asked, { allowed: Boolean(answer?.allowed) && blocking.length === 0, reasons }];
+        const holding = asked === "share" ? blocking.filter((reason) => !contentOnly.has(reason.kind)) : blocking;
+        return [asked, { allowed: Boolean(answer?.allowed) && holding.length === 0, reasons }];
       })) as PersonAccessExplanation["actions"];
 
       // Access taken away from the file: the authorization service's events that removed a grant on it, and what

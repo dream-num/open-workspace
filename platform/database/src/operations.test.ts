@@ -19,8 +19,8 @@ import { startTestPostgres, type TestPostgres } from "./testing/postgres.ts";
 
 /*
  * Backups and restores on both databases (EN3; ENT-041, ENT-043, ENT-044): the store of restores keeps its contract, a
- * set is taken while the database is open, and a restore of it invalidates every session, applies again the share taken
- * back after the backup, and is recorded held.
+ * set is taken while the database is open, and a restore of it invalidates every session and every browser's approval
+ * and bound credential, applies again the share taken back after the backup, and is recorded held.
  */
 
 const directories: string[] = [];
@@ -79,6 +79,11 @@ for (const kind of ["sqlite", "postgres"] as const) {
     for (const user of ["ada", "grace"]) await database.organization.putMember("default", user, "member", "active", "test", now);
     await database.access.putGrant("default", { type: "drive.file", resource: "budget", subject: { kind: "user", id: "grace" }, role: "viewer", grantedBy: "ada", grantedAt: now });
     await database.accounts.putSession("a-session", "grace", now, now + 60_000);
+    // Grace's browser, approved for a protected place, with a credential bound to its key (EN2).
+    const browsers = database.accounts.browsers!;
+    await browsers.putKey({ id: "grace-laptop", user: "grace", jwk: "{}", hardware: false, name: "Chrome", system: "Linux", createdAt: now, verifiedAt: now });
+    await browsers.putApproval({ id: "approval-1", workspace: "default", user: "grace", key: "grace-laptop", place: { type: "drive.file", id: "finance" }, state: "approved", requestedAt: now, decidedBy: "ada", decidedAt: now, expiresAt: now + 86_400_000 });
+    assert.equal(await browsers.claim("credential-hash", "dbsc-credential", now + 300_000, now, "grace-laptop"), true);
     mkdirSync(join(source.data, "blobs"), { recursive: true });
     writeFileSync(join(source.data, "blobs", "budget"), "Budget: 42");
     const key = journalKey(Buffer.alloc(32, 1));
@@ -115,6 +120,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual(report.applied.map((step) => step.type), ["authorization.access.changed", "audit"]);
     assert.deepEqual(report.passedOver.map((step) => [step.type, step.seq]), [["authorization.access.changed", 4]]);
     assert.equal(report.invalidated.sessions, 1);
+    assert.deepEqual([report.invalidated.browserApprovals, report.invalidated.browserCredentials], [1, 1]);
     assert.equal(readFileSync(join(target.data, "blobs", "budget"), "utf8"), "Budget: 42");
     assert.ok(existsSync(join(target.data, "secret.key")));
 
@@ -122,6 +128,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     try {
       assert.deepEqual(await restored.access.grants("default", "drive.file", ["budget"]), []);
       assert.equal(await restored.accounts.session("a-session", Date.now()), undefined);
+      // The browser keeps its key, but asks for approval again; what was bound to its key is gone.
+      assert.deepEqual((await restored.accounts.browsers!.approvals({ key: "grace-laptop" })).map((approval) => [approval.state, approval.decidedBy]), [["revoked", "restore"]]);
+      assert.equal(await restored.accounts.browsers!.find("credential-hash", "dbsc-credential", Date.now()), undefined);
+      assert.equal((await restored.accounts.browsers!.key("grace-laptop"))?.revokedAt, undefined);
       assert.equal((await restored.operations.restores.latest())?.id, report.id);
       assert.deepEqual((await restored.work.audit.list({ workspace: "default", limit: 10 })).map((record) => record.id), ["audit-after"]);
     } finally {

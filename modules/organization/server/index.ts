@@ -18,6 +18,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
 
@@ -127,6 +128,14 @@ const own = (user: User, workspace: string): ExecutionContext =>
   ({ workspace, actor: { id: user.id, name: user.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
 
 /** Who belongs where, as the accounts module and the server entry ask it (platform/server-core/src/memberships.ts). */
+/** Cancels a person's tasks that wait their turn in an organization; one already running is asked to stop. */
+export async function cancelWaiting(tasks: Tasks, workspace: string, userId: string): Promise<number> {
+  const open = (await tasks.list({ workspace, actor: userId, states: ["queued", "waiting", "retrying", "running"], limit: 1000 })).filter((task) => !task.cancelRequested);
+  let cancelled = 0;
+  for (const task of open) if (await tasks.cancel(task.id)) cancelled++;
+  return cancelled;
+}
+
 export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
@@ -564,7 +573,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION],
+    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -602,6 +611,14 @@ export const organization: ServerModule = {
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
     services.provide(MEMBERSHIPS, membershipsOf(repository, news));
+    // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
+    // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
+    const tasks = services.find(TASKS);
+    if (tasks) events?.listen((event) => {
+      if (event.type !== "organization.member.changed") return;
+      const data = event.data as { userId?: string; removed?: boolean; state?: string };
+      if (data.userId && (data.removed === true || data.state === "suspended")) void cancelWaiting(tasks, event.workspace, data.userId).catch(() => undefined);
+    });
     const audit = services.find(AUDIT_LOG);
     const groupRoleNews: GroupRoleNews = async (context, type, change) => {
       const { workspace, actor, channel, requestId, correlationId, taskId, delegation } = context;

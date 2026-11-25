@@ -56,7 +56,6 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 ## Open
 
 - Locks finer than a store, per organization or per conversation, where a measured load asks (CAT-27 of Chat first): a method would name its key, taken shared on the store and exclusively on the key. Not built: today's stores keep their invariants across all their rows, and each would have to be checked.
-- Decision 0010's second item (one lock for every transaction) and decision 0037's second item (events confirmed by a transaction's turn) describe what N6 replaced; a decision record that supersedes them is the lead's to write.
 - A replica's lag is not measured: a replica that falls far behind is still asked. A bound on its lag, read from `pg_last_xact_replay_timestamp()`, would send its reads to the primary past it.
 - Several machines in one cluster refuse one another's versions at joining until N7 says how release N and N+1 run side by side; the database keeps one release of difference already.
 

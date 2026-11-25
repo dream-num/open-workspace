@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test, type TestContext } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/cluster";
+import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
+import { joinCluster, runCluster } from "./cluster-cli.ts";
+import { enablePending, pendingPath } from "./enable.ts";
+import { installed, version } from "./server.ts";
+import { accountsServer, PAGE, type Headers } from "./testing.ts";
+
+/*
+ * `cluster enable` (N2 with N0 and N1; docs/design/cluster.md, section 2): a one-machine installation on SQLite and its
+ * data directory becomes the first machine of a cluster on PostgreSQL, an S3-compatible store and the bus, and a second
+ * machine joins it (CL-13's share). Through the capability, the running server checks the stores and moves as it next
+ * starts; on the command line, with the server stopped, the move is made at once. The stores are a PostgreSQL of the
+ * tests, the S3 stand-in (tests/support/s3-server.mjs) and the RESP stand-in for Valkey (tests/support/resp-server.mjs).
+ * Editing one document across both machines waits on a Univer license for several nodes (N4), and is not here.
+ */
+
+const MODULES = "organization,authorization,admin";
+const s3Path = fileURLToPath(new URL("../../../tests/support/s3-server.mjs", import.meta.url));
+const respPath = fileURLToPath(new URL("../../../tests/support/resp-server.mjs", import.meta.url));
+const { startRespServer } = await import(pathToFileURL(respPath).href) as { startRespServer(): Promise<{ url: string; close(): Promise<void> }> };
+let s3: { url: string; stop(): void } | undefined;
+let valkey: { url: string; close(): Promise<void> } | undefined;
+before(async () => {
+  const child = spawn(process.execPath, [s3Path], { stdio: ["ignore", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout! });
+  const line = await new Promise<string>((resolve, reject) => { lines.once("line", resolve); child.once("error", reject); });
+  lines.close();
+  s3 = { url: `http://127.0.0.1:${(JSON.parse(line) as { port: number }).port}`, stop: () => child.kill() };
+  valkey = await startRespServer();
+});
+after(async () => {
+  s3?.stop();
+  await valkey?.close();
+});
+
+const features = installed.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
+const objects = (prefix: string) => `s3://stand-in-key:stand-in-secret@workspace/${prefix}?endpoint=${encodeURIComponent(s3!.url)}&path-style=true`;
+const freePort = () => new Promise<number>((resolve, reject) => {
+  const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as { port: number };
+    server.close(() => resolve(port));
+  });
+});
+const directory = (t: TestContext, name: string) => {
+  const made = mkdtempSync(join(tmpdir(), `workspace-${name}-`));
+  t.after(() => rmSync(made, { recursive: true, force: true }));
+  return made;
+};
+
+/** A one-machine installation with people, an administrator and a file in its data directory. */
+async function alone(t: TestContext) {
+  const data = directory(t, "alone");
+  const app = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" });
+  const hedy = await app.person("hedy", "owner", "default", 3_600_000);
+  await app.database.accounts.addAdministrator("olga@example.com", Date.now());
+  const olga = await app.person("olga", "admin", "default", 3_600_000);
+  await app.database.accounts.claimAdministrator("olga@example.com", "olga");
+  const grace = await app.person("grace", "member", "default", 3_600_000);
+  const blobs = localBlobStores(data);
+  const pending = await blobs.area("blobs").begin("report-1");
+  await pending.write([Buffer.from("The quarterly report.")], { final: true });
+  await pending.commit();
+  await blobs.close();
+  return { app, data, hedy, olga, grace };
+}
+
+test("CL-13's share: the running server checks the stores, moves as it next starts, and is the first machine a second one joins", async (t) => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const { app, data, hedy, olga, grace } = await alone(t);
+  const before = (await app.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
+  assert.deepEqual([before.stores.database, before.stores.objects, before.stores.shared, before.nodes], ["sqlite", "local", false, []]);
+  const address = `127.0.0.1:${await freePort()}`;
+  const input = { database: await pg.database(), objects: objects(`enable-${Date.now()}`), bus: valkey!.url, address, name: "first" };
+
+  // Only the deployment's administrators; a target that names no bus is refused with what to name.
+  assert.equal((await app.capability("workspace.cluster.enable", { ...input, check: true }, grace)).status, 403);
+  assert.equal((await app.capability("workspace.cluster.enable", { ...input, check: true }, hedy)).status, 403, "an organization's owner does not administer the deployment");
+  const noBus = await app.capability("workspace.cluster.enable", { ...input, bus: undefined, check: true }, olga);
+  assert.deepEqual([noBus.status, /bus/.test(noBus.body.message)], [400, true]);
+  const unreachable = await app.capability("workspace.cluster.enable", { ...input, bus: "redis://127.0.0.1:9", check: true }, olga);
+  assert.equal(unreachable.status, 200);
+  assert.deepEqual((unreachable.body as EnableReport).checks.filter((check) => !check.ok).map((check) => check.store), ["bus"]);
+
+  // Checked: every store answers, and nothing changed.
+  const checked = (await app.capability("workspace.cluster.enable", { ...input, check: true }, olga)).body as EnableReport;
+  assert.equal(checked.state, "checked");
+  assert.deepEqual(checked.checks.map((check) => [check.store, check.ok]), [["settings", true], ["database", true], ["objects", true], ["bus", true], ["documents", true]]);
+  assert.ok(!JSON.stringify(checked).includes("stand-in-secret") && !JSON.stringify(checked).includes(input.database), "the answer names no secret");
+  assert.equal(existsSync(pendingPath(data)), false);
+
+  // Over MCP, where the organization opened administration to apps (decision 0024), as every cluster capability.
+  const program = await app.app("Olga's console", olga, "read write administer");
+  const own = ((await app.capability("admin.setting.list", { scope: "organization" }, hedy)).body as { key: string; own?: { version: number } }[]).find((entry) => entry.key === "workspace.mcpAdministration")?.own;
+  assert.equal((await app.capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: own?.version ?? 0 }, hedy)).status, 200);
+  const viaMcp = (await app.mcp("tools/call", { name: "workspace_cluster_enable", arguments: { ...input, check: true } }, program.headers)).body.result;
+  assert.ok(!viaMcp.isError, JSON.stringify(viaMcp));
+  assert.equal(JSON.parse(viaMcp.content[0].text).state, "checked");
+
+  // Asked for: kept, sealed, for the next start; nothing moves while the server runs.
+  const scheduled = await app.capability("workspace.cluster.enable", input, olga);
+  assert.equal(scheduled.status, 200, JSON.stringify(scheduled.body));
+  assert.equal((scheduled.body as EnableReport).state, "scheduled");
+  assert.ok(existsSync(pendingPath(data)));
+  assert.ok(!readFileSync(pendingPath(data), "utf8").includes("stand-in-secret"), "kept sealed");
+  const events = ((await app.capability("admin.event.list", { limit: 50 }, hedy)).body as { type: string }[]).map((event) => event.type);
+  assert.ok(events.includes("workspace.cluster.enable.scheduled"));
+  assert.equal((await app.capability("workspace.cluster.get", {}, olga)).body.stores.database, "sqlite");
+
+  // The server stops and starts again: it moves first, then starts as the cluster's first machine.
+  await app.server.close();
+  const said: string[] = [];
+  assert.equal(await enablePending(app.config, { version, features, log: (line) => said.push(line) }), true, said.join("\n"));
+  assert.equal(existsSync(pendingPath(data)), false);
+  const file = readNodeFile(data)!;
+  assert.deepEqual([file.name, file.address, file.roles, file.environment.WORKSPACE_DATABASE, file.environment.WORKSPACE_STORAGE, file.environment.WORKSPACE_BUS],
+    ["first", address, ["api", "collab", "worker"], "postgres", "s3", valkey!.url]);
+  const first = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" });
+  assert.deepEqual([first.config.database, first.config.storage.kind, first.config.bus.kind, first.config.node?.name], ["postgres", "s3", "redis", "first"]);
+
+  // Every account is there, signed in as before; the cluster is the one it was alone, and this machine is its first.
+  const cluster = (await first.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
+  assert.deepEqual([cluster.id, cluster.fingerprint, cluster.stores.shared], [before.id, before.fingerprint, true]);
+  assert.deepEqual(cluster.nodes.map((node) => [node.name, node.state, node.reachable]), [["first", "active", true]]);
+  assert.equal((await first.capability("workspace.cluster.get", {}, grace)).status, 403, "grace is there, and still no administrator");
+  // Every file is there, in the object store.
+  const stores = openBlobStores(first.config.storage, data).stores;
+  t.after(() => stores.close());
+  const read: Buffer[] = [];
+  for await (const chunk of await stores.area("blobs").read("report-1")) read.push(chunk as Buffer);
+  assert.equal(Buffer.concat(read).toString(), "The quarterly report.");
+  const kept = ((await first.capability("admin.event.list", { limit: 50 }, hedy)).body as { type: string }[]).map((event) => event.type);
+  assert.ok(kept.includes("workspace.cluster.enabled") && kept.includes("workspace.cluster.enable.scheduled"), "the events moved with the data");
+  // Asked again, it is a member already.
+  assert.equal((await first.capability("workspace.cluster.enable", { ...input, check: true }, olga)).status, 409);
+
+  // A second machine joins with a token for the roles that share the stores, and is given them.
+  const token = ((await first.capability("workspace.cluster.token.create", { roles: ["api", "worker"] }, olga)).body as { token: string }).token;
+  const secondData = directory(t, "second");
+  const joined = await joinCluster({ url: PAGE, token, roles: ["api", "worker"], name: "second", address: `127.0.0.1:${await freePort()}`, data: secondData, version: cluster.version, features: cluster.features }, {
+    fetch: (async (url: string | URL, init?: RequestInit) => {
+      const answer = await first.server.app.inject({ method: "POST", url: new URL(url).pathname, payload: init?.body as string, headers: { "content-type": "application/json", host: new URL(PAGE).host } });
+      return new Response(answer.body, { status: answer.statusCode });
+    }) as typeof fetch,
+  });
+  assert.equal(joined.given.environment.WORKSPACE_BUS, valkey!.url);
+  const second = await accountsServer(t, { WORKSPACE_DATA: secondData, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" });
+  assert.equal((await second.capability("workspace.cluster.get", {}, olga)).status, 200, "signed in on the second machine too");
+  const roster = (await first.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
+  assert.deepEqual(roster.nodes.map((node: NodeView) => [node.name, node.reachable]), [["first", true], ["second", true]]);
+});
+
+test("on the command line, with the server stopped, the move is made at once; a server that runs is not moved under it", async (t) => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const { app, data, olga } = await alone(t);
+  const id = ((await app.capability("workspace.cluster.get", {}, olga)).body as ClusterView).id;
+  const env = { WORKSPACE_DATA: data, WORKSPACE_URL: PAGE, WORKSPACE_AUTH: "oidc", WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace" };
+  const output: string[] = [];
+  const terminal = (running: boolean) => ({
+    out: (line: string) => output.push(line), err: (line: string) => output.push(line),
+    fetch: (async () => { if (running) return new Response("{}", { status: 200 }); throw new Error("Nothing listens."); }) as typeof fetch,
+  });
+  const args = ["cluster", "enable", "--database", await pg.database(), "--objects", objects(`cli-${Date.now()}`), "--bus", valkey!.url, "--address", `127.0.0.1:${await freePort()}`, "--name", "only"];
+
+  assert.equal(await runCluster([...args, "--check"], env, terminal(true)), 0, output.join("\n"));
+  assert.ok(output.every((line) => !line.includes("stand-in-secret")));
+  await assert.rejects(runCluster(args, env, terminal(true)), /stop it first/);
+  assert.equal(readNodeFile(data), undefined);
+
+  await app.server.close();
+  output.length = 0;
+  assert.equal(await runCluster(args, env, terminal(false)), 0, output.join("\n"));
+  assert.match(output.join("\n"), new RegExp(`first of cluster ${id}`));
+  assert.deepEqual([readNodeFile(data)?.name, readNodeFile(data)?.environment.WORKSPACE_DATABASE], ["only", "postgres"]);
+  // A machine of a cluster is not enabled twice.
+  await assert.rejects(runCluster(args, env, terminal(false)), /in cluster .* already/);
+});

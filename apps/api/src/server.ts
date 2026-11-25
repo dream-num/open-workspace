@@ -62,6 +62,7 @@ import { createClusterService } from "@open-workspace/server-core/cluster";
 import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabilities";
 import { clusterEvents } from "@open-workspace/core/cluster";
 import { handOver, joinRoster, serveJoin } from "./cluster.ts";
+import { enableCapability } from "./enable.ts";
 import { keepToRoles } from "./roles.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
@@ -311,7 +312,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
   const cluster = createClusterService({
-    repository: database.cluster, audit: database.work.audit, events, sealer: keys, version: release, features,
+    repository: database.cluster, audit: database.work.audit, events, notices, sealer: keys, version: release, features,
     stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node,
     handOver: handOver(config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
     release: async (node, at) => await database.work.tasks.releaseHeld(`${node}/`, at),
@@ -618,7 +619,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {

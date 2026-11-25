@@ -16,6 +16,10 @@ import type { Endpoint, Routes } from "./service.ts";
  * removed or goes silent is left out at the next. Between two reloads, a process that refuses the connection or answers
  * 503 is passed over for a few seconds, and a request that can be sent again is sent to the next one, so a machine
  * that stops costs no request a retry does not fix (CL-12). Nothing here needs configuration.
+ *
+ * Where the bus says the roster changed (`watch`), the gateway reads it again at once: a machine that joined is sent
+ * requests as soon as it serves, and one that drains or was removed is left out before the next reload (design,
+ * section 9: "It reloads the roster every few seconds and when the bus says it changed").
  */
 
 /** How often the roster is read again. "Every few seconds" (design, section 9): a new machine is sent requests within 10. */
@@ -97,6 +101,8 @@ const hopByHop = new Set(["connection", "keep-alive", "proxy-connection", "proxy
 export interface GatewayOptions {
   /** Where requests go now: the cluster's routes, read from the roster. */
   routes(): Promise<Routes>;
+  /** Calls `changed` each time the roster may have changed; answers the function that stops it. */
+  watch?(changed: () => void): () => void | Promise<void>;
   reloadMs?: number;
   passOverMs?: number;
   /** PEM files to serve TLS with; none serves plain HTTP. */
@@ -127,7 +133,16 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const keyOf = (endpoint: Endpoint) => `${endpoint.node}/${endpoint.address}`;
   const upgraded = new Set<Duplex>();
 
-  async function reload() {
+  // One reading at a time; one asked for while another runs is read once it ends, so that none is missed.
+  let reading: Promise<void> | undefined;
+  let again = false;
+  async function reload(): Promise<void> {
+    if (reading) { again = true; return reading; }
+    reading = read().finally(() => { reading = undefined; });
+    await reading;
+    if (again) { again = false; await reload(); }
+  }
+  async function read() {
     try {
       const next = await options.routes();
       routes = next;
@@ -142,6 +157,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   await reload();
   const timer = setInterval(() => void reload(), options.reloadMs ?? RELOAD_MS);
   timer.unref();
+  const unwatch = options.watch?.(() => { if (!closing) void reload(); });
 
   /** The processes a request tries, in order, those passed over last. */
   function candidates(request: IncomingMessage): Endpoint[] {
@@ -311,6 +327,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     async close(graceMs = 30_000) {
       closing = true;
       clearInterval(timer);
+      await unwatch?.();
       if (!server.listening) return;
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();

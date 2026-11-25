@@ -3,7 +3,9 @@ import { ModuleError } from "@open-workspace/server-core/host";
 import { CapabilityRuleError } from "@open-workspace/server-core/capabilities";
 import { SettingError } from "@open-workspace/server-core/module";
 import { createLogger, logConsole } from "./logs.ts";
-import { compose } from "./server.ts";
+import { enablePending } from "./enable.ts";
+import { installed } from "./modules.ts";
+import { compose, version } from "./server.ts";
 
 /*
  * Starts the workspace server: reads the settings, puts the server together (server.ts) and listens. Settings
@@ -15,7 +17,7 @@ function stop(error: unknown): never {
   process.exit(1);
 }
 
-const config = (() => {
+let config = (() => {
   try {
     return readConfig();
   } catch (error) {
@@ -42,6 +44,15 @@ if (config.roles.includes("gateway")) {
     });
   }
   await new Promise(() => undefined);
+}
+// A move to a cluster's stores that the running server was asked for (workspace.cluster.enable) is made now, before
+// anything is opened; this machine then starts as the cluster's first, on the settings the move left (N2).
+if (await enablePending(config, { version, features: installed.filter((module) => !module.manifest.testing).map((module) => module.manifest.id), log: (line) => console.info(line) })) {
+  try {
+    config = readConfig();
+  } catch (error) {
+    stop(error);
+  }
 }
 const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
 const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined, { log }).catch((error: unknown) => {

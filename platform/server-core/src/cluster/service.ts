@@ -6,6 +6,7 @@ import {
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type Actor, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { AuditRecord, AuditRepository } from "../audit.ts";
+import { noticeTopics, type Notices } from "../bus/notices.ts";
 import type { Sealer } from "../config/secrets.ts";
 import type { Events } from "../events/bus.ts";
 import { checkJoinRequest, lookupOf, makeJoinAnswer } from "./join.ts";
@@ -62,6 +63,12 @@ export interface ClusterOptions {
   self?: string;
   /** The time; the database's by default (design, section 5, rule 6). */
   now?(): Promise<number> | number;
+  /**
+   * The notices between machines (N3): each change of the roster is told on them, so that whoever reads the roster,
+   * the gateway, a machine that was removed, an optional service's agent, reads it again at once rather than at its
+   * next reload or heartbeat (design, section 9). Without them, the readers find changes at their own pace.
+   */
+  notices?: Notices;
 }
 
 export type Cluster = ReturnType<typeof createClusterService>;
@@ -80,6 +87,21 @@ export function createClusterService(options: ClusterOptions) {
   const now = async () => options.now ? await options.now() : await repository.now();
   const shared = options.stores.database === "postgres" && options.stores.objects === "s3";
 
+  /*
+   * The roster's changes, told on the bus. A notice is a hint (design, section 5, rule 7): a reader that misses one
+   * finds the change at its next reload. Each one told here or heard from another machine moves this process's count
+   * on, so that a reader that asks whether anything changed since its last answer is answered at once when it did.
+   */
+  const instance = randomUUID();
+  let sequence = 0;
+  const waiting = new Set<() => void>();
+  options.notices?.on(noticeTopics.roster, () => {
+    sequence += 1;
+    for (const wake of [...waiting]) wake();
+  });
+  const changed = (node: string) => options.notices?.notify(noticeTopics.roster, node);
+  /** What each process of this one's serves, as last written, so that only a change is told. */
+  const served = new Map<string, string>();
   const contextIn = (workspace: string, actor: Actor = CLUSTER_ACTOR): ExecutionContext =>
     ({ workspace, actor, scopes: [], channel: "http", requestId: randomUUID() });
   async function audit(workspace: string, capability: string, outcome: AuditRecord["outcome"], cluster: NonNullable<AuditRecord["operation"]>["cluster"], actor: Actor = CLUSTER_ACTOR, channel: AuditRecord["channel"] = "http") {
@@ -282,6 +304,7 @@ export function createClusterService(options: ClusterOptions) {
         throw error;
       });
       await audit(workspace, JOIN, "done", { ...said, node: node.id, token: token.id });
+      changed(node.id);
       const configuration: NodeConfiguration = {
         environment: holdsStores(roles) ? await options.handOver(roles) : {},
         control: await controls(at),
@@ -296,6 +319,7 @@ export function createClusterService(options: ClusterOptions) {
       const at = await now();
       const node = await repository.atomically((store) => admit(store, { ...claims, version: options.version, features }, at));
       await audit(DEFAULT_WORKSPACE, JOIN, "done", { node: node.id, name: claims.name, roles: claims.roles }, actor, "cli");
+      changed(node.id);
       return { cluster, node, authority: cluster.authority.certificate };
     },
 
@@ -322,7 +346,9 @@ export function createClusterService(options: ClusterOptions) {
 
     /** A machine drains: it takes nothing new. Then it leaves, and what it still held goes back to the queues. */
     async drain(id: string) {
-      return await repository.setNodeState(id, "draining", await now());
+      const drained = await repository.setNodeState(id, "draining", await now());
+      changed(id);
+      return drained;
     },
     async leave(id: string) {
       const at = await now();
@@ -334,6 +360,7 @@ export function createClusterService(options: ClusterOptions) {
         await options.events?.publish(contextIn(workspace), "workspace.cluster.node.left", { id, name: node.name, roles: node.roles }, { subject: id });
         return after;
       });
+      changed(id);
       await options.release?.(id, at);
       await audit(workspace, LEAVE, "done", { node: id, name: node.name, roles: node.roles });
       return left;
@@ -350,6 +377,8 @@ export function createClusterService(options: ClusterOptions) {
         await options.events?.publish(context, "workspace.cluster.node.removed", { id, name: node.name, roles: node.roles }, { subject: id });
         return after;
       });
+      // The machine hears it at once and stops; the others refuse it already, as they ask the roster on each call.
+      changed(id);
       await options.release?.(id, at);
       return nodeView(removed, at);
     },
@@ -361,10 +390,18 @@ export function createClusterService(options: ClusterOptions) {
     async serve(node: string, process: string, entries: { role: EndpointRecord["role"]; address: string }[], state: EndpointRecord["state"] = "ready") {
       const at = await now();
       await repository.serve(node, process, entries, state, at, at - 3_600_000);
+      const key = `${node}\n${process}`;
+      const written = JSON.stringify([state, entries]);
+      if (served.get(key) !== written) {
+        served.set(key, written);
+        changed(node);
+      }
     },
     /** A process stopped: nothing is sent to it any more. */
     async withdraw(node: string, process: string) {
       await repository.withdraw(node, process);
+      served.delete(`${node}\n${process}`);
+      changed(node);
     },
     /**
      * Where people's requests for a role may be sent now: the processes that are ready and heard from within thirty
@@ -380,6 +417,37 @@ export function createClusterService(options: ClusterOptions) {
     /** Where the way in sends people's requests: `api` and `collab`, as `endpoints` answers each. */
     async routes(): Promise<Routes> {
       return { api: await service.endpoints("api"), collab: await service.endpoints("collab") };
+    },
+
+    /**
+     * Calls `listener` with a machine's id each time the roster changes, from this machine or another, and with
+     * `undefined` when changes may have been missed (the bus was down). Answers the function that stops it.
+     */
+    watch(listener: (node: string | undefined) => void): () => void {
+      return options.notices?.on(noticeTopics.roster, listener) ?? (() => undefined);
+    },
+    /**
+     * Whether the roster changed since `since`, which a previous answer gave: at once when it did, else once it does,
+     * else `changed: false` after `waitMs` or when `signal` aborts. An answer of another process, or none, counts as a
+     * change, so that a reader that turns to another machine reads the roster again.
+     */
+    async changes(since: string | undefined, waitMs: number, signal?: AbortSignal): Promise<{ changed: boolean; since: string }> {
+      const mark = () => `${instance}:${sequence}`;
+      if (since !== mark()) return { changed: true, since: mark() };
+      // Without notices nothing wakes it: it answers after `waitMs`, and the reader reads the roster again then.
+      if (signal?.aborted || waitMs <= 0) return { changed: false, since };
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          waiting.delete(done);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, waitMs);
+        waiting.add(done);
+        signal?.addEventListener("abort", done, { once: true });
+      });
+      return { changed: since !== mark(), since: mark() };
     },
 
     nodeView: async (node: NodeRecord) => nodeView(node, await now()),

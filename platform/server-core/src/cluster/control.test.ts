@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { parseJoinToken, type ClusterRole } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { memoryAudit } from "../audit.ts";
+import { createMemoryBus } from "../bus/bus.ts";
+import { createNotices, type Notices } from "../bus/notices.ts";
 import { sealer } from "../config/secrets.ts";
 import { callNode, startAgent, startMember, type NodeIdentity } from "./control.ts";
 import { makeJoinRequest, openJoinAnswer } from "./join.ts";
@@ -15,7 +17,8 @@ import { makeNodeKeys } from "./x509.ts";
 /*
  * Machines speaking over TLS with certificates on both sides (N2): an `api` machine's control listener keeps a
  * `media` machine's row alive, the `api` calls the `media` machine at its own address through the roster (CL-03), and
- * a machine removed while it runs is refused at once by the listener and stops at its next heartbeat (CL-04).
+ * a machine removed while it runs is refused at once by the listener and stops at its next heartbeat (CL-04); with the
+ * roster's changes told on the bus, the removed machine stops at once and an optional service refuses it at once too.
  */
 
 const olga: ExecutionContext = { workspace: "default", actor: { id: "olga", name: "Olga", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
@@ -28,10 +31,10 @@ const freePort = () => new Promise<number>((resolve, reject) => {
   });
 });
 
-async function cluster(t: test.TestContext) {
+async function cluster(t: test.TestContext, options: { notices?: Notices } = {}) {
   const service = createClusterService({
     repository: memoryCluster(), audit: memoryAudit(), sealer: sealer(randomBytes(32)), version: "1.0.0", features: FEATURES,
-    stores: { database: "postgres", objects: "s3" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }),
+    stores: { database: "postgres", objects: "s3" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }), ...options,
   });
   // The first machine, as `init` makes it: it holds the stores and runs the control listener.
   const keys = makeNodeKeys();
@@ -110,4 +113,31 @@ test("a machine leaves by itself through the control listener, and is gone from 
   assert.equal((await callNode(identity, control, "/cluster/leave", {})).status, 200);
   assert.equal((await service.view()).nodes.find((node) => node.id === identity.node)?.state, "left");
   assert.equal((await callNode(identity, control, "/cluster/heartbeat", {})).status, 403);
+});
+
+test("CL-04 with the bus: a machine removed while it runs stops at once, and an optional service refuses its calls at once", async (t) => {
+  const notices = createNotices(createMemoryBus());
+  t.after(() => notices.close());
+  const { service, api, join } = await cluster(t, { notices });
+  // A second machine that holds the stores, as a member, and a media machine that takes calls from such machines.
+  const second = await join(["api"], "api-2");
+  let stopped = false;
+  const member = await startMember({ cluster: service, identity: second.identity, removed: () => { stopped = true; } });
+  t.after(() => member.close());
+  const { identity } = await join(["media"], "media-3");
+  let changes = 0;
+  const agent = await startAgent({ identity, listen: { host: "127.0.0.1", port: 0 }, handlers: { "/media/rooms": () => ({ room: "r" }) }, changed: () => { changes += 1; } });
+  t.after(() => agent.close());
+  const call = (from: NodeIdentity) => callNode(from, `127.0.0.1:${agent.port}`, "/media/rooms", {});
+  assert.equal((await call(second.identity)).status, 200);
+  assert.equal((await call(api)).status, 200);
+
+  // Removed: well before the next heartbeat, ten seconds away, it has stopped and the media machine refuses it.
+  const before = changes;
+  await service.remove(olga, second.identity.node);
+  for (const deadline = Date.now() + 3_000; (!stopped || changes === before) && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(stopped, true, "the removed machine heard it at once");
+  assert.ok(changes > before, "the media machine was told the roster changed");
+  assert.equal((await call(second.identity)).status, 403, "and refuses the removed machine at once");
+  assert.equal((await call(api)).status, 200, "and still takes the others' calls");
 });

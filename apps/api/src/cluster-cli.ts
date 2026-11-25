@@ -6,11 +6,13 @@ import { parseArgs } from "node:util";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import {
-  CONTROL_PORT, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type JoinAnswer,
+  CONTROL_PORT, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type EnableCheck, type JoinAnswer,
 } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import { createRedisBus } from "@open-workspace/server-core/bus/redis";
+import { createNotices } from "@open-workspace/server-core/bus/notices";
 import { createClusterService } from "@open-workspace/server-core/cluster";
 import { callNode } from "@open-workspace/server-core/cluster/control";
 import { balancerConfig, balancers, type Balancer } from "@open-workspace/server-core/cluster/balancers";
@@ -22,6 +24,7 @@ import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { handOver } from "./cluster.ts";
+import { checkTarget, enableCluster, targetEnvironment } from "./enable.ts";
 import { upgradeTurn, waitUntilBack } from "./upgrade.ts";
 import { installed } from "./modules.ts";
 import { version } from "./server.ts";
@@ -29,6 +32,7 @@ import { version } from "./server.ts";
 /*
  * The cluster from a terminal on its machines (N2; design, section 8):
  *
+ *   open-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--check]
  *   open-workspace init --url https://work.example.com --address 10.0.0.1:3011
  *   open-workspace token create --roles worker --expires 1h
  *   open-workspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
@@ -36,6 +40,7 @@ import { version } from "./server.ts";
  *   open-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]
  *   open-workspace upgrade check
  *
+ * `cluster enable` turns a one-machine installation, stopped, into the first machine of a cluster (enable.ts).
  * `init`, `token`, `status` and `node remove` run on a machine that holds the stores: they open the cluster's database
  * as the server does and act as the operator of that machine, audited like Admin. `join` needs only the cluster's
  * address and a token. The same actions are capabilities for Admin › Cluster and for programs (workspace.cluster.*).
@@ -56,9 +61,16 @@ const operator = (): ExecutionContext => ({
   channel: "cli", requestId: randomUUID(),
 });
 
-/** The cluster as the server keeps it, opened from this machine's settings. */
-async function openCluster(config: Config) {
+/**
+ * The cluster as the server keeps it, opened from this machine's settings. With `bus`, it hears the roster's changes
+ * on the bus WORKSPACE_BUS names, as a command that follows the roster does.
+ */
+async function openCluster(config: Config, options: { bus?: boolean } = {}) {
   const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl });
+  const bus = options.bus && config.bus.kind === "redis"
+    ? await createRedisBus({ urls: config.bus.urls, log: () => undefined }).catch(async (error: unknown) => { await database.close(); throw error; })
+    : undefined;
+  const notices = bus && createNotices(bus);
   const key = () => secretKey(config.secretKey, join(config.data, "secret.key"));
   const tasks = createTasks({ repository: database.work.tasks });
   const events = createEvents({ outbox: database.work.outbox, tasks });
@@ -66,9 +78,15 @@ async function openCluster(config: Config) {
   const cluster = createClusterService({
     repository: database.cluster, audit: database.work.audit, events, sealer: sealer(key), version, features: features(),
     stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node, handOver: handOver(config, key),
-    release: (node, at) => database.work.tasks.releaseHeld(`${node}/`, at),
+    release: (node, at) => database.work.tasks.releaseHeld(`${node}/`, at), ...(notices ? { notices } : {}),
   });
-  return { cluster, database, close: () => database.close() };
+  return {
+    cluster, database,
+    async close() {
+      notices?.close();
+      try { await bus?.close(); } finally { await database.close(); }
+    },
+  };
 }
 
 /** `1h`, `30m`, `2d`, or minutes. */
@@ -145,6 +163,30 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     }
     renameSync(nodeFilePath(settings.data), `${nodeFilePath(settings.data)}.left`);
     terminal.out(`${node.name} left the cluster.`);
+    return 0;
+  }
+
+  if (command === "cluster" && rest[0] === "enable") {
+    const { values } = parseArgs({ args: rest.slice(1), options: {
+      database: { type: "string" }, objects: { type: "string" }, bus: { type: "string" }, url: { type: "string" }, address: { type: "string" }, name: { type: "string" }, check: { type: "boolean" },
+    } });
+    const settings = config();
+    const target = { database: values.database, objects: values.objects, bus: values.bus, url: values.url, address: values.address, name: values.name };
+    const say = (checks: EnableCheck[]) => { for (const check of checks) (check.ok ? terminal.out : terminal.err)(`${check.ok ? "ok  " : "no  "} ${check.store.padEnd(9)} ${check.detail}`); };
+    if (values.check) {
+      const checks = await checkTarget(settings, targetEnvironment(settings, target));
+      say(checks);
+      return checks.every((check) => check.ok) ? 0 : 3;
+    }
+    // A server that runs on this data would lose what it writes after the copy: it is stopped first.
+    const live = await terminal.fetch(new URL("/workspace-api/health/live", `http://${settings.host === "0.0.0.0" ? "127.0.0.1" : settings.host}:${settings.port}`), { signal: AbortSignal.timeout(2_000) })
+      .then((answer) => answer.ok, () => false);
+    if (live) {
+      throw new Usage(`The workspace server runs on this machine (port ${settings.port}): stop it first, then enable again. Or ask the running server with workspace.cluster.enable in Admin, and it moves as it next starts.`);
+    }
+    const report = await enableCluster(settings, target, { version, features: features(), actor: operator().actor, channel: "cli", log: terminal.err });
+    say(report.checks);
+    terminal.out(report.next);
     return 0;
   }
 
@@ -234,7 +276,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     if (!balancers.includes(kind)) throw new Usage(`open-workspace lb ${balancers.join("|")} [--listen 80] [--out FILE [--watch] [--reload COMMAND]]`);
     if (values.watch && !values.out) throw new Usage("--watch keeps a file current: name it with --out.");
     const settings = config();
-    const opened = await openCluster(settings);
+    const opened = await openCluster(settings, { bus: values.watch });
     try {
       // The routes alone decide the file, so that a file printed again with nothing changed is not written again.
       let written = values.out ? (() => { try { return readFileSync(values.out!, "utf8").split("\n").slice(2).join("\n"); } catch { return undefined; } })() : undefined;
@@ -252,13 +294,15 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       await once();
       if (!values.watch) return 0;
       const every = Math.max(1, Number(values.every ?? 5)) * 1000;
+      // Every few seconds, and at once when the bus says the roster changed (N3).
+      let since = (await opened.cluster.changes(undefined, 0)).since;
       for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, every));
+        since = (await opened.cluster.changes(since, every)).since;
         await once().catch((error: unknown) => terminal.err(`The roster could not be read: ${error instanceof Error ? error.message : String(error)}`));
       }
     } finally { await opened.close(); }
   }
-  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove, status, lb and upgrade check.`);
+  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are cluster enable, init, token create|list|revoke, join, leave, node remove, status, lb and upgrade check.`);
 }
 
 /** Runs the operator's command that reloads their load balancer, as their shell would. */
@@ -308,6 +352,6 @@ export async function upgradeMember(install: () => Promise<string>, options: { e
 }
 
 /** The commands the cluster adds to `open-workspace`. */
-export const clusterCommands = ["init", "token", "join", "leave", "node", "status", "lb"];
+export const clusterCommands = ["cluster", "init", "token", "join", "leave", "node", "status", "lb"];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

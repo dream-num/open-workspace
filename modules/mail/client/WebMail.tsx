@@ -161,8 +161,8 @@ function Row({ message, href, view, locale }: { message: MailSummary; href: stri
   </li>;
 }
 
-/** Whether a file is a whole message Web Mail opens in place (MAIL-040). An Outlook .msg is passed on and downloaded. */
-const isEml = (file: MailMessage["attachments"][number]) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
+/** Whether a file is a whole message Web Mail opens in place (MAIL-040): an .eml, or an Outlook .msg the server reads. */
+const opensInPlace = (file: MailMessage["attachments"][number]) => ["message/rfc822", "application/vnd.ms-outlook"].includes(file.type.toLowerCase()) || /\.(eml|msg)$/i.test(file.name);
 
 /**
  * When a message arrived, as Gmail dates it, and below it when the message says it was sent, with its sender's clock
@@ -222,7 +222,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
       {message.attachments.some((file) => !shownInline(message, file)) && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
           <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span><span className="ml-muted">{sizeText(file.size, locale)}</span>
-          {isEml(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
+          {opensInPlace(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}
       </ul>}

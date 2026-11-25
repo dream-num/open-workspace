@@ -160,6 +160,11 @@ export interface WorkspaceDatabase {
   collaboration(objects?: CollaborationObjects): Promise<CollaborationStorage>;
   /** Answers once the database does, and fails when it does not within a few seconds: what readiness asks. */
   ping(): Promise<void>;
+  /**
+   * The connections to the primary as they are now, for metrics (N7): those open, those idle, the calls waiting for one,
+   * and the most this process keeps. SQLite keeps no pool: none.
+   */
+  pool(): { open: number; idle: number; waiting: number; max: number } | undefined;
   close(): Promise<void>;
 }
 
@@ -198,6 +203,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
       async ping() {
         await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
       },
+      pool: () => ({ open: database.pool.totalCount, idle: database.pool.idleCount, waiting: database.pool.waitingCount, max: database.pool.options.max ?? options.pool ?? 10 }),
       async close() {
         await (await collaboration?.catch(() => undefined))?.close();
         await database.close();
@@ -218,6 +224,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     async ping() {
       database.prepare("SELECT 1").get();
     },
+    pool: () => undefined,
     async close() {
       await (await collaboration?.catch(() => undefined))?.close();
       database.close();

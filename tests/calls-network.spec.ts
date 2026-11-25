@@ -7,9 +7,9 @@ test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-
 /*
  * Network and recovery as a person sees them (R4; RAT-06, RAT-17; RTC-010, RTC-033, RTC-034, RTC-050).
  *
- * The first test runs on the default test servers, which have no media service and no STUN or TURN server: the call's
- * device menus are there and disabled with the reason, and Admin › Apps › Calls says what is missing for networks
- * that block UDP. The second needs the media service beside the workspace, as tests/meet-media.spec.ts does, and
+ * The first tests run on the default test servers, which have no media service and no STUN or TURN server: the call's
+ * device menus are there and disabled with the reason, the lobby offers the speakers beside the microphone and the
+ * camera, and Admin › Apps › Calls says what is missing for networks that block UDP. The second needs the media service beside the workspace, as tests/meet-media.spec.ts does, and
  * skips without it: choosing another device in the call, a device unplugged, and a person whose connection drops
  * shown as reconnecting to the other. Neither runs a TURN server or blocks a network: what a relay carries over TCP
  * or TLS is checked against stand-ins in apps/api/src/rtc-network.test.ts and modules/rtc/server/turn.test.ts.
@@ -30,6 +30,35 @@ test("without a media service the device menus are there and say why they are of
       await expect(control(host, name)).toBeDisabled();
       await expect(control(host, name)).toHaveAttribute("title", reason);
     }
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
+test("the lobby offers the speakers between the microphone and the camera, and says why where the browser cannot choose them (RTC-010)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [host] = pages;
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    await visit(host, `#/meet/${meeting.code}`);
+    await expect(host.getByRole("button", { name: "Join now" })).toBeVisible();
+    // As Google Meet's lobby: microphone, speakers, camera.
+    const choices = host.locator(".mg-devices select");
+    await expect(choices).toHaveCount(3);
+    expect(await choices.evaluateAll((selects) => selects.map((select) => select.getAttribute("aria-label")))).toEqual(["Microphone", "Speakers", "Camera"]);
+    // Chromium lets a page choose its speakers: the choice is offered, and what is chosen is the call's.
+    const speakers = host.getByRole("combobox", { name: "Speakers" });
+    await expect(speakers).toBeVisible();
+    await expect(speakers.locator("option")).not.toHaveCount(0);
+
+    // A browser without setSinkId plays through the system's speakers: the choice is there, disabled, with the reason.
+    await host.addInitScript(() => { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; });
+    await host.reload();
+    const off = host.getByRole("combobox", { name: "Speakers" });
+    await expect(off).toBeDisabled();
+    await expect(off).toHaveAttribute("title", "This browser does not let a page choose the speakers: sound plays through the one your system uses.");
+    await expect(off).toHaveValue("");
+    await expect(off.locator("option")).toHaveText(["System default"]);
   } finally {
     await closeAccounts(pages);
   }

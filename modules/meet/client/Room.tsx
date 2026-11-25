@@ -4,7 +4,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Check, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
@@ -436,6 +436,7 @@ function GreenRoom({ meeting, phone, onJoin }: {
   const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
   const [microphone, setMicrophone] = useState<string>();
   const [camera, setCamera] = useState<string>();
+  const [speaker, setSpeaker] = useState<string>();
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const view = useRef<HTMLVideoElement>(null);
   const micPreview = usePreviewDevice(useMemo(() =>
@@ -458,7 +459,7 @@ function GreenRoom({ meeting, phone, onJoin }: {
   const join = (event: FormEvent) => {
     event.preventDefault();
     onJoin({ microphone: audio && !!micPreview.stream, camera: video && !!cameraPreview.stream },
-      { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}), ...(phone ? { facing } : {}) });
+      { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}), ...(speaker ? { speaker } : {}), ...(phone ? { facing } : {}) });
   };
   // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.
   const guest = principal?.workspace?.role === "guest";
@@ -488,6 +489,15 @@ function GreenRoom({ meeting, phone, onJoin }: {
       {!phone && <div className="mg-devices">
         <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
           {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}
+        </select></label>
+        {/* The speakers between the two, as Google Meet's lobby has them; a browser that plays only through the system's
+            output cannot be asked for another, and says so on the choice it disables (RTC-010). */}
+        <label title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}><Volume2 size={18}/><select aria-label={t("meet.green.speaker")} value={speaker ?? ""}
+          onChange={(event) => setSpeaker(event.target.value || undefined)} disabled={!canChooseSpeaker() || !devices.speakers.length}
+          title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}>
+          {!canChooseSpeaker() ? <option value="">{t("meet.green.systemSpeaker")}</option>
+            : devices.speakers.length ? devices.speakers.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.speaker")}</option>)
+            : <option value="">{t("meet.device.missing")}</option>}
         </select></label>
         <label><Video size={18}/><select aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={(event) => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
           {devices.cameras.length ? devices.cameras.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.camera")}</option>) : <option value="">{t("meet.device.missing")}</option>}

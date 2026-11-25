@@ -105,6 +105,19 @@ Proves: CL-06 in `events/fanout.test.ts` and `apps/api/src/bus.test.ts` (two ser
 
 Leaves to: N4 (collaboration asks `BUS.ready()` before a new session, and the SDK's own pub/sub), N5 (the worker woken and a removal heard through the bus), N6 (learning of a commit without the one lock).
 
+## N5: Roles as processes
+
+Needs: N2, W14. Design: [docs/design/cluster.md](../../docs/design/cluster.md), sections 3, 9 and 10.
+
+1. `WORKSPACE_ROLES`, `WORKSPACE_DRAIN_SECONDS` and the gateway's TLS in `config.ts`: done
+2. Where each process answers in the roster (migration 214), written with its heartbeat, draining, withdrawn, and given by the control listener: done
+3. `drain` for the queues and the worker: done
+4. The gateway (`cluster/gateway.ts`) and the printed configurations (`cluster/balancers.ts`): done
+
+Proves: CL-12 and CL-01's routing in `cluster/gateway.test.ts` and `apps/api/src/roles.test.ts`; CL-10's hand-back in `tasks/queue.test.ts` and `apps/api/src/worker-roles.test.ts`.
+
+Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab` processes with its sessions), N7 (metrics as signals to scale, upgrades one machine at a time, the gateway's own pair and certificates).
+
 ## W16 group limits
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.

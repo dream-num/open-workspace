@@ -73,5 +73,50 @@ test("one machine keeps the bus in memory; machines that share one name its Valk
   assert.deepEqual(readConfig({ WORKSPACE_BUS: "rediss://:pw@a:7000, rediss://:pw@b:7001" }).bus, { kind: "redis", urls: ["rediss://:pw@a:7000", "rediss://:pw@b:7001"] });
   for (const wrong of ["http://user:secret@valkey:6379", "valkey:6379 secret", "redis://"]) {
     assert.throws(() => readConfig({ WORKSPACE_BUS: wrong }), (error: unknown) => error instanceof Error && /WORKSPACE_BUS/.test(error.message) && !error.message.includes("secret"));
+
+/* The roles of a process (N5): one process each, or several together, of those the machine joined for. */
+
+test("a process runs api, collab and worker unless told otherwise, and the roles say whether the worker runs beside them", () => {
+  assert.deepEqual([readConfig({}).roles, readConfig({}).worker], [["api", "collab", "worker"], "embedded"]);
+  assert.deepEqual([readConfig({ WORKSPACE_ROLES: "worker" }).roles, readConfig({ WORKSPACE_ROLES: "worker" }).worker], [["worker"], "only"]);
+  assert.deepEqual([readConfig({ WORKSPACE_ROLES: " collab, api " }).roles, readConfig({ WORKSPACE_ROLES: "collab,api" }).worker], [["api", "collab"], "off"]);
+  assert.deepEqual(readConfig({ WORKSPACE_ROLES: "collab" }).roles, ["collab"]);
+  // The older setting still chooses, and only where it says the opposite of the roles is it refused.
+  assert.deepEqual(readConfig({ WORKSPACE_WORKER: "only" }).roles, ["worker"]);
+  assert.deepEqual(readConfig({ WORKSPACE_WORKER: "off" }).roles, ["api", "collab"]);
+  assert.equal(readConfig({ WORKSPACE_ROLES: "worker", WORKSPACE_WORKER: "only" }).worker, "only");
+  assert.throws(() => readConfig({ WORKSPACE_ROLES: "api,worker", WORKSPACE_WORKER: "off" }), /says otherwise than WORKSPACE_ROLES/);
+  assert.throws(() => readConfig({ WORKSPACE_ROLES: "api,media" }), /names media/);
+  assert.throws(() => readConfig({ WORKSPACE_ROLES: "gateway,api" }), /process of its own/);
+  assert.deepEqual([readConfig({ WORKSPACE_ROLES: "gateway" }).roles, readConfig({ WORKSPACE_ROLES: "gateway" }).worker], [["gateway"], "off"]);
+});
+
+test("a process asked to stop has 30 seconds by default, and the gateway's TLS is a pair of files", () => {
+  assert.equal(readConfig({}).drainMs, 30_000);
+  assert.equal(readConfig({ WORKSPACE_DRAIN_SECONDS: "5" }).drainMs, 5_000);
+  assert.equal(readConfig({}).gatewayTls, undefined);
+  assert.throws(() => readConfig({ WORKSPACE_GATEWAY_TLS_CERT: "cert.pem" }), /are a pair/);
+  assert.match(readConfig({ WORKSPACE_GATEWAY_TLS_CERT: "cert.pem", WORKSPACE_GATEWAY_TLS_KEY: "key.pem" }).gatewayTls!.key, /key\.pem$/);
+});
+
+test("a machine that joined runs the roles it joined for, and only those", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { writeNodeFile } = await import("./cluster/node-file.ts");
+  const data = mkdtempSync(join(tmpdir(), "workspace-roles-"));
+  try {
+    const node = (roles: string[]) => writeNodeFile(data, {
+      cluster: "c", node: "n", name: "m", roles: roles as never, address: "10.0.0.2:3011", certificate: "", privateKey: "", authority: "", control: [], url: "https://work.example.com", environment: {}, joinedAt: "",
+    });
+    node(["api", "worker"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["api", "worker"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "worker" }).roles, ["worker"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_WORKER: "off" }).roles, ["api"]);
+    assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "collab" }), /joined its cluster for api, worker, not collab/);
+    node(["gateway"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["gateway"]);
+  } finally {
+    rmSync(data, { recursive: true, force: true });
   }
 });

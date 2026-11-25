@@ -21,6 +21,23 @@ const config = (() => {
     stop(error);
   }
 })();
+// The gateway holds none of the stores and starts none of the modules: it only sends requests on (N5).
+if (config.roles.includes("gateway")) {
+  const { startGatewayProcess } = await import("./gateway.ts");
+  const running = await startGatewayProcess(config).catch((error: unknown) => stop(error));
+  console.info(`Workspace gateway is running at ${config.gatewayTls ? "https" : "http"}://${config.host}:${running.port}`);
+  process.send?.("ready");
+  let ending = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, async () => {
+      if (ending) return;
+      ending = true;
+      await running.close();
+      process.exit(0);
+    });
+  }
+  await new Promise(() => undefined);
+}
 const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
 const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined).catch((error: unknown) => {
   if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);
@@ -38,7 +55,7 @@ if (config.worker === "only") {
     ? `${config.host}:${config.port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
     : error);
 }
-if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
+if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port} as ${config.roles.join(", ")}; data in ${config.data}`);
 // `pnpm dev` waits for this before it starts the page.
 process.send?.("ready");
 for (const note of await server.notes()) console.info(note);

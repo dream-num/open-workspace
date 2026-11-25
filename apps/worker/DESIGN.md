@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-The worker is not a package of its own: it is `platform/server-core/src/worker.ts`, started by `apps/api` unless `WORKSPACE_WORKER=off`, and alone with `WORKSPACE_WORKER=only` ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). It hands the outbox to subscribers as tasks and runs the tasks of every queue, with the limits each queue declares.
+The worker is not a package of its own: it is `platform/server-core/src/worker.ts`, started by `apps/api` when the process's roles name `worker`, alone with `--roles worker` (N5) or the older `WORKSPACE_WORKER=only` ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). It hands the outbox to subscribers as tasks and runs the tasks of every queue, with the limits each queue declares.
 
 ## Contracts
 
@@ -19,6 +19,8 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 
 - A task has a timeout, can be cancelled, and checks permission again when it resumes.
 - Delivering to an outside address is a task of the queue `events.outside` (X1): its own queue, so that a receiver that is slow or away holds up none of the workspace's own subscribers. Its attempts are spread over about a day and a half, or follow `Retry-After`; the queue has no circuit breaker, since one receiver that is away says nothing about the others.
+
+- A clean stop (N5): `Worker.drain` stops handing on events and taking tasks, waits for those in hand up to `WORKSPACE_DRAIN_SECONDS`, then gives back the leases of the rest (`releaseHeld` with its own lease owner) and stops them as if their leases were lost.
 
 ## Open
 

@@ -1,4 +1,4 @@
-import type { ClusterRecord, NodeRecord, TokenRecord } from "@open-workspace/server-core/cluster/repository";
+import type { ClusterRecord, EndpointRecord, NodeRecord, TokenRecord } from "@open-workspace/server-core/cluster/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -56,6 +56,30 @@ const tables = (big: string) => `
 
 export const clusterMigration: Migration = { id: 202, name: "the cluster, its roster of machines and its join tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") };
 export const clusterTables = ["cluster", "cluster_nodes", "cluster_tokens"] as const;
+
+/*
+ * Where each process of a machine answers for `api` or `collab` (N5): what the gateway routes to. A row lives as long as
+ * its process writes it, and is not moved with the rest by `db:move`: the processes of a machine write theirs again
+ * when they start.
+ */
+const endpoints = (big: string) => `
+  CREATE TABLE cluster_endpoints (
+    node_id TEXT NOT NULL,
+    process TEXT NOT NULL,
+    role TEXT NOT NULL,
+    address TEXT NOT NULL,
+    state TEXT NOT NULL,
+    heartbeat_at ${big} NOT NULL,
+    PRIMARY KEY (node_id, process, role)
+  );
+  CREATE INDEX cluster_endpoints_heartbeat ON cluster_endpoints (heartbeat_at);
+`;
+export const clusterEndpointsMigration: Migration = { id: 214, name: "where each process of a machine of the cluster answers people's requests", sqlite: endpoints("INTEGER"), postgres: endpoints("BIGINT") };
+
+export interface EndpointRow { node_id: string; process: string; role: string; address: string; state: string; heartbeat_at: number }
+export const endpointRow = (row: EndpointRow): EndpointRecord => ({
+  node: row.node_id, process: row.process, role: row.role as EndpointRecord["role"], address: row.address, state: row.state as EndpointRecord["state"], heartbeatAt: Number(row.heartbeat_at),
+});
 
 export interface ClusterRow {
   id: string; version: string; features: string; authority_certificate: string; authority_key: string; fingerprint: string; created_at: number; updated_at: number;

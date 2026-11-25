@@ -3,7 +3,8 @@ import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { renameSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import {
   CONTROL_PORT, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type JoinAnswer,
 } from "@open-workspace/core/cluster";
@@ -12,6 +13,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { createClusterService } from "@open-workspace/server-core/cluster";
 import { callNode } from "@open-workspace/server-core/cluster/control";
+import { balancerConfig, balancers, type Balancer } from "@open-workspace/server-core/cluster/balancers";
 import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "@open-workspace/server-core/cluster/join";
 import { nodeFilePath, readNodeFile, writeNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
@@ -30,6 +32,7 @@ import { version } from "./server.ts";
  *   open-workspace token create --roles worker --expires 1h
  *   open-workspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
  *   open-workspace status | leave | node remove <id> | token list | token revoke <id>
+ *   open-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]
  *
  * `init`, `token`, `status` and `node remove` run on a machine that holds the stores: they open the cluster's database
  * as the server does and act as the operator of that machine, audited like Admin. `join` needs only the cluster's
@@ -210,7 +213,46 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       return 0;
     });
   }
-  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove and status.`);
+  if (command === "lb") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
+      listen: { type: "string" }, out: { type: "string" }, watch: { type: "boolean" }, reload: { type: "string" }, every: { type: "string" },
+    } });
+    const kind = positionals[0] as Balancer;
+    if (!balancers.includes(kind)) throw new Usage(`open-workspace lb ${balancers.join("|")} [--listen 80] [--out FILE [--watch] [--reload COMMAND]]`);
+    if (values.watch && !values.out) throw new Usage("--watch keeps a file current: name it with --out.");
+    const settings = config();
+    const opened = await openCluster(settings);
+    try {
+      // The routes alone decide the file, so that a file printed again with nothing changed is not written again.
+      let written = values.out ? (() => { try { return readFileSync(values.out!, "utf8").split("\n").slice(2).join("\n"); } catch { return undefined; } })() : undefined;
+      const once = async () => {
+        const text = balancerConfig(kind, await opened.cluster.routes(), { ...(values.listen ? { listen: values.listen } : {}) });
+        if (!values.out) { terminal.out(text.trimEnd()); return false; }
+        const body = text.split("\n").slice(2).join("\n");
+        if (body === written) return false;
+        writeFileSync(values.out, text);
+        written = body;
+        terminal.err(`Wrote ${values.out}.`);
+        if (values.reload) await run(values.reload);
+        return true;
+      };
+      await once();
+      if (!values.watch) return 0;
+      const every = Math.max(1, Number(values.every ?? 5)) * 1000;
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, every));
+        await once().catch((error: unknown) => terminal.err(`The roster could not be read: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    } finally { await opened.close(); }
+  }
+  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are init, token create|list|revoke, join, leave, node remove, status and lb.`);
+}
+
+/** Runs the operator's command that reloads their load balancer, as their shell would. */
+function run(command: string) {
+  return new Promise<void>((resolve, reject) => {
+    spawn(command, { shell: true, stdio: "inherit" }).once("error", reject).once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command} ended with ${code}.`)));
+  });
 }
 
 /** The commands as the installed `open-workspace` runs them; answers the exit code. */
@@ -225,6 +267,6 @@ export async function main(args: string[]) {
 }
 
 /** The commands the cluster adds to `open-workspace`. */
-export const clusterCommands = ["init", "token", "join", "leave", "node", "status"];
+export const clusterCommands = ["init", "token", "join", "leave", "node", "status", "lb"];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

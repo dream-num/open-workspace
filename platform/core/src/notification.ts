@@ -240,3 +240,97 @@ export const notificationTextSchema: JsonSchema = {
     },
   },
 };
+
+/*
+ * The workspace's own mail and administrators' notices (K3, the owner's decision of 2026-11-25). The notifications
+ * package sends the mail the workspace sends of its own accord, as each organization's administrators chose in Admin,
+ * and lets them send a notice to everyone, a group or one person, which each reader gets in their own language.
+ */
+
+/** How an organization's own mail leaves: not at all, through its own mail server, or through an outside SMTP relay. */
+export const mailRoutes = ["off", "server", "smtp"] as const;
+export type MailRoute = (typeof mailRoutes)[number];
+
+/** A DNS record a sending domain needs, with its value where the route knows it. */
+export interface SenderRecord {
+  /** SPF names the servers that may send for the domain, DKIM signs its mail, DMARC says what to do with mail that fails both. */
+  purpose: "spf" | "dkim" | "dmarc";
+  type: "TXT" | "CNAME";
+  /** The host it is published at, such as `example.com` or `default._domainkey.example.com`. */
+  name: string;
+  /** Absent where only whoever runs the sending server knows it, such as a relay's own DKIM key. */
+  value?: string;
+}
+
+/** How an organization's own mail leaves and whether it does, as Admin shows it. Never a password. */
+export interface MailSenderView {
+  route: MailRoute;
+  /** `not_configured`: nothing is sent. `ready`: mail leaves. `failing`: set up, and the last message could not be handed over. */
+  state: "not_configured" | "ready" | "failing";
+  /** Why nothing is sent, while it is not configured. */
+  reason?: string;
+  /** Whom the mail is from: the address set, or `no-reply` at the primary verified domain; the name set, or the organization's. */
+  from?: { address: string; name: string; addressFrom: "setting" | "domain"; nameFrom: "setting" | "organization" };
+  /** The domains the organization verified, the primary first. */
+  domains: string[];
+  /** Whether the sender's address is at one of them. */
+  verified: boolean;
+  /** The organization's own mail server, where a module offers one. */
+  server: { offered: boolean; ready: boolean; module?: string; host?: string; reason?: string };
+  /** The relay as set, without its password: only whether one is kept. */
+  smtp: { host?: string; port: number; security: "starttls" | "tls" | "none"; user?: string; password: boolean };
+  /** When the last message was handed over. */
+  lastSent?: number;
+  /** The last message that could not be, with what the server said. */
+  lastFailure?: { at: number; reason: string };
+  /** The DNS records the sender's domain needs for the chosen route. */
+  records: SenderRecord[];
+}
+
+/** Where a notice shows: the list behind the bell, people's phones, their mailboxes. */
+export const noticeChannels = ["bell", "push", "mail"] as const;
+export type NoticeChannel = (typeof noticeChannels)[number];
+
+/** Who a notice is for. */
+export type NoticeAudience = { kind: "organization" } | { kind: "group"; id: string } | { kind: "person"; id: string };
+
+/** What an administrator writes once, in one language; every reader gets it within texts of their own language. */
+export interface NoticeRequest {
+  audience: NoticeAudience;
+  title: string;
+  text: string;
+  channels: NoticeChannel[];
+  urgency?: NotificationUrgency;
+}
+
+/** A notice as the organization's administrators see it in the list of those sent. */
+export interface NoticeView {
+  id: string;
+  audience: NoticeAudience & { name?: string };
+  title: string;
+  text: string;
+  channels: NoticeChannel[];
+  urgency: NotificationUrgency;
+  author: { id: string; name: string };
+  createdAt: number;
+  /** `sending` while its task tells people, `sent` once everyone was told, `failed` with `detail`. */
+  state: "sending" | "sent" | "failed";
+  /** How many people were told. */
+  recipients?: number;
+  sentAt?: number;
+  detail?: string;
+}
+
+/** The events of administrators' notices. They carry ids and counts, never the notice's words. */
+export const noticeEvents: EventDefinition[] = [{
+  type: "notifications.notice.created", version: 1,
+  description: "An administrator sent a notice to everyone in the organization, a group or one person. Read it with notifications.notice.list.",
+  data: notificationData({
+    notice: { type: "string", description: "The notice, as notifications.notice.list gives it." }, audience: { type: "string", enum: ["organization", "group", "person"] },
+    channels: { type: "array", items: { type: "string", enum: [...noticeChannels] } },
+  }, ["notice", "audience", "channels"]),
+}, {
+  type: "notifications.notice.sent", version: 1,
+  description: "Everyone a notice is for was told: it is in their lists, on its way to their phones and mailboxes as chosen. `recipients` says how many people.",
+  data: notificationData({ notice: { type: "string", description: "The notice, as notifications.notice.list gives it." }, recipients: { type: "integer" } }, ["notice", "recipients"]),
+}];

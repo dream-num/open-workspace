@@ -53,7 +53,17 @@ const RING_FLOOR_SECONDS = 15;
 /** An app that can tell people something, as the settings list it. */
 export interface NotificationSource { app: string }
 
+/** Where a notification goes besides being kept, for what the module tells itself, as a notice (K3). */
+export interface Delivery {
+  /** False: not in its person's list and not counted, only sent to phones or by mail. */
+  list?: boolean;
+  /** False: not to phones, whatever its person chose. */
+  push?: boolean;
+}
+
 export interface NotificationsService extends Notifications {
+  /** `notify`, choosing where it goes: a notice sent without the bell, or without push. */
+  notify(context: ExecutionContext, request: NotificationRequest, delivery?: Delivery): Promise<{ told: string[] }>;
   /** The apps whose notifications a person can choose about: those that registered texts or whose events are listened to. */
   source(app: string): void;
   list(context: ExecutionContext, input: { limit?: number; before?: string; unread?: boolean; app?: string }): Promise<NotificationPage>;
@@ -310,6 +320,8 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       if (await configuration.value<boolean>("notifications.mail.enabled", placesOf(context.workspace)) === false) return { skipped: "The organization sends no notification mail." };
       const outbound = options.mail?.();
       if (!outbound) return { skipped: "This deployment sends no mail." };
+      // Present, the workspace's own mail still leaves only as the organization chose (K3).
+      if (outbound.ready && !await outbound.ready(context.workspace)) return { skipped: "The organization chose no way to send mail." };
       const address = options.memberships ? (await options.memberships.people(context.workspace, [stored.user]).catch(() => []))[0]?.email : undefined;
       if (!address) return { skipped: "Its person has no address the workspace knows." };
       // Written for the recipient as they are now: their language, their format region, their zone (GLB-025).
@@ -323,7 +335,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         "", "--", renderer.text({ id: "notifications.mail.footer" }, reader, none),
       ].join("\n");
       try {
-        await outbound.send({ to: address, subject: view.title, text, language: reader.uiLocale, ...(input.calendar ? { calendar: input.calendar } : {}) });
+        await outbound.send({ to: address, subject: view.title, text, language: reader.uiLocale, workspace: context.workspace, ...(input.calendar ? { calendar: input.calendar } : {}) });
       } catch (error) {
         throw new RetryLater(`The mail could not be handed over: ${(error as Error).message}`, 30_000, { unavailable: true });
       }
@@ -355,7 +367,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     },
     source(app) { sources.add(app); },
 
-    async notify(context, request) {
+    async notify(context, request, delivery = {}) {
       if (options.isOn && !await options.isOn(context.workspace)) return { told: [] };
       if (!renderer.knows(request.title.id)) throw new Error(`${request.title.id} is in no catalog: a module registers its notification texts with catalog() while it starts.`);
       if (request.body && !renderer.knows(request.body.id)) throw new Error(`${request.body.id} is in no catalog: a module registers its notification texts with catalog() while it starts.`);
@@ -374,12 +386,14 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
             ...(request.body ? { body: request.body } : {}), ...(request.link ? { link: request.link } : {}), ...(request.resource ? { resource: request.resource } : {}),
             ...(actor ? { actor } : {}), urgency: request.urgency ?? "normal", ...(request.call ? { call: request.call } : {}),
             ...(request.expiresAt !== undefined || request.call?.expiresAt !== undefined ? { expiresAt: request.expiresAt ?? request.call!.expiresAt! } : {}), at,
+            ...(delivery.list === false ? { listed: false as const } : {}),
           };
           // Told under this key before: once is enough (PEO-006).
           if (!await store.add(stored)) continue;
           told.push(user);
-          await tell(context, "notifications.notification.created", user, { notification: stored.id, app: stored.app, category: stored.category, urgency: stored.urgency });
-          if (preference.push) {
+          // Kept only for phones or mail, it does not show in the list, so the pages are not told of it.
+          if (delivery.list !== false) await tell(context, "notifications.notification.created", user, { notification: stored.id, app: stored.app, category: stored.category, urgency: stored.urgency });
+          if (preference.push && delivery.push !== false) {
             await tasks.enqueue(PUSH_SEND, { notification: stored.id }, systemContext(context.workspace, context),
               { priority: stored.urgency === "high" ? "interactive" : "batch", idempotencyKey: `${PUSH_SEND}:${stored.id}` });
           }

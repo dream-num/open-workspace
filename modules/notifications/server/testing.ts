@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { NotificationsRepository, StoredDevice, StoredNotification } from "./repository.ts";
+import type { NotificationsRepository, StoredDevice, StoredNotice, StoredNotification } from "./repository.ts";
 
 /* What every store of the notifications module does, run against each (memory here, both databases in platform/database). */
 
@@ -133,5 +133,52 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     assert.equal(await store.device("default", "d1"), undefined);
     await store.atomically(async (inside) => { await inside.add(notification("n1")); });
     assert.notEqual(await store.get("default", "n1"), undefined);
+  });
+
+  test(`${name}: one kept only for phones or mail is not in its person's list, and is not counted (K3)`, async () => {
+    const store = await make();
+    await store.add(notification("n1", { at: 100 }));
+    await store.add(notification("n2", { at: 200, listed: false }));
+    assert.deepEqual(await store.get("default", "n2"), notification("n2", { at: 200, listed: false }));
+    assert.deepEqual((await store.list("default", "bob", { limit: 10 })).map((entry) => entry.id), ["n1"]);
+    assert.equal(await store.unread("default", "bob"), 1);
+    assert.deepEqual(await store.mark("default", "bob", undefined, 300), ["n1"]);
+    assert.deepEqual(await store.mark("default", "bob", ["n2"], 300), []);
+    assert.equal((await store.get("default", "n2"))?.readAt, undefined);
+    // Its key is still told once.
+    assert.equal(await store.add(notification("n3", { key: "key-n2" })), false);
+  });
+
+  test(`${name}: notices are kept per organization, newest first, and change state (K3)`, async () => {
+    const store = await make();
+    const notice = (id: string, change: Partial<StoredNotice> = {}): StoredNotice => ({
+      id, workspace: "default", author: { id: "hedy", name: "Hedy" }, audience: { kind: "group", id: "g1", name: "Sales" }, channels: ["bell", "mail"],
+      title: "Office closed", text: "The office is closed on Friday.\nWork from home.", urgency: "normal", state: "sending", createdAt: 100, ...change,
+    });
+    await store.putNotice(notice("a"));
+    await store.putNotice(notice("b", { createdAt: 200, audience: { kind: "organization" }, channels: ["push"], urgency: "high" }));
+    await store.putNotice(notice("c", { workspace: "other", createdAt: 300 }));
+    assert.deepEqual(await store.notice("default", "a"), notice("a"));
+    assert.equal(await store.notice("other", "a"), undefined);
+    assert.deepEqual((await store.notices("default", { limit: 10 })).map((entry) => entry.id), ["b", "a"]);
+    assert.deepEqual((await store.notices("default", { limit: 1 })).map((entry) => entry.id), ["b"]);
+    assert.deepEqual((await store.notices("default", { before: "b", limit: 10 })).map((entry) => entry.id), ["a"]);
+    await store.putNotice(notice("a", { state: "sent", recipients: 12, sentAt: 150 }));
+    assert.deepEqual(await store.notice("default", "a"), notice("a", { state: "sent", recipients: 12, sentAt: 150 }));
+    await store.putNotice(notice("b", { createdAt: 200, audience: { kind: "organization" }, channels: ["push"], urgency: "high", state: "failed", detail: "No such group." }));
+    assert.equal((await store.notice("default", "b"))?.detail, "No such group.");
+  });
+
+  test(`${name}: what became of the workspace's own mail is kept per organization, the newest of each (K3)`, async () => {
+    const store = await make();
+    assert.equal(await store.mailState("default"), undefined);
+    await store.recordMail("default", { sentAt: 100 });
+    await store.recordMail("default", { failedAt: 200, failure: "535 Authentication failed" });
+    await store.recordMail("default", { sentAt: 90 });
+    await store.recordMail("", { failedAt: 50, failure: "No route" });
+    assert.deepEqual(await store.mailState("default"), { scope: "default", sentAt: 100, failedAt: 200, failure: "535 Authentication failed" });
+    await store.recordMail("default", { failedAt: 150, failure: "older" });
+    assert.equal((await store.mailState("default"))?.failure, "535 Authentication failed");
+    assert.deepEqual(await store.mailState(""), { scope: "", failedAt: 50, failure: "No route" });
   });
 }

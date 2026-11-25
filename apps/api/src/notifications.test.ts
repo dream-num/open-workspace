@@ -137,7 +137,8 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
     listed.push(...response.body.result.tools.map((tool: { name: string }) => tool.name).filter((name: string) => name.startsWith("notifications_")));
     cursor = response.body.result.nextCursor;
   } while (cursor);
-  assert.deepEqual(listed.sort(), ["notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notification_count", "notifications_notification_list",
+  // The notices are listed for everyone and refused to all but administrators (K3).
+  assert.deepEqual(listed.sort(), ["notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
     "notifications_notification_read", "notifications_notification_remove", "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get"]);
   // Nobody reads notifications without signing in.
   assert.equal((await capability("notifications.notification.list", {}, {})).status, 401);

@@ -22,6 +22,7 @@ import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { driveFiling } from "./drive.ts";
 import { RecorderError, recorderClient, type RecorderClient } from "./recorder-client.ts";
 import { inProgress, type DriveFiling, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
+import type { RecordingResidency } from "./residency.ts";
 import { transcriptionAfter } from "./settings.ts";
 
 /*
@@ -82,6 +83,8 @@ export interface RecordingServiceOptions {
   documents?: Documents;
   memberships?: Memberships;
   notifications?: Notifications;
+  /** Where the organization's residency policy lets a recording be made and kept (residency.ts), where the region module is installed. */
+  residency?: RecordingResidency;
   /** The calendar's events (CALL_EVENTS): a recording filed in Drive is attached to its meeting's. */
   calendar?: OriginEvents;
   /** What a call's origin says of its organizer, invitees and schedule (CALL_SCHEDULES). */
@@ -157,7 +160,8 @@ export function createRecordings(options: RecordingServiceOptions) {
     const may = mayRecord(participant.role, allowed) && context.scopes.includes("write");
     const why = !allowed ? "Your organization does not allow recording. An administrator can allow it in Admin › Apps › Recording."
       : !hosts(participant.role) ? "Only the meeting's hosts can record." : !context.scopes.includes("write") ? "This app may only read." : undefined;
-    const blocked = may && !shown ? await unavailable(context.workspace, call) : undefined;
+    // A recording still finishing does not stop another from starting: what would stop one is said all the same.
+    const blocked = may && !(shown && inProgress.includes(shown.state)) ? await unavailable(context.workspace, call) ?? await options.residency?.refusal(context, call, false) : undefined;
     return {
       call, encryption: "transport",
       ...(shown ? { recording: { id: shown.id, state: shown.state, mode: shown.mode, ...(shown.startedAt ? { startedAt: shown.startedAt } : {}), startedBy: shown.startedBy } } : {}),
@@ -183,6 +187,9 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (!known) {
       const refusal = await unavailable(context.workspace, input.call);
       if (refusal) throw refusal;
+      // Where the recorder or the store is somewhere the organization's data may not go, nothing is recorded (RAT-28).
+      const refused = await options.residency?.refusal(context, input.call);
+      if (refused) throw refused;
       const at = now();
       const record: RecordingRecord = {
         workspace: context.workspace, id: randomUUID(), call: input.call, origin: view.origin, ...(view.title ? { title: view.title } : {}),
@@ -397,6 +404,10 @@ export function createRecordings(options: RecordingServiceOptions) {
     }
     if (final.state === "running") throw new RetryLater("The recorder is muxing and checking the recording.", 2000);
     if (final.state === "failed") return conclude(recording, undefined, [], `The recorder could not finish: ${final.reason}`);
+    // The policy may have changed while the task waited: nothing is copied into a store it no longer allows (G9).
+    const refused = await options.residency?.storing(context, recording.call);
+    if (refused?.code === "unavailable") throw new RetryLater(refused.message, 60_000, { unavailable: true });
+    if (refused) return conclude(recording, undefined, [], `Your organization's residency policy no longer allows keeping it here: ${refused.message}`);
     const kept: StoredObject[] = [];
     for (const track of final.manifest.tracks) {
       const objects = track.output ? [track.output] : track.segments.filter((segment) => segment.state === "valid" && segment.object).map((segment) => segment.object!);

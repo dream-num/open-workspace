@@ -11,6 +11,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { recordingCapabilities } from "./capabilities.ts";
@@ -18,6 +19,7 @@ import { originSchedules } from "./drive.ts";
 import { recordingEvents } from "./events.ts";
 import { createArtifactPermissions } from "./permissions.ts";
 import { byteRange } from "./range.ts";
+import { recordingResidency } from "./residency.ts";
 import { RECORDING_REPOSITORY } from "./repository.ts";
 import { createRecordings, FINALIZE_KIND, RECORDING_QUEUE, RECORDING_TYPE, SWEEP_MS } from "./service.ts";
 import { recordingSettings } from "./settings.ts";
@@ -40,7 +42,7 @@ const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unaut
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
     requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS], provides: [ARTIFACT_PERMISSIONS, CALL_SCHEDULES] },
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY], provides: [ARTIFACT_PERMISSIONS, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
@@ -53,12 +55,16 @@ export const recording: ServerModule = {
     services.provide(CALL_SCHEDULES, schedules.registry);
     notifications?.catalog("recording", notificationTexts);
     const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE), calendar = services.find(CALL_EVENTS);
+    // Where the region module is installed, a recording is made and kept only where the organization's policy allows (RAT-28).
+    const region = services.find(REGION_POLICY);
+    const residency = recordingResidency(configuration, region);
+    region?.declareProviders("recording", async () => residency.placements(Boolean(await configuration.value<string>("recording.recorderUrl"))));
     const recordings = createRecordings({
       repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
       events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording") } : {}),
       ...(documents ? { documents } : {}), ...(notifications ? { notifications } : {}), memberships, schedule: schedules.of,
       // With the calendar installed, a recording filed in Drive is attached to its meeting's event (R5).
-      ...(calendar ? { calendar } : {}),
+      ...(calendar ? { calendar } : {}), residency,
       log: (error, message) => app.log.error(error, message),
     });
     // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.

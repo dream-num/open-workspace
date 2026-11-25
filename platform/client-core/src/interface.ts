@@ -30,8 +30,10 @@ export interface InterfacePack {
    */
   tokens: { stylesheet: string; contexts: Record<string, readonly string[]> };
   /**
-   * The stylesheets over the components' class names (`skinClasses` in skin.ts). Absent: the platform's own, which
-   * today are Google's and stay where the components are.
+   * The stylesheets over the components' class names (`skinClasses` in skin.ts), which the application loads, in this
+   * order, after the client core's base.css. The stylesheets that load with a component's own chunk (the editor
+   * shell's ui/ui.css, the Share dialog's, the people picker's, voice input's, the side panels' and the embedded
+   * pages') stay beside their components.
    */
   skin?: { stylesheets: readonly string[] };
   /**

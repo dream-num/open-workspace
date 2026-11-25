@@ -6,8 +6,9 @@ import { tokens } from "./tokens";
 
 /**
  * The default interface pack: Google Workspace's look, as measured in docs/ui/. It brings the token set (`tokens/`,
- * built into `tokens.css`, which the application loads as a stylesheet before the first page) and Google's frames
- * (`frames/`): the products' bar, the editors' title bar over the menus and toolbar, and the editors' home page. The
+ * built into `tokens.css`, which the application loads as a stylesheet before the first page), Google's frames
+ * (`frames/`): the products' bar, the editors' title bar over the menus and toolbar, and the editors' home page, and the
+ * skin the application loads with the tokens (`skin/`): the page, the shared components and the products' homes. The
  * editors' menus and toolbars are declared in Google's order by each editor, so the pack arranges none of them. A
  * second pack (U3) brings its own in their places; nothing here has to move for it.
  *
@@ -21,5 +22,7 @@ export const google: InterfacePack = {
   contract: INTERFACE_CONTRACT,
   reference: "docs/ui/",
   tokens,
+  // Loaded by the application after the client core's base.css, in this order (apps/web/src/main.tsx).
+  skin: { stylesheets: ["skin/shell.css", "skin/home.css"] },
   frames: { bar: ShellBarFrame, editor: EditorFrame, home: HomeFrame },
 };

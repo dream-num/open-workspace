@@ -8,7 +8,6 @@ import { AppPanels } from "../panels";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import { shellBarFrame } from "../frames/own";
-import "./home.css";
 
 /**
  * The bar across the top of an app's page, as Google's products have it: the product's mark and name, which lead to

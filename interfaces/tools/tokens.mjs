@@ -7,8 +7,8 @@ const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
 const reference = /^\{([^{}]+)\}$/;
 const property = (name) => `--ow-${name.replaceAll(".", "-")}`;
 const migrated = [
-  "platform/client-core/src/styles.css",
-  "platform/client-core/src/home/home.css",
+  "interfaces/google/skin/shell.css",
+  "interfaces/google/skin/home.css",
   "platform/client-core/src/ui/ui.css",
   "modules/drive/client/drive.css",
 ];

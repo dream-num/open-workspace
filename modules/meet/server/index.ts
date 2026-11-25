@@ -8,6 +8,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
 import { createMeetService } from "./service.ts";
@@ -30,7 +31,7 @@ const settings: ServerConfigDefinition[] = [
 const events: EventDefinition[] = [
   { type: "meet.meeting.created", version: 1, description: "A meeting was made, with its code.", resource: "meet.meeting",
     data: { type: "object", properties: { meeting: { type: "string" }, code: { type: "string" } }, required: ["meeting"] } },
-  { type: "meet.meeting.changed", version: 1, description: "A meeting's title, schedule, access, guests or people changed.", resource: "meet.meeting",
+  { type: "meet.meeting.changed", version: 1, description: "A meeting's title, schedule, time zone, languages, access, guests or people changed.", resource: "meet.meeting",
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
@@ -39,7 +40,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME],
     configuration: settings, events,
   },
   async start(_context, services) {
@@ -62,7 +63,7 @@ export const meet: ServerModule = {
       },
     });
     const service = createMeetService({
-      repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
+      repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
       async defaults(workspace) {
         return {
           access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",

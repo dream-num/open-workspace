@@ -1,10 +1,11 @@
 import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema } from "@open-workspace/core/call";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { instantSchema, localDateTimeSchema, localeTagSchema } from "@open-workspace/core/localization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
-import { meetingAccess, type MeetingRecord } from "./repository.ts";
-import type { MeetService } from "./service.ts";
+import { meetingAccess } from "./repository.ts";
+import type { MeetingInput, MeetService } from "./service.ts";
 
 /*
  * What programs, flows and the page can do in Meet (section 10): make and change meetings, start and join the call a
@@ -19,13 +20,35 @@ const device = {
   leftOut: { automation: "Joining a meeting opens a device's session with audio and video, which a flow does not have; a flow makes the meeting and sends its link." },
 } as const;
 const text = { type: "string" } as const;
+const languagesSchema = {
+  type: "object", additionalProperties: false,
+  description: "The languages of what is said, each its own (GLB-050): never taken from anyone's interface language or time zone. Left out: not chosen yet.",
+  properties: {
+    caption: { ...localeTagSchema, description: "The language captions are written in, such as en-US." },
+    transcription: { ...localeTagSchema, description: "The language a transcript of the meeting is written in, such as zh-CN." },
+  },
+} as const;
 const meetingSchema = {
   type: "object", required: ["id", "code", "link", "host", "cohosts", "invitees", "timeZone", "access", "guests", "createdAt", "revision", "you"],
   properties: {
     id: { type: "string", description: "The meeting's id." }, code: { type: "string", description: "The code people join with, abc-defg-hij." },
     link: { type: "string", description: "Where the page opens it, under the workspace's address." }, title: text,
     host: { type: "object", properties: { id: text, name: text } }, cohosts: { type: "array", items: text }, invitees: { type: "array", items: text },
-    start: { type: "integer" }, end: { type: "integer" }, timeZone: text, recurrence: text, access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
+    start: { type: "integer", description: "The scheduled start in milliseconds since 1970, the same instant as startAt." }, end: { type: "integer" },
+    timeZone: { type: "string", description: "The meeting's own IANA time zone, the organizer's when it was made: what its schedule was planned in." }, recurrence: text,
+    startAt: { ...instantSchema, description: "The scheduled start, an instant in UTC; timeZone names the zone it was planned in." },
+    endAt: { ...instantSchema, description: "The scheduled end, an instant in UTC." },
+    local: {
+      type: "object", description: "The scheduled start and end on the wall clock of the meeting's own time zone.",
+      properties: { start: localDateTimeSchema, end: localDateTimeSchema },
+    },
+    occurrence: {
+      type: "object", required: ["start", "local"],
+      description: "The time it is held now or next: for a recurring meeting, the occurrence a join belongs to. Absent for an instant meeting, and once a series is over.",
+      properties: { start: instantSchema, end: instantSchema, local: localDateTimeSchema },
+    },
+    languages: languagesSchema,
+    access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" } } },
   },
@@ -44,6 +67,7 @@ const fields = {
   guests: { type: "boolean", description: "Whether the organization's guests may ask to join." },
   invitees: { type: "array", maxItems: 200, items: { type: "string" }, description: "User ids of members invited by name, who join without asking." },
   cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
+  languages: { ...languagesSchema, description: "The languages of its captions and its transcript, each its own. Given on a change, it replaces both; {} clears them." },
 } as const;
 const which = {
   meeting: { type: "string", description: "The meeting's id, from meet.meeting.list or meet.meeting.create." },
@@ -54,7 +78,6 @@ const joinFields = {
   endpoint: { type: "string", description: "Your endpoint in its call from an earlier join, to come back after a refresh." },
 } as const;
 const one = (key: string, schema: unknown) => ({ type: "object", required: [key], properties: { [key]: schema } });
-type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts">>;
 const joining = ({ clientKind, mode, handover, endpoint }: JoinCall): JoinCall =>
   ({ ...(clientKind ? { clientKind } : {}), ...(mode ? { mode } : {}), ...(handover ? { handover } : {}), ...(endpoint ? { endpoint } : {}) });
 

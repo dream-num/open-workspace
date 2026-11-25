@@ -28,6 +28,7 @@ export default {
   "meet.home.anytime": "Any time",
   "meet.home.untitled": "Meeting",
   "meet.home.inProgress": "in progress",
+  "meet.home.ownZone": "In the meeting's own time zone, {zone}",
   "meet.calls.search": "Search for people",
   "meet.calls.call": "Call",
   "meet.calls.callGroup": "Call {count} people",

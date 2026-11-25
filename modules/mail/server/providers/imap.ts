@@ -3,6 +3,7 @@ import type {
   MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingMessage, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
+import { languagesOf, sentDateOf } from "../dates.ts";
 import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 import type { MailBindingRecord } from "../repository.ts";
 import { astring, imapSession, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSession, type ImapValue } from "./imap-client.ts";
@@ -89,7 +90,7 @@ export function imapProvider(credentials: MailCredentials) {
       const at = Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0;
       return {
         id: idOf({ folder, validity, uid }), ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
-        subject: parsed.header("subject") ?? "", receivedAt: at, at, preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), hasAttachment: attached(map.get("BODYSTRUCTURE")),
+        subject: parsed.header("subject") ?? "", receivedAt: at, at, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}), preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), hasAttachment: attached(map.get("BODYSTRUCTURE")),
       };
     });
   }
@@ -110,7 +111,9 @@ export function imapProvider(credentials: MailCredentials) {
       message: {
         id, threadId: id, ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
-        receivedAt: Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0, preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), text: parsed.text,
+        receivedAt: Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}),
+        ...(languagesOf(parsed.header("content-language")) ? { language: languagesOf(parsed.header("content-language")) } : {}),
+        preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), text: parsed.text,
         attachments: parsed.attachments.map((file) => ({ blobId: `${id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
         ...(parsed.html ? { html: parsed.html } : {}), hasAttachment: parsed.attachments.length > 0,
         inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")), draft: flags.includes("\\draft"),
@@ -134,6 +137,8 @@ export function imapProvider(credentials: MailCredentials) {
   const provider: MailProvider & { check(server: NonNullable<MailBindingRecord["server"]>, password: string): Promise<void> } = {
     kind: "imap",
     abilities: imapAbilities,
+    // An IMAP server may be the organization's or an outside one; the workspace cannot tell, so it is declared outside.
+    regional: { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "provider" },
     unsupportedConditions: imapUnsupported,
     async state() { return { configured: true, ready: true, server: "IMAP" }; },
     async list(workspace, mailbox, query) {

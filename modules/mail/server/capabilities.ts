@@ -45,6 +45,15 @@ const mailbox: JsonSchema = {
     },
     state: { type: "string", enum: ["active", "reconnect"], description: "For a mailbox the person connected: reconnect when its provider stopped taking the sign-in or the password." },
     abilities,
+    regional: {
+      type: "object", description: "What its provider keeps of a message's time and language, and where it keeps mail, as the provider declares it (GLB-054).",
+      properties: {
+        sentDate: { type: "string", enum: ["offset", "instant"], description: "offset: a message's sent date keeps the offset of its sender's clock; instant: only its instant comes through." },
+        receivedDate: { type: "boolean", description: "Whether it says when a message arrived, apart from when it was sent." },
+        contentLanguage: { type: "boolean", description: "Whether the languages a message declares (Content-Language) come through." },
+        storage: { type: "string", enum: ["organization", "provider"], description: "organization: on the organization's own mail server; provider: at an outside service." },
+      },
+    },
   },
 };
 
@@ -115,7 +124,12 @@ const summarySchema: JsonSchema = {
   properties: {
     id: messageField, messageId: { type: "string", description: "Its Message-ID." }, threadId: { type: "string", description: "The conversation it is in." },
     from: { type: "string" }, to: { type: "array", items: { type: "string" } }, subject: { type: "string" },
-    receivedAt: { type: "integer", description: "When it arrived, in milliseconds since 1970." }, preview: { type: "string", description: "The start of its text." },
+    receivedAt: { type: "integer", description: "When it arrived at the provider, in milliseconds since 1970: never its Date header." },
+    sent: {
+      type: "object", required: ["at"], description: "When it says it was sent, from its own Date header, apart from when it arrived (GLB-049). The source is not rewritten.",
+      properties: { at: { type: "integer", description: "The instant, in milliseconds since 1970." }, offset: { type: "string", pattern: "^[+-]\\d{2}:\\d{2}$", description: "The offset of the sender's clock, such as +08:00, where the provider keeps it." } },
+    },
+    preview: { type: "string", description: "The start of its text." },
     unread: { type: "boolean" }, hasAttachment: { type: "boolean" },
   },
 };
@@ -130,6 +144,7 @@ const messageSchema: JsonSchema = {
     html: { type: "string", description: "The message's HTML, cleaned on the server: no script, form, handler or outside style sheet; remote pictures held back as placeholders with data-remote, inline ones named by data-cid (MAIL-060)." },
     remote: { type: "integer", description: "How many remote pictures the HTML holds back; mail.remote.get fetches them through the workspace." },
     cards: { type: "array", items: cardSchema, description: "The workspace's files the message links to, as the caller may see them now." },
+    language: { type: "array", items: { type: "string" }, description: "The languages its body declares (Content-Language), as written; absent where it declares none or the provider does not say." },
     protection: { type: "string", enum: [...mailProtections], description: "What protects the message: ordinary mail is encrypted between servers only where both support it, and is not end-to-end encrypted (MAIL-064)." },
   },
 };

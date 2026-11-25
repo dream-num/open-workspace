@@ -29,13 +29,13 @@ export const SEND_PROPERTY = "String {00020329-0000-0000-C000-000000000046} Name
 /** Graph takes a file of at most 3 MB in one request; a larger one needs an upload session (learn.microsoft.com, "attach large files"). */
 const ATTACHMENT_LIMIT = 3 * 1024 * 1024;
 const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts" };
-const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,bodyPreview,isRead,hasAttachments";
+const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,sentDateTime,bodyPreview,isRead,hasAttachments";
 
 type Fetch = typeof fetch;
 interface Recipient { emailAddress?: { address?: string; name?: string } }
 interface GraphMessage {
   id: string; conversationId?: string; internetMessageId?: string; from?: Recipient; toRecipients?: Recipient[]; ccRecipients?: Recipient[]; bccRecipients?: Recipient[];
-  replyTo?: Recipient[]; subject?: string; receivedDateTime?: string; bodyPreview?: string; isRead?: boolean; hasAttachments?: boolean; isDraft?: boolean;
+  replyTo?: Recipient[]; subject?: string; receivedDateTime?: string; sentDateTime?: string; bodyPreview?: string; isRead?: boolean; hasAttachments?: boolean; isDraft?: boolean;
   parentFolderId?: string; body?: { contentType?: string; content?: string }; internetMessageHeaders?: { name: string; value: string }[];
 }
 const addressOf = (entry: Recipient | undefined) => entry?.emailAddress?.address?.toLowerCase() ?? "";
@@ -98,6 +98,8 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
   const summaryOf = (message: GraphMessage): MailSummary => ({
     id: message.id, ...(message.conversationId ? { threadId: message.conversationId } : {}), ...(bare(message.internetMessageId) ? { messageId: bare(message.internetMessageId)! } : {}),
     from: addressOf(message.from), to: addressesOf(message.toRecipients), subject: message.subject ?? "", receivedAt: Date.parse(message.receivedDateTime ?? "") || 0,
+    // Graph gives the sent date in UTC only: the sender's offset is not kept, as its regional abilities say (G7).
+    ...(Date.parse(message.sentDateTime ?? "") ? { sent: { at: Date.parse(message.sentDateTime!) } } : {}),
     preview: previewOf(message.bodyPreview ?? ""), unread: message.isRead === false, hasAttachment: Boolean(message.hasAttachments),
   });
 
@@ -117,6 +119,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
   const provider: MailProvider & { probe(workspace: string, access: MailboxAccess): Promise<{ name?: string }> } = {
     kind: "microsoft",
     abilities: microsoftAbilities,
+    regional: { sentDate: "instant", receivedDate: true, contentLanguage: false, storage: "provider" },
     async state() { return { configured: true, ready: true, server: "Microsoft 365" }; },
     async list(workspace, mailbox, query) {
       return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;

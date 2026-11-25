@@ -31,6 +31,28 @@ export const mailAbilities = ["sharedMailboxes", "sendAs", "deliveryStatus", "se
 export type MailAbility = (typeof mailAbilities)[number];
 export type MailAbilities = Record<MailAbility, boolean>;
 
+/**
+ * What a provider keeps of a message's time and language, and where it keeps mail (G7; GLB-049, GLB-054). Declared by
+ * each provider, never assumed: Microsoft Graph gives the sent date as an instant only, and no Content-Language.
+ * - `sentDate`: `offset` when the Date header's own offset comes through, `instant` when only its instant does.
+ * - `receivedDate`: whether it says when a message arrived, apart from when it was sent.
+ * - `contentLanguage`: whether the languages a message declares come through.
+ * - `storage`: `organization` when mail is kept on the organization's own server, `provider` when at an outside
+ *   service, whose regions the workspace does not choose.
+ */
+export interface MailRegionalAbilities {
+  sentDate: "offset" | "instant";
+  receivedDate: boolean;
+  contentLanguage: boolean;
+  storage: "organization" | "provider";
+}
+
+/**
+ * When a message says it was sent: its Date header's instant, in milliseconds since 1970, and the offset of the sender's
+ * clock (`+08:00`) where the provider keeps it and the header gave one (G7, GLB-049). The source is never rewritten.
+ */
+export interface MailSentDate { at: number; offset?: string }
+
 /** What one provider does not do, with why, for the page to show it disabled with the reason. */
 export interface MailAbilityState { ability: MailAbility; available: boolean; reason?: string }
 
@@ -55,6 +77,8 @@ export interface Mailbox {
   state?: "active" | "reconnect";
   /** What its provider can do here, each with why not where it cannot (MAIL-001, COM-08). */
   abilities?: MailAbilityState[];
+  /** G7: what its provider keeps of time and language, and where (GLB-054). */
+  regional?: MailRegionalAbilities;
 }
 
 /** What a person finds mail by (MAIL-027): any of these together. `text` is anywhere in the message. */
@@ -131,6 +155,8 @@ export interface MailMessage extends MailSummary {
   cards?: MailCard[];
   /** E4 (MAIL-064): what protects the message, never more than holds. */
   protection?: MailProtection;
+  /** G7: the languages its body declares (Content-Language), as written; absent where it declares none or the provider does not say. */
+  language?: string[];
 }
 
 /**
@@ -313,7 +339,10 @@ export interface MailSummary {
   from: string;
   to: string[];
   subject: string;
+  /** When the provider received it: its arrival, never its Date header. */
   receivedAt: number;
+  /** G7: when it says it was sent, from its own Date header, apart from when it arrived. */
+  sent?: MailSentDate;
   preview: string;
   unread: boolean;
   /** The conversation it is in, and whether it has files attached (E2). */
@@ -331,6 +360,8 @@ export interface MailProviderState { configured: boolean; ready: boolean; reason
 export interface MailProvider {
   readonly kind: MailProviderKind;
   readonly abilities: MailAbilities;
+  /** G7: what it keeps of a message's time and language, and where it keeps mail (GLB-054). */
+  readonly regional?: MailRegionalAbilities;
   state(workspace: string): Promise<MailProviderState>;
   /** The newest messages of a mailbox's inbox. */
   list(workspace: string, mailbox: string, query: { limit: number }): Promise<MailSummary[]>;

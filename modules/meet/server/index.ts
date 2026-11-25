@@ -2,7 +2,7 @@ import { CALL_RESOURCE } from "@open-workspace/core/call";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
-import { CALLS } from "@open-workspace/server-core/calls";
+import { CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -11,7 +11,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { TIME } from "@open-workspace/server-core/time";
 import { meetCapabilities } from "./capabilities.ts";
 import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
-import { createMeetService } from "./service.ts";
+import { createMeetService, MEETING_ORIGIN } from "./service.ts";
 
 /*
  * Meet (R2; docs/requirements-rtc-meet.md, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057). Meetings with a link and
@@ -40,7 +40,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES],
     configuration: settings, events,
   },
   async start(_context, services) {
@@ -72,6 +72,8 @@ export const meet: ServerModule = {
       },
     });
     for (const rules of service.rules) calls.origin(rules);
+    // Where recording is installed, a meeting's recording goes to its organizer and its invitees as Google Meet's does (R5).
+    services.find(CALL_SCHEDULES)?.register({ type: MEETING_ORIGIN, schedule: (workspace, origin, at) => service.schedule(workspace, origin.id, at) });
     // Meet's meetings are held on calls: where the organization turned calls off, what joins one says so (RAT-01).
     const available = calls.available?.bind(calls);
     return { capabilities: meetCapabilities(service, available) };

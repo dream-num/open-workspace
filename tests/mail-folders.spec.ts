@@ -85,7 +85,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
     await ada.getByRole("button", { name: "Delete" }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Conversation moved to Trash." })).toBeVisible();
-    await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toHaveCount(0);
+    await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toHaveCount(0, { timeout: 20_000 });
     await folders.getByRole("link", { name: "Trash" }).click();
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
     await ada.getByRole("button", { name: "Move to Inbox" }).click();

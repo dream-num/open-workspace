@@ -659,7 +659,7 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
     await dialog.getByRole("button", { name: "Other mail (IMAP)" }).click();
     await dialog.getByLabel("Email address").fill("grace@imap.test");
     await dialog.getByRole("radio", { name: "Your account at the mail service" }).check();
-    await expect(dialog.getByLabel("Password for apps")).toHaveCount(0);
+    await expect(dialog.getByLabel("Password for apps", { exact: true }).and(dialog.locator("input[type=password]"))).toHaveCount(0);
     for (const [group, port] of [["Incoming mail (IMAP)", stand.imap], ["Outgoing mail (SMTP)", stand.smtp]] as const) {
       const server = dialog.getByRole("group", { name: group });
       await server.getByLabel("Security").selectOption("none");

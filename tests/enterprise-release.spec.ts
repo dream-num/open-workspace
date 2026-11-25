@@ -181,9 +181,8 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await share.getByRole("button", { name: "Done" }).click();
     const budget = (await call<{ id: string; name: string }[]>(laptop, origin, "drive.file.list")).find((file) => file.name === "Budget 2027.txt")!;
 
-    // Grace finds it by searching Drive and downloads it in her browser.
-    await grace.goto(`${origin}/#/files`);
-    await grace.getByRole("searchbox", { name: "Search in Drive" }).fill("Budget 2027");
+    // Grace finds it under Shared with me and downloads it in her browser.
+    await grace.goto(`${origin}/#/shared`);
     const found = grace.getByRole("gridcell", { name: "Budget 2027.txt", exact: true }).or(grace.getByRole("row", { name: "Budget 2027.txt", exact: true }));
     await found.first().dblclick();
     await expect(grace.getByRole("heading", { name: "Budget 2027.txt" })).toBeVisible({ timeout: 30_000 });

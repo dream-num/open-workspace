@@ -226,6 +226,7 @@ export default {
   "drive.teamDrives.managers": "Managers",
   "drive.teamDrives.memberInactive": "Inactive",
   "drive.teamDrives.members": "Members",
+  "drive.teamDrives.serviceAccount": "Service account",
   "drive.teamDrives.newRole": "Role for the new member",
   "drive.teamDrives.noManagers": "No managers",
   "drive.teamDrives.noMatching": "No shared drives match.",

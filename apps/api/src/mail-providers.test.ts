@@ -141,4 +141,77 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await ok<{ mailboxes: unknown[] }>("mail.mailbox.list", {}, grace)).mailboxes, []);
     assert.deepEqual((await database.mail.bindings("default", "grace")), []);
   });
+
+  test(`${engine}: each outside mail provider says where it keeps the organization's mail, and its residency policy is checked before a mailbox is connected or mail sent there (G7, GLB-054)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const stand = await launch(t);
+    const { capability, mcp, person, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,admin,region,mail", WORKSPACE_REGION_ID: "eu-central",
+      WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`, WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http,
+      ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const hedy = await person("hedy", "owner");
+    await database.accounts.addAdministrator("olga@example.com", Date.now());
+    const olga = await person("olga", "admin");
+    await database.accounts.claimAdministrator("olga@example.com", "olga");
+    const grace = await person("grace", "member");
+    const ok = async <T = Record<string, unknown>>(id: string, input: object, actor: Headers) => {
+      const answer = await capability(id, input, actor);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const setting = async (key: string, value: unknown) => {
+      const settings = await ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, hedy) as unknown as { key: string; own?: { version: number } }[];
+      await ok("admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 }, hedy);
+    };
+    type Option = { provider: string; available: boolean; reason?: string; region?: string };
+    type Listed = { mailboxes: { address: string; regional?: { storage: string; region?: string; residency?: { allowed: boolean; reason?: string } } }[] };
+    const options = async () => (await ok<{ connect: Option[] }>("mail.status.get", {}, grace)).connect;
+    const servers = { imap: { host: "127.0.0.1", port: stand.imap, security: "none" }, smtp: { host: "127.0.0.1", port: stand.smtp, security: "none" } };
+    for (const id of ["eu-west", "us-east"]) await ok("region.region.register", { id, name: `Region ${id}`, expectedVersion: 0 }, olga);
+    await setting("mail.imap.servers", ["127.0.0.1"]);
+    await setting("mail.google.clientId", "org-app");
+    await setting("mail.google.clientSecret", APP_SECRET);
+
+    // While nothing limits where the organization's data is kept, every provider is offered, its region unsaid.
+    assert.deepEqual((await options()).filter((option) => option.provider !== "microsoft").map((option) => [option.provider, option.available, option.region]), [["gmail", true, undefined], ["imap", true, undefined]]);
+    await ok("mail.account.imap.add", { address: "grace@imap.test", password: PASSWORD, ...servers }, grace);
+    const send = (subject: string) => capability("mail.message.send", { mailbox: "grace@imap.test", to: ["carol@example.com"], subject, text: "Kept at the IMAP server." }, grace);
+    assert.equal((await send("Before a policy")).status, 200);
+    assert.deepEqual((await ok<Listed>("mail.mailbox.list", {}, grace)).mailboxes[0].regional,
+      { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "provider", residency: { allowed: true } });
+
+    // The organization keeps its data in its own region and eu-west: a provider whose region is not declared is not offered.
+    await setting("region.storeRegions", ["eu-west"]);
+    const limited = await options();
+    for (const option of limited.filter((entry) => entry.provider !== "microsoft")) {
+      assert.equal(option.available, false, option.provider);
+      assert.match(option.reason ?? "", /is not declared, and your organization limits where its data may be kept/);
+    }
+    const refusedAdd = await capability("mail.account.imap.add", { address: "grace2@imap.test", password: PASSWORD, ...servers }, grace);
+    assert.equal(refusedAdd.status, 403);
+    const undeclared = await send("Undeclared");
+    assert.equal(undeclared.status, 403);
+    assert.match(undeclared.body.message, /IMAP servers keeps the organization's mail is not declared/);
+    assert.equal((await ok<Listed>("mail.mailbox.list", {}, grace)).mailboxes[0].regional?.residency?.allowed, false);
+
+    // Declared in a region the policy does not allow: refused before anything leaves, and the refusal recorded.
+    await setting("mail.imap.region", "us-east");
+    const listed = (await ok<Listed>("mail.mailbox.list", {}, grace)).mailboxes[0].regional;
+    assert.deepEqual([listed?.region, listed?.residency?.allowed], ["us-east", false]);
+    assert.match(listed?.residency?.reason ?? "", /may not be stored in region us-east/);
+    const outside = await send("To the US");
+    assert.equal(outside.status, 403);
+    assert.match(outside.body.message, /may not be stored in region us-east/);
+    const audit = await ok<{ operation?: { residency?: { action: string; region?: string } } }[]>("admin.audit.list", {}, hedy);
+    assert.ok(audit.some((entry) => entry.operation?.residency?.action === "store" && entry.operation.residency.region === "us-east"), "the refusal is in the audit log");
+    assert.equal((await options()).find((option) => option.provider === "imap")?.region, "us-east");
+
+    // Declared where the policy allows: shown with its region, over MCP as over HTTP, and mail goes.
+    await setting("mail.imap.region", "eu-west");
+    const overMcp = JSON.parse((await mcp("tools/call", { name: "mail_mailbox_list", arguments: {} }, grace)).body.result.content[0].text) as Listed;
+    assert.deepEqual([overMcp.mailboxes[0].regional?.region, overMcp.mailboxes[0].regional?.residency], ["eu-west", { allowed: true }]);
+    assert.equal((await send("To Europe")).status, 200);
+    assert.deepEqual((await options()).find((option) => option.provider === "imap"), { provider: "imap", available: true, region: "eu-west" });
+  });
 }

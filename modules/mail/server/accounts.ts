@@ -9,6 +9,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { MailBindingRecord, MailRepository } from "./repository.ts";
+import type { MailRegions } from "./residency.ts";
 import { hostAllowed, isLoopback, type MailApplication, type MailSettings } from "./settings.ts";
 
 /*
@@ -71,6 +72,8 @@ export interface AccountsDeps {
   probeShared?: (workspace: string, access: MailboxAccess) => Promise<{ name?: string }>;
   fetch?: typeof fetch;
   now?: () => number;
+  /** G7: where each provider keeps the organization's mail, against its residency policy (G9). */
+  regions?: MailRegions;
 }
 
 export function createAccounts(deps: AccountsDeps) {
@@ -111,16 +114,26 @@ export function createAccounts(deps: AccountsDeps) {
     const allowed = await settings.providers(workspace);
     const servers = await settings.imapServers(workspace);
     return Promise.all(mailConnectKinds.map(async (provider): Promise<MailConnectOption> => {
-      if (!allowed.includes(provider)) return { provider, available: false, reason: "The organization does not let people connect mailboxes here." };
-      if (!deps.secrets) return { provider, available: false, reason: "This server keeps no sealed secrets." };
-      if (provider === "imap") return servers.length ? { provider, available: true } : { provider, available: false, reason: "The organization allows no IMAP server yet. An administrator names them in Admin › Apps › Mail." };
-      return await settings.application(workspace, provider) ? { provider, available: true }
-        : { provider, available: false, reason: `The organization has not set its application at ${provider === "gmail" ? "Google" : "Microsoft"}. An administrator sets it in Admin › Apps › Mail.` };
+      const option = await offered(workspace, provider, allowed, servers);
+      if (!deps.regions || !allowed.includes(provider)) return option;
+      // G7: where the provider would keep the mail, and whether the organization's policy allows it (GLB-054).
+      const { region, residency } = await deps.regions.of(systemContext(workspace), provider);
+      return { ...option, ...(region ? { region } : {}), ...(option.available && residency && !residency.allowed ? { available: false, reason: residency.reason } : {}) };
     }));
   }
-  async function allowed(workspace: string, provider: MailConnectKind) {
-    const option = (await options(workspace)).find((entry) => entry.provider === provider)!;
+  async function offered(workspace: string, provider: MailConnectKind, allowed: MailConnectKind[], servers: string[]): Promise<MailConnectOption> {
+    if (!allowed.includes(provider)) return { provider, available: false, reason: "The organization does not let people connect mailboxes here." };
+    if (!deps.secrets) return { provider, available: false, reason: "This server keeps no sealed secrets." };
+    if (provider === "imap") return servers.length ? { provider, available: true } : { provider, available: false, reason: "The organization allows no IMAP server yet. An administrator names them in Admin › Apps › Mail." };
+    return await settings.application(workspace, provider) ? { provider, available: true }
+      : { provider, available: false, reason: `The organization has not set its application at ${provider === "gmail" ? "Google" : "Microsoft"}. An administrator sets it in Admin › Apps › Mail.` };
+  }
+  async function allowed(context: ExecutionContext, provider: MailConnectKind) {
+    const { workspace } = context;
+    const option = await offered(workspace, provider, await settings.providers(workspace), await settings.imapServers(workspace));
     if (!option.available) throw new WorkspaceError(provider === "imap" || !(await settings.providers(workspace)).includes(provider) ? "forbidden" : "not_configured", option.reason ?? "Not available.");
+    // Checked as the caller, so that a refusal by the residency policy is recorded with who asked (G9).
+    await deps.regions?.check(context, provider);
   }
   async function application(workspace: string, provider: "gmail" | "microsoft"): Promise<MailApplication> {
     const found = await settings.application(workspace, provider);
@@ -245,7 +258,7 @@ export function createAccounts(deps: AccountsDeps) {
      */
     async connect(context: ExecutionContext, input: { provider: MailConnectKind; loginHint?: string }) {
       if (input.provider === "imap") throw new WorkspaceError("invalid_input", "A mailbox on an IMAP server is added with its addresses and password: mail.account.imap.add.", { hintCapabilities: ["mail.account.imap.add"] });
-      await allowed(context.workspace, input.provider);
+      await allowed(context, input.provider);
       const app = await application(context.workspace, input.provider);
       const endpoints = await settings.endpoints(context.workspace);
       for (const expired of await repository.expiredSignIns(now())) await forget(expired.verifier);
@@ -303,7 +316,7 @@ export function createAccounts(deps: AccountsDeps) {
      * both servers are signed in to before anything is kept. The password is sealed and never answered.
      */
     async addImap(context: ExecutionContext, input: { address: string; name?: string; user?: string; password: string; imap: MailServerAddress; smtp: MailServerAddress }) {
-      await allowed(context.workspace, "imap");
+      await allowed(context, "imap");
       const address = input.address.trim().toLowerCase();
       if (!ADDRESS.test(address)) throw new WorkspaceError("invalid_input", `${input.address} is not an address.`);
       if (!input.password) throw new WorkspaceError("invalid_input", "Give the password made for applications.");

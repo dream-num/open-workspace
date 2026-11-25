@@ -45,7 +45,18 @@ export interface MailRegionalAbilities {
   receivedDate: boolean;
   contentLanguage: boolean;
   storage: "organization" | "provider";
+  /**
+   * G7, for one organization: the region, as the deployment registered it (G9), where this provider keeps its mail.
+   * The organization's own region for its own server; for an outside service the one its administrators declared
+   * (`mail.<provider>.region`), absent while nobody has.
+   */
+  region?: string;
+  /** G7: whether the organization's residency policy lets mail be kept there, and why not. Absent where no policy is asked. */
+  residency?: MailResidency;
 }
+
+/** Whether an organization may keep mail at a provider, by its residency policy (G9; GLB-054, GLB-056). */
+export interface MailResidency { allowed: boolean; reason?: string }
 
 /**
  * When a message says it was sent: its Date header's instant, in milliseconds since 1970, and the offset of the sender's
@@ -210,7 +221,11 @@ export const mailConnectKinds = ["gmail", "microsoft", "imap"] as const;
 export type MailConnectKind = (typeof mailConnectKinds)[number];
 
 /** Whether a person may connect a mailbox at a provider now, and if not, why (MAIL-007). */
-export interface MailConnectOption { provider: MailConnectKind; available: boolean; reason?: string }
+export interface MailConnectOption {
+  provider: MailConnectKind; available: boolean; reason?: string;
+  /** G7: the region the organization declared its mail is kept in at this provider (G9), when it did. */
+  region?: string;
+}
 
 /** How a connection to an IMAP or SMTP server is protected. `none` is taken only for a server on this machine. */
 export const mailSecurities = ["tls", "starttls", "none"] as const;

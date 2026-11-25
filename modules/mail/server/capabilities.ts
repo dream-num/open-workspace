@@ -30,7 +30,7 @@ const statusProperties: Record<string, JsonSchema> = {
   provider: { type: "string", enum: [...mailProviderKinds] }, abilities,
   connect: {
     type: "array", description: "Where the caller may connect a mailbox of their own (Gmail, Microsoft 365, IMAP with SMTP), each with why not where they cannot.",
-    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" } } },
+    items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." } } },
   },
 };
 const mailbox: JsonSchema = {
@@ -52,6 +52,11 @@ const mailbox: JsonSchema = {
         receivedDate: { type: "boolean", description: "Whether it says when a message arrived, apart from when it was sent." },
         contentLanguage: { type: "boolean", description: "Whether the languages a message declares (Content-Language) come through." },
         storage: { type: "string", enum: ["organization", "provider"], description: "organization: on the organization's own mail server; provider: at an outside service." },
+        region: { type: "string", description: "The region, as the deployment registered it, where this provider keeps the organization's mail: the organization's own for its server, the one its administrators declared for an outside service." },
+        residency: {
+          type: "object", required: ["allowed"], description: "Whether the organization's residency policy lets mail be kept there; sending through it is refused when not.",
+          properties: { allowed: { type: "boolean" }, reason: { type: "string" } },
+        },
       },
     },
   },

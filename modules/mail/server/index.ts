@@ -8,6 +8,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { gmailProvider } from "./providers/gmail.ts";
@@ -15,6 +16,7 @@ import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
+import { mailRegions } from "./residency.ts";
 import { createMail } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 
@@ -32,7 +34,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, REGION_POLICY],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -46,15 +48,19 @@ export const mail: ServerModule = {
     let imap: ReturnType<typeof imapProvider> | undefined;
     let microsoft: ReturnType<typeof microsoftProvider> | undefined;
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
+    // G7: where each provider keeps the organization's mail, asked of its residency policy where the region module is (G9).
+    const region = services.find(REGION_POLICY);
+    const regions = mailRegions(settings, region);
+    region?.declareProviders("mail", (workspace) => regions.placements(workspace));
     const accounts = createAccounts({
-      settings, repository, secrets: services.find(SECRETS), events, audit, origin,
+      settings, repository, secrets: services.find(SECRETS), events, audit, origin, regions,
       checkImap: (server, password) => imap!.check(server, password),
       probeShared: (workspace, access) => microsoft!.probe(workspace, access),
     });
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const service = createMail({
-      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS),
+      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });

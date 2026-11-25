@@ -40,6 +40,11 @@ export const mailSettings: ConfigDefinition[] = [
     description: "The Microsoft Entra tenant people sign in from: its id or domain, or organizations for any work account." }),
   setting({ key: "mail.microsoft.clientSecret", type: "secret", label: "Microsoft application's client secret",
     description: "A client secret of that app registration. Kept sealed on the server; it never reaches the page or a log." }),
+  // G7: where each outside provider keeps the organization's mail, as a region the deployment registered (G9; GLB-054).
+  ...(["google", "microsoft", "imap"] as const).map((provider) => setting({
+    key: `mail.${provider}.region`, type: "string", label: `Region of ${provider === "google" ? "Gmail" : provider === "microsoft" ? "Microsoft 365" : "the IMAP servers"}`,
+    description: `The region, as Admin › Account › Data regions names it, where ${provider === "google" ? "Google keeps the organization's Gmail (its Google Workspace data region)" : provider === "microsoft" ? "Microsoft keeps the organization's Exchange Online mailboxes (its Microsoft 365 geography)" : "the IMAP servers people connect keep their mail"}. Left empty it is not declared, and a residency policy that limits where mail is kept does not let people connect mailboxes there.`,
+  })),
   // E4: how long each recipient's delivery of a send is kept (MAIL-031).
   setting({ key: "mail.delivery.retentionDays", type: "integer", default: 90, minimum: 7, maximum: 730, label: "Keep delivery records",
     description: "How many days the workspace keeps what became of each recipient of a message sent from the organization's mail server: 90 by default, from 7 days to 2 years (MAIL-031). The records hold no subject, text or file; older ones are forgotten with their send." }),
@@ -112,6 +117,9 @@ export function mailSettingsOf(reader: SettingsReader) {
     providers: async (workspace: string): Promise<MailConnectKind[]> =>
       ((await value<string[]>(workspace, "mail.connect.providers")) ?? []).filter((entry): entry is MailConnectKind => (mailConnectKinds as readonly string[]).includes(entry)),
     imapServers: async (workspace: string): Promise<string[]> => (await value<string[]>(workspace, "mail.imap.servers")) ?? [],
+    /** G7: the region an outside provider keeps the organization's mail in, as its administrators declared it. */
+    region: async (workspace: string, provider: MailConnectKind): Promise<string | undefined> =>
+      (await value<string>(workspace, `mail.${provider === "gmail" ? "google" : provider}.region`))?.trim() || undefined,
     /** The organization's application at a provider, or nothing until both its id and its secret are set. */
     async application(workspace: string, provider: "gmail" | "microsoft"): Promise<MailApplication | undefined> {
       const prefix = provider === "gmail" ? "mail.google" : "mail.microsoft";

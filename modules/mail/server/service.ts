@@ -21,6 +21,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
+import type { MailRegions } from "./residency.ts";
 import type { MailSettings } from "./settings.ts";
 
 /*
@@ -100,6 +101,8 @@ export function createMail(deps: {
   origin?: () => string | undefined;
   /** E4: how the workspace fetches a remote picture a reader asked for (MAIL-060); tests give their own. */
   fetchRemote?: RemoteFetch;
+  /** G7: where each provider keeps the organization's mail, against its residency policy (G9). */
+  regions?: MailRegions;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
@@ -118,6 +121,12 @@ export function createMail(deps: {
   const regionalOf = (kind: MailProviderKind) => {
     const regional = (kind === "stalwart" ? provider : deps.providers?.[kind])?.regional;
     return regional ? { regional } : {};
+  };
+  /** The same, with the region it keeps this organization's mail in and whether its policy allows that, as the menu shows it. */
+  const regionalFor = async (context: ExecutionContext, kind: MailProviderKind) => {
+    const declared = (kind === "stalwart" ? provider : deps.providers?.[kind])?.regional;
+    const placed = deps.regions ? await deps.regions.of(context, kind) : {};
+    return declared ? { regional: { ...declared, ...placed } } : {};
   };
   const abilitiesOf = (kind: MailProviderKind): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
     const found = deps.providers?.[kind];
@@ -174,9 +183,10 @@ export function createMail(deps: {
   async function personal(context: ExecutionContext): Promise<Mailbox[]> {
     const mode = await settings.mode(context.workspace);
     const found: Mailbox[] = [];
+    const own = await regionalFor(context, "stalwart");
     const add = (address: string, name: string) => {
       if (!found.some((mailbox) => mailbox.address === address)) {
-        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") });
+        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...own });
       }
     };
     if (mode === "test" && isAdministrator(context)) {
@@ -192,7 +202,7 @@ export function createMail(deps: {
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
         // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call (MAIL-025).
-        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider), ...regionalOf(binding.provider),
+        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider), ...await regionalFor(context, binding.provider),
         state: binding.state,
       });
     }
@@ -208,7 +218,7 @@ export function createMail(deps: {
       const record = await repository.sharedMailbox(context.workspace, member.address);
       if (!record) continue;
       if (await settings.mode(context.workspace) === "off") continue;
-      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") });
+      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...await regionalFor(context, "stalwart") });
     }
     return [...own, ...shared];
   }
@@ -301,6 +311,8 @@ export function createMail(deps: {
     const record = kept ?? fresh;
     let outcome: SendOutcome;
     try {
+      // A copy of what is sent is kept at the provider: its region must be one the organization's policy allows (GLB-054).
+      await deps.regions?.check(context, target.mailbox.provider);
       outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...message, send: id, messageId: record.messageId, from }, { retry: Boolean(kept) });
     } catch (error) {
       // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.

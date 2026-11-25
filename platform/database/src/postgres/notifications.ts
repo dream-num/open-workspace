@@ -1,7 +1,7 @@
 import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import {
-  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, notificationColumns, notificationRow, notificationValues, preferenceRow, preferenceValues,
-  type DeliveryRow, type DeviceRow, type NotificationRow, type PreferenceRow,
+  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
+  notificationRow, notificationValues, preferenceRow, preferenceValues, type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PreferenceRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -15,11 +15,11 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     await on.query("DELETE FROM notifications WHERE id = ANY($1)", [ids]);
   };
   return repositoryOf<NotificationsRepository>(database, {
-    add: async (on, entry) => (await on.query(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(17)})
+    add: async (on, entry) => (await on.query(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(notificationColumnCount)})
       ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`, notificationValues(entry))).rowCount === 1,
     get: async (on, workspace, id) => { const row = (await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && notificationRow(row); },
     list: async (on, workspace, user, { before, unread, app, limit }) => {
-      const where = ["workspace_id = $1", "user_id = $2"];
+      const where = ["workspace_id = $1", "user_id = $2", "listed = 1"];
       const values: unknown[] = [workspace, user];
       if (before !== undefined) {
         values.push(before);
@@ -30,17 +30,17 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       values.push(limit);
       return (await on.query<NotificationRow>(`SELECT * FROM notifications WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(notificationRow);
     },
-    unread: async (on, workspace, user) => Number((await on.query<{ n: string }>("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL", [workspace, user])).rows[0].n),
+    unread: async (on, workspace, user) => Number((await on.query<{ n: string }>("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL AND listed = 1", [workspace, user])).rows[0].n),
     mark: async (on, workspace, user, ids, readAt) => {
       if (ids && !ids.length) return [];
       const values: unknown[] = [workspace, user];
       let which = "";
       if (ids) { values.push(ids); which = ` AND id = ANY($${values.length})`; }
       if (readAt === null) {
-        return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = NULL WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NOT NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
+        return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = NULL WHERE workspace_id = $1 AND user_id = $2 AND listed = 1 AND read_at IS NOT NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
       }
       values.push(readAt);
-      return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = $${values.length} WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
+      return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = $${values.length} WHERE workspace_id = $1 AND user_id = $2 AND listed = 1 AND read_at IS NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
     },
     remove: async (on, workspace, user, ids) => {
       if (!ids.length) return [];
@@ -94,6 +94,30 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     async putDelivery(on, entry) {
       await on.query(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`, deliveryValues(entry));
+    },
+    async putNotice(on, entry) {
+      await on.query(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
+        ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,
+          audience = excluded.audience, channels = excluded.channels, title = excluded.title, body = excluded.body, urgency = excluded.urgency`, noticeValues(entry));
+    },
+    notice: async (on, workspace, id) => { const row = (await on.query<NoticeRow>("SELECT * FROM notification_notices WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && noticeRow(row); },
+    notices: async (on, workspace, { before, limit }) => {
+      const values: unknown[] = [workspace, limit];
+      let older = "";
+      if (before !== undefined) { values.push(before); older = " AND (created_at, id) < (SELECT created_at, id FROM notification_notices WHERE id = $3 AND workspace_id = $1)"; }
+      return (await on.query<NoticeRow>(`SELECT * FROM notification_notices WHERE workspace_id = $1${older} ORDER BY created_at DESC, id DESC LIMIT $2`, values)).rows.map(noticeRow);
+    },
+    mailState: async (on, scope) => { const row = (await on.query<MailStateRow>("SELECT * FROM notification_mail_state WHERE scope = $1", [scope])).rows[0]; return row && mailStateRow(row); },
+    async recordMail(on, scope, outcome) {
+      if ("sentAt" in outcome) {
+        await on.query(`INSERT INTO notification_mail_state (scope, sent_at) VALUES ($1, $2)
+          ON CONFLICT (scope) DO UPDATE SET sent_at = GREATEST(notification_mail_state.sent_at, excluded.sent_at)`, [scope, outcome.sentAt]);
+        return;
+      }
+      await on.query(`INSERT INTO notification_mail_state (scope, failed_at, failure) VALUES ($1, $2, $3)
+        ON CONFLICT (scope) DO UPDATE SET
+          failure = CASE WHEN notification_mail_state.failed_at IS NULL OR notification_mail_state.failed_at < excluded.failed_at THEN excluded.failure ELSE notification_mail_state.failure END,
+          failed_at = GREATEST(notification_mail_state.failed_at, excluded.failed_at)`, [scope, outcome.failedAt, outcome.failure]);
     },
   }, { lock: "notifications", joins: true });
 }

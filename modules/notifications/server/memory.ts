@@ -1,11 +1,13 @@
-import type { NotificationsRepository, StoredDelivery, StoredDevice, StoredNotification, StoredPreference } from "./repository.ts";
+import type { NotificationsRepository, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPreference } from "./repository.ts";
 
 /* Notifications, choices and devices in memory: the repository's second implementation, for tests. */
 export function memoryNotifications(): NotificationsRepository {
-  let state = { notifications: [] as StoredNotification[], preferences: [] as StoredPreference[], devices: [] as StoredDevice[], deliveries: [] as StoredDelivery[] };
+  let state = { notifications: [] as StoredNotification[], preferences: [] as StoredPreference[], devices: [] as StoredDevice[], deliveries: [] as StoredDelivery[], notices: [] as StoredNotice[], mail: [] as StoredMailState[] };
   const copy = <T>(value: T): T => structuredClone(value);
   const newest = (left: StoredNotification, right: StoredNotification) => right.at - left.at || right.id.localeCompare(left.id);
   const of = (workspace: string, user: string) => state.notifications.filter((entry) => entry.workspace === workspace && entry.user === user);
+  /** What its person sees: one kept only for their phones or mailbox is not in their list. */
+  const listed = (workspace: string, user: string) => of(workspace, user).filter((entry) => entry.listed !== false);
   const store: NotificationsRepository = {
     async add(notification) {
       if (state.notifications.some((entry) => entry.workspace === notification.workspace && entry.user === notification.user && entry.key === notification.key)) return false;
@@ -14,15 +16,15 @@ export function memoryNotifications(): NotificationsRepository {
     },
     async get(workspace, id) { const found = state.notifications.find((entry) => entry.workspace === workspace && entry.id === id); return found && copy(found); },
     async list(workspace, user, { before, unread, app, limit }) {
-      const sorted = of(workspace, user).sort(newest);
+      const sorted = listed(workspace, user).sort(newest);
       const from = before ? sorted.findIndex((entry) => entry.id === before) + 1 : 0;
       return (before && from === 0 ? [] : sorted.slice(from))
         .filter((entry) => (!unread || entry.readAt === undefined) && (!app || entry.app === app)).slice(0, limit).map(copy);
     },
-    async unread(workspace, user) { return of(workspace, user).filter((entry) => entry.readAt === undefined).length; },
+    async unread(workspace, user) { return listed(workspace, user).filter((entry) => entry.readAt === undefined).length; },
     async mark(workspace, user, ids, readAt) {
       const changed: string[] = [];
-      for (const entry of of(workspace, user)) {
+      for (const entry of listed(workspace, user)) {
         if (ids && !ids.includes(entry.id)) continue;
         if ((readAt === null) === (entry.readAt === undefined)) continue;
         if (readAt === null) delete entry.readAt; else entry.readAt = readAt;
@@ -82,6 +84,22 @@ export function memoryNotifications(): NotificationsRepository {
     async putDelivery(delivery) {
       const at = state.deliveries.findIndex((entry) => entry.notification === delivery.notification && entry.device === delivery.device);
       if (at >= 0) state.deliveries[at] = copy(delivery); else state.deliveries.push(copy(delivery));
+    },
+    async putNotice(notice) {
+      state.notices = [...state.notices.filter((entry) => entry.id !== notice.id), copy(notice)];
+    },
+    async notice(workspace, id) { const found = state.notices.find((entry) => entry.workspace === workspace && entry.id === id); return found && copy(found); },
+    async notices(workspace, { before, limit }) {
+      const sorted = state.notices.filter((entry) => entry.workspace === workspace).sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id));
+      const from = before ? sorted.findIndex((entry) => entry.id === before) + 1 : 0;
+      return (before && from === 0 ? [] : sorted.slice(from)).slice(0, limit).map(copy);
+    },
+    async mailState(scope) { const found = state.mail.find((entry) => entry.scope === scope); return found && copy(found); },
+    async recordMail(scope, outcome) {
+      const kept: StoredMailState = { ...state.mail.find((entry) => entry.scope === scope) ?? { scope } };
+      if ("sentAt" in outcome) { if ((kept.sentAt ?? -1) < outcome.sentAt) kept.sentAt = outcome.sentAt; }
+      else if ((kept.failedAt ?? -1) < outcome.failedAt) { kept.failedAt = outcome.failedAt; kept.failure = outcome.failure; }
+      state.mail = [...state.mail.filter((entry) => entry.scope !== scope), kept];
     },
     async atomically(change) {
       const before = structuredClone(state);

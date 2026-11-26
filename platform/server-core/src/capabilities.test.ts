@@ -427,3 +427,20 @@ test("a queued service can use its original resource but cannot acquire a later 
   assert.deepEqual([completed?.state, completed?.output], ["done", { id: "n1" }]);
   assert.deepEqual([refused?.state, refused?.error?.detail], ["failed", { resolution: "ask_resource_owner" }]);
 });
+
+test("transient input requires policy but no stored consent or item lookup", async () => {
+  const registry = createRegistry();
+  registry.registerGrantStore({
+    items: async () => assert.fail("transient input has no item"),
+    consume: async () => assert.fail("transient input consumes nothing"),
+    bindTask: async () => assert.fail("no task was created"),
+  });
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ acts }) }), note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
+  const caller = { ...person(), delegation: { client: "app", name: "App", grant: "grant" } };
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "Draft" }, caller), { id: "n1" });
+  await assert.rejects(registry.execute("notes.note.send", { text: "Draft" }, caller), (error: WorkspaceError) => {
+    assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+    return true;
+  });
+});

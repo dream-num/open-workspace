@@ -471,7 +471,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         grantOperation = { key: randomUUID(), fingerprint, idempotencyKey: context.idempotencyKey };
       }
     }
-    if (delegated && grants && !context[itemCeiling]) {
+    if (delegated && grants && (!definition.acts || acts.length) && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }
     const grantCheck = async (consume: boolean) => {

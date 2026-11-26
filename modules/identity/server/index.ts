@@ -9,6 +9,7 @@ import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
+import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
@@ -119,6 +120,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (repository && platforms && secrets && events) {
         const time = services.find(TIME);
         const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
+        serveChatPlatformEvents(context, chat);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(chat, context.config.url)];
       }
       return running;

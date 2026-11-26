@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { botUserId, testSecret } from "@open-workspace/connector-slack/testing";
+import { botUserId, mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
 import { accountsServer, type Headers } from "./testing.ts";
 import { createLogger } from "./logs.ts";
 
@@ -94,5 +94,76 @@ for (const engine of engines) {
       stderr.mock.restore();
       noCredentials(Buffer.concat(logs).toString());
     }
+  });
+
+  test(`${engine}: AGP-AT-09 authenticates challenges and commits concurrent Slack retries and their hand-over once`, async t => {
+    const ws = await fixture(t, engine);
+    const admin = await ws.person("first-admin", "owner");
+    await ws.organization("second", "Second");
+    const other = await ws.person("second-admin", "owner", "second");
+    async function install(installation: string, who: Headers) {
+      const made = await ws.capability(ops.create.id, { platform: "slack", installation, botUserId }, who);
+      noCredentials(made);
+      assert.equal(made.status, 200);
+      return { id: made.body.installation.id as string, path: new URL(made.body.requestUrl).pathname };
+    }
+    const first = await install(mention.team_id, admin);
+    const second = await install("second-test-team", other);
+    const change = async (id: string, updates: object, who: Headers) => {
+      const response = await ws.capability(ops.update.id, { id, ...updates }, who);
+      noCredentials(response);
+      assert.equal(response.status, 200);
+    };
+    await change(first.id, { signingSecret: testSecret }, admin);
+    await change(second.id, { signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
+    const send = async (path: string, payload: object | string, secret = testSecret, retry = false) => {
+      const raw = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+      const signature = signed(raw, String(Math.floor(Date.now() / 1000)), secret);
+      const response = await ws.call("POST", path, raw, { "content-type": "application/json",
+        ...signature.headers as Headers, ...(retry ? { "x-slack-retry-num": "1" } : {}) });
+      noCredentials(response);
+      return response;
+    };
+    const handovers = (workspace: string) => ws.database.work.outbox.list({ workspace, type: chatPlatformEvents.mention.type, limit: 100 });
+    const saved = (id: string, delivery = mention.event_id) => ws.database.chatPlatforms.delivery(id, delivery);
+    const challenge = { type: "url_verification", challenge: "test-challenge" };
+    assert.equal((await send(first.path, challenge, "incorrect-test-key")).status, 401);
+    assert.deepEqual((await send(first.path, challenge)).body, { challenge: challenge.challenge });
+    assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
+    assert.equal((await send(first.path, mention)).status, 404);
+    await change(first.id, { botToken: fakeToken, state: "active" }, admin);
+    assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
+    assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
+    assert.equal((await send(second.path, mention)).status, 404);
+    assert.equal((await send(second.path, { ...mention, event: { type: "reaction_added" } })).status, 404);
+    const unknown = await send(first.path.replace("/slack/", "/unknown/"), mention);
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(unknown.body, (await send(first.path.replace(mention.team_id, "unknown"), mention)).body);
+    assert.equal(await saved(first.id), undefined);
+    assert.equal(await saved(second.id), undefined);
+    assert.deepEqual(await handovers("default"), []);
+    assert.deepEqual(await handovers("second"), []);
+
+    const results = await Promise.all([send(first.path, mention), send(first.path, mention, testSecret, true)]);
+    assert.deepEqual(results.map(result => result.status), [200, 200]);
+    assert.equal((await send(first.path, mention, testSecret, true)).status, 200);
+    const kept = await saved(first.id);
+    assert.equal(kept?.state, "handed");
+    assert.equal(kept.mention?.text, mention.event.text);
+    const events = await handovers("default");
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].data, { installation: mention.team_id, speaker: kept.mention.speaker, conversation: mention.event.channel, deliveryId: mention.event_id });
+    assert.ok(!JSON.stringify(events).includes(mention.event.text));
+
+    await change(first.id, { signingSecret: rotated }, admin);
+    const ignored = { ...mention, event_id: "ignored-delivery", event: { type: "reaction_added" } };
+    assert.equal((await send(first.path, ignored)).status, 401);
+    assert.equal((await send(first.path, ignored, rotated)).status, 200);
+    assert.equal((await saved(first.id, ignored.event_id))?.outcome, "not_a_mention");
+    assert.equal((await handovers("default")).length, 1);
+    await change(first.id, { state: "off" }, admin);
+    assert.equal((await send(first.path, challenge, rotated)).status, 404);
+    assert.equal((await send(first.path, mention, rotated)).status, 404);
+    noCredentials([events, await ws.database.work.audit.list({ workspace: "default", limit: 100 }), ws.lines]);
   });
 }

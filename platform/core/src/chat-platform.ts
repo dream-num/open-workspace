@@ -1,5 +1,5 @@
 import type { JsonSchema } from "./capability.ts";
-import type { TaskState } from "./task.ts";
+import { taskStates, type TaskState } from "./task.ts";
 
 /** Headers as received by the HTTP server. Names are case-insensitive and repeated values may be arrays. */
 export interface PlatformDelivery {
@@ -57,6 +57,12 @@ export interface PlatformAnswer extends PlatformReplyTarget {
   files?: readonly string[];
 }
 
+export interface PlatformState {
+  state: TaskState;
+  /** Text resolved by the caller in the language that applies to this reply. */
+  text: string;
+}
+
 /** The caller adds credentials and sends the request. */
 export type PlatformRequest =
   | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string }
@@ -85,7 +91,7 @@ export interface ChatPlatformConnector {
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
   read(delivery: PlatformDelivery): PlatformEvent;
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
-  state(target: PlatformReplyTarget, state: TaskState, messageId?: string): PlatformRequest;
+  state(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest;
   /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
   sent(response: PlatformResponse): PlatformSent;
   manifest(options: PlatformManifestOptions): Record<string, unknown>;
@@ -118,6 +124,7 @@ export const platformSupportSchema = object(features);
 const target = { conversation: id, thread: id, directMessage: flag };
 export const platformReplyTargetSchema = object(target, ["conversation"]);
 export const platformAnswerSchema = object({ ...target, text, files: { type: "array", items: id } }, ["conversation", "text"]);
+export const platformStateSchema = object({ state: { enum: taskStates }, text });
 export const platformRequestSchema: JsonSchema = {
   oneOf: [
     object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text }),

@@ -16,6 +16,7 @@ chatPlatformContract("Slack", () => {
     wrongSignature: signed(body, undefined, "test-other-secret"), old: { delivery: signed(body, String(signedAt / 1000)), signedAt },
     success: { response: { status: 200, body: '{"ok":true,"channel":"test-channel","ts":"1800000001.000001"}' }, message: "1800000001.000001" },
     refusal: { status: 200, body: '{"ok":false,"error":"not_in_channel"}' },
+    stateText: body => JSON.parse(body).blocks[0].elements[0].elements[0].text,
   };
 });
 

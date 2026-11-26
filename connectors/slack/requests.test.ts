@@ -18,7 +18,7 @@ function expectedContent(text: string, fallbackText: string) {
 test("an answer and a first state build credential-free JSON requests for the thread", () => {
   for (const [content, request] of [
     [expectedContent(answer, fallback), slackAnswer({ ...target, text: answer })],
-    [expectedContent("queued", "queued"), slackState(target, "queued")],
+    [expectedContent("Waiting for A & B", "Waiting for A &amp; B"), slackState(target, { state: "queued", text: "Waiting for A & B" })],
   ] as const) {
     assert.deepEqual(request, {
       kind: "request", method: "POST", url: "https://slack.com/api/chat.postMessage", authorization: "bearer", headers,
@@ -33,7 +33,7 @@ test("edits use the earlier message id and preserve its thread", () => {
   const previous = sent.message;
   for (const [content, request] of [
     [expectedContent(answer, fallback), slackAnswer({ ...target, text: answer }, previous)],
-    [expectedContent("running", "running"), slackState(target, "running", previous)],
+    [expectedContent("Processing <report>", "Processing &lt;report&gt;"), slackState(target, { state: "running", text: "Processing <report>" }, previous)],
   ] as const) {
     assert.deepEqual(request, {
       kind: "request", method: "POST", url: "https://slack.com/api/chat.update", authorization: "bearer", headers,
@@ -65,5 +65,5 @@ test("Slack maps refusals to fixed reasons and keeps error text private", () => 
 });
 
 test("a direct progress update produces only an unsupported result", () => {
-  assert.deepEqual(slackState({ ...target, directMessage: true }, "done"), { kind: "unsupported", feature: "directMessages" });
+  assert.deepEqual(slackState({ ...target, directMessage: true }, { state: "done", text: "Finished" }), { kind: "unsupported", feature: "directMessages" });
 });

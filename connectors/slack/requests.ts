@@ -1,5 +1,4 @@
-import type { PlatformAnswer, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
-import type { TaskState } from "@open-workspace/core/task";
+import type { PlatformAnswer, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
 
 function message(target: PlatformReplyTarget, text: string, messageId?: string): PlatformRequest {
   if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
@@ -22,8 +21,8 @@ export function slackAnswer(reply: PlatformAnswer, messageId?: string): Platform
   return message(reply, reply.text, messageId);
 }
 
-export function slackState(target: PlatformReplyTarget, state: TaskState, messageId?: string): PlatformRequest {
-  return message(target, state, messageId);
+export function slackState(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest {
+  return message(target, shown.text, messageId);
 }
 
 const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed"]> = {

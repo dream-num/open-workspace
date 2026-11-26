@@ -359,3 +359,23 @@ test("keyed image commands and commands without a read check report completion w
   }
   assert.equal(writes, 2);
 });
+
+test("agent policy applies to every channel and records the use of coarse scopes (AGP-070)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const channels = ["http", "mcp", "cli", "automation"] as const;
+  registry.register([note({ definition: definition({ channels }) }), note({ definition: definition({ channels, id: "notes.note.send", effect: "external" }) })]);
+  const delegation = { grant: "app-grant", client: "app", name: "Notes app" };
+  for (const channel of channels) {
+    const caller = { ...person(undefined, channel), delegation };
+    await registry.execute("notes.note.add", { text: "One" }, caller);
+    await assert.rejects(registry.execute("notes.note.send", { text: "Two" }, caller), (error: WorkspaceError) => {
+      assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+      return true;
+    });
+  }
+  const records = await audit.list({ workspace: "default", limit: 10 });
+  assert.equal(records.length, 8);
+  assert.ok(records.every(record => record.operation?.scopeFallback));
+  assert.ok(records.filter(record => record.outcome === "forbidden").every(record => record.operation?.rule?.decision === "ask"));
+});

@@ -11,10 +11,10 @@ import type { AuthorizationDetail } from "@open-workspace/core/grant";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTask } from "@open-workspace/core/mention-task";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
-import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
 import { PLATFORM_API, token, type ServerModule } from "@open-workspace/server-core/module";
+import { mentionThreadFixture } from "./mention-task-fixture.ts";
 import { installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
@@ -42,6 +42,7 @@ async function outsideAgent(t: TestContext) {
   const requests: Request[] = [];
   let complete = false;
   let ask = false;
+  let pendingSend: Promise<void> | undefined;
   const stub = createServer(async (request, response) => {
     response.setHeader("content-type", "application/json");
     if (request.method === "GET") {
@@ -58,6 +59,7 @@ async function outsideAgent(t: TestContext) {
     for await (const chunk of request) body += chunk;
     const rpc: Request = JSON.parse(body);
     requests.push(rpc);
+    if (rpc.method === "SendMessage" && pendingSend) await pendingSend;
     let state = "WORKING";
     if (rpc.method === "CancelTask") state = "CANCELED";
     else if (rpc.params.message?.taskId || rpc.method === "GetTask" && complete) state = "COMPLETED";
@@ -77,7 +79,8 @@ async function outsideAgent(t: TestContext) {
     assert.deepEqual(outgoing.rules, { loopback: false, privateNetworks: false });
     return sendOutside({ ...outgoing, url: "http://127.0.0.1:" + local.port + target.pathname, rules: { ...outgoing.rules, loopback: true } });
   });
-  return { automation, requests, finish(value: boolean) { complete = value; }, ask(value: boolean) { ask = value; } };
+  return { automation, requests, finish(value: boolean) { complete = value; }, ask(value: boolean) { ask = value; },
+    holdSend(until?: Promise<void>) { pendingSend = until; } };
 }
 
 test(engine + ": Chat mentions become A2A tasks without a configured model", async t => {
@@ -93,11 +96,9 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
   const ended = new Set<string>();
   const credentials = token("identity.task-credentials", "fixture for one task's credential");
   const fixture: ServerModule = {
-    manifest: { id: "mentionfixture", platform: PLATFORM_API, version: "1", testing: true, provides: [credentials], requires: [APPS_REPOSITORY, CAPABILITIES, IDENTITY], optional: [MENTION_TASKS] },
+    manifest: { id: "mentionfixture", platform: PLATFORM_API, version: "1", testing: true, provides: [credentials], requires: [APPS_REPOSITORY, IDENTITY], optional: [MENTION_TASKS] },
     start(_context, services) {
       const apps = services.get(APPS_REPOSITORY);
-      // The same AP1 store and AP2 admission binding used by agent-admission.test.ts.
-      services.get(CAPABILITIES).registerGrantStore(apps);
       const identity = services.get(IDENTITY);
       const identify = identity.identify.bind(identity);
       t.mock.method(identity, "identify", async (...args: Parameters<typeof identify>) => {
@@ -135,10 +136,10 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
   const api = await accountsServer(t, {
     WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
-    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,mentionfixture",
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,mentionfixture,mentionthreadfixture",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port,
     WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
-  }, [...installed.map(module => module.manifest.id === "automation" ? stub.automation : module), fixture])
+  }, [...installed.map(module => module.manifest.id === "automation" ? stub.automation : module), mentionThreadFixture, fixture])
     .finally(() => t.after(() => matrix.close()));
   await api.database.accounts.addAdministrator("owner@example.com", Date.now());
   const owner = await api.person("owner", "owner", "default", 600_000);
@@ -233,10 +234,28 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
     }, "Task did not reach " + expected);
     const sends = () => stub.requests.filter(row => row.method === "SendMessage");
     const sent = (task: string) => eventually(async () => sends().find(row => row.params.message?.parts.some(part => part.data?.task === task)), "SendMessage did not arrive");
+    // Stand in for stream A's reference exchange. Reads still use the real protocol, pipeline and Drive.
+    function redeem(reference: string) {
+      const binding = references.get(reference);
+      assert.ok(binding);
+      references.delete(reference);
+      const access = bearer(randomUUID());
+      redeemed.set(access.authorization, binding);
+      return access;
+    }
     await t.test("unreadable attachments and guests are refused before dispatch (CAT-62, CAT-65)", async () => {
       const before = sends().length;
-      assert.ok((await call("chat.message.send", { ...draft, files: [file] }, bob)).failed);
-      assert.ok((await call("chat.message.send", draft, guest)).failed);
+      const restricted = randomUUID(), guestMention = randomUUID();
+      const fileRefusal = await call("chat.message.send", { ...draft, id: restricted, files: [file] }, bob);
+      assert.ok(fileRefusal.failed);
+      assert.match(fileRefusal.body.message, /only send files you can open/i);
+      const guestRefusal = await call("chat.message.send", { ...draft, id: guestMention }, guest);
+      assert.ok(guestRefusal.failed);
+      assert.match(guestRefusal.body.message, /guests cannot mention an app/i);
+      for (const message of [restricted, guestMention]) {
+        assert.equal(await api.database.automation.mentionTaskFor("default", message, connector), undefined);
+        assert.ok((await call("chat.message.get", { conversation, message })).failed);
+      }
       assert.equal(sends().length, before);
     });
     await t.test("a private answer stays in the task and its credential ends (CAT-60, CAT-61, CAT-64)", async t => {
@@ -251,11 +270,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.deepEqual(data.files.map(row => row.id), [file]);
       assert.deepEqual(references.get(data.credential.reference), { workspace: "default", person: "ada", task: entry.task, client: connector });
       assert.ok(data.credential.tokenEndpoint.endsWith("/workspace-api/oauth/token"));
-      // Stub only stream A's reference exchange and identity binding; the actual read runs through HTTP or MCP and AP2.
-      const binding = references.get(data.credential.reference)!;
-      references.delete(data.credential.reference);
-      const access = bearer(randomUUID());
-      redeemed.set(access.authorization, binding);
+      const access = redeem(data.credential.reference);
       await t.test("the outside app reads the named sheet as the requester", async () => {
         const response = await call("drive.file.read", { id: file }, access);
         assert.ok(!response.failed, response.body?.message);
@@ -316,11 +331,13 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
     await t.test("the requester answers a waiting agent on the same remote task (CHAT-102)", async () => {
       stub.ask(true);
       try {
-        const entry = await waiting();
+        const privateFile = (await setup("office.document.create", { kind: "sheet", name: "Question source" }, ada)).id;
+        const entry = await waiting([privateFile]);
         await entry.approve();
         const first = await sent(entry.task);
         await eventually(async () => (await detail(entry.task)).waitReason === "input" ? true : undefined, "No input request");
         assert.equal((await detail(entry.task)).question, "Which tab?");
+        assert.deepEqual(await detail(entry.task, bob), { id: entry.task, conversation, thread: entry.id, state: "waiting_for_input" });
         const reply = { id: entry.task, answer: "Summary" };
         assert.ok((await call(mentionTaskCapabilities.answer, reply, bob)).failed);
         await ok(mentionTaskCapabilities.answer, reply);
@@ -339,6 +356,34 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       await entry.approve();
       await state(entry.task, "failed");
       assert.equal(sends().length, before);
+    });
+    await t.test("revoking access after dispatch refuses the file read and the first poll (CAT-63)", async () => {
+      const id = (await setup("office.document.create", { kind: "sheet", name: "File revoked during work" })).id;
+      await api.database.files.putContent("default", id, { kind: "snapshot", body: JSON.stringify(snapshot) });
+      const subject = { kind: "user", id: "ada" };
+      await setup("drive.access.grant", { id, subject, role: "viewer" });
+      const entry = await waiting([id]);
+      let release!: () => void;
+      const response = new Promise<void>(resolve => { release = resolve; });
+      stub.finish(false);
+      stub.holdSend(response);
+      let remote: string;
+      try {
+        await entry.approve();
+        const request = await sent(entry.task);
+        const message = request.params.message!;
+        remote = message.messageId;
+        const access = redeem(message.parts.find(part => part.data)!.data!.credential.reference);
+        await ok("drive.file.read", { id }, access);
+        await setup("drive.access.revoke", { id, subject });
+        assert.ok((await call("drive.file.read", { id }, access)).failed);
+      } finally {
+        release();
+        stub.holdSend();
+      }
+      await state(entry.task, "failed");
+      assert.ok(!stub.requests.some(request => request.method === "GetTask" && request.params.id === remote));
+      await eventually(async () => ended.has(entry.task) ? true : undefined, "Revocation did not end the credential");
     });
     await t.test("organization policy refuses external dispatch before any send (CAT-66)", async () => {
       const entry = await waiting();

@@ -26,7 +26,7 @@ function scenario(engine: string, title: string, file: string, ...args: string[]
     const log = join(directory, "fixture.log");
     const output = await open(log, "w");
     try {
-      const child = spawn(process.execPath, ["--experimental-strip-types", "--test-force-exit", fixture, engine, directory, ...args], {
+      const child = spawn(process.execPath, ["--experimental-strip-types", fixture, engine, directory, ...args], {
         env, windowsHide: true, stdio: ["ignore", output.fd, output.fd],
       });
       const [code] = await once(child, "exit");

@@ -41,6 +41,7 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 ## AP1: Grants bound to acts and resources
 
 - [x] Publish grant item and request schemas, duration calculation and optional capability acts (AGP-020, AGP-023, AGP-024, AGP-032).
+- [x] Name the grantable acts and resource kinds in `./grant` for module capability declarations (AGP-025).
 
 ## Every step
 

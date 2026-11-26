@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvedGrantItem, grantEnd, validAuthorizationDetails, type AuthorizationDetail } from "./grant.ts";
+import {
+  approvedGrantItem, grantActs, grantEnd, grantResourceKinds, isGrantAct, isGrantResourceKind,
+  validAuthorizationDetails, type AuthorizationDetail,
+} from "./grant.ts";
+
+test("the shared vocabularies recognize exact grant words and the acts already declared by modules", () => {
+  for (const act of ["read_freebusy", "write_worktree", "merge_worktree", "send_as", "forward",
+    "drive.file.read", "office.sheet.write", "organization.organization.get"]) {
+    assert.ok(isGrantAct(act), act);
+  }
+  for (const kind of ["calendar.calendar", "mail.attachment", "office.worktree", "drive.file", "organization.organization"]) {
+    assert.ok(isGrantResourceKind(kind), kind);
+  }
+  for (const word of ["", "read ", "DRIVE.FILE.READ", "drive.file.*", "unknown"]) {
+    assert.equal(isGrantAct(word), false);
+    assert.equal(isGrantResourceKind(word), false);
+  }
+  assert.equal(isGrantAct("drive.file"), false);
+  assert.equal(isGrantResourceKind("drive.file.read"), false);
+});
+
+test("each grant vocabulary lists its words once", () => {
+  assert.ok(grantActs.every((act, index) => grantActs.indexOf(act) === index));
+  assert.ok(grantResourceKinds.every((kind, index) => grantResourceKinds.indexOf(kind) === index));
+});
 
 test("rich authorization binds every requested action to one resource kind", () => {
   const detail: AuthorizationDetail = { type: "open_workspace_grant", actions: ["read", "edit"], resource: { kind: "sheet" } };

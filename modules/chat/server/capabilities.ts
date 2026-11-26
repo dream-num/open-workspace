@@ -9,6 +9,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatCalls } from "./calls.ts";
 import type { ChatProvider } from "./provider.ts";
@@ -108,6 +109,15 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   });
   const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
+  });
+  const inThread = (capability: Capability<Input>, act: "read" | "reply"): Capability<Input> => ({
+    ...capability,
+    definition: { ...capability.definition, acts: [{ act, resource: "chat.thread", when: "thread" }] },
+    resources(input, context) {
+      // Chat enforces history and posting for people. AP2 also needs the exact target for an agent's grant.
+      if (!agentCall(context) || typeof input.thread !== "string") return [];
+      return [{ resource: { workspace: context.workspace, type: "chat.thread", id: input.thread }, action: act === "reply" ? "comment" : "read" }];
+    },
   });
   /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */
   const withCalls = (capability: Capability<Input>): Capability<Input> => ({
@@ -222,16 +232,16 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }),
       output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] } } },
     }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
-    query({
-      id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
+    inThread(query({
+      id: "chat.message.list", version: 2, audited: true, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       input: object({
         conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),
       output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
-    }, (input, context) => chat.messages(context, input as never)),
+    }, (input, context) => chat.messages(context, input as never)), "read"),
     query({
-      id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
+      id: "chat.message.get", version: 2, audited: true, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
       input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
       output: message,
     }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
@@ -249,7 +259,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["query"]),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
-    command({
+    inThread(command({
       id: "chat.message.send", version: 2, idempotent: true,
       description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
@@ -267,7 +277,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
       }
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
-    }),
+    }), "reply"),
     command({
       id: "chat.voice.send", version: 2, idempotent: true,
       description: "Posts a voice message in a conversation the caller is in, in the main timeline or as a reply in a thread: a recording, kept with the message. Where a speech model serves the use chat.voiceMessage its transcript is made in the background and becomes the message's text, which chat.message.search finds; the event chat.message.transcribed says when. Refused where the organization turned voice messages off, and beyond the longest recording the conversation names (voiceMessageSeconds). The same `id` posts once.",

@@ -68,8 +68,6 @@
 .cn-menu [aria-checked="true"] { font-weight: 600; }
 .cn-menu [data-highlighted] { background: var(--ow-color-tonal-surface-hover); }
 .cn-menu [role="separator"] { margin: 8px 0; border-top: 1px solid var(--ow-color-outline-variant); }
-.cn-mcp-actions { display: flex; gap: 2px; }
-.cn-mcp-actions .ad-button { width: 24px; height: 24px; padding: 0; border: 0; }
 .cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; }
 .cn-mcp-settings > a { float: right; }
 @media (max-width: 800px) {

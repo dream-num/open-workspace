@@ -4,6 +4,7 @@
  * comparison is in docs/ui/admin.md. Agent claims are rendered as text, and no picture is loaded from their address.
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Menu } from "@base-ui/react/menu";
 import type { ConnectorConnectionView, ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -11,7 +12,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { ConnectorPage } from "./ConnectorPage";
 import { ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, Pencil, Plus, RotateCw, Trash2, Users } from "@open-workspace/client-core/ui/icons";
+import { Check, Plus } from "@open-workspace/client-core/ui/icons";
 import { useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
@@ -85,12 +86,11 @@ function ConnectorList() {
     {connectors.error ? <p className="ad-error" role="alert">{errorText(connectors.error)}</p> : null}
 
     {!connectors.value ? !connectors.error && <p role="status">{t("flows.loading")}</p> :
-      <ConnectorCatalog connectors={organizations} turn={turn} tools={(connector) => <>
-            <button type="button" className="ad-button fl-conn-icon" disabled={reading !== undefined} aria-label={t("flows.connectors.refreshNamed", { name: connector.name })} onClick={() => void refresh(connector)}>
-              <RotateCw size={16}/></button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connectors.peopleNamed", { name: connector.name })} title={t("flows.connectors.people")} onClick={() => setPeople(connector)}><Users size={16}/></button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connections.editName", { name: connector.name })} title={t("flows.connections.edit")} onClick={() => setEditing(connector)}><Pencil size={16}/></button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connections.removeName", { name: connector.name })} title={t("flows.connections.remove")} onClick={() => setRemoving(connector)}><Trash2 size={16}/></button>
+      <ConnectorCatalog connectors={organizations} turn={turn} mcpActions={(connector) => <>
+        <Menu.Item disabled={reading !== undefined} onClick={() => void refresh(connector)}>{t("flows.activity.refresh")}</Menu.Item>
+        <Menu.Item onClick={() => setPeople(connector)}>{t("flows.connectors.people")}</Menu.Item>
+        <Menu.Item onClick={() => setEditing(connector)}>{t("flows.connections.edit")}</Menu.Item>
+        <Menu.Item onClick={() => setRemoving(connector)}>{t("flows.connections.remove")}</Menu.Item>
       </>}/>}
     <div className="cn-mcp-settings">
     <a href="#/admin/automation.connections">{t("flows.connectors.forFlows")}</a>

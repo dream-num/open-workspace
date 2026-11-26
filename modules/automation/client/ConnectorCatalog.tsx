@@ -55,8 +55,8 @@ function Filter({ title, options, value, onChange }: { title: string; options: (
   </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>;
 }
 
-export function ConnectorCatalog({ connectors, tools, turn }: {
-  connectors: ConnectorView[]; tools: (connector: ConnectorView) => ReactNode; turn: (connector: ConnectorView, enabled: boolean) => void;
+export function ConnectorCatalog({ connectors, mcpActions, turn }: {
+  connectors: ConnectorView[]; mcpActions: (connector: ConnectorView) => ReactNode; turn: (connector: ConnectorView, enabled: boolean) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -89,9 +89,9 @@ export function ConnectorCatalog({ connectors, tools, turn }: {
             <Menu.Portal><Menu.Positioner className="cn-menu-layer" align="end"><Menu.Popup className="cn-menu">
               <Menu.Item onClick={() => { location.hash = connectorHref(c.id) + "/audience/list"; }}>{t("flows.connectors.changeAudience")}</Menu.Item>
               <Menu.Item onClick={() => { location.hash = connectorHref(c.id); }}>{t("flows.connectors.details")}</Menu.Item>
+              {c.kind === "mcp" && mcpActions(c)}
               <Menu.Separator/><Menu.Item onClick={() => turn(c, !c.enabled)}>{t(c.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}</Menu.Item>
             </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>
-            {c.kind === "mcp" && <div className="cn-mcp-actions">{tools(c)}</div>}
           </td>
         </tr>)}</tbody>
       </table></div>}

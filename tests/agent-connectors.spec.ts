@@ -90,6 +90,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("menuitemradio", { name: "Agent", exact: true }).click();
       await expect(row).toContainText("Changed and held");
       await expect(row).toContainText(why);
+      await expect(row.getByRole("button")).toHaveCount(1);
       await row.getByRole("button", { name: "Actions" }).click();
       const menu = page.getByRole("menu");
       const entries = menu.locator('[role="menuitem"], [role="separator"]');

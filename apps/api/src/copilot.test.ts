@@ -182,7 +182,13 @@ copilotScenario("from a sheet, Copilot reads and writes the cells as the person,
   // The write is the person's, through the agents' way in, tied to the run in the audit log.
   const audit = (await server.capability("admin.audit.list", { capability: "office.sheet.write" })).body as { actor: { id: string }; channel: string; correlationId?: string }[];
   assert.deepEqual(audit.map((record) => [record.actor.id, record.channel, record.correlationId]), [["local-user", "mcp", `copilot.run:${started.body.id}`]]);
-  const events = ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; data: { run?: string; state?: string } }[]).filter((event) => event.type.startsWith("copilot."));
+  const runEvents = async () => ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; data: { run?: string; state?: string } }[]).filter(event => event.type.startsWith("copilot."));
+  let events = await runEvents();
+  // The live run can report completion before the transaction publishing its final event commits.
+  for (let tries = 0; !events.some(event => event.type === "copilot.run.ended") && tries < 150; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    events = await runEvents();
+  }
   assert.deepEqual(events.map((event) => `${event.type} ${event.data.state ?? ""}`.trim()).sort(), ["copilot.agent.created", "copilot.run.ended done", "copilot.run.started"], "the person's agent was made at their first use (WA1)");
 
   // The panel's stream: every event of the run, in order, from where it left off.

@@ -12,11 +12,11 @@ import chinese from "./messages.zh-CN.ts";
 export function registerChatPlatformNotices(tasks: Tasks, registry: CapabilityRegistry, notifications?: Notifications) {
   notifications?.catalog("identity", { "en-US": english, "zh-CN": chinese });
   tasks.define({ kind: revokedNotice, queue: OUTSIDE_QUEUE, description: "Tell the organization's active administrators that a bot token was revoked.",
-    async run({ id, platform, installation }: { id: string; platform: string; installation: string }, { context }) {
+    async run({ platform, installation }: { platform: string; installation: string }, { context, task }) {
       if (!notifications) throw new WorkspaceError("not_configured", "Enable Notifications to deliver the chat installation notice.");
       const members = await registry.execute("organization.member.list", {}, { ...context, scopes: ["read"] }) as Member[];
       await notifications.notify(context, { recipients: members.filter(member => member.state === "active" && administers(member.role)).map(member => member.userId),
-        app: "identity", category: "revoked", key: `${revokedNotice}:${id}`, title: { id: revokedNotice, params: { installation, platform } } });
+        app: "identity", category: "revoked", key: `${revokedNotice}:${task.id}`, title: { id: revokedNotice, params: { installation, platform } } });
     },
   });
 }

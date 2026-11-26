@@ -78,8 +78,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     await audit.add({ id: randomUUID(), workspace: row.workspace, at: row.updatedAt, actor: as.actor, channel: as.channel,
       capability: revokedNotice, requestId: as.requestId, correlationId: as.correlationId, outcome: "done",
       operation: { resource: { workspace: row.workspace, type: "identity.platform.installation", id: row.id }, ending: "revoked" } });
-    await tasks.enqueue(revokedNotice, { id: row.id, platform: row.platform, installation: row.installation }, as,
-      { idempotencyKey: row.id });
+    await tasks.enqueue(revokedNotice, { platform: row.platform, installation: row.installation }, as);
   }
 
   async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext) {

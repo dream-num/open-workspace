@@ -243,6 +243,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
     assert.equal(events.filter(event => event.actorkind === "system").length, 1);
     checkSecrets([events, audit]);
+    await ws.send(id);
+    await ws.drive();
+    const notices = await ws.call("notifications.notification.list", {}, ws.owner);
+    assert.equal(notices.body.notifications.length, 2, "revoking a replacement token sends a new notice");
+    assert.equal((await ws.database.work.audit.list({ workspace: "default", capability: "identity.platform.revoked", limit: 100 })).length, 2);
   });
 
   test(`${engine}: bot identification refuses non-HTTPS and private literal destinations before connecting`, async t => {

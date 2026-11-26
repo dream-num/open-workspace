@@ -146,10 +146,23 @@ const signInService = (big: string) => `
   ALTER TABLE oauth_codes ADD COLUMN auth_time ${big};
 `;
 
+const grantItems = (time: string) => `
+  ALTER TABLE oauth_codes ADD COLUMN authorization_details TEXT;
+  CREATE TABLE oauth_grant_items (
+    id TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    acts TEXT NOT NULL, resource_kind TEXT NOT NULL, resource_id TEXT, audience TEXT,
+    expires_at ${time}, confirm INTEGER NOT NULL, single_use INTEGER NOT NULL, source TEXT NOT NULL,
+    granted_by TEXT NOT NULL, created_at ${time} NOT NULL, used_at ${time}, revoked_at ${time}
+  );
+  CREATE INDEX oauth_grant_items_grant ON oauth_grant_items(grant_id);
+  CREATE INDEX oauth_grant_items_resource ON oauth_grant_items(resource_kind,resource_id);
+`;
+
 export const appsMigrations: Migration[] = [
   { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // The audit log names the app a call came through (AG-03).
   { id: 12, name: "the app behind an audited call", sqlite: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;", postgres: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;" },
   { id: 170, name: "service accounts, their credentials and attempts", sqlite: serviceAccounts("INTEGER"), postgres: serviceAccounts("BIGINT") },
   { id: 183, name: "sign-in apps of organizations, and the keys ID tokens are signed with", sqlite: signInService("INTEGER"), postgres: signInService("BIGINT") },
+  { id: 230, name: "OAuth resource grant items", sqlite: grantItems("INTEGER"), postgres: grantItems("BIGINT") },
 ];

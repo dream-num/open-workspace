@@ -112,7 +112,11 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
     if (end !== caret) { setMention(undefined); return; }
     const before = value.slice(0, caret);
     const found = /(^|\s)@([^\s@]{0,30})$/.exec(before);
-    setMention(found ? { query: found[2], start: caret - found[2].length - 1, index: 0 } : undefined);
+    if (!found) { setMention(undefined); return; }
+    const query = found[2];
+    const start = caret - query.length - 1;
+    // A selection event after an arrow key can report the same caret and query.
+    setMention((current) => current?.start === start && current.query === query ? current : { query, start, index: 0 });
   }
   function choose(option: MentionOption) {
     if (!mention) return;

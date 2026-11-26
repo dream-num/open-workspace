@@ -87,6 +87,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await option.click();
     } else {
       await field.press("ArrowDown");
+      await expect(picker.getByRole("option", { name: "Everyone" })).toHaveAttribute("aria-selected", "true");
       await field.press("ArrowDown");
       await expect(option).toHaveAttribute("aria-selected", "true");
       await field.press("Enter");

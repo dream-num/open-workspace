@@ -36,24 +36,26 @@ for (const engine of databaseKinds) {
       await store.issueLinkAddress(hash, { organization: "default", speaker, expiresAt: 100 });
       await grants.bindAddress(hash, row.id);
       await apps.putGrant({ id: "grant", clientId: row.id, userId: "ada", workspace: "default", scopes: ["write"], createdAt: 10 });
+      await apps.putGrantItem({ id: "reply-item", grant: "grant", acts: ["reply"], resource: { kind: "identity.app", id: row.id },
+        confirm: false, source: "consent", grantedBy: "ada", createdAt: 10 });
       for (const user of ["speaker", "another"]) {
         await store.createLink("default", { ...speaker, user }, "ada", 10);
-        await grants.bindLink("default", { ...speaker, user }, "grant");
+        await grants.bindLink("default", { ...speaker, user }, "grant", "reply-item");
       }
       await store.claim({ installationId: row.id, deliveryId: "delivery", state: "handed", outcome: "mention", receivedAt: 15 });
-      await grants.bindDelivery(row.id, "delivery", "grant");
+      await grants.bindDelivery(row.id, "delivery", "reply-item");
     });
     assert.equal(await grants.addressInstallation("second", hash), undefined);
     assert.equal(await grants.linkedGrant("second", speaker, row.id), undefined);
     assert.equal(await grants.linkedGrant("default", speaker, "different-installation"), undefined);
-    assert.deepEqual(await grants.linkedGrant("default", speaker, row.id), { account: "ada", grant: "grant" });
-    assert.equal(await grants.deliveryGrant(row.id, "delivery"), "grant");
+    assert.deepEqual(await grants.linkedGrant("default", speaker, row.id), { account: "ada", grant: "grant", item: "reply-item" });
+    assert.equal((await grants.deliveryItem(row.id, "delivery"))?.id, "reply-item");
     await chat.atomically(async () => { await grants.unbindLink("default", speaker); });
     assert.equal(await grants.linkedGrant("default", { ...speaker, user: "another" }, row.id), undefined);
     await chat.atomically(store => store.remove("default", row.id));
     assert.equal(await apps.client(row.id), undefined);
     assert.equal(await apps.grant("grant"), undefined);
     assert.equal(await grants.addressInstallation("default", hash), undefined);
-    assert.equal(await grants.deliveryGrant(row.id, "delivery"), undefined);
+    assert.equal(await grants.deliveryItem(row.id, "delivery"), undefined);
   });
 }

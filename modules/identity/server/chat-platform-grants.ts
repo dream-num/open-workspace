@@ -27,7 +27,7 @@ export async function replyDestination(store: ChatPlatformRepository, grants: Pl
   const mention = receipt?.mention;
   if (receipt?.state !== "handed" || receipt.outcome !== "mention" || !mention || mention.deliveryId !== delivery ||
     mention.installation !== row.installation || mention.speaker.platform !== row.platform) return;
-  if (await grants.deliveryGrant(local, delivery) !== as.delegation.grant) return;
+  if ((await grants.deliveryItem(local, delivery))?.grant !== as.delegation.grant) return;
   const link = await grants.linkedGrant(as.workspace, mention.speaker, local);
   if (link?.grant === as.delegation.grant && link.account === as.actor.id) return { row, mention };
 }
@@ -105,8 +105,8 @@ export async function approvePlatformLink(chat: ChatPlatformServices, as: Execut
   const { delegation } = chat.identity;
   const principal = delegation && await grants.withTransactionReads(() => delegation(grant.id, { id: as.actor.id, name: as.actor.id }));
   if (!principal?.via || principal.workspace?.id !== as.workspace) throw new WorkspaceError("forbidden", "This app cannot act for this account in this organization.");
-  await recordGrants(apps, chat.events, as, grant.id, items, now);
-  await grants.bindLink(as.workspace, speaker, grant.id);
+  const [reply] = await recordGrants(apps, chat.events, as, grant.id, items, now);
+  await grants.bindLink(as.workspace, speaker, grant.id, reply);
 }
 
 export async function revokePlatformLinkGrants(chat: ChatPlatformServices, as: ExecutionContext, speaker: PlatformSpeaker, now: number) {
@@ -119,19 +119,20 @@ export async function revokePlatformLinkGrants(chat: ChatPlatformServices, as: E
 
 /** Called in the claim transaction. Only the executing capability consumes a single-use item. */
 export async function resolvePlatformMentionLink(chat: Pick<ChatPlatformServices, "apps" | "grants" | "identity">, store: ChatPlatformRepository, installation: StoredInstallation,
-  mention: PlatformMention, now: number): Promise<PlatformLinkGrant | undefined> {
+  mention: PlatformMention, now: number): Promise<(PlatformLinkGrant & { item: string }) | undefined> {
   const { delegation } = chat.identity;
   if (installation.state !== "active" || !delegation) return;
   const { grants, apps } = stores(chat);
   const link = await grants.linkedGrant(installation.workspace, mention.speaker, installation.id);
   if (!link) return;
   const items = await apps.grantItems(link.grant);
-  if (!items.some(item => item.resource.kind === platformMentionReply.resource && item.resource.id === installation.id &&
+  const item = items.find(item => item.id === link.item && item.resource.kind === platformMentionReply.resource && item.resource.id === installation.id &&
     item.acts.includes(platformMentionReply.act) && !item.confirm && !item.audience && item.revokedAt === undefined &&
-    (item.expiresAt === undefined || item.expiresAt > now))) return;
+    (item.expiresAt === undefined || item.expiresAt > now));
+  if (!item) return;
   const principal = await grants.withTransactionReads(() => delegation(link.grant, { id: link.account, name: link.account }));
   if (principal?.workspace?.id === installation.workspace && principal.via?.client === installation.id) {
     await store.useLink(installation.workspace, mention.speaker, now);
-    return { account: link.account, delegation: principal.via };
+    return { account: link.account, delegation: principal.via, item: item.id };
   }
 }

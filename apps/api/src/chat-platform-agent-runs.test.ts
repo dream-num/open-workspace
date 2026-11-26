@@ -112,7 +112,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
     assert.equal(original.subject, client);
     assert.equal(data.account, account);
     assert.equal(data.delegation.client, client);
-    assert.equal(await ws.database.platformGrants.deliveryGrant(client, id), data.delegation.grant);
+    assert.equal((await ws.database.platformGrants.deliveryItem(client, id))?.grant, data.delegation.grant);
   }
   async function dispatch() {
     await events.dispatch();

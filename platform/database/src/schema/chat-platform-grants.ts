@@ -4,11 +4,13 @@ const tables = `
   INSERT INTO oauth_clients (id, name, redirect_uris, created_at)
     SELECT id, app_name, '[]', created_at FROM chat_platform_installations;
   ALTER TABLE chat_platform_link_addresses ADD COLUMN installation_id TEXT REFERENCES chat_platform_installations(id) ON DELETE CASCADE;
-  ALTER TABLE chat_platform_deliveries ADD COLUMN grant_id TEXT REFERENCES oauth_grants(id) ON DELETE SET NULL;
-  CREATE INDEX chat_platform_deliveries_by_grant ON chat_platform_deliveries(grant_id) WHERE grant_id IS NOT NULL;
+  ALTER TABLE chat_platform_deliveries ADD COLUMN reply_item TEXT REFERENCES oauth_grant_items(id) ON DELETE SET NULL;
+  ALTER TABLE chat_platform_deliveries ADD COLUMN lapse_notified INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX chat_platform_deliveries_by_item ON chat_platform_deliveries(reply_item) WHERE reply_item IS NOT NULL;
   CREATE TABLE chat_platform_link_grants (
     workspace_id TEXT NOT NULL, platform TEXT NOT NULL, speaker_team TEXT NOT NULL, speaker_user TEXT NOT NULL,
     grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    reply_item TEXT NOT NULL REFERENCES oauth_grant_items(id) ON DELETE CASCADE,
     PRIMARY KEY (workspace_id, platform, speaker_team, speaker_user, grant_id),
     FOREIGN KEY (workspace_id, platform, speaker_team, speaker_user)
       REFERENCES chat_platform_links(workspace_id, platform, speaker_team, speaker_user) ON DELETE CASCADE
@@ -17,7 +19,7 @@ const tables = `
 // A removed installation's dedicated client cannot keep standing through its grants or tokens.
 const removeClient = "DELETE FROM oauth_clients WHERE id = OLD.id";
 // AP1 can reuse a revoked parent's id on fresh consent. Earlier deliveries must not inherit it.
-const endDeliveries = "UPDATE chat_platform_deliveries SET grant_id = NULL WHERE grant_id = OLD.id";
+const endDeliveries = "UPDATE chat_platform_deliveries SET reply_item = NULL WHERE reply_item IN (SELECT id FROM oauth_grant_items WHERE grant_id = OLD.id)";
 export const platformGrantsMigrations: Migration[] = [{
   id: 242, name: "identity: bind chat consent and delegated deliveries to the installation client",
   sqlite: tables + `CREATE TRIGGER chat_platform_remove_client AFTER DELETE ON chat_platform_installations

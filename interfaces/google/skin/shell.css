@@ -157,6 +157,17 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-field input { box-sizing: border-box; width: 100%; height: 52px; padding: 12px 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-control-height-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .sign-in-field input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; border-color: transparent; }
 .sign-in-field small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.ow-checkbox { position: relative; display: inline-grid; flex: none; place-items: center; inline-size: var(--ow-control-height-18); block-size: var(--ow-control-height-18); }
+.ow-checkbox input { appearance: none; box-sizing: border-box; width: 100%; height: 100%; margin: 0; border: 2px solid var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-3); background: var(--ow-color-surface); cursor: pointer; }
+.ow-checkbox input:is(:checked, :indeterminate) { background: var(--ow-color-primary); border-color: var(--ow-color-primary); }
+.ow-checkbox input:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ow-checkbox input:disabled { opacity: .6; cursor: default; }
+.ow-checkbox svg { position: absolute; pointer-events: none; color: var(--ow-color-on-primary); visibility: hidden; }
+.ow-checkbox input:is(:checked, :indeterminate) + svg { visibility: visible; }
+@media (forced-colors: active) {
+  .ow-checkbox input { appearance: auto; }
+  .ow-checkbox svg { display: none; }
+}
 .sign-in-check { display: flex; align-items: center; gap: 12px; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .sign-in-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .sign-in-actions .primary { margin-inline-start: auto; }
@@ -240,6 +251,49 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-code label { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .consent-code input { height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-20)/var(--ow-font-line-24) var(--ow-font-family-display); letter-spacing: 2px; text-transform: uppercase; }
 .consent-code input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -1px; border-color: transparent; }
+.consent-grants { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-wrap: anywhere; }
+.consent-grants > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin: -12px -36px 28px; padding: 0 24px 16px; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); }
+.consent-grants h1 { margin-top: 8px; font-size: var(--ow-font-size-44); line-height: var(--ow-font-line-52); }
+.consent-grants .sign-in-ways { min-width: 0; padding-top: 0; }
+.consent-grants .consent-organization { margin-block: 24px 0; max-width: 100%; }
+.consent-grants .consent-organization .consent-note { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.consent-organization select { max-width: 100%; }
+.consent-grants .sign-in-person { max-width: 100%; }
+.consent-notice { display: flex; align-items: flex-start; gap: 12px; padding: 16px; margin-bottom: 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-primary-container); }
+.consent-notice svg, .consent-grants h2 strong, .consent-items > li > svg { color: var(--ow-color-primary); }
+.consent-notice svg { flex: none; }
+.consent-notice p + p { margin-top: 8px; }
+.consent-grants .sign-in-check { min-height: var(--ow-control-height-40); }
+.consent-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ow-color-outline-variant); }
+.consent-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; align-items: start; gap: 16px; min-height: 81px; padding-block: 16px; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.consent-items label strong { font-weight: var(--ow-font-weight-medium); }
+.consent-items summary { display: list-item; width: fit-content; margin-top: 4px; color: var(--ow-color-primary); cursor: pointer; }
+.consent-items details[open] p { margin-block-start: 6px; }
+.consent-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.consent-duration select { min-height: var(--ow-control-height-32); padding-inline: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: inherit; font: inherit; }
+/* Where supported, the open picker is part of the page and follows the same skin as the closed control. */
+@supports (appearance: base-select) {
+  .consent-items li { anchor-name: --consent-row; anchor-scope: --consent-row, --duration-field; }
+  .consent-duration select { anchor-name: --duration-field; }
+  .consent-duration select, .consent-duration select::picker(select) { appearance: base-select; }
+  .consent-duration select::picker(select) {
+    position-anchor: --duration-field; inset: auto; position-area: block-end span-inline-end; place-self: start;
+    min-block-size: max-content; position-try-order: normal; position-try-fallbacks: --above-consent-row, --scroll-duration;
+    border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
+  }
+  /* If the list cannot fit below the field, keep the row's sentence and details visible below the list. */
+  @position-try --above-consent-row {
+    position-area: none; inset-inline-start: anchor(start); inset-block-end: anchor(--consent-row start); align-self: end;
+  }
+  @position-try --scroll-duration { min-block-size: 0; max-block-size: 100%; }
+  .consent-duration option { min-height: var(--ow-control-height-32); padding-inline: 8px; font: inherit; }
+}
+.consent-grants .consent-actions { flex-wrap: wrap; }
+.consent-grants .consent-actions button { max-width: 100%; padding-block: 8px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .consent-grants > header { margin: 0; padding-inline: 0; }
+  .consent-grants h1 { font-size: var(--ow-font-size-36); line-height: var(--ow-font-line-44); }
+}
 @media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
 
 /* The apps with access to one's account (AppsWithAccess.tsx), in the dialog of the account menu. */

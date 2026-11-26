@@ -207,7 +207,14 @@ export const serviceAccountEvents = {
  */
 export interface ConsentRequestView {
   /** Each requested item with the durations offered by the organization and the initial choice. */
-  items?: { detail: AuthorizationDetail; confirm: boolean; choices: readonly GrantDuration[]; duration: GrantDuration }[];
+  items?: {
+    detail: AuthorizationDetail;
+    /** Display name resolved in the selected organization when visible to the person answering. */
+    resourceName?: string;
+    confirm: boolean;
+    choices: readonly GrantDuration[];
+    duration: GrantDuration;
+  }[];
   app: { id: string; name: string; uri?: string };
   /** The organization the grant would be for. */
   workspace: { id: string; name: string };

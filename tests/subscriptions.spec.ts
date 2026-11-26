@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type BrowserContext } from "@playwright/test";
-import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 import { startReceiver, verifies } from "./support/receiver";
 import { SERVER, startEmpty, tool } from "./support/workspace";
 
@@ -41,12 +41,11 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     const client = (await (await grace.request.post(api("oauth/register"), {
       data: { client_name: `Plans watcher ${stamp}`, grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] },
     })).json() as { client_id: string }).client_id;
-    const device = await (await grace.request.post(api("oauth/device"), form({ authorization_details: organizationDetails, client_id: client, scope: "read write" }))).json() as { device_code: string; user_code: string };
+    const device = await (await grace.request.post(api("oauth/device"), form({ client_id: client, scope: "read write" }))).json() as { device_code: string; user_code: string };
     await visit(grace, "#/device");
     await grace.getByLabel("Enter the code shown on your device").fill(device.user_code);
     await grace.getByRole("button", { name: "Next", exact: true }).click();
-    await grace.getByRole("checkbox", { name: "Select all" }).check();
-    await grace.getByRole("button", { name: /^Allow / }).click();
+    await grace.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(grace.getByRole("heading", { name: "You're signed in" })).toBeVisible();
     const { access_token: token } = await (await grace.request.post(api("oauth/token"), form({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: client, device_code: device.device_code,

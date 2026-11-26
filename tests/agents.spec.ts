@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { organizationDetails, api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -122,13 +122,12 @@ test.describe("a workspace with accounts", () => {
     const registered = await (await grace.request.post(api("oauth/register"), { data: { client_name: `Chat app ${Date.now()}`, redirect_uris: [callback] } })).json() as { client_id: string; client_name: string };
     const verifier = randomBytes(32).toString("base64url");
     const query = new URLSearchParams({
-      authorization_details: organizationDetails, response_type: "code", client_id: registered.client_id, redirect_uri: callback, scope: "read write", state: "s",
+      response_type: "code", client_id: registered.client_id, redirect_uri: callback, scope: "read write", state: "s",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
     });
     await grace.route(`${callback}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Connected." }));
     await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
-    await grace.getByRole("checkbox", { name: "Select all" }).check();
-    await grace.getByRole("button", { name: /^Allow / }).click();
+    await grace.getByRole("button", { name: "Allow", exact: true }).click();
     await grace.waitForURL(`${callback}**`);
     const code = new URL(grace.url()).searchParams.get("code")!;
     const tokens = await (await grace.request.post(api("oauth/token"), {

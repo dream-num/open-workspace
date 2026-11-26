@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { organizationDetails, api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { startPushServices } from "./support/push-services.mjs";
 
 /*
@@ -23,14 +23,14 @@ async function registerPhone(page: Page, input: { service: string; token: string
   const registration = await page.request.post(api("oauth/register"), { data: { client_name: input.name, grant_types: [grant, "refresh_token"] } });
   expect(registration.ok()).toBe(true);
   const { client_id } = await registration.json();
-  const device = await page.request.post(api("oauth/device"), { form: { authorization_details: organizationDetails, client_id, scope: "read write" } });
+  const device = await page.request.post(api("oauth/device"), { form: { client_id, scope: "read write" } });
   expect(device.ok()).toBe(true);
   const { user_code, device_code } = await device.json();
   const consent = await page.evaluate(async (code: string) => {
     const post = (path: string, body: object) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     // The page's answer names the account and the organization it showed (AGF-030).
     const asked = await (await post("/workspace-api/oauth/request", { userCode: code })).json();
-    const response = await post("/workspace-api/oauth/consent", { userCode: code, approve: true, selected: [{ index: 0, duration: "once" }], account: asked.person?.id, workspace: asked.workspace?.id });
+    const response = await post("/workspace-api/oauth/consent", { userCode: code, approve: true, account: asked.person?.id, workspace: asked.workspace?.id });
     return { status: response.status, detail: response.ok ? "" : await response.text() };
   }, user_code);
   expect(consent.status, consent.detail).toBe(200);

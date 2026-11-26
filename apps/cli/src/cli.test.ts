@@ -188,8 +188,6 @@ test("a declined sign-in, an unknown scope and an unknown command end with the r
     return server.fetch(input, init);
   }) as typeof globalThis.fetch;
   const { used, err } = terminal(context, declining);
-  assert.equal(await main(["login", "--server", SERVER], used), exitCodes.usage);
-  assert.match(err.pop()!, /authorization-details/);
   assert.equal(await main(["login", "--server", SERVER, "--authorization-details", grantDetails], used), exitCodes.forbidden);
   assert.match(err.pop()!, /declined/);
   assert.equal(await main(["login", "--server", SERVER, "--scope", "read everything"], used), exitCodes.usage);

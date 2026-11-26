@@ -2,7 +2,7 @@ import { execSync, spawn } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { organizationDetails, PAGE, visit } from "./accounts";
+import { PAGE, visit } from "./accounts";
 
 /** Install the checked-out, private package into an isolated profile without fetching or publishing packages. */
 export function installCli(home: string) {
@@ -35,7 +35,7 @@ export function cli(home: string, ...args: string[]) {
 }
 
 export async function signInCli(home: string, page: Page) {
-  const login = cli(home, "login", "--authorization-details", organizationDetails);
+  const login = cli(home, "login");
   await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
   expect(login.output()).toContain(`${PAGE}/#/device`);
@@ -43,8 +43,7 @@ export async function signInCli(home: string, page: Page) {
   await page.getByLabel("Enter the code shown on your device").fill(code);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Open Workspace CLI wants to access your Open Workspace account" })).toBeVisible();
-  await page.getByRole("checkbox", { name: "Select all" }).check();
-  await page.getByRole("button", { name: /^Allow / }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You're signed in" })).toBeVisible();
   expect(await login.ended, login.errors()).toBe(0);
   expect(login.output()).toContain(`Signed in to ${PAGE}`);

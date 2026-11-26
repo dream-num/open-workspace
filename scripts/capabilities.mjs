@@ -19,10 +19,11 @@
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
 import { capabilityActsSchema } from "../platform/core/src/capability.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -118,7 +119,7 @@ const isModule = (value) => isObject(value) && isObject(value.manifest) && typeo
  * The capabilities and events of a server with every module this copy installs, `extra` besides, and accounts on, as
  * its registry and its events have them once it has started. Needs Node to run TypeScript (--experimental-strip-types).
  */
-export async function loadCatalog(extra = []) {
+export async function loadCatalog(extra = [], removeDirectory = removeTestDirectory) {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const from = (path) => import(pathToFileURL(join(root, path)).href);
   const [{ readConfig }, { compose, installed }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }] = await Promise.all([
@@ -150,25 +151,38 @@ export async function loadCatalog(extra = []) {
       await server.close();
     }
   } finally {
-    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDirectory(data);
   }
+}
+
+export async function checkCapabilities(extra = [], removeDirectory = removeTestDirectory) {
+  let exitCode = 0;
+  let catalog;
+  try {
+    catalog = await loadCatalog(extra, (data) => {
+      try {
+        removeDirectory(data);
+      } catch (error) {
+        console.error(`Could not remove the capability check's temporary directory ${data}: ${error instanceof Error ? error.message : String(error)}`);
+        exitCode = 1;
+      }
+    });
+  } catch (error) {
+    // The server refuses to start with a capability that breaks the registry's own rules, and says why.
+    console.error(`The server did not start, so its capabilities could not be checked:\n  ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  const problems = [...catalog.capabilities.flatMap(capabilityProblems), ...catalog.events.flatMap(eventProblems)];
+  if (problems.length) {
+    console.error(`${problems.length} rule${problems.length === 1 ? " is" : "s are"} broken by capabilities or events, which programs and agents need described (docs/requirements-agent-friendly.md, AGF-011):\n  ${problems.join("\n  ")}`);
+    return 1;
+  }
+  console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
+  return exitCode;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const extra = [];
   for (const file of process.argv.slice(2)) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
-  let catalog;
-  try {
-    catalog = await loadCatalog(extra);
-  } catch (error) {
-    // The server refuses to start with a capability that breaks the registry's own rules, and says why.
-    console.error(`The server did not start, so its capabilities could not be checked:\n  ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
-  }
-  const problems = [...catalog.capabilities.flatMap(capabilityProblems), ...catalog.events.flatMap(eventProblems)];
-  if (problems.length) {
-    console.error(`${problems.length} rule${problems.length === 1 ? " is" : "s are"} broken by capabilities or events, which programs and agents need described (docs/requirements-agent-friendly.md, AGF-011):\n  ${problems.join("\n  ")}`);
-    process.exit(1);
-  }
-  console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
+  process.exitCode = await checkCapabilities(extra);
 }

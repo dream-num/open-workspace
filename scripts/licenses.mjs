@@ -92,7 +92,10 @@ export function audit(listing) {
 }
 
 function list(root, production) {
-  const text = execFileSync("pnpm", ["licenses", "list", "--json", ...(production ? ["--prod"] : [])], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  // On Windows pnpm is a .cmd file, which Node starts only through a shell. The arguments are fixed words.
+  const text = execFileSync("pnpm", ["licenses", "list", "--json", ...(production ? ["--prod"] : [])], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, shell: process.platform === "win32",
+  });
   return JSON.parse(text);
 }
 

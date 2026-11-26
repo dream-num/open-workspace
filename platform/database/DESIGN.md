@@ -56,6 +56,19 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 
 ## Open
 
+- On Windows with Node 24.14.1 and `libsql` 0.5.29, preparing even one statement keeps the database file locked after `close()`. With WAL enabled, the `-wal` and `-shm` files are held too. The four Univer 1.6.0 SQLite adapters (core, history, comments and files) each also keep their own file locked after `await adapter.dispose()`, even when opened and disposed in isolation. A closed server can therefore leave both `workspace.sqlite` and `collaboration.sqlite` held until the process exits. Tests close the resources they own and defer removal of a locked directory on Windows. Run these eight lines with Node on Windows to reproduce the driver lock. Omitting the `prepare` call makes the unlink succeed.
+
+  ```js
+  const Database = require("libsql");
+  const { mkdtempSync, unlinkSync } = require("node:fs");
+  const { join } = require("node:path");
+  const file = join(mkdtempSync(join(require("node:os").tmpdir(), "libsql-")), "db.sqlite");
+  const db = new Database(file);
+  db.prepare("SELECT 1");
+  db.close();
+  unlinkSync(file);
+  ```
+
 - Locks finer than an organization in Chat, per conversation, if the load test of CAT-27 on its reference deployment asks for them: the order of an organization's messages (`chat_counters`) and the reads by message id or event name no conversation, so Chat's own transactions would have to name their conversation, a change to its module. Other stores keep turns by store: each keeps rules across its rows that would have to be checked one by one before it names parts.
 - Drive's reads of Chat keep the exception, settled by the owner on 2026-11-26: Drive's transactions, whose access checks read Chat's members through the conversations they ask about, take Chat's part where they reach it, not when they begin. No cycle can form while Chat's own transactions take no lock of Drive's store, and naming Chat's organization would tie Drive to Chat. A test is to guard this: it fails when a Chat transaction takes a lock of Drive's store, which would oblige Drive to name its organization at the start too.
 - What a production server does with a statement that reaches a part its transaction did not name. The default refuses it everywhere, since no setting tells a production server from development; `openPostgres(…, { unnamedParts: "lock" })` takes the part where it is reached instead, and `apps/api/src/server.ts` would pass it once such a setting exists.

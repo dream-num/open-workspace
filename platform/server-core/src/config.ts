@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { storeRoles, type ClusterRole } from "@open-workspace/core/cluster";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { readDeploymentFile } from "./config/loader.ts";
@@ -6,6 +7,14 @@ import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node
 import { check, fromText } from "./config/values.ts";
 import { platformSettings, s3PathStyle } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
+
+/** Decision 0056 limits an access token to one hour. An organization can shorten its mention task credentials. */
+export const taskCredentialLifetime = {
+  key: "identity.taskCredentialMaxSeconds", env: "WORKSPACE_IDENTITY_TASK_CREDENTIAL_MAX_SECONDS",
+  version: 1, type: "integer", label: "Longest a mention task credential lasts",
+  description: "Maximum seconds from exchange until expiry, within the one-hour access token life of decision 0056.",
+  default: 3600, minimum: 1, maximum: 3600, scopes: ["organization"], effect: "live",
+} satisfies ConfigDefinition;
 
 /** Everything the server takes from its environment, read in one place. */
 export interface Config {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createTimeService, fixedClock } from "@open-workspace/automation-server/flows";
-import { slackConnector } from "@open-workspace/connector-slack";
+import type { PlatformAnswer } from "@open-workspace/core/chat-platform";
 import { routes } from "@open-workspace/core/api";
 import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { toolName } from "@open-workspace/core/capability";
@@ -22,6 +22,8 @@ const start = "2026-10-30T09:00";
 const first = "2026-10-30T13:00:00Z", second = "2026-11-06T14:00:00Z", third = "2026-11-13T14:00:00Z";
 const botToken = "test-only-schedule-bearer", signingSecret = "test-only-schedule-signing";
 const room = "team-room";
+const recordingUrl = "https://chat-platform.invalid/record-weekly-post";
+const note = "This report lists files still here that were added or changed during the week.";
 
 async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "2026-10-30T00:00:00Z") {
   const clock = fixedClock(now);
@@ -38,16 +40,22 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
   }
   t.after(() => noSecrets(lines));
   let tasks!: Tasks;
-  const posted: { channel: string; text: string }[] = [];
+  const posted: PlatformAnswer[] = [];
   const probe: ServerModule = {
     manifest: { id: "schedulefixture", version: "0.1.0", platform: 1, testing: true, requires: [TASKS, CHAT_PLATFORMS], provides: [TIME] },
     start(_context, services) {
       tasks = services.get(TASKS);
       services.provide(TIME, createTimeService({ clock }));
-      // The browser stand-in normally discards answer bodies. Route its answers through the recording transport.
+      // Send the stand-in's answer body through the recording transport so assertions see the delivered request.
       const bot = services.get(CHAT_PLATFORMS).get("test-chat")!;
       const connect = bot.connect;
-      t.mock.method(bot, "connect", (id?: string) => ({ ...connect(id), answer: slackConnector(id).answer }));
+      t.mock.method(bot, "connect", (id?: string) => {
+        const connector = connect(id);
+        return { ...connector, answer(reply: PlatformAnswer) {
+          const request = connector.answer(reply);
+          return request.kind === "request" ? { ...request, url: recordingUrl } : request;
+        } };
+      });
       return {};
     },
   };
@@ -58,7 +66,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
       ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, probe], {
       log: createLogger({ level: "debug", format: "json", write: line => lines.push(line) }),
       outsideTransport: async request => {
-        assert.equal(request.url, "https://slack.com/api/chat.postMessage");
+        assert.equal(request.url, recordingUrl);
         assert.ok(request.headers.authorization === `Bearer ${botToken}`);
         noSecrets(request.body);
         posted.push(JSON.parse(request.body));
@@ -124,9 +132,9 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
     assert.equal(send?.actor.id, id);
     assert.equal(send.state, "done");
     assert.equal(posted.length, 1);
-    assert.equal(posted[0].channel, room);
+    assert.equal(posted[0].conversation, room);
     assert.ok(!("files" in posted[0]) && !("attachments" in posted[0]));
-    return posted[0].text.split("\n");
+    return posted[0];
   };
   return { api, admin, input, add, service, http, setting, posted, make, source, file, grant, report, installationId, clock, tick, drive, records, noSecrets, tasks };
 }
@@ -243,10 +251,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.api.call("GET", routes.file(added), undefined, reader)).status, 404);
     await ws.grant("reader");
     assert.equal((await ws.api.call("GET", routes.file(added), undefined, reader)).status, 200);
-    assert.deepEqual(await ws.report(id), [
-      "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 1. Files changed: 1.",
-      "Revised https://workspace.example.test/d/" + changed, "Added https://workspace.example.test/d/" + added,
-    ]);
+    assert.deepEqual(await ws.report(id), { conversation: room,
+      text: "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 1. Files changed: 1.\n" + note,
+      links: [{ text: "Revised", url: "https://workspace.example.test/d/" + changed }, { text: "Added", url: "https://workspace.example.test/d/" + added }],
+    });
   });
 
   test(`${engine}: an empty local week posts one localized line`, async t => {
@@ -258,7 +266,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Monday 00:00 in New York belongs to the following Chinese-format week.
     ws.clock.set("2026-10-26T04:00:00Z");
     await ws.file("Following week");
-    assert.deepEqual(await ws.report(id), ["每周报告（2026年10月19日至2026年10月25日）：本周没有新增或修改的文件。"]);
+    assert.deepEqual(await ws.report(id), { conversation: room, text: "每周报告（2026年10月19日至2026年10月25日）：现有文件中，没有在该周新增或修改的文件。" });
   });
 
   test(`${engine}: a shared drive reports the newest ten names and the remaining count`, async t => {
@@ -267,16 +275,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const shared = await ws.make(teamDriveOperations.create.id, { name: "Reporting drive" });
     assert.equal((await ws.http(teamDriveOperations.addMember.id, { id: shared, userId: id, role: "viewer" })).status, 200);
     const folder = await ws.make("drive.folder.create", { name: "Drive subfolder", folder: shared });
-    const expected: string[] = [];
+    const expected: NonNullable<PlatformAnswer["links"]> = [];
     for (let index = 0; index < 12; index++) {
       ws.clock.set(`2026-10-21T${String(index).padStart(2, "0")}:00:00Z`);
       const name = "File " + index;
-      expected.unshift(name + " https://workspace.example.test/d/" + await ws.file(name, folder));
+      expected.unshift({ text: name, url: "https://workspace.example.test/d/" + await ws.file(name, folder) });
     }
-    assert.deepEqual(await ws.report(id, shared), [
-      "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 12. Files changed: 0.",
-      ...expected.slice(0, 10), "and 2 more",
-    ]);
+    assert.deepEqual(await ws.report(id, shared), { conversation: room,
+      text: "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 12. Files changed: 0.\nand 2 more\n" + note,
+      links: expected.slice(0, 10),
+    });
   });
 
   test(`${engine}: reading an individually shared child cannot authorize its scheduled source`, async t => {
@@ -287,7 +295,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.drive(first);
     const run = (await ws.records()).find(row => row.kind === platformScheduleRunTask);
     assert.equal(run?.state, "failed");
-    assert.deepEqual(ws.posted.map(post => post.text), ["The reporting account does not have access to the weekly report."]);
+    assert.deepEqual(ws.posted, [{ conversation: room, text: "The reporting account does not have access to the weekly report." }]);
     assert.equal(run.error?.message, "The reporting account cannot read the scheduled folder or shared drive.", JSON.stringify(run.error));
     const audit = await ws.api.database.work.audit.list({ workspace: "default", resource: ws.source, capability: platformScheduleRunTask, limit: 5 });
     assert.deepEqual(audit.map(row => [row.taskId, row.actor.id, row.delegation?.client, row.outcome]), [[run.id, id, id, "forbidden"]]);
@@ -301,7 +309,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.drive("2026-10-30T12:59:59Z");
     assert.equal(ws.posted.length, 0);
     await ws.drive(first);
-    assert.deepEqual(ws.posted.map(post => [post.channel, post.text]), [[room, "此服务账号没有读取每周报告的权限。"]]);
+    assert.deepEqual(ws.posted, [{ conversation: room, text: "此服务账号没有读取每周报告的权限。" }]);
     const rows = await ws.records();
     const report = rows.find(row => row.kind === platformScheduleRunTask);
     assert.equal(report?.error?.code, "forbidden");

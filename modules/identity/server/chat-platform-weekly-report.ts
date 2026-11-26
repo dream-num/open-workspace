@@ -1,4 +1,5 @@
 import { routes } from "@open-workspace/core/api";
+import type { PlatformAnswer } from "@open-workspace/core/chat-platform";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isContainer, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Instant, LocalizationContext } from "@open-workspace/core/localization";
@@ -49,7 +50,8 @@ export async function reportFiles(visible: ListedFile[], sourceId: string, since
   return files;
 }
 
-export async function weeklyReport(files: readonly ReportFile[], week: ReturnType<typeof reportWeek>, locale: LocalizationContext, workspaceUrl?: string) {
+export async function weeklyReport(files: readonly ReportFile[], week: ReturnType<typeof reportWeek>, locale: LocalizationContext,
+  supportsLinks: boolean, workspaceUrl?: string): Promise<Pick<PlatformAnswer, "text" | "links">> {
   await loadMessageRuntime();
   const catalog = locale.uiLocale === "zh-CN" ? chinese : english;
   const format = formatters(locale);
@@ -63,15 +65,17 @@ export async function weeklyReport(files: readonly ReportFile[], week: ReturnTyp
     if (created) added++;
     recent.push({ file, at: changed ? file.modifiedAt : file.createdAt });
   }
-  if (!recent.length) return formatMessage(locale.uiLocale, catalog["identity.platformSchedule.quiet"], dates);
-  if (!workspaceUrl) throw new WorkspaceError("not_configured", "A public workspace URL is required for weekly report links.");
-  const origin = new URL(workspaceUrl).origin;
+  if (!recent.length) return { text: formatMessage(locale.uiLocale, catalog["identity.platformSchedule.quiet"], dates) };
   recent.sort((a, b) => b.at - a.at || byCodeUnit(a.file.id, b.file.id));
   const lines = [formatMessage(locale.uiLocale, catalog["identity.platformSchedule.summary"],
     { ...dates, added: format.number(added), changed: format.number(recent.length - added) })];
-  for (const { file } of recent.slice(0, 10)) {
-    lines.push(file.name.replace(/[\r\n\u0085\u2028\u2029]+/g, " ") + " " + origin + routes.fileLink(encodeURIComponent(file.id)));
-  }
+  const shown = recent.slice(0, 10).map(({ file }) => ({ id: file.id, text: file.name.replace(/[\r\n\u0085\u2028\u2029]+/g, " ") }));
+  if (!supportsLinks) lines.push(...shown.map(file => file.text));
   if (recent.length > 10) lines.push(formatMessage(locale.uiLocale, catalog["identity.platformSchedule.more"], { count: format.number(recent.length - 10) }));
-  return lines.join("\n");
+  lines.push(catalog["identity.platformSchedule.stillPresent"]);
+  const text = lines.join("\n");
+  if (!supportsLinks) return { text };
+  const address = workspaceUrl ? URL.parse(workspaceUrl) : null;
+  if (address?.protocol !== "https:") throw new WorkspaceError("not_configured", "A public HTTPS workspace URL is required for weekly report links.");
+  return { text, links: shown.map(file => ({ text: file.text, url: address.origin + routes.fileLink(encodeURIComponent(file.id)) })) };
 }

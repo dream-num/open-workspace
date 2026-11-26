@@ -1,3 +1,5 @@
+import { authorizationDetailsSchema, type AuthorizationDetail } from "./grant.ts";
+import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 import { taskReachSchema, type TaskReach } from "./task.ts";
 
 export const chatTaskStates = ["queued", "running", "waiting_for_input", "completed", "failed", "cancelled"] as const;
@@ -36,4 +38,42 @@ export const mentionTaskSchema = {
   if: { properties: { state: { const: "waiting_for_input" } } },
   then: { required: ["waitReason"] },
   else: { properties: { waitReason: false } },
+} as const;
+
+/** Chat and programs receive this projection under the reader's current access. */
+export interface MentionTaskView extends Pick<MentionTask, "id" | "conversation" | "thread" | "state"> {
+  author?: string;
+  canCancel?: boolean;
+  read?: ResourceRef[];
+  answer?: string;
+  question?: string;
+  /** Only the requester receives the id needed to decide this particular approval. */
+  ask?: { id: string; question: string };
+  reason?: string;
+  waitReason?: MentionTask["waitReason"];
+  authorization_details?: AuthorizationDetail[];
+  grantUrl?: string;
+}
+
+export const mentionTaskViewSchema = {
+  type: "object", additionalProperties: false, required: ["id", "conversation", "thread", "state"],
+  properties: {
+    id, conversation: id, thread: id, state: { enum: chatTaskStates }, author: id, canCancel: { type: "boolean" },
+    read: { type: "array", items: resourceRefSchema }, answer: { type: "string" }, question: { type: "string" },
+    ask: { type: "object", additionalProperties: false, required: ["id", "question"], properties: { id, question: id } },
+    reason: id, waitReason: { enum: waitReasons }, authorization_details: authorizationDetailsSchema, grantUrl: id,
+  },
+} as const;
+
+export type MentionTaskAnswer =
+  | { id: string; answer: string }
+  | { id: string; ask: string; allow: boolean };
+
+export const mentionTaskAnswerSchema = {
+  type: "object", additionalProperties: false, required: ["id"],
+  properties: { id, answer: { ...id, maxLength: 4096 }, ask: id, allow: { type: "boolean" } },
+  oneOf: [
+    { required: ["answer"], not: { anyOf: [{ required: ["ask"] }, { required: ["allow"] }] } },
+    { required: ["ask", "allow"], not: { required: ["answer"] } },
+  ],
 } as const;

@@ -233,14 +233,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
       input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
-      output: { ...message, properties: { ...message.properties, mentions: { type: "array", items: {
-        ...mentionSchema, properties: { ...mentionSchema.properties, user: string("The person id for the Translation module.") },
-      } } } },
-    }, async (input, context) => {
-      const message = await chat.message(context, input as { conversation: string; message: string });
-      // Translation reads this capability and still places person mentions by their user id.
-      return { ...message, mentions: message.mentions.map((mention) => mention.ref.kind === "person" ? { ...mention, user: mention.ref.id } : mention) };
-    }),
+      output: message,
+    }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
     query({
       id: "chat.message.locate", description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
       input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),

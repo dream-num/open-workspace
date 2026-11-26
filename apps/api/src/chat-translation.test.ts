@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { TranslatedMention } from "@open-workspace/core/translation";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -27,7 +28,7 @@ async function launch(context: TestContext, script: string, env: Record<string, 
 }
 
 interface Status { message: { state: string; reason?: string }; document: { state: string }; automatic: { value: boolean; level: string; locked?: { level: string; reason: string }; own?: boolean; version: number } }
-interface Answer { message: string; state: string; from?: string; text?: string; mentions?: { user: string; start: number; length: number }[]; why?: string; code?: string }
+interface Answer { message: string; state: string; from?: string; text?: string; mentions?: TranslatedMention[]; why?: string; code?: string }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: a reader who turned automatic translation on reads others' messages in their language, privately, from one translation per language (CAT-44, CAT-45, CAT-46)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
@@ -57,8 +58,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const asked = async () => (await (await fetch(`http://127.0.0.1:${port}/stub/requests`)).json() as { model?: string }[]).filter((entry) => entry.model === "gpt-4.1").length;
 
     const room = (await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Planning", people: ["grace", "hedy"] })).id;
+    const ref = { kind: "person" as const, id: "grace", resource: { workspace: "default", type: "chat.conversation", id: room } };
     const french = "Bonjour @grace, les cellules sont prêtes pour la démonstration.";
-    const posted = (await ok<{ id: string }>("chat.message.send", { conversation: room, text: french, mentions: [{ user: "grace", start: 8, length: 6 }] })).id;
+    const posted = (await ok<{ id: string }>("chat.message.send", { conversation: room, text: french, mentions: [{ ref, start: 8, length: 6 }] })).id;
     const english = (await ok<{ id: string }>("chat.message.send", { conversation: room, text: "The cells are ready for the demo." })).id;
 
     // CAT-46: with no translator, nothing is offered and the capability says so, over HTTP and MCP.
@@ -89,7 +91,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // CAT-44: the page names the messages it shows. Grace reads Ada's French in English, with its language and her mention.
     const shown = await ok<{ messages: Answer[] }>("translation.message.translate", { conversation: room, messages: [posted, english], to: "en" }, grace);
     assert.deepEqual(shown.messages, [
-      { message: posted, state: "translated", from: "fr", text: `en: ${french}`, mentions: [{ user: "grace", start: 12, length: 6 }] },
+      { message: posted, state: "translated", from: "fr", text: `en: ${french}`, mentions: [{ ref, start: 12, length: 6 }] },
       { message: english, state: "original", from: "en", why: "same_language" },
     ]);
     assert.equal(await asked(), 1);

@@ -101,7 +101,7 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   assert.deepEqual(sent.mentions, [mention]);
   assert.equal(sent.sender.kind, "person");
   const read = await setup.call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"));
-  assert.deepEqual(read.mentions, [{ ...mention, user: "grace" }]);
+  assert.deepEqual(read.mentions, [mention]);
   assert.equal(await refusal(setup.call("chat.message.send", { ...draft, mentions: [{ ...mention, ref: { ...mention.ref, kind: "connector" } }] }, as("ada"))), "invalid_input");
   assert.deepEqual(lookups, ["grace"]);
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);

@@ -153,7 +153,7 @@ export function driveSources(): Sources {
         }))),
         capability<{ provider: string; folder?: string }>({
           ...query, id: "drive.source.browse", openWorld: true,
-          acts: [{ act: "reach", resource: "drive.source", reaches: ["outside"] }],
+          acts: [{ act: "reach", resource: "drive.source", target: "provider", reaches: ["outside"] }],
           description: "Lists what a folder at an outside source holds, as the caller's own account there sees it: files and folders with the source's id, path, size, version and what the source lets the caller do with each. Nothing is copied. Needs the caller's account at the source to be connected.",
           input: {
             type: "object", required: ["provider"], additionalProperties: false,
@@ -163,7 +163,7 @@ export function driveSources(): Sources {
         }, async ({ provider: id, folder }, context) => (await known(id).list({ path: folder ?? "" }, context)).map(shown)),
         capability<{ provider: string; path: string; openWith?: string }>({
           ...command, id: "drive.source.mount", idempotent: true, openWorld: true,
-          acts: [{ act: "connect", resource: "drive.source", reaches: ["outside"] }],
+          acts: [{ act: "connect", resource: "drive.source", target: "provider", reaches: ["outside"] }],
           description: "Mounts one file kept at an outside source in the caller's Drive, without copying it: the new entry names the source, and every opening asks the source as the caller. The file only reads here, is the caller's alone and cannot be shared, moved, copied or changed from the workspace. Mounting the same file again answers with the entry it has. Answers with the entry.",
           input: {
             type: "object", required: ["provider", "path"], additionalProperties: false,

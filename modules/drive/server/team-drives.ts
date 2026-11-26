@@ -90,6 +90,9 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       : { state: "ready" },
   } as Capability);
 
+  const onDrive = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]) =>
+    capability<Input>({ ...definition, acts: definition.acts.map(act => ({ ...act, target: "id" })) }, run);
+
   async function findDrive(store: FilesRepository, context: ExecutionContext, id: string, options: { fromAdmin?: boolean; includeTrash?: boolean } = {}) {
     const { fromAdmin, includeTrash } = options;
     if (fromAdmin) requireAdmin(context);
@@ -291,25 +294,25 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       return detail(context, entry.id);
     }),
     capability({ ...query, ...teamDriveOperations.list, description: "Lists the shared drives the caller is a member of, each with its name, its settings and their locks, and the caller's role in it." }, (input: { includeMemberCounts?: boolean }, context) => list(context, false, input.includeMemberCounts)),
-    capability<{ id: string }>({
+    onDrive<{ id: string }>({
       ...query, ...teamDriveOperations.get, description: "Reads a shared drive's settings and members. The caller must be a member of that shared drive.",
     }, ({ id }, context) => detail(context, id)),
-    capability<TeamDrivePatch>({
+    onDrive<TeamDrivePatch>({
       ...command, ...teamDriveOperations.update,
       description: "Changes the name or unlocked settings of a shared drive the caller manages. Supply a name or settings. Settings changes require expectedVersion.",
     }, update),
-    capability<{ id: string }>({
+    onDrive<{ id: string }>({
       ...command, ...teamDriveOperations.delete, effect: "destructive",
       description: "Moves a shared drive the caller manages into Trash, keeping its files and membership for restoration.",
     }, ({ id }, context) => archive(context, id)),
-    capability<TeamDriveMemberChange>({
+    onDrive<TeamDriveMemberChange>({
       ...command, ...teamDriveOperations.addMember,
       description: "Adds a person, or a service account of the organization, to a shared drive the caller manages, with the role they get in it, and answers the shared drive with its members. A service account is added by its id, as one of the organization's own, whether or not the drive allows organization guests.",
     }, (input, context) => setMember(input, context, "add")),
-    capability<TeamDriveMemberChange>({
+    onDrive<TeamDriveMemberChange>({
       ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a shared drive the caller manages, and answers the shared drive with its members and their roles.",
     }, (input, context) => setMember(input, context, "update")),
-    capability<MemberReference>({
+    onDrive<MemberReference>({
       ...command, ...teamDriveOperations.removeMember, description: "Leaves a shared drive, or removes a member from a shared drive the caller manages; the files stay with the shared drive either way.",
     }, (input, context) => removeMember(input, context)),
 
@@ -317,23 +320,23 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       ...query, ...admin, ...teamDriveOperations.list, id: "drive.admin.drive.list", output: { type: "array", items: adminDriveSchema },
       description: "Lists the organization's shared drives and their active and dormant memberships for Admin. This does not open any files.",
     }, (_input, context) => list(context, true)),
-    capability<{ id: string }>({
+    onDrive<{ id: string }>({
       ...query, ...admin, ...teamDriveOperations.get, id: "drive.admin.drive.get", output: adminDriveSchema,
       description: "Shows a shared drive's members, settings, and locks to its organization administrator without opening any files.",
     }, ({ id }, context) => detail(context, id, true)),
-    capability<TeamDriveMemberChange>({
+    onDrive<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.addMember, id: "drive.admin.drive.member.add", output: adminDriveSchema,
       description: "Adds a member or a service account of the organization from Admin, including appointing a manager to a shared drive that has none.",
     }, (input, context) => setMember(input, context, "add", true)),
-    capability<TeamDriveMemberChange>({
+    onDrive<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.updateMember, id: "drive.admin.drive.member.update", output: adminDriveSchema,
       description: "Changes the role of a shared drive's member from Admin, without opening any of its files, and answers the shared drive with its members.",
     }, (input, context) => setMember(input, context, "update", true)),
-    capability<MemberReference>({
+    onDrive<MemberReference>({
       ...command, ...admin, ...teamDriveOperations.removeMember, id: "drive.admin.drive.member.remove",
       description: "Revokes a shared drive membership from Admin, without opening any of its files; the files stay with the shared drive, not with the person.",
     }, (input, context) => removeMember(input, context, true)),
-    capability<AdminSetting>({
+    onDrive<AdminSetting>({
       ...command, ...admin, id: "drive.admin.drive.setting.change", input: settingInput, output: adminDriveSchema,
       acts: [{ act: "manage_access", resource: "drive.drive", reaches: ["people"] }],
       description: "Sets a shared drive policy from Admin and optionally locks it with a reason or removes its lock.",

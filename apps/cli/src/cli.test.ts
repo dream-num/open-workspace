@@ -36,7 +36,7 @@ const catalog = [
   },
 ];
 
-const grantDetails = JSON.stringify([{ type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: "f1" } }]);
+const grantDetails = JSON.stringify([{ type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: "f1" } }]);
 
 function fakeServer() {
   const calls: string[] = [];

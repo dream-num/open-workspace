@@ -51,7 +51,7 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     admin = `postgres://workspace:workspace@127.0.0.1:${port}/postgres`;
     end = async () => {
       await server.stop();
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     };
   }
   const made: string[] = [];

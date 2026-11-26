@@ -57,8 +57,8 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   try {
     const query = new URLSearchParams({
       authorization_details: JSON.stringify([
-        { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: sales } },
-        { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: quote }, audience: "organization" },
+        { type: "open_workspace_grant", actions: ["edit"], resource: { kind: "drive.file", id: sales } },
+        { type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: quote }, audience: "organization" },
       ]),
       response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
@@ -83,7 +83,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
 
     const privateView = await grace.request.post(api("oauth/request"), { headers: { origin: PAGE }, data: {
       ...Object.fromEntries(query), authorization_details: JSON.stringify([
-        { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: hidden } },
+        { type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: hidden } },
       ]),
     } });
     expect(privateView.ok()).toBe(true);
@@ -108,7 +108,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
     }
     const row = grace.getByRole("listitem").filter({ has: read });
     await row.getByText("See access details").click();
-    await expect(row.getByText("Actions: drive.file.read")).toBeVisible();
+    await expect(row.getByText("Actions: read")).toBeVisible();
     await expect(row.getByText(`Resource: Quarterly report · drive.file · ${quote}`)).toBeVisible();
     await expect(row.getByText("Audience: this organization")).toBeVisible();
     await expect(row.getByText("Each use can proceed without confirmation")).toBeVisible();
@@ -126,7 +126,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
     expect(answer.searchParams.get("state")).toBe("xyz");
     const saved = await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json();
     expect(saved).toEqual([
-      expect.objectContaining({ acts: ["office.sheet.write"], resource: { kind: "drive.file", id: sales } }),
+      expect.objectContaining({ acts: ["edit"], resource: { kind: "drive.file", id: sales } }),
     ]);
     expect(saved[0].expiresAt - saved[0].createdAt).toBe(7 * 86_400_000);
   } finally {

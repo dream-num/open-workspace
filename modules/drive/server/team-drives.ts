@@ -335,6 +335,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     }, (input, context) => removeMember(input, context, true)),
     capability<AdminSetting>({
       ...command, ...admin, id: "drive.admin.drive.setting.change", input: settingInput, output: adminDriveSchema,
+      acts: [{ act: "manage_access", resource: "drive.drive", reaches: ["people"] }],
       description: "Sets a shared drive policy from Admin and optionally locks it with a reason or removes its lock.",
     }, adminSetting),
   ];

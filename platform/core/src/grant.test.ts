@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  approvedGrantItem, grantActs, grantEnd, grantResourceKinds, isGrantAct, isGrantResourceKind,
+  approvedGrantItem, grantActs, grantEnd, grantResourceKinds, isFixtureGrantResourceKind, isGrantAct, isGrantResourceKind, isStoredGrantResourceKind,
   validAuthorizationDetails, type AuthorizationDetail,
 } from "./grant.ts";
 
 test("the shared vocabularies recognize exact grant words and the acts already declared by modules", () => {
   for (const act of ["read_freebusy", "write_worktree", "merge_worktree", "send_as", "forward",
-    "drive.file.read", "office.sheet.write", "organization.organization.get"]) {
+    "change_guests", "add_guest", "remove_guest", "send_invitation", "drive.file.read", "office.sheet.write", "organization.organization.get"]) {
     assert.ok(isGrantAct(act), act);
   }
-  for (const kind of ["calendar.calendar", "mail.attachment", "office.worktree", "drive.file", "organization.organization"]) {
+  for (const kind of ["calendar.calendar", "mail.attachment", "office.worktree", "office.input", "drive.file", "organization.organization", "organization.member"]) {
     assert.ok(isGrantResourceKind(kind), kind);
   }
   for (const word of ["", "read ", "DRIVE.FILE.READ", "drive.file.*", "unknown"]) {
@@ -21,9 +21,28 @@ test("the shared vocabularies recognize exact grant words and the acts already d
   assert.equal(isGrantResourceKind("drive.file.read"), false);
 });
 
+test("the vocabulary distinguishes mail routes, workspace settings, module enablement and model spending", () => {
+  for (const kind of ["mail.server", "workspace.setting", "workspace.module", "models.use"]) {
+    assert.ok(isGrantResourceKind(kind), kind);
+    assert.ok(isStoredGrantResourceKind(kind), kind);
+  }
+  for (const act of ["change", "turn", "spend", "call_paid", "export"]) assert.ok(isGrantAct(act), act);
+});
+
+test("only test.fixture is marked as a fixture resource kind, and it is stored", () => {
+  assert.deepEqual(grantResourceKinds.filter(isFixtureGrantResourceKind), ["test.fixture"]);
+  assert.equal(isStoredGrantResourceKind("test.fixture"), true);
+  assert.equal(isFixtureGrantResourceKind("unknown"), false);
+});
+
 test("each grant vocabulary lists its words once", () => {
   assert.ok(grantActs.every((act, index) => grantActs.indexOf(act) === index));
   assert.ok(grantResourceKinds.every((kind, index) => grantResourceKinds.indexOf(kind) === index));
+});
+
+test("only caller-supplied Office input is exempt from a stored-resource grant", () => {
+  assert.deepEqual(grantResourceKinds.filter(kind => !isStoredGrantResourceKind(kind)), ["office.input"]);
+  assert.equal(isStoredGrantResourceKind("unknown"), true);
 });
 
 test("rich authorization binds every requested action to one resource kind", () => {

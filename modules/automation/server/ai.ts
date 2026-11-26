@@ -184,9 +184,15 @@ export function startAi(options: AiOptions) {
       "A step of flows: a run counts it against the organization's limit of AI steps and keeps its answer with the run. A program that wants a model's answer asks Copilot."])),
   } as const;
   /** A step that answers and changes nothing: a test run runs it as it is. */
-  const answering = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+  const answering = {
+    ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "models.use", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+  } satisfies Partial<CapabilityDefinition>;
   /** A step that makes a file: a test run asks before it does. */
-  const making = { ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] } } as const;
+  const making = {
+    ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+  } satisfies Partial<CapabilityDefinition>;
   const step = <Input,>(definition: CapabilityDefinition, use: string, run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => unknown, check?: (input: Input, context: ExecutionContext) => CallFinding[]): Capability =>
     ({ definition, availability: available(use), run: run as Capability["run"], ...(check ? { check: check as Capability["check"] } : {}) });
 

@@ -257,6 +257,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
   return [
     capability<{ name: string; template?: TemplateId; folder?: string; files?: SiteFileInput[] }>({
       ...command, id: "sites.project.create", idempotent: false,
+      acts: [{ act: "create", resource: "sites.site", undo: "drive.file.trash" }],
       description: "Makes a new Site, owned by the caller and listed in Drive, from a template (blank, event, club, project, team, help-center) or from the files given, which become its draft's first version. Answers with the Site, its draft version and the address of its preview. Nothing is published until sites.release.publish.",
       input: {
         type: "object", required: ["name"], additionalProperties: false,
@@ -285,6 +286,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<Record<string, never>>({
       ...query, id: "sites.project.list",
+      acts: [{ act: "read", resource: "sites.site" }],
       description: "Lists the Sites the caller can open: those whose draft they edit and those whose published site they see, each with its name, published address, draft version, latest release and what the caller may do with it.",
       input: { type: "object", properties: {}, additionalProperties: false },
       output: { type: "array", items: { type: "object", required: ["id", "name", "address", "version", "access"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: ["string", "null"] }, version: { type: "integer" }, updatedAt: { type: "number" }, published: { anyOf: [releaseSchema, { type: "null" }] }, access: accessFlags } } },
@@ -303,12 +305,14 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string }>({
       ...query, id: "sites.project.get",
+      acts: [{ act: "read", resource: "sites.site" }],
       description: "Reads a Site: its name, published address, the draft's version and files (path, size, type, hash), its theme, navigation and logo, its latest release, and what the caller may do. Someone who only sees the published site gets what was published. The version is what sites.draft.update takes as baseVersion.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
       output: projectSchema,
     }, ({ site: id }, context) => view(context, id)),
     capability<{ site: string; path: string; version?: number }>({
       ...query, id: "sites.file.read",
+      acts: [{ act: "read", resource: "sites.site" }],
       description: "Reads one file of a Site's draft, as it is now or at a version: its text, its non-media bytes in base64, or an authorized Drive media reference. For the Site's editors and publishers. sites.project.get lists the paths.",
       input: {
         type: "object", required: ["site", "path"], additionalProperties: false,
@@ -334,6 +338,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; baseVersion: number; upload?: string; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
       ...command, id: "sites.draft.update", idempotent: false,
+      acts: [{ act: "write_draft", resource: "sites.site" }],
       description: "Changes a Site's draft, based on the version the change was made from (sites.project.get gives it): either files, the whole new set, or put and remove, the files that change; and settings, its theme, navigation, logo and languages. Answers with the new draft version and the address of its preview. A draft that changed since baseVersion is refused as a conflict that names its current version. Nothing is published.",
       input: {
         type: "object", required: ["site", "baseVersion"], additionalProperties: false,
@@ -350,6 +355,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }, ({ site: id, baseVersion, files, put, remove, settings, upload }, context) => write(context, id, baseVersion, { files, put, remove, settings }, upload)),
     capability<{ site: string; limit?: number }>({
       ...query, id: "sites.draft.versions",
+      acts: [{ act: "read", resource: "sites.site" }],
       description: "Lists the versions of a Site's draft, newest first: each with who made it, through which app, when, and how many files and bytes it holds. For the Site's editors and publishers, to preview or publish one of them.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, limit: { type: "integer", minimum: 1, maximum: 200, description: "At most this many. Left out, 50." } } },
       output: { type: "array", items: versionSchema },
@@ -359,6 +365,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; address?: string; editorsPublish?: boolean }>({
       ...command, id: "sites.project.update", idempotent: true,
+      acts: [{ act: "manage_access", resource: "sites.site", reaches: ["people"] }],
       description: "Changes a Site's own settings: the name of its published address (publishers), and whether its draft's editors may publish (its owners). Answers with the Site. Its pages, theme and navigation change with sites.draft.update.",
       input: {
         type: "object", required: ["site"], additionalProperties: false,
@@ -377,6 +384,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; version?: number }>({
       ...query, id: "sites.preview.create",
+      acts: [{ act: "preview", resource: "sites.site" }],
       description: "Gives the address of a preview of a Site's draft, at its latest version or the one named. The preview opens only for people who edit the draft or publish the Site, after they sign in; someone who only sees the published site is refused.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } } },
       output: {
@@ -393,6 +401,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; version?: number; address?: string; confirmRepair?: boolean }>({
       ...command, id: "sites.release.publish", idempotent: false,
+      acts: [{ act: "publish", resource: "sites.site", reaches: ["people"] }],
       description: "Publishes a version of a Site's draft, the latest unless one is named, as its next release, served at its published address to the people who may see the published site. Needs the Site's publishing permission; from a program, also the organization's permission for programs to publish. A version with a binding to a sheet that needs repair is refused with the bindings named, until confirmRepair is true; visitors then see those parts as unavailable. Answers with the release and the address.",
       input: {
         type: "object", required: ["site"], additionalProperties: false,
@@ -422,6 +431,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; release: string }>({
       ...command, id: "sites.release.restore", idempotent: false,
+      acts: [{ act: "publish", resource: "sites.site", reaches: ["people"] }],
       description: "Publishes an earlier release of a Site again, as its next release, at the same address, with the pages and the bindings it had. Its bound data is not rolled back and access taken away is not given back. Needs the Site's publishing permission, and from a program the organization's permission for programs to publish. Answers with the release, and with the bindings that need repair now, if any. sites.release.list gives the releases.",
       input: { type: "object", required: ["site", "release"], additionalProperties: false, properties: { site, release: { type: "string", description: "The id of the release to publish again." } } },
       output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" }, repair: repairList } },
@@ -436,6 +446,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string }>({
       ...query, id: "sites.release.list",
+      acts: [{ act: "read", resource: "sites.site" }],
       description: "Lists a Site's releases, newest first: which draft version each publishes, who published it, when, through which app, and which earlier release a restore published again. For the Site's editors and publishers.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
       output: { type: "array", items: releaseSchema },
@@ -445,6 +456,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; kind: ProposalKind; content: Record<string, unknown>; note?: string }>({
       ...command, id: "sites.proposal.create", idempotent: false,
+      acts: [{ act: "create", resource: "sites.proposal", reaches: ["people"] }],
       description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a sheet (the binding sites.binding.create takes). It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
       input: {
         type: "object", required: ["site", "kind", "content"], additionalProperties: false,
@@ -470,6 +482,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string; state?: "open" | "accepted" | "rejected" }>({
       ...query, id: "sites.proposal.list",
+      acts: [{ act: "read", resource: "sites.proposal" }],
       description: "Lists what has been proposed for a Site, newest first, with who proposed it, through which app, and whether it is open, accepted or rejected. For the draft's editors and the Site's publishers.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, state: { enum: ["open", "accepted", "rejected"] } } },
       output: { type: "array", items: proposalSchema },
@@ -479,6 +492,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ proposal: string }>({
       ...command, id: "sites.proposal.accept", idempotent: false,
+      acts: [{ act: "approve", resource: "sites.proposal" }],
       description: "Accepts a proposal: its change is made as the person accepting, checked as if they made it. Branding and navigation become the draft's next version; a binding is made only when the person may read its sheet, and edit it for a binding that writes. Answers with the proposal and the draft version it made.",
       input: { type: "object", required: ["proposal"], additionalProperties: false, properties: { proposal: { type: "string", description: "The proposal's id, as sites.proposal.list gives it." } } },
       output: proposalSchema,
@@ -507,6 +521,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ proposal: string }>({
       ...command, id: "sites.proposal.reject", idempotent: true,
+      acts: [{ act: "decline", resource: "sites.proposal" }],
       description: "Rejects a proposal: it stays in the list as rejected and changes nothing. For the draft's editors. sites.proposal.list gives the proposals.",
       input: { type: "object", required: ["proposal"], additionalProperties: false, properties: { proposal: { type: "string", description: "The proposal's id." } } },
       output: proposalSchema,
@@ -522,6 +537,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }),
     capability<{ site: string }>({
       ...query, id: "sites.access.get", channels: ["http", "mcp", "cli"],
+      acts: [{ act: "read", resource: "sites.site" }],
       leftOut: { automation: "Not a step of flows: who sees a Site is read to decide what to share, and flows do not share (sites.access.grant says why)." },
       description: "Who sees a Site's published site and who publishes it: each grant on it with its role (viewer sees, editor publishes and restores, manager decides both). The draft's editors are the Site's Drive file's, which drive.access.get lists.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
@@ -529,12 +545,14 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }, ({ site: id }, context) => accessList(context, id, () => authorization.access(context, siteRef(context.workspace, id)))),
     capability<{ site: string; subject: { kind: string; id?: string }; role: Role }>({
       ...command, id: "sites.access.grant", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
+      acts: [{ act: "share", resource: "sites.site", reaches: ["people"] }],
       description: "Lets a person, a group or everyone in the organization see a Site's published site (viewer) or also publish it (editor), or changes what they have. Needs the Site's sharing permission; nobody gives more than they have. The draft's editors are shared in Drive.",
       input: { type: "object", required: ["site", "subject", "role"], additionalProperties: false, properties: { site, subject: subjectSchema, role: { enum: ["viewer", "editor", "manager"] } } },
       output: accessListSchema,
     }, ({ site: id, subject, role }, context) => accessList(context, id, () => authorization.grant(context, siteRef(context.workspace, id), subjectOf(subject), role))),
     capability<{ site: string; subject: { kind: string; id?: string } }>({
       ...command, id: "sites.access.revoke", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
+      acts: [{ act: "revoke", resource: "sites.site" }],
       description: "Takes away what a person, a group or everyone in the organization was given on a Site's published site. Their open pages stop at the next request. Needs the Site's managing permission, except for one's own.",
       input: { type: "object", required: ["site", "subject"], additionalProperties: false, properties: { site, subject: subjectSchema } },
       output: accessListSchema,

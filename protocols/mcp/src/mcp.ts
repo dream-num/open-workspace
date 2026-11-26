@@ -135,7 +135,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
         try {
           const page = pageOf(listed, params?.cursor);
-          return { tools: page.tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+          return { tools: page.tools.map(({ id, ...tool }) => tool), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
         } catch (error) {
           if (error instanceof BadCursor) throw new McpError(ErrorCode.InvalidParams, error.message);
           throw error;

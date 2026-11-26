@@ -85,7 +85,7 @@ async function seeded(context: TestContext) {
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
   await apps.setPolicy("default", "app", "trusted", "u-ada", now);
   await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
-  await apps.putGrantItem({ id: "item", grant: "grant", acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sheet" },
+  await apps.putGrantItem({ id: "item", grant: "grant", acts: ["read"], resource: { kind: "drive.file", id: "sheet" },
     confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);

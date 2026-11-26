@@ -183,15 +183,15 @@ export function appsServer(options: AppsOptions) {
       try { value = JSON.parse(raw); } catch { throw new OAuthError("invalid_authorization_details", "Expected a JSON array of grant requests."); }
     }
     if (!validAuthorizationDetails(value)) throw new OAuthError("invalid_authorization_details", "Invalid open_workspace_grant request.");
-    const declarations = options.catalog?.definitions().map(definition => definition.acts) ?? [];
+    const declarations = options.catalog?.definitions().flatMap(definition => definition.acts ?? []) ?? [];
     for (const detail of value) {
       if (detail.locations?.some(location => location !== issuer && location !== `${issuer}${routes.mcp}`)) {
         throw new OAuthError("invalid_authorization_details", "A location must identify this workspace or its MCP resource.");
       }
       for (const action of detail.actions) {
-        const matches = declarations.filter(act => act?.act === action && act.resource === detail.resource.kind);
+        const matches = declarations.filter(act => act.act === action && act.resource === detail.resource.kind);
         if (!matches.length) throw new OAuthError("invalid_authorization_details", `No declared act ${action} on ${detail.resource.kind}.`);
-        if (matches.some(act => act?.reaches?.includes("people")) && !detail.audience) throw new OAuthError("invalid_authorization_details", "This action needs an audience.");
+        if (matches.some(act => act.reaches?.includes("people")) && !detail.audience) throw new OAuthError("invalid_authorization_details", "This action needs an audience.");
       }
     }
     return value;
@@ -780,6 +780,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
   return [
     capability<Record<string, never>>({
       ...base, id: "identity.app.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: [{ act: "read", resource: "identity.app" }],
       description: "The apps the caller gave access to their account, one entry for each organization a grant is for, with that organization's name, what the app may do there and when it last did something.",
       output: { type: "array", items: appSchema },
     }, async (_input, context) => {
@@ -791,6 +792,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ grant: string }>({
       ...base, id: "identity.app.revoke", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "revoke", resource: "identity.grant" }],
       input: { type: "object", required: ["grant"], properties: { grant: { type: "string", description: "The grant, as identity.app.list gives it." } }, additionalProperties: false },
       description: "Takes back an app's access to the caller's account: its tokens stop working at once, and its tasks stop at their next step.",
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } },
@@ -825,6 +827,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<Record<string, never>>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: [{ act: "read", resource: "identity.app" }],
       description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
@@ -835,6 +838,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "identity.app" }],
       input: {
         type: "object", required: ["id", "policy"], additionalProperties: false,
         properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },

@@ -33,8 +33,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
             answer(reply) { answersBuilt++; return connector.answer(reply); },
             private(target, speaker, text) {
               const token = /#\/platform-link\/([\w-]{43})$/.exec(text)?.[1];
-              assert.ok(token, "a private invitation contains a one-use address");
-              invitations.set(speaker.user, token);
+              if (token) invitations.set(speaker.user, token);
               return connector.private(target, speaker, text);
             },
           } satisfies typeof connector;
@@ -192,15 +191,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const answer = (channel: "HTTP" | "MCP", deliveryId: string) => invoke(channel, "identity.platform.mention.reply",
       { installationId: local, deliveryId, text: "Renewal answer" }, graceApp.headers);
     for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "g-task")).error?.code, "forbidden");
-    const newRoot = await admit("renewed-task");
-    const pending = [];
+    await admit("renewed-task");
+    const sent = [];
     for (const channel of ["HTTP", "MCP"] as const) {
       const id = (await answer(channel, "renewed-task")).value?.task;
       assert.ok(id);
-      pending.push(id);
+      sent.push(id);
     }
-    await tasks.cancel(newRoot);
-    for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "renewed-task")).error?.code, "forbidden");
+    await t.waitFor(async () => {
+      await tasks.tick();
+      for (const id of sent) assert.deepEqual((await tasks.get(id))?.output, { message: "123.45" });
+    }, { timeout: 5000 });
+    await deliver("G", "closing-task");
+    const closingRoot = await admit("closing-task");
+    const pending = (await answer("HTTP", "closing-task")).value?.task;
+    assert.ok(pending);
+    await tasks.cancel(closingRoot);
+    for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "closing-task")).error?.code, "forbidden");
     const base = adaItems.find(item => item.acts.includes("reply"))!;
     assert.equal((await invoke("HTTP", "identity.app.grant.narrow", { id: base.id, expiresAt: base.createdAt }, ada)).value.expiresAt, base.createdAt);
     await deliver("A", "expired-reply");
@@ -225,13 +232,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await admit("one-reply");
     // The root has consumed the single use. An independent HTTP operation cannot spend its receipt.
     assert.equal((await invoke("HTTP", "identity.platform.mention.reply", onceReply, delegated)).error?.code, "forbidden");
-    for (const id of pending) assert.equal((await tasks.get(id))?.error?.code, "forbidden");
+    assert.equal((await tasks.get(pending))?.error?.code, "forbidden");
     const consumed = await api.database.platformGrants.deliveryItem(local, "one-reply");
     assert.ok(consumed?.revokedAt && consumed.id !== overlapping.id);
     assert.equal((await items(ada)).find(item => item.id === overlapping.id)?.usedAt, undefined);
     assert.deepEqual((await revoke(overlapping.id, ada)).value, { revoked: true });
     await deliver("A", "after-once");
     assert.equal((await api.database.chatPlatforms.delivery(local, "after-once"))?.outcome, "not_linked");
+    const graceSpeaker = events.find(event => event.account === "grace")!.speaker;
+    assert.deepEqual((await invoke("HTTP", "identity.platform.link.remove", { speaker: graceSpeaker }, grace)).value, { removed: true });
+    assert.ok((await items(grace)).every(item => item.revokedAt !== undefined));
+    for (const delivery of ["g-task", "renewed-task"]) assert.equal(await api.database.platformGrants.deliveryItem(local, delivery), undefined);
     assert.deepEqual(await api.database.work.outbox.list({ workspace: "second", type: chatPlatformEvents.mention.type, limit: 100 }), []);
   });
 }

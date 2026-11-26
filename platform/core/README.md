@@ -33,7 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | G1 | `LocaleTag`, `TimeZoneId`, `LocalizationPreferences`, `LocalizationContext` and the five time types with schemas; the context in `ExecutionContext` (GAT-04, GAT-13) | done. The context is optional in `ExecutionContext` until G2 resolves it |
 | K2 | The live channel's messages, their schemas and the reading of a client's message (`live.ts`), published with the other client protocols ([decision 0013](../../docs/decisions/0013-clients.md)) | done |
 | X7.1 | The standard error body, its JSON Schema and the adapter projection (AGF-019) | implemented in `src/errors.ts`, with compatibility tests in `src/errors.test.ts` |
-| AP8.1 | Chat deliveries, speaker statements and request builders (AGP-089) | done for the interface and its Slack implementation |
+| AP8.1 | Installation-scoped chat deliveries, speaker teams, ignored delivery codes and caller-resolved task state text (AGP-089) | done for the interface and its Slack implementation |
 | V1 | Versioned speech sessions, frames and transcription routes | done. The shared contract is implemented |
 | KG2 | The core ontology mapped to schema.org, `KnowledgeDeclaration` with `declarationProblems`, and the contracts of `knowledge.entity.*`, `knowledge.ontology.describe` and `knowledge.answer` ([decision 0031](../../docs/decisions/0031-knowledge.md)) | done |
 

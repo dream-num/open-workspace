@@ -14,7 +14,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Owns
 
-- Slack signature verification, event parsing and the mapping of delivery, speaker and thread identifiers
+- Slack signature verification, installation-scoped delivery ids, the speaker's own team and user id, and the thread to reply to
 - The request bodies for answers, progress and edits, and the Slack app manifest
 
 ## Offers to others
@@ -23,7 +23,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Supports | In this step |
 | --- | --- |
-| Threads, editing an answer, showing task states | Yes. The connector builds requests for the original conversation and thread. |
+| Threads, editing an answer, showing task states | Yes. The connector builds requests for the original conversation and thread and displays the caller's task state text literally. |
 | Direct messages, files | Slack supports both. The connector has yet to implement either feature, so `directMessages` and `files` are false. A later step enables each flag when it implements that feature. |
 
 ## Plan
@@ -36,5 +36,6 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Rules here
 
 - Verify the exact incoming body before reading an event or answering a challenge.
+- A mention must identify a speaker on the installing team and come from a channel outside Slack Connect. Ignored deliveries carry fixed codes for logs and counters.
 - A Slack team and user id select a link made at workspace sign-in. A Slack profile or role grants no access.
 - The signing secret is an input to verification alone. The caller adds the bot credential when it sends.

@@ -31,12 +31,13 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
 import { mentionableConnectors } from "./mentionable.ts";
-import { startMentionDispatch, TASK_CREDENTIALS } from "./mention-dispatch.ts";
+import { startMentionDispatch, type MentionConsent } from "./mention-dispatch.ts";
 import { mentionChanged, startMentionTasks } from "./mention-tasks.ts";
 import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
@@ -220,9 +221,9 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
-export const automationModule = (transport?: OutsideTransport): ServerModule => ({
+export const automationModule = (transport?: OutsideTransport, mentionConsent?: MentionConsent): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -288,13 +289,13 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
-    const credentials = services.find(TASK_CREDENTIALS);
     const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
-      credentials: () => credentials, authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
-    const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, credentials, dispatch, now, audit: services.find(AUDIT_LOG),
+      credentials: () => services.find(TASK_CREDENTIALS), consent: mentionConsent, authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
+    const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG),
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);
+    services.provide(MENTION_TASK_RECORD, mentionTasks.record);
     const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };

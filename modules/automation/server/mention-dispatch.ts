@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { A2A_VERSION, agentStates, type AgentState } from "@open-workspace/automation-contracts/agents";
-import { routes, type TaskCredential } from "@open-workspace/core/api";
+import { routes } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
@@ -10,45 +10,45 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
-import { token } from "@open-workspace/server-core/module";
-import { A2A_HEADER, cancelTask, errorOf, getTask, NotA2a, readAnswer, sendMessage } from "./a2a.ts";
+import type { TaskBinding, TaskCredentials } from "@open-workspace/server-core/task-credentials";
+import { A2A_HEADER, cancelTask, errorOf, getTask, listContextTasks, NotA2a, readAnswer, readContextTask, sendMessage } from "./a2a.ts";
 import { agentCardRules } from "./agent-card.ts";
 import type { Connectors } from "./connectors.ts";
 import { answerBody, send, type OutsideTransport } from "./outside.ts";
 import type { AutomationRepository, Connector, StoredMentionTask } from "./repository.ts";
 
-type TaskBinding = Omit<TaskCredential, "scopes">;
-export interface TaskCredentials {
-  registerTasks(read: (workspace: string, task: string) => Promise<MentionTask | undefined>): void;
-  /** The task owner's grants to this connector in this workspace. */
-  grantItems?(binding: TaskBinding): Promise<GrantItem[]>;
-  /** Identity prepares a consent request for its registered client, including its callback and PKCE challenge. */
-  consentUrl?(binding: TaskBinding, details: AuthorizationDetail[]): Promise<string | undefined>;
-  reference(binding: TaskBinding): Promise<string>;
-  end(workspace: string, task: string): Promise<void>;
+/** The two consent operations Identity will add to its task credential port. */
+export interface MentionConsent {
+  grantItems(binding: TaskBinding): Promise<GrantItem[]>;
+  consentUrl(binding: TaskBinding, details: AuthorizationDetail[]): Promise<string | undefined>;
 }
 
-/** Identity provides this service. Callers receive only a reference suitable for delivery to the agent. */
-export const TASK_CREDENTIALS = token<TaskCredentials>("identity.task-credentials", "issue a one-use reference for a mention task");
 const dispatchId = "automation.mentiontask.dispatch";
+const dispatchActs = [
+  { act: "read", resource: "chat.thread" }, { act: "reply", resource: "chat.thread" },
+  { act: "read", resource: "drive.file", when: "files" },
+];
 type GrantTarget = Pick<MentionTask, "thread" | "files">;
 export function mentionGrantDetails(task: GrantTarget): AuthorizationDetail[] {
   return [
-    { type: authorizationDetailType, actions: ["chat.message.get", "chat.message.send"], resource: { kind: "chat.thread", id: task.thread } },
-    ...task.files.map((id): AuthorizationDetail => ({ type: authorizationDetailType, actions: ["drive.file.read"], resource: { kind: "drive.file", id } })),
+    { type: authorizationDetailType, actions: ["read", "reply"], resource: { kind: "chat.thread", id: task.thread } },
+    // Dispatch and Drive's content reader declare separate acts for reading the same named file.
+    ...task.files.map((id): AuthorizationDetail => ({ type: authorizationDetailType, actions: ["read", "drive.file.read"], resource: { kind: "drive.file", id } })),
   ];
 }
 
 export function mentionReach(workspace: string, thread: string, files: string[], items: readonly string[] = []): TaskReach {
   const root = { workspace, type: "chat.thread", id: thread };
   const documents = files.map(id => ({ workspace, type: "drive.file", id }));
-  return { capability: dispatchId, channel: "automation", items, targets: [root, ...documents],
-    uses: [{ resource: root, action: "read" }, { resource: root, action: "edit" }, ...documents.map(resource => ({ resource, action: "read" }))] };
+  return { capability: dispatchId, channel: "automation", items, targets: [root, ...documents], conditions: { files: files.length > 0 },
+    acts: dispatchActs.filter(entry => !entry.when || files.length > 0).map(({ act, resource }) => ({ act, resource })),
+    uses: [{ resource: root, action: "read" }, { resource: root, action: "comment" }, ...documents.map(resource => ({ resource, action: "read" }))] };
 }
 
 export type MentionRpc = (
   | { method: "send"; text: string; messageId: string; remote?: string; contextId?: string }
   | { method: "get" | "cancel"; remote: string }
+  | { method: "find"; contextId: string }
 ) & { timeoutMs?: number };
 type Result = { state: AgentState; text: string; task?: string; contextId?: string };
 
@@ -60,7 +60,8 @@ interface Options {
   authorization?: Authorization;
   identity?: Identity;
   mentionable: Mentionable;
-  credentials(): TaskCredentials | undefined;
+  credentials(): (TaskCredentials & Partial<MentionConsent>) | undefined;
+  consent?: MentionConsent;
   checkSending?: Connectors["checkSending"];
   origin(): string;
   now(): number;
@@ -70,7 +71,8 @@ interface Options {
 
 // Only the worker supplies the bound task and the pending A2A operation. Neither is accepted as wire input.
 const dispatch = Symbol("mention task dispatch");
-type DispatchContext = ExecutionContext & { [dispatch]?: { task: StoredMentionTask; request: MentionRpc } };
+type DispatchContext = ExecutionContext & { [dispatch]?: { task: StoredMentionTask; request?: MentionRpc;
+  bounded?(context: DispatchContext): void; checked?(context: ExecutionContext): void } };
 const noGrant = () => new WorkspaceError("forbidden", "The author's grant no longer covers this thread and its named files.");
 const workerOnly = "Only the worker for a person's admitted mention can dispatch this task.";
 
@@ -80,8 +82,9 @@ export function startMentionDispatch(options: Options) {
     return Math.min(connector.timeoutMs ?? Infinity, await options.timeoutMs(connector.workspace));
   }
   async function grant(task: MentionTask, author: ExecutionContext, expectedGrant?: string) {
-    if (author.actor.kind !== "person" || author.actor.agent || author.delegation || author.workspace !== task.workspace || author.actor.id !== task.author) throw noGrant();
-    const credentials = options.credentials();
+    if (author.actor.kind !== "person" || author.actor.agent || author.workspace !== task.workspace || author.actor.id !== task.author
+      || (author.delegation && (author.delegation.grant !== expectedGrant || author.delegation.client !== task.connector))) throw noGrant();
+    const credentials = options.consent ?? options.credentials();
     if (!credentials?.grantItems) throw new WorkspaceError("not_configured", "Identity cannot check the author's grants for this mention task.");
     const found = await credentials.grantItems(bindingOf(task));
     const active = found.filter(item => !item.confirm && item.audience === undefined && item.revokedAt === undefined
@@ -109,6 +112,38 @@ export function startMentionDispatch(options: Options) {
     return { id, items: [...items] };
   }
 
+  const inputOf = (task: StoredMentionTask) => ({ task: task.id, files: task.files });
+  async function callerFor(task: StoredMentionTask, author: ExecutionContext, grantId: string): Promise<DispatchContext> {
+    const principal = await options.identity?.delegation?.(grantId, author.actor);
+    if (principal?.kind !== "person" || principal.user.id !== task.author || principal.workspace?.id !== task.workspace
+      || principal.workspace.role === "guest" || principal.via?.client !== task.connector || principal.via.grant !== grantId) throw noGrant();
+    // A person waiting for first consent has an empty queue ceiling. Their newly admitted delegation starts here.
+    // A worker already queued under this grant carries its original ceiling into every subsequent check.
+    const caller = author.delegation ? author : { workspace: author.workspace, actor: author.actor, requestId: author.requestId, correlationId: author.correlationId };
+    return { ...caller, role: principal.workspace.role, channel: "automation",
+      scopes: principal.scopes.filter(scope => scope !== "admin" && author.scopes.includes(scope)), taskId: task.id, delegation: principal.via };
+  }
+
+  async function withinReach(task: StoredMentionTask, author: ExecutionContext, grantId: string) {
+    const caller = await callerFor(task, author, grantId);
+    let bounded: DispatchContext | undefined;
+    // recheckTask supplies its ceiling-limited caller to availability. Use it only after *all* checks succeed.
+    caller[dispatch] = { task, bounded(context) { bounded = context; } };
+    await registry.recheckTask(caller, task.reach);
+    if (!bounded) throw noGrant();
+    return bounded;
+  }
+
+  async function admittedContext(task: StoredMentionTask, author: ExecutionContext, grantId: string) {
+    const caller = await withinReach(task, author, grantId);
+    let admitted: ExecutionContext | undefined;
+    caller[dispatch] = { task, checked(context) { admitted = context; } };
+    const { refusal } = await registry.check(dispatchId, inputOf(task), caller);
+    if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+    if (!admitted) throw noGrant();
+    return admitted;
+  }
+
   async function exchange(task: StoredMentionTask, request: MentionRpc, context: ExecutionContext, signal?: AbortSignal): Promise<Result> {
     const connector = await repository.connector(task.workspace, task.connector);
     if (connector?.kind !== "agent" || !await options.mentionable.get(task.workspace, task.author, "chat", connector.id)) {
@@ -133,18 +168,22 @@ export function startMentionDispatch(options: Options) {
           url: new URL(`/#/chat/c/${encodeURIComponent(task.conversation)}/t/${encodeURIComponent(task.thread)}`, base).href },
         files: task.files.map(file => ({ id: file, url: new URL(routes.fileLink(encodeURIComponent(file)), base).href })),
         credential: { reference, tokenEndpoint: new URL(routes.oauthToken, base).href } } });
-    } else body = request.method === "get" ? getTask(id, request.remote) : cancelTask(id, request.remote);
+    } else if (request.method === "find") body = listContextTasks(id, request.contextId);
+    else body = request.method === "get" ? getTask(id, request.remote) : cancelTask(id, request.remote);
     if ((await repository.connector(task.workspace, task.connector))?.version !== connector.version) {
       throw new WorkspaceError("conflict", "The connector changed while this task was being checked.");
     }
     const limit = await timeoutMs(connector);
     const at = options.now();
     const deadline = Math.min(task.deadline ?? Infinity, (task.dispatchStartedAt ?? at) + limit);
-    const remaining = request.method === "cancel" ? limit : deadline - at;
+    const remaining = request.method === "cancel" || request.method === "find" ? limit : deadline - at;
     const budget = Math.min(remaining, request.timeoutMs ?? limit, limit);
     if (!(budget > 0)) throw new WorkspaceError("precondition_failed", "The agent did not finish within its time limit.");
+    signal?.throwIfAborted();
+    // Once the first send leaves, keep its bounded response so a concurrent cancellation can learn the remote id.
+    const responseSignal = request.method === "send" && !request.remote ? undefined : signal;
     const answer = await (options.transport ?? send)({ url: connector.address, method: "POST", rules: agentCardRules, timeoutMs: budget,
-      headers: { [A2A_HEADER]: A2A_VERSION, accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body), signal })
+      headers: { [A2A_HEADER]: A2A_VERSION, accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body), signal: responseSignal })
       .catch(() => {
         signal?.throwIfAborted();
         throw new WorkspaceError("unavailable", "The outside agent could not be reached within the connection's time limit.");
@@ -155,15 +194,19 @@ export function startMentionDispatch(options: Options) {
     }
     if (answer.truncated) throw new WorkspaceError("invalid_input", "The agent's response exceeds the size limit.");
     let result;
-    try { result = readAnswer(answerBody(answer), id); } catch (error) {
+    try {
+      result = request.method === "find" ? readContextTask(answerBody(answer), id, request.contextId) : readAnswer(answerBody(answer), id);
+    } catch (error) {
       if (!(error instanceof NotA2a)) throw error;
       throw new WorkspaceError("invalid_input", error.message);
     }
+    if (!result) throw new WorkspaceError("unavailable", "The agent has not reported the task for this mention yet.");
     if (result.kind === "error") {
       const error = errorOf(result.code);
       throw new WorkspaceError(error.code, error.message);
     }
-    if (request.remote && result.task !== request.remote) throw new WorkspaceError("invalid_input", "The agent answered for a different task.");
+    if ("remote" in request && request.remote && result.task !== request.remote) throw new WorkspaceError("invalid_input", "The agent answered for a different task.");
+    if (result.contextId && task.remoteContext && result.contextId !== task.remoteContext) throw new WorkspaceError("invalid_input", "The agent answered for a different context.");
     const { state, text, task: remote, contextId } = result;
     return { state, text, ...(remote && { task: remote }), ...(contextId && { contextId }) };
   }
@@ -172,23 +215,34 @@ export function startMentionDispatch(options: Options) {
     definition: { id: dispatchId, module: "automation", version: 1, kind: "command", effect: "external", execution: "inline", openWorld: true,
       idempotent: false, channels: ["automation"], leftOut: { http: workerOnly, cli: workerOnly, mcp: workerOnly }, requires: { scopes: ["read", "write"] },
       description: "Send a mention to the admitted A2A connector, follow its progress or request cancellation under its author's current grant and the organization's data policy.",
-      input: { type: "object", properties: { task: { type: "string" } }, required: ["task"], additionalProperties: false },
+      acts: dispatchActs,
+      input: { type: "object", properties: { task: { type: "string" }, files: { type: "array", items: { type: "string" } } }, required: ["task", "files"], additionalProperties: false },
       output: { type: "object", properties: { state: { enum: agentStates }, text: { type: "string" }, task: { type: "string" }, contextId: { type: "string" } }, required: ["state", "text"] } },
     retainResult: false,
+    availability(context: DispatchContext) {
+      context[dispatch]?.bounded?.(context);
+      return { state: "ready" };
+    },
     resources(_input, context: DispatchContext) {
       const pending = context[dispatch];
-      return pending?.task.files.map(id => ({ resource: { workspace: context.workspace, type: "drive.file", id }, action: "read" })) ?? [];
+      return pending?.task.reach.uses ?? [];
+    },
+    check(_input, context: DispatchContext) {
+      context[dispatch]?.checked?.(context);
+      return [];
     },
     run(input, context: DispatchContext, signal) {
       const pending = context[dispatch];
-      if (!pending || input.task !== pending.task.id || context.delegation?.task !== input.task) throw new WorkspaceError("forbidden", workerOnly);
+      if (!pending?.request || input.task !== pending.task.id || context.taskId !== input.task
+        || context.delegation?.client !== pending.task.connector) throw new WorkspaceError("forbidden", workerOnly);
       return exchange(pending.task, pending.request, context, signal);
     },
   };
 
-  return { capabilities: [capability], grant, timeoutMs,
+  return { capabilities: [capability], grant, admittedContext, timeoutMs,
+    end: (workspace: string, id: string) => options.credentials()?.end(workspace, id),
     async consentUrl(task: MentionTask) {
-      const url = await options.credentials()?.consentUrl?.(bindingOf(task), mentionGrantDetails(task));
+      const url = await (options.consent ?? options.credentials())?.consentUrl?.(bindingOf(task), mentionGrantDetails(task));
       if (!url) return;
       const target = new URL(url, options.origin());
       if (target.origin !== options.origin() || target.username || target.password) return;
@@ -196,12 +250,8 @@ export function startMentionDispatch(options: Options) {
     },
     async rpc(task: StoredMentionTask, author: ExecutionContext, grantId: string, request: MentionRpc, signal?: AbortSignal): Promise<Result> {
       if (!task.reach.items.length || !await grant(task, author, grantId)) throw noGrant();
-      const principal = await options.identity?.delegation?.(grantId, author.actor);
-      if (principal?.kind !== "person" || principal.user.id !== task.author || principal.workspace?.id !== task.workspace
-        || principal.workspace.role === "guest" || principal.via?.client !== task.connector || principal.via.grant !== grantId) throw noGrant();
-      const caller: DispatchContext = { workspace: task.workspace, role: principal.workspace.role, actor: author.actor, channel: "automation",
-        scopes: principal.scopes.filter(scope => scope !== "admin" && author.scopes.includes(scope)), requestId: author.requestId, taskId: task.id,
-        delegation: { ...principal.via, task: task.id }, [dispatch]: { task, request } };
-      return await registry.execute(dispatchId, { task: task.id }, caller, signal) as Result;
+      const caller = await withinReach(task, author, grantId);
+      caller[dispatch] = { task, request };
+      return await registry.execute(dispatchId, inputOf(task), caller, signal) as Result;
     } };
 }

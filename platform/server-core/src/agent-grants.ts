@@ -6,7 +6,6 @@ import type { GrantItem } from "@open-workspace/core/grant";
 import type { TaskReach } from "@open-workspace/core/task";
 export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { TaskReach } from "@open-workspace/core/task";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
 import { fingerprintOf } from "./idempotency.ts";
@@ -38,7 +37,6 @@ export const missingGrant = (act?: string) => new WorkspaceError("forbidden", ac
 export function taskAuthorityLost(kind: ExecutionContext["actor"]["kind"]) {
   return kind === "service" ? new WorkspaceError("forbidden", "This task no longer has its service account's authority.", { detail: { resolution: "ask_admin" } }) : missingGrant();
 }
-export type { TaskReach } from "@open-workspace/core/task";
 
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");

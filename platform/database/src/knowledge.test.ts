@@ -11,7 +11,6 @@ import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteKnowledge } from "./sqlite/knowledge.ts";
-import { removeTestDirectory } from "./testing/directory.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 const file: ResourceRef = { workspace: "default", type: "drive.file", id: "f" };

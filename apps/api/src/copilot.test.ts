@@ -10,7 +10,6 @@ import { after, before, beforeEach, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
-import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";

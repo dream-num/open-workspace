@@ -17,6 +17,7 @@
     "./chat-platform": "./src/chat-platform.ts",
     "./chat-platform-grants": "./src/chat-platform-grants.ts",
     "./chat-platform-installations": "./src/chat-platform-installations.ts",
+    "./chat-platform-runs": "./src/chat-platform-runs.ts",
     "./cluster": "./src/cluster.ts",
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",

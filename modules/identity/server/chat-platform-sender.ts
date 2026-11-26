@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -10,14 +11,13 @@ import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tas
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
-const sendTask = "identity.platform.send";
 const identifyTask = "identity.platform.identify";
 export const revokedNotice = "identity.platform.revoked";
 
 /** Connectors build these requests without credentials. Only the worker adds the current bearer. */
 export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: string, request: PlatformRequest) {
   if (request.kind === "unsupported") return request;
-  return tasks.enqueue(sendTask, { id, request }, as);
+  return tasks.enqueue(platformSendTask, { id, request }, as);
 }
 
 interface QueuedIdentification {
@@ -100,7 +100,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     return result;
   }
 
-  tasks.define({ kind: sendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
+  tasks.define({ kind: platformSendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
     async run({ id, request }: { id: string; request: PlatformRequest }, { context }) {
       return request.kind === "unsupported" ? request : sendNow(id, request, context);
     },

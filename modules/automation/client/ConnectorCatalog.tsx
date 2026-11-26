@@ -82,7 +82,7 @@ export function ConnectorCatalog({ connectors, tools, turn }: {
             {c.health?.ok === false && <small className="fl-conn-sub">{c.health.message}</small>}</td>
           <td><Menu.Root><Menu.Trigger className="cn-menu-trigger">{t("flows.admin.actions")} <ChevronDown size={16}/></Menu.Trigger>
             <Menu.Portal><Menu.Positioner className="cn-menu-layer" align="end"><Menu.Popup className="cn-menu">
-              <Menu.Item onClick={() => { location.hash = connectorHref(c.id) + "/audience"; }}>{t("flows.connectors.changeAudience")}</Menu.Item>
+              <Menu.Item onClick={() => { location.hash = connectorHref(c.id) + "/audience/list"; }}>{t("flows.connectors.changeAudience")}</Menu.Item>
               <Menu.Item onClick={() => { location.hash = connectorHref(c.id); }}>{t("flows.connectors.details")}</Menu.Item>
               <Menu.Separator/><Menu.Item onClick={() => turn(c, !c.enabled)}>{t(c.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}</Menu.Item>
             </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>

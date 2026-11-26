@@ -76,3 +76,54 @@
   .cn-catalog-table { min-width: 780px; }
   .cn-mcp-settings > a { float: none; }
 }
+
+.cn-details { max-width: 828px; margin: 0 auto; overflow-wrap: anywhere; }
+.cn-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; text-decoration: none; }
+.cn-detail-heading { display: flex; align-items: flex-start; gap: 12px; }
+.cn-initial { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--ow-color-on-secondary-container); background: var(--ow-color-secondary-container, #e8def8); font: 500 18px/24px var(--ow-font-family-display); }
+.cn-identity { min-width: 0; flex: 1; }
+.cn-details h1, .cn-audience h1 { font: 400 28px/36px var(--ow-font-family-display); margin: 0; }
+.cn-identity p, .cn-audience-identity p { margin: 0 0 4px; color: var(--ow-color-on-surface-variant); }
+.cn-identity .cn-status { background: var(--ow-color-surface-container); border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+.cn-page-actions, .cn-audience footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.cn-review-note { padding: 12px 16px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.cn-fact-card { border: 1px solid var(--ow-color-swatch-outline); border-radius: 12px; margin-top: 16px; }
+.cn-fact-card header { padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cn-fact-card h2 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); }
+.cn-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; padding: 0 24px 24px; margin: 0; }
+.cn-facts > div:nth-child(n+4) { grid-column: 1 / -1; }
+.cn-facts dt { color: var(--ow-color-on-surface-variant); font-size: 13px; }
+.cn-facts dd { margin: 4px 0 0; }
+.cn-facts ul { margin: 0; padding: 0; list-style: none; }
+.cn-facts li + li { margin-top: 8px; }
+.cn-facts li p { margin: 0; }
+.cn-facts code { font-size: 12px; color: var(--ow-color-on-surface-variant); }
+.cn-access-facts { margin: 0; }
+.cn-access-facts div { display: grid; grid-template-columns: 1fr 1fr; padding: 16px 24px; border-top: 1px solid var(--ow-color-outline-variant); }
+.cn-access-facts dd { margin: 0; }
+.ad-shell:has(.cn-audience) > :not(.ad-body), .ad-body:has(.cn-audience) > .ad-nav { display: none; }
+.ad-main:has(.cn-audience) { padding: 0; background: var(--ow-color-surface-container); }
+.cn-audience { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
+.cn-audience > header { display: flex; align-items: center; gap: 20px; padding: 12px 20px; font: 400 22px/28px var(--ow-font-family-display); }
+.cn-audience > header a { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ow-color-on-surface-variant); }
+.cn-audience form { max-width: 776px; margin: 24px auto; padding: 0 16px; overflow-wrap: anywhere; }
+.cn-audience h1 { text-align: center; margin-bottom: 32px; }
+.cn-audience-identity, .cn-audience-options { background: var(--ow-color-surface); border-radius: 12px; }
+.cn-audience-identity { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--ow-color-surface-hover); }
+.cn-audience-identity p { margin: 0; }
+.cn-audience-options { margin: 16px 0; padding: 24px; }
+.cn-audience-options fieldset { margin: 0; padding: 0; border: 0; }
+.cn-audience-options fieldset + fieldset { margin-top: 20px; }
+.cn-audience-options legend { margin-bottom: 12px; padding: 0; }
+.cn-radio, .cn-picks label { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 16px; line-height: 24px; }
+.cn-radio input { width: 20px; height: 20px; flex: none; }
+.cn-radio small { display: block; color: var(--ow-color-on-surface-variant); font-size: 14px; line-height: 20px; }
+.cn-picks { margin-inline-start: 36px; }
+.cn-picks label { font-size: 14px; }
+.cn-audience footer a { color: var(--ow-color-primary); text-decoration: none; }
+@media (max-width: 800px) {
+  .cn-detail-heading { flex-wrap: wrap; }
+  .cn-page-actions { width: 100%; justify-content: flex-start; }
+  .cn-facts { grid-template-columns: 1fr; }
+  .cn-audience-options { padding: 16px; }
+}

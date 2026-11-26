@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { ConnectorConnectionView, ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { ConnectorPage } from "./ConnectorPage";
 import { ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, Pencil, Plus, RotateCw, Trash2, Users } from "@open-workspace/client-core/ui/icons";
@@ -37,7 +39,15 @@ function Dialog({ title, action, onClose, onSubmit, disabled, children }: { titl
   </Modal>;
 }
 
-export default function AdminConnectors() {
+export default function AdminConnectors({ route }: AdminPageProps) {
+  if (route) {
+    const [id, page, from] = route.split("/");
+    return <ConnectorPage key={id} id={id} audience={page === "audience"} fromList={from === "list"}/>;
+  }
+  return <ConnectorList/>;
+}
+
+function ConnectorList() {
   const t = useT();
   const connectors = useLoaded(() => callCapability<ConnectorView[]>("automation.admin.connector.list", {}), []);
   const setting = useLoaded(async () => (await callCapability<Setting[]>("admin.setting.list", { scope: "organization" })).find((entry) => entry.key === PEOPLE_ADD), []);

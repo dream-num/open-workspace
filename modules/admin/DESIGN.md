@@ -49,7 +49,9 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Interface
 
-Follows the Google Admin console: the left navigation, the cards of the home page, the list and detail pages. To be measured when built.
+The Admin page contribution point is `AdminPage` in `platform/client-core/src/admin.ts`. Modules register their pages there. The shell in `modules/admin/client/Admin.tsx` selects the registered page and passes its route suffix to both the page and its optional `fullPage` function. For a full-page task the function supplies the title message id and the return route within the contribution. The shell renders its back link and title above the task, including on a direct visit. Connections uses this for Change audience and preserves whether the administrator came from the catalog or connector details.
+
+The organization and delegated consoles share the product bar and navigation layout. At the mobile form factor, the header opens the shared modal phone drawer. The drawer contains the links available to that administrator and the organization console groups them by section.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 

@@ -69,6 +69,10 @@ Needs: W5, WA1 of `modules/identity`.
 
 Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `apps/api/src/workspace-agent.test.ts`).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Resolve folder and shared-drive coverage against live placement (AGP-022).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

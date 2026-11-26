@@ -1,29 +1,26 @@
 import { legacyFiles } from "../testing/legacy-files.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { driveMigrations } from "../schema/drive.ts";
+import { removeTestDirectory } from "../testing/directory.ts";
+import { openTestDatabase } from "../testing/sqlite.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { openDatabase } from "./database.ts";
 import { sqliteFiles } from "./files.ts";
 
-const directories: string[] = [];
-after(() => { for (const directory of directories) rmSync(directory, { recursive: true, force: true }); });
-
 filesRepositoryContract("sqlite", () => {
-  const directory = mkdtempSync(join(tmpdir(), "workspace-files-"));
-  directories.push(directory);
-  const database = openDatabase(directory, workspaceMigrations);
+  const database = openTestDatabase("workspace-files-");
   database.exec("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return sqliteFiles(database);
 });
 
-test("sqlite: W15 registers legacy projects without changing files or content", async () => {
+test("sqlite: W15 registers legacy projects without changing files or content", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-drive-migration-"));
-  directories.push(directory);
+  context.after(() => removeTestDirectory(directory));
   const original = openDatabase(directory, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
   try {
     original.exec(legacyFiles);

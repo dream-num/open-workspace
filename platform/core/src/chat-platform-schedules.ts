@@ -1,6 +1,6 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
-import { instantSchema, zonedScheduleSchema, type Instant, type ZonedSchedule } from "./localization.ts";
+import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type Instant, type ZonedSchedule } from "./localization.ts";
 
 export interface PlatformSchedule {
   id: string;
@@ -13,9 +13,10 @@ export interface PlatformSchedule {
 const id = { type: "string", minLength: 1 };
 const object = (properties: Record<string, JsonSchema>) =>
   ({ type: "object" as const, additionalProperties: false, properties, required: Object.keys(properties) });
+const weekly = object({ start: localDateTimeSchema, timeZone: timeZoneSchema, dst: dstPolicySchema, recurrence: { const: "FREQ=WEEKLY" } });
 const fields = {
   installationId: id, conversation: id, kind: { const: "weekly_report" }, serviceAccount: id,
-  schedule: { allOf: [zonedScheduleSchema, { type: "object", required: ["recurrence"], properties: { recurrence: { const: "FREQ=WEEKLY" } } }] },
+  schedule: weekly,
 };
 export const platformScheduleSchema = object({ id, ...fields });
 
@@ -28,7 +29,8 @@ const key = object({ installationId: id, id });
 export const platformScheduleCapabilities = {
   add: { ...command, id: "identity.platform.schedule.add", effect: "write", idempotent: false,
     description: "Schedules a weekly report for an installation conversation under the organization's designated service account.",
-    input: object(fields), output: platformScheduleSchema },
+    input: object({ ...fields, schedule: { ...weekly, required: ["start", "recurrence"],
+      description: "Omit timeZone to use the organization's zone and dst to use the workspace automation policy." } }), output: platformScheduleSchema },
   list: { ...base, id: "identity.platform.schedule.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     description: "Lists scheduled work for the specified installation in the administrator's current organization.",
     input: object({ installationId: id }), output: { type: "array", items: platformScheduleSchema } },

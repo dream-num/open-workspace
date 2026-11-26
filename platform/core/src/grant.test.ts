@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  approvedGrantItem, grantActs, grantEnd, grantResourceKinds, isGrantAct, isGrantResourceKind, isStoredGrantResourceKind,
+  approvedGrantItem, grantActs, grantEnd, grantResourceKinds, isFixtureGrantResourceKind, isGrantAct, isGrantResourceKind, isStoredGrantResourceKind,
   validAuthorizationDetails, type AuthorizationDetail,
 } from "./grant.ts";
 
@@ -19,6 +19,20 @@ test("the shared vocabularies recognize exact grant words and the acts already d
   }
   assert.equal(isGrantAct("drive.file"), false);
   assert.equal(isGrantResourceKind("drive.file.read"), false);
+});
+
+test("the vocabulary distinguishes mail routes, workspace settings, module enablement and model spending", () => {
+  for (const kind of ["mail.server", "workspace.setting", "workspace.module", "models.use"]) {
+    assert.ok(isGrantResourceKind(kind), kind);
+    assert.ok(isStoredGrantResourceKind(kind), kind);
+  }
+  for (const act of ["change", "turn", "spend", "call_paid", "export"]) assert.ok(isGrantAct(act), act);
+});
+
+test("only test.fixture is marked as a fixture resource kind, and it is stored", () => {
+  assert.deepEqual(grantResourceKinds.filter(isFixtureGrantResourceKind), ["test.fixture"]);
+  assert.equal(isStoredGrantResourceKind("test.fixture"), true);
+  assert.equal(isFixtureGrantResourceKind("unknown"), false);
 });
 
 test("each grant vocabulary lists its words once", () => {

@@ -119,9 +119,11 @@ There are no personal access tokens: scripts sign in with a device code, as the 
 
 ### Mention task credentials
 
+When an agent first needs access, the mention author opens the consent link in the task view. The workspace names the app by its connector id and asks to read and reply in the thread and to read the files named in the mention. Approving the selected items returns the author to the task. Turning off or removing the connector, or holding its card for review, also stops credential use.
+
 For a mention task, the connector redeems its one-use reference at `POST /workspace-api/oauth/token`. Send a URL-encoded form with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the reference in `subject_token`, and `subject_token_type=https://github.com/dream-num/open-workspace#task-reference`. The reference lasts ten minutes. A second redemption, an expired reference or an ended task returns `invalid_grant`.
 
-The response contains a bearer, its lifetime in `expires_in` seconds, and the author's granted read and write scopes. The organization's administrator can set `identity.taskCredentialMaxSeconds` from 1 to 3600 for new bearers. A deployment can set its default with `WORKSPACE_IDENTITY_TASK_CREDENTIAL_MAX_SECONDS`. The default of 3600 seconds comes from the access token life in [decision 0056](../decisions/0056-service-accounts-and-consent.md).
+The response contains a bearer, its lifetime in `expires_in` seconds, and the issued scopes. An optional `scope` can narrow the author's granted `read` and `write` scopes. Asking for a scope the author did not grant returns `invalid_scope` and leaves the reference unspent. A connector that already redeemed the reference keeps using its first bearer when delivery of the same task is retried. The organization's administrator can set `identity.taskCredentialMaxSeconds` from 1 to 3600 for new bearers. A deployment can set its default with `WORKSPACE_IDENTITY_TASK_CREDENTIAL_MAX_SECONDS`. The default of 3600 seconds comes from the access token life in [decision 0056](../decisions/0056-service-accounts-and-consent.md).
 
 Identity checks the mention author, connector, organization, active task and standing grant whenever it authenticates the bearer. Completion, failure, cancellation and grant revocation end access before the stated expiry. General HTTP and MCP entry stays closed to task bearers pending the pipeline check that limits each call to the thread and files named in the task.
 

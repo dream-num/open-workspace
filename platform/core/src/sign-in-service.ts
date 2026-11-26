@@ -123,14 +123,14 @@ const common = { version: 1, module: "identity", execution: "inline", openWorld:
 export const ssoAppCapabilities = {
   list: {
     ...common, id: "identity.ssoapp.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: { act: "read", resource: "identity.ssoapp" },
+    acts: [{ act: "read", resource: "identity.ssoapp" }],
     description: "Lists the sign-in apps of the caller's organization for its administrators: the tools that sign the organization's members in with their workspace account over OpenID Connect, each with where it may return to, the details it may receive, whether it keeps a secret, its state, how many people allowed it and when it last signed someone in. Never a secret.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "object", required: ["apps", "issuer"], additionalProperties: false, properties: { apps: { type: "array", items: app }, issuer: { type: "string" } } },
   },
   create: {
     ...common, id: "identity.ssoapp.create", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
-    acts: { act: "create", resource: "identity.ssoapp", undo: "identity.ssoapp.remove" },
+    acts: [{ act: "create", resource: "identity.ssoapp", undo: "identity.ssoapp.remove" }],
     description: "Registers a tool of the company as a sign-in app of the caller's organization, so that it can sign the organization's members in with OpenID Connect. Answers the app with its client id and, for a confidential app, its client secret, shown only in this answer, and the issuer to configure in the tool. Only the organization's active members can sign in to it, and it receives only the details named here.",
     input: {
       type: "object", required: ["name", "redirectUris"], additionalProperties: false,
@@ -144,7 +144,7 @@ export const ssoAppCapabilities = {
   },
   update: {
     ...common, id: "identity.ssoapp.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
-    acts: { act: "edit", resource: "identity.ssoapp" },
+    acts: [{ act: "edit", resource: "identity.ssoapp" }],
     description: "Changes a sign-in app against the version it was read at: its name, home page, the addresses it may return to, the details it may receive, or disables and enables it. Narrowing the details holds at once for the user details endpoint; a disabled app signs nobody in and its tokens are refused. Answers the app.",
     input: {
       type: "object", required: ["id", "expectedVersion"], additionalProperties: false,
@@ -158,14 +158,14 @@ export const ssoAppCapabilities = {
   },
   rotate: {
     ...common, id: "identity.ssoapp.rotate", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
-    acts: { act: "rotate", resource: "identity.ssoapp" },
+    acts: [{ act: "rotate", resource: "identity.ssoapp" }],
     description: "Gives a confidential sign-in app a new client secret and ends the one it had at once: change it in the tool as you rotate. Answers the new secret, shown only here.",
     input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The app's client id." } } },
     output: issue,
   },
   remove: {
     ...common, id: "identity.ssoapp.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
-    acts: { act: "delete", resource: "identity.ssoapp" },
+    acts: [{ act: "delete", resource: "identity.ssoapp" }],
     description: "Removes a sign-in app from the organization: it signs nobody in again, its tokens stop working, and what people allowed it goes with it. Registering the tool again gives it a new client id.",
     input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The app's client id." } } },
     output: { type: "object", required: ["removed"], additionalProperties: false, properties: { removed: { type: "boolean" } } },
@@ -184,14 +184,14 @@ const deployment = {
 export const signingKeyCapabilities = {
   list: {
     ...deployment, id: "identity.signingkey.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: { act: "read", resource: "identity.signingkey" },
+    acts: [{ act: "read", resource: "identity.signingkey" }],
     description: "Lists the keys the workspace signs ID tokens with, for the deployment's administrators: each key's id, when it was made, from when it signs, when a newer one took over and which signs now. Never a private key.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "object", required: ["keys"], additionalProperties: false, properties: { keys: { type: "array", items: signingKey } } },
   },
   rotate: {
     ...deployment, id: "identity.signingkey.rotate", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: { act: "rotate", resource: "identity.signingkey" },
+    acts: [{ act: "rotate", resource: "identity.signingkey" }],
     description: "Makes a new key that signs ID tokens from now on, for the deployment's administrators. The previous keys stay published for the ID tokens they signed, unless withdraw is true, which takes them out of the published keys at once, for a key that may have leaked: tools then refuse what they signed. Answers the new key.",
     input: {
       type: "object", additionalProperties: false,

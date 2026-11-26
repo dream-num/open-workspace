@@ -117,14 +117,14 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string }>({
       ...command, id: ids.turnOn, idempotent: true, channels: ["http", "cli"], leftOut: personsOwn,
-      acts: [{ act: "enable", resource: "copilot.skill", undo: "copilot.skill.turnoff" }],
+      acts: [{ act: "enable", resource: "copilot.skill" }],
       description: "Turns one of the caller's skills on, or one of the organization's back on for them: their agent then uses it when they name it with @ in Copilot and when its line fits what they ask, and their flows' Ask steps may choose it. A skill shared with the caller cannot be turned on; copy it. Refused while the organization switched people's own skills off. Answers with the skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
     }, ({ id: skill }, call) => skills.turnOn(call, skill)),
 
     define<{ id: string }>({
-      ...command, id: ids.turnOff, acts: [{ act: "disable", resource: "copilot.skill", undo: "copilot.skill.turnon" }], idempotent: true,
+      ...command, id: ids.turnOff, acts: [{ act: "disable", resource: "copilot.skill" }], idempotent: true,
       description: "Turns one of the caller's skills off, or one of the organization's off for them alone: their agent no longer uses it, @ no longer offers it, and a flow's Ask step that chose it fails its checks. Answers with the skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
@@ -154,7 +154,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string }>({
       ...command, id: ids.publish, idempotent: true, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
-      acts: [{ act: "publish", resource: "copilot.skill", reaches: ["people"], undo: "copilot.skill.unpublish" }],
+      acts: [{ act: "publish", resource: "copilot.skill", reaches: ["people"] }],
       description: "Publishes a skill an administrator may read for everyone in the organization: its text at this moment becomes the organization's skill, offered to every member and on for them until they turn it off; publishing the same skill again replaces the text. Answers with the organization's skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The person's skill to publish." } } },
       output: skillViewSchema,

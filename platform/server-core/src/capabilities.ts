@@ -407,7 +407,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await options.authorize?.(context, definition, uses);
     } catch (error) {
       if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
-        throw new WorkspaceError("forbidden", "The resource owner or manager must grant this access.", { detail: { resolution: "ask_resource_owner" } });
+        throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_resource_owner" } });
       }
       throw error;
     }

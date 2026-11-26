@@ -2,7 +2,7 @@ import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Scope } from "@open-workspace/core/api";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
 import { admittedReach, approval, itemCeiling, missingGrant, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
@@ -391,9 +391,12 @@ export function createTasks(options: TaskOptions): Tasks {
       agentCheck = check;
     },
     async enqueue(kindId, input, caller, enqueueOptions = {}) {
-      const context = withinTask(caller);
       const kind = kinds.get(kindId);
       if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
+      // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
+      const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
+        && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
+      const context = systemEvent ? caller : withinTask(caller);
       const queue = queues.get(kind.queue)!;
       const at = now();
       const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;

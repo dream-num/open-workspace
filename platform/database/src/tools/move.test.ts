@@ -5,12 +5,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTestDirectory } from "../testing/directory.ts";
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
+import { postgresPlatformSchedules } from "../postgres/chat-platform-schedules.ts";
+import { sqlitePlatformSchedules } from "../sqlite/chat-platform-schedules.ts";
+import { postgresChatPlatforms } from "../postgres/chat-platforms.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
 import { postgresLanguagePacks } from "../postgres/language-packs.ts";
@@ -22,11 +25,14 @@ import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
-import { workspaceMigrations } from "../schema/index.ts";
+import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
+import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
+import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
+import { sqliteChatPlatforms } from "../sqlite/chat-platforms.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -43,10 +49,18 @@ import { moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
 
-let server: TestPostgres;
+const weeklySchedule = { id: "weekly", installationId: "active", conversation: "channel", serviceAccount: "sa", sourceId: "folder",
+  kind: "weekly_report", schedule: { start: "2026-11-01T09:00", timeZone: "Asia/Tokyo", recurrence: "FREQ=WEEKLY",
+    dst: { skipped: "skip", repeated: "earlier" } } } as const;
+
+let server: Promise<TestPostgres> | undefined;
+async function targetDatabase() {
+  server ??= startTestPostgres();
+  return (await server).database();
+}
+after(async () => { await (await server)?.stop(); });
+
 const directories: string[] = [];
-before(async () => { server = await startTestPostgres(); });
-after(async () => { await server?.stop(); });
 after(() => { for (const directory of directories) removeTestDirectory(directory); });
 
 async function seeded() {
@@ -106,6 +120,31 @@ async function seeded() {
   await config.put(change);
   await config.record(change);
   await config.putSecret("s", "sealed", 1, now);
+  const platforms = sqliteChatPlatforms(database);
+  const speaker = { platform: "slack", workspace: "team", user: "speaker" };
+  await platforms.createLink("default", speaker, "u-ada", now);
+  await platforms.useLink("default", speaker, now + 1);
+  await platforms.issueLinkAddress("a".repeat(64), { organization: "default", speaker, expiresAt: now + 600_000 });
+  const disabled = { id: "disabled", appName: "Example app", workspace: "default", platform: "slack", installation: "new-team", state: "off" as const, reason: "revoked" as const, revokedAt: now,
+    createdBy: "u-ada", createdAt: now, updatedAt: now };
+  await platforms.create(disabled);
+  const signingId = "00000000-0000-4000-8000-000000000002", tokenId = "00000000-0000-4000-8000-000000000003";
+  await config.putSecret(signingId, "sealed-signing-fixture", 1, now);
+  await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
+  await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
+    signingRef: "secret:" + signingId, tokenRef: "secret:" + tokenId });
+  await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
+  await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
+    mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
+      text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
+  const platformGrants = sqlitePlatformGrants(database);
+  await apps.putClient({ id: "active", name: "Example app", redirectUris: [], createdAt: now });
+  await apps.putGrant({ id: "platform-grant", workspace: "default", userId: "u-ada", clientId: "active", scopes: ["read", "write"], createdAt: now });
+  await platformGrants.bindAddress("a".repeat(64), "active");
+  await apps.putGrantItem({ id: "reply-item", grant: "platform-grant", acts: ["reply"], resource: { kind: "identity.app", id: "active" },
+    confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now });
+  await platformGrants.bindLink("default", speaker, "platform-grant", "reply-item");
+  await platformGrants.bindDelivery("active", "event", "reply-item");
   // A connection to a model provider with its key sealed, a model as its default, a use and one call of it.
   const models = sqliteModels(database);
   await models.putConnection({
@@ -187,24 +226,21 @@ async function seeded() {
   return { directory, now };
 }
 
-test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {
-  const { directory, now } = await seeded();
-  const url = await server.database();
-  const report = await moveToPostgres({ directory, url });
-  assert.deepEqual(report.tables, [
+function expectedTables() {
+  return [
     { table: "workspaces", rows: 1 }, { table: "files", rows: 6 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 2 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
-    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
+    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 3 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
-    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_grant_items", rows: 1 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
@@ -237,11 +273,60 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 0 },
-  ]);
+    { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
+    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
+    { table: "chat_platform_schedules", rows: 1 },
+  ];
+}
+
+test("sqlite: the source of a move contains the expected rows in each table", async context => {
+  const { directory, now } = await seeded();
+  const source = openDatabase(directory, workspaceMigrations);
+  context.after(() => source.close());
+  const counts = workspaceTables.map(table => {
+    const { rows } = source.prepare(`SELECT COUNT(*) AS rows FROM "${table}"`).get() as { rows: number };
+    return { table, rows };
+  });
+  assert.deepEqual(counts, expectedTables());
+  assert.deepEqual(await sqlitePlatformSchedules(source).get("default", "active", "weekly"), weeklySchedule);
+  const platforms = sqliteChatPlatforms(source);
+  const disabled = await platforms.installation("default", "disabled");
+  assert.equal(disabled?.appName, "Example app");
+  assert.equal(disabled.reason, "revoked");
+  assert.equal(disabled.revokedAt, now);
+  assert.equal((await platforms.installation("default", "active"))?.verifiedAt, now);
+});
+
+test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {
+  const { directory, now } = await seeded();
+  const url = await targetDatabase();
+  const report = await moveToPostgres({ directory, url });
+  assert.deepEqual(report.tables, expectedTables());
 
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  const schedules = postgresPlatformSchedules(target);
+  assert.deepEqual(await schedules.get("default", "active", "weekly"), weeklySchedule);
+  assert.deepEqual(await schedules.list("default", "active"), await sqlitePlatformSchedules(source).list("default", "active"));
+  assert.ok(await schedules.advance("default", "active", "weekly", "2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"));
+  const platforms = postgresChatPlatforms(target);
+  assert.deepEqual(await platforms.links("default"), await sqliteChatPlatforms(source).links("default"));
+  const hash = "a".repeat(64);
+  const address = await sqliteChatPlatforms(source).linkAddress("default", hash, now);
+  assert.ok(address);
+  assert.deepEqual(await platforms.linkAddress("default", hash, now), address);
+  const platformGrants = postgresPlatformGrants(target);
+  assert.equal(await platformGrants.addressInstallation("default", "a".repeat(64)), "active");
+  assert.equal((await platformGrants.deliveryItem("active", "event"))?.id, "reply-item");
+  assert.deepEqual(await platformGrants.linkedGrant("default", { platform: "slack", workspace: "team", user: "speaker" }, "active"), { account: "u-ada", grant: "platform-grant", item: "reply-item" });
+  assert.ok(await platforms.takeLinkAddress("default", address.speaker, hash, now));
+  assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
+  assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));
+  const delivery = await sqliteChatPlatforms(source).delivery("active", "event");
+  assert.ok(delivery);
+  assert.deepEqual(await platforms.delivery("active", "event"), delivery);
+  assert.equal(await platforms.claim(delivery), false);
   const knowledge = postgresKnowledge(target);
   const place = { workspace: "default", type: "drive.file", id: "folder" };
   assert.deepEqual(await knowledge.passage("default", "sheet-cell"), await sqliteKnowledge(source).passage("default", "sheet-cell"));
@@ -319,7 +404,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {
   const { directory } = await seeded();
-  const url = await server.database();
+  const url = await targetDatabase();
   await moveToPostgres({ directory, url });
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
 });
@@ -329,7 +414,7 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
   const sdk = new Database(join(directory, "collaboration.sqlite"));
   sdk.exec("CREATE TABLE collaboration_units (unit_id TEXT PRIMARY KEY); INSERT INTO collaboration_units VALUES ('doc')");
   sdk.close();
-  const url = await server.database();
+  const url = await targetDatabase();
   await assert.rejects(moveToPostgres({ directory, url }), /keeps 1 collaborative document here, which this command cannot move yet/);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(() => target.close());
@@ -339,5 +424,5 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
 test("a data directory without a workspace says so", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
   context.after(() => removeTestDirectory(directory));
-  await assert.rejects(moveToPostgres({ directory, url: await server.database() }), /There is no workspace.sqlite/);
+  await assert.rejects(moveToPostgres({ directory, url: await targetDatabase() }), /There is no workspace.sqlite/);
 });

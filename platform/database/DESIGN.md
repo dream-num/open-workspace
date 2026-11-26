@@ -56,6 +56,12 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 - **The lowest PostgreSQL is 15.** The SDK's adapters need 13; 13 and 14 are past the PostgreSQL project's support. CI runs the tests and the end-to-end suite on 15, and the tests on a developer's machine start 18.
 - **The SDK's tables are not copied by the moving command.** Today they hold the records of Office conversions, which are made again. Collaborative documents (W8) would need the SDK's own export; until then a source that holds any stops the move with that reason.
 
+## Chat platform installations and links (AP8)
+
+Migration 240 gives each platform and external installation id one address. A delivery's primary key combines the local installation id and the platform delivery id. One conflict-checked insert claims it. The outbox joins that transaction. Removing an installation cascades to its deliveries.
+
+Migration 241 stores the installation's app name, first verified request time, revocation reason and revocation time. It stores one link per organization, platform, speaker team and speaker user. An active link cannot be reassigned. Revocation permits a later confirmation to create a new link. The address table stores a SHA-256 token digest with its organization, speaker and expiry. The existing account recovery links identify a workspace user or email and cannot bind an outside speaker. Preview reads the address. Confirmation takes it conditionally and creates the link inside the same identity transaction. Both tables move with the installation.
+
 ## Open
 
 - On Windows with Node 24.14.1 and `libsql` 0.5.29, preparing even one statement keeps the database file locked after `close()`. With WAL enabled, the `-wal` and `-shm` files are held too. The four Univer 1.6.0 SQLite adapters (core, history, comments and files) each also keep their own file locked after `await adapter.dispose()`, even when opened and disposed in isolation. A closed server can therefore leave both `workspace.sqlite` and `collaboration.sqlite` held until the process exits. Tests close the resources they own and defer removal of a locked directory on Windows. Run these eight lines with Node on Windows to reproduce the driver lock. Omitting the `prepare` call makes the unlink succeed.

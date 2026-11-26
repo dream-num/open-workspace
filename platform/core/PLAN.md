@@ -38,6 +38,14 @@ Calls, scoped grants, artifact resources and their state machines are available 
 
 The public `@open-workspace/core/voice` entry defines session requests, the `open-workspace.voice.v1` WebSocket subprotocol and whole-recording requests. It also contains the segment-joining and cursor-insertion rules for Latin and CJK text. Protocol tests live beside the source. See the [voice design](../../docs/design/voice-input.md) for the frame sequence and [V1](https://github.com/dream-num/open-workspace/issues/36) for qualification.
 
+## AP8.1 Outside chat platforms
+
+The [contract](src/chat-platform.ts) separates signature verification, reading a delivery and building requests for a sender (AGP-089). Mentions carry the installation for the delivery claim and the speaker's own platform team for account linking. Ignored deliveries carry fixed codes for logs and counters. The caller supplies the task state and the text to display. Each connector runs the [server-core contract tests](../server-core/src/testing/chat-platform.ts) against its own fixture. [Slack](../../connectors/slack/README.md) runs them first.
+
+## AP8.2 Chat platform installations
+
+- [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.
+
 ## AP1: Grants bound to acts and resources
 
 - [x] Step 1. Publish grant item and request schemas and calculate grant durations (AGP-020, AGP-023, AGP-032).

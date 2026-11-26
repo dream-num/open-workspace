@@ -59,6 +59,20 @@ Proves: CL-05 (the database's share: transactions of two releases on one store n
 
 Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), the load test of CAT-27 on its reference deployment, and locks finer than an organization if it asks for them ([DESIGN](DESIGN.md#open)).
 
+## AP8.2 Chat platform installations
+
+- [x] The SQLite and PostgreSQL drivers run the same chat platform repository contract for duplicate claims, rollback, organization-scoped expiry and removal.
+
+## AP8.4 Chat grants, schedules and runs
+
+| Id | Stream | Use |
+| --- | --- | --- |
+| 242 | A | Installation client, requested items and any link-to-grant references absent from AP1. AP1 retains the parent grants, items, durations and revocations. |
+| 243 | C | Installation schedules and their service accounts. |
+| 244 | B | Reserved only. Ask the lead before allocating a run table. Use existing tasks and delivery storage meanwhile. |
+
+A and C add their migrations and table copy order in `src/schema/chat-platform-grants.ts` and `src/schema/chat-platform-schedules.ts`, respectively. Both lists feed the migration runner and the database mover. If B needs 244, agree its tables and copy order in that review.
+
 ## AP1: Grants bound to acts and resources
 
 - [x] Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023).

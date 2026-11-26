@@ -173,6 +173,18 @@ export interface AppsOptions {
   endSession(request: IncomingMessage): Promise<string>;
 }
 
+/** The person's grant to the app in their organization, made or widened to `scopes`. */
+export async function grantTo(store: AppsRepository, user: string, workspace: string, client: string, scopes: string[], now: number) {
+  const known = await store.grantOf(workspace, user, client);
+  const kept = known && !known.revokedAt ? known.scopes : [];
+  const grant: AppGrant = {
+    id: known?.id ?? randomUUID(), workspace, userId: user, clientId: client,
+    scopes: grantOrder.filter((scope) => kept.includes(scope) || scopes.includes(scope)), createdAt: known && !known.revokedAt ? known.createdAt : now,
+  };
+  await store.putGrant(grant);
+  return grant;
+}
+
 export function appsServer(options: AppsOptions) {
   const { page, repository, accounts, memberships, configuration } = options;
   const issuer = page.origin;
@@ -280,18 +292,6 @@ export function appsServer(options: AppsOptions) {
       access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" "),
       organization_id: grant.workspace, ...(organization ? { organization_name: organization.name } : {}),
     };
-  }
-
-  /** The person's grant to the app in their organization, made or widened to `scopes`. */
-  async function grantTo(store: AppsRepository, holder: SessionHolder, workspace: { id: string }, client: AppClient, scopes: string[], now: number) {
-    const known = await store.grantOf(workspace.id, holder.user.id, client.id);
-    const kept = known && !known.revokedAt ? known.scopes : [];
-    const grant: AppGrant = {
-      id: known?.id ?? randomUUID(), workspace: workspace.id, userId: holder.user.id, clientId: client.id,
-      scopes: grantOrder.filter((scope) => kept.includes(scope) || scopes.includes(scope)), createdAt: known && !known.revokedAt ? known.createdAt : now,
-    };
-    await store.putGrant(grant);
-    return grant;
   }
 
   /**
@@ -703,7 +703,7 @@ export function appsServer(options: AppsOptions) {
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
           actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["write"], channel: "page", requestId: request.id };
         const result = await repository.atomically(async store => {
-          const grant = await grantTo(store, found.holder, found.workspace, found.client, found.scopes, now);
+          const grant = await grantTo(store, found.holder.user.id, found.workspace.id, found.client.id, found.scopes, now);
           await recordGrants(store, options.events, context, grant.id, items, now);
           if (device) {
             if (!await store.moveCode(device.id, "pending", "approved", grant.id)) throw new OAuthError("invalid_request", "That code was answered already.", 409);

@@ -39,9 +39,15 @@ import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repos
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
+import { accountModules } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
+import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
+import { PLATFORM_SCHEDULE_REPOSITORY } from "@open-workspace/identity-server/chat-platform-schedules-repository";
+import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
+import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
+import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
@@ -138,7 +144,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * The release this machine runs, `version` unless given, as the tests of upgrades give one (N7); the log, which
    * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
    */
-  machine: { bus?: Bus; version?: string; log?: Logger } = {}): Promise<WorkspaceServer> {
+  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -203,9 +209,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const setup = config.auth === "local"
     ? await installationSignIn(config, database.accounts, installation)
       .catch(async (error: unknown) => { await closeData(); throw error; }) : undefined;
-  const accounts = setup ? accountModule(setup.sessions) : standardAccounts;
+  const accounts = accountModules(setup?.sessions);
   const hasAccounts = config.auth !== "local" || Boolean(setup);
-  const all = [...available, accounts];
+  const all = [...available, ...accounts];
   const wrong = manifestProblems(all);
   if (wrong.length) {
     await closeData();
@@ -308,7 +314,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
-  for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  for (const module of [...loaded, ...(hasAccounts ? accounts : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   events.declare("workspace", [...taskEvents, ...Object.values(operationsEvents), ...clusterEvents]);
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
@@ -382,6 +388,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context, signal }) =>
       registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
+  const platforms = chatPlatforms();
+  let outside = machine.outsideTransport ?? sendPublic;
+  if (config.testing) {
+    const { browserChatPlatform, chatFixtureTransport } = await import("./chat-platform-fixture.ts");
+    platforms.register(browserChatPlatform);
+    outside = chatFixtureTransport(outside);
+  }
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
@@ -391,8 +404,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
+    .bind(OUTSIDE_TRANSPORT, outside)
+    .bind(CHAT_PLATFORMS, platforms)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
+    .bind(PLATFORM_GRANT_REPOSITORY, database.platformGrants)
+    .bind(PLATFORM_SCHEDULE_REPOSITORY, database.platformSchedules)
+    .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
@@ -436,7 +454,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
     if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
-  } else loaded.push(accounts);
+  } else loaded.push(...accounts);
 
   const app = fastify({
     // A request keeps the id a proxy in front of the server gave it, so that one id follows it through every log and
@@ -575,7 +593,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
-      return [...available, ...(hasAccounts ? [accounts] : [])].map(({ manifest }) => ({
+      return [...available, ...(hasAccounts ? accounts : [])].map(({ manifest }) => ({
         id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
@@ -732,6 +750,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
+        await purgeChatDeliveries(database.chatPlatforms, configuration, now);
       },
     });
   startWork = () => { if (!worker && config.worker !== "off") worker = runWorker(); };

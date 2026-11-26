@@ -85,6 +85,48 @@ Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).
 
 Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`apps/api/src/workspace-agent.test.ts`).
 
+## AP8.2 Chat platform installations
+
+- [x] The HTTP and MCP tests exercise administrator setup, secret rotation and removal. Signed Slack fixtures exercise AGP-AT-09 through HTTP on both database implementations.
+
+## AP8.3 Sending
+
+- [x] Identify the bot at setup and send connector requests through the guarded transport. Retry rate limits in the worker and tell administrators when revocation disables their installation. The [sending tests](../../apps/api/src/chat-platform-sending.test.ts) cover AGP-089 and the credential setup in AGP-091.
+
+## AP8.3 Chat platform setup (AGP-091)
+
+- [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
+- [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
+- [ ] Verify both setup viewports on the shared Playwright servers with Chrome.
+
+## AP8.3 Linking a speaker
+
+- [x] Bind a one-use address to an unlinked speaker, take confirmation from the signed-in session, and expose personal list and removal and administrator listing over HTTP and MCP (AGP-060).
+- [x] Resolve two speakers in one conversation independently, record use, and stop hand-over after revocation (first half of AGP-AT-03).
+- [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
+### Not done
+
+- [ ] Run sign-in and consent in Chrome at both viewports.
+
+## AP8.4 Speaker grants and personal agent runs (AGP-060, AGP-090)
+
+- [x] Offer reply on the installation, with the speaker's chosen duration. Unlinking revokes its grant. A missing or unusable grant prompts the speaker privately (AGP-AT-09).
+- [x] Exercise two speakers in one thread, their own task histories and file links opened under each reader's access (AGP-AT-03). Reusable grants cover localized states, edits and answers. Missing models produce a private notice and failures use fixed text.
+
+### Not done
+
+- [ ] Replace the link page's temporary row and primary button with the client-core exports from [AP1 #453](https://github.com/dream-num/open-workspace/issues/453).
+- [ ] Pass the single-use delivery test once [AP2 #459](https://github.com/dream-num/open-workspace/issues/459) passes the root receipt to child send tasks.
+- [ ] Stream B adds the signed-in Identity task page and the waiting link. [Task page decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
+
+## AP8.4 Scheduled team work (AGP-012, AGP-061)
+
+- [x] Add, list and remove weekly conversation schedules over HTTP and administrative MCP, scoped to the installation's organization.
+- [x] Resolve the designated service account at execution. Exercise local time and daylight-saving transitions, removal, inactive installations and refusal of a personal principal.
+- [x] Audit a refused Drive read under the service account and send a localized notice. Retrying the report after the notice was queued preserves the refusal and queues no second notice.
+- [x] Store the named folder or shared drive in migration 243. Test the completed local week, distinct additions and edits, the ten newest names, ordinary workspace URLs, overflow and quiet weeks in English and Chinese.
+- [ ] Pass the [scheduled folder, shared drive, quiet week and source-refusal scenarios](../../apps/api/src/chat-platform-schedules.test.ts). AP2 currently refuses the delegated listing before Drive can evaluate the source.
+
 ## AP1: Grants bound to acts and resources
 
 - [x] Step 1. Store resource-bound grant items and their duration policy. Let people list, narrow or revoke items independently and publish the changes (AGP-020, AGP-021, AGP-023, AGP-032).

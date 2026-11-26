@@ -13,4 +13,5 @@ export const identityPages: AdminPage[] = [
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },
+  { id: "identity.platforms", section: "apps", name: "Chat platforms", messages: "identity", order: 21, Page: lazy(() => import("./ChatPlatforms")) },
 ];

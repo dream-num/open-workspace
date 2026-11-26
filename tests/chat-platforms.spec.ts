@@ -1,0 +1,125 @@
+import { createHmac, randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { attachChatScreen, chatViewports } from "./support/chat-platforms";
+
+for (const viewport of chatViewports) {
+  test(`AGP-091: set up and remove a chat platform at ${viewport.width}x${viewport.height}`, async ({ browser }, info) => {
+    test.setTimeout(120_000);
+    const pages = await prepareAccounts(browser);
+    const [page] = pages;
+    try {
+      await page.setViewportSize(viewport);
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: PAGE });
+      const stamp = randomUUID();
+      const organization = (name: string) => call<{ id: string }>(page, "organization.organization.create", { name: name + " " + stamp });
+      const first = await organization("Setup"), second = await organization("Other");
+      await workIn(page, first.id);
+      const secret = "test-only-signing-value", token = "test-only-bot-value";
+      const containsCredential = (value: string) => value.includes(secret) || value.includes(token);
+      let disclosed = false;
+      page.on("console", message => { disclosed ||= containsCredential(message.text()); });
+      page.on("pageerror", error => { disclosed ||= containsCredential(error.message); });
+      await page.route("**/workspace-api/capabilities/identity.platform.**", async route => {
+        const response = await route.fetch();
+        disclosed ||= containsCredential(await response.text());
+        await route.fulfill({ response });
+      });
+      await visit(page, "#/admin");
+      await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+      const main = page.getByRole("main");
+      async function expectSetupState(label: string) {
+        const line = main.getByRole("status").filter({ hasText: label });
+        await expect(line).toBeVisible();
+        // Form and copy actions can scroll the Admin pane. Check what fits from the top.
+        await main.evaluate(pane => { pane.scrollTop = 0; });
+        if (viewport.width === 1440) await expect(line).toBeInViewport({ ratio: 1 });
+      }
+      await expect(main.getByRole("heading", { name: "test-chat" })).toBeVisible();
+      const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "test-chat", exact: true }) });
+      for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Links in replies", true], ["Automatic bot identification", true]] as const) {
+        await expect(platform.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd"))
+          .toHaveText(supported ? "Supported" : "Not supported");
+      }
+      await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
+      await attachChatScreen(page, info, "Chat platforms");
+      await platform.getByRole("link", { name: "Set up" }).click();
+      const team = "team-" + stamp.slice(0, 8);
+      await main.getByLabel("App name").fill("Example chat app");
+      await main.getByLabel("Platform installation ID").fill(team);
+      await main.getByRole("button", { name: "Generate configuration" }).click();
+      const address = api("chat-platforms/test-chat/" + team + "/events");
+      await expect(main.getByLabel("Request address", { exact: true })).toHaveText(address);
+      await main.getByRole("button", { name: "Copy App manifest" }).click();
+      await expect(main.getByText("Copied", { exact: true })).toHaveCount(1);
+      expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({ appName: "Example chat app", requestUrl: address });
+      await main.getByRole("button", { name: "Copy Request address" }).click();
+      await expect(main.getByText("Copied", { exact: true })).toHaveCount(2);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
+      const signing = main.getByLabel("Signing secret", { exact: true }), bot = main.getByLabel("Bot token", { exact: true });
+      await expect(signing).toHaveAttribute("type", "password");
+      await expect(bot).toHaveAttribute("type", "password");
+      await expectSetupState("Waiting for the secrets");
+      await attachChatScreen(page, info, "Waiting for the secrets");
+      await signing.fill(secret);
+      await bot.fill(token);
+      await expect(main.getByLabel("Bot user ID", { exact: true })).toHaveCount(0);
+      await expect(main.getByRole("button", { name: "Activate", exact: true })).toHaveCount(0);
+      await main.getByRole("button", { name: "Save credentials" }).click();
+      await expect(main.getByText("Set", { exact: true })).toHaveCount(2);
+      expect(await signing.inputValue() === "").toBe(true);
+      expect(await bot.inputValue() === "").toBe(true);
+      await expectSetupState("Waiting for the platform's first request");
+      await expect(main.getByText("Bot user ID: test-bot")).toBeVisible();
+      await attachChatScreen(page, info, "Waiting for the first request");
+      const data = JSON.stringify({ type: "url_verification", challenge: "test-challenge" });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac("sha256", secret).update(`v0:${timestamp}:${data}`).digest("hex");
+      const answer = await page.request.post(address, { data, headers: { "content-type": "application/json",
+        "x-slack-request-timestamp": timestamp, "x-slack-signature": "v0=" + signature } });
+      expect(answer.status()).toBe(200);
+      expect(await answer.json()).toEqual({ challenge: "test-challenge" });
+      await main.getByRole("button", { name: "Refresh status" }).click();
+      await expect(main.getByText("Receiving", { exact: true })).toBeVisible();
+      await attachChatScreen(page, info, "Receiving");
+      expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(containsCredential(await page.content())).toBe(false);
+
+      await workIn(page, second.id);
+      await page.reload();
+      await expect(main.getByText("This installation or platform is unavailable.")).toBeVisible();
+      await main.getByRole("link", { name: "Chat platforms" }).click();
+      await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
+      await workIn(page, first.id);
+      await page.reload();
+      const row = main.getByRole("row").filter({ has: page.getByRole("link", { name: team }) });
+      await expect(row).toContainText("Receiving");
+      await row.getByRole("link").click();
+      await expect(main.getByLabel("Request address", { exact: true })).toHaveText(address);
+      await expect(main.getByLabel("App manifest", { exact: true })).toContainText("Example chat app");
+      await expect(main.getByText("Set", { exact: true })).toHaveCount(2);
+      expect(await signing.inputValue() === "").toBe(true);
+      expect(await bot.inputValue() === "").toBe(true);
+      await main.getByRole("button", { name: "Turn off" }).click();
+      await expect(main.getByText("Off", { exact: true })).toBeVisible();
+      await main.getByRole("button", { name: "Turn on" }).click();
+      await expect(main.getByText("Receiving", { exact: true })).toBeVisible();
+      await bot.fill("test-revoked");
+      await main.getByRole("button", { name: "Save credentials" }).click();
+      await expect(main.getByText("Off", { exact: true })).toBeVisible();
+      await expect(main.getByText(/Bot token revoked at .+/)).toBeVisible();
+      await expect(main.getByRole("button", { name: "Turn on" })).toBeDisabled();
+      await attachChatScreen(page, info, "Off after revocation");
+      await main.getByRole("button", { name: "Remove" }).click();
+      const dialog = page.getByRole("dialog", { name: `Remove ${team}?` });
+      await expect(dialog).toBeVisible();
+      await attachChatScreen(page, info, "Remove installation");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(main.getByRole("heading", { name: team })).toBeVisible();
+      await main.getByRole("button", { name: "Remove" }).click();
+      await dialog.getByRole("button", { name: "Remove" }).click();
+      await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
+      expect(disclosed, "a credential appeared in a response or browser output").toBe(false);
+    } finally { await closeAccounts(pages); }
+  });
+}

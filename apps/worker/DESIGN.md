@@ -22,6 +22,10 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 
 - A clean stop (N5): `Worker.drain` stops handing on events and taking tasks, waits for those in hand up to `WORKSPACE_DRAIN_SECONDS`, then gives back the leases of the rest (`releaseHeld` with its own lease owner) and stops them as if their leases were lost.
 
+## Chat platform installations (AP8.2)
+
+The existing hourly purge asks identity which organizations have stored deliveries and applies each organization's current retention period to its received timestamps.
+
 ## Open
 
 - When the database as a queue stops being enough

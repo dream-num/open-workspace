@@ -65,7 +65,9 @@ for (const engine of engines) {
       const { call, capability, person, organization, database, app, approval, token } = server;
       await organization("acme", "Acme");
       const ada = await person("ada", "member");
-      await database.organization.putMember("acme", "ada", "member", "active", "test", Date.now());
+      const firstMembership = await database.organization.member("default", "ada");
+      assert.ok(firstMembership);
+      await database.organization.putMember("acme", "ada", "member", "active", "test", firstMembership.joinedAt + 1);
       await organization("elsewhere", "Elsewhere");
       const work = async (id: string) => assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: id }, ada)).status, 200);
 

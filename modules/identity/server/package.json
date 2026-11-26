@@ -7,8 +7,13 @@
   "exports": {
     ".": "./index.ts",
     "./repository": "./repository.ts",
+    "./chat-platform-grants-repository": "./chat-platform-grants-repository.ts",
+    "./chat-platform-schedules-repository": "./chat-platform-schedules-repository.ts",
+    "./chat-platform-schedules-testing": "./chat-platform-schedules-testing.ts",
+    "./chat-platform-repository": "./chat-platform-repository.ts",
     "./apps-repository": "./apps-repository.ts",
     "./testing": "./testing.ts",
+    "./chat-platform-testing": "./chat-platform-testing.ts",
     "./own-accounts": "./own-accounts.ts",
     "./authenticator": "./authenticator.ts",
     "./totp": "./totp.ts",
@@ -16,6 +21,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   }
 }

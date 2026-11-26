@@ -97,6 +97,12 @@ For single-use items the queue keeps the root task ID in the private actor recor
 - The journal (`operations/journal.ts`) listens to committed events (`Events.listen`) and to the audit log's records, through a store the server wraps; an event `isRevocation` names becomes an entry, and the audit record of the same request another, whichever comes first. One writer appends, numbering from the target's last entry (read back from a directory or a bucket, or from `journal.syslog.json` beside the data for syslog). A write that fails is reported and tried again with the next entry, so the numbers stay without a gap.
 - A restored server (`operations/restore.ts`) reads the last restore at start. Held, `heldIdentity` lets only principals with the `admin` scope through, the registry's `gate` refuses every command but the release, and the server does not start its worker until the release; other processes look again every 15 seconds.
 
+## Chat platform installations (AP8.2)
+
+The API binds one `CHAT_PLATFORMS` registry per server. Each installed connector registers its id, support flags, connector factory and a reader for the signed destination. Identity selects a connector at request time using that registry.
+
+The API binds `OUTSIDE_TRANSPORT` to the webhook sender's guarded HTTPS connection for identity. It makes one request to a public address, limits each body to 64 KiB, and returns the status, response body and optional `retryAfterMs`. A redirect returns its status to the caller.
+
 ## Open
 
 - Service accounts have no delegation items or historical ACL snapshot. Their workers can repeat the resource and action pairs admitted at enqueue. Broader work would need a way to evaluate the account's ACLs as of enqueue time.

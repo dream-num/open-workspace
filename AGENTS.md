@@ -32,7 +32,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, U2, W10, G3, G5, PE1 |
 | [`platform/intl`](platform/intl/README.md) | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, for both sides | G1, G3, G4, G5 |
 | [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1, N6, EN3 |
-| [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9, EN1, EN2 |
+| [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, sign-in, sessions and program tokens. Manages chat platform installations, bot credentials and outbound delivery, with setup in Admin | W4, W9, EN1, EN2, AP8 |
 | [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles; the directory every app finds people in | W4, W16, PE1 |
 | [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8, EN1, EN2 |
 | [`modules/localization`](modules/localization/README.md) | Which language, format region and time zone apply and why; language packs, their overrides and publishing | G2, G3 |
@@ -55,6 +55,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
 | [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | N1, W11 |
 | [`connectors/nextcloud`](connectors/nextcloud/README.md) | Nextcloud as a source of files and as a host that opens the editor | W11 |
+| [`connectors/slack`](connectors/slack/README.md) | Signed Slack mentions, request builders for thread replies and task progress, and the Slack app manifest | AP8 |
 | [`apps/web`](apps/web/README.md) | The default client: one composition of client packages | W1, W10 |
 | [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |

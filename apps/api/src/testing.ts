@@ -44,7 +44,9 @@ export async function accountsServer(context: TestContext, variables: Record<str
       WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
       WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
     });
-    server = await compose(config, available, undefined, machine);
+    server = await compose(config, available, undefined, {
+      outsideTransport: async () => { throw new Error("No outside transport was provided for this test."); }, ...machine,
+    });
     context.after(() => server.close());
     database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
       directory: config.data, url: config.databaseUrl,
@@ -60,13 +62,14 @@ export async function accountsServer(context: TestContext, variables: Record<str
     await database.organization.putMember(workspace, id, role, "active", "test", now);
     const token = randomBytes(16).toString("hex");
     await database.accounts.putSession(hash(token), id, now, now + sessionDurationMs);
-    return { cookie: `ow_session=${token}`, origin: PAGE };
+    const page = new URL(config.url!);
+    return { cookie: `${page.protocol === "https:" ? "__Host-ow_session" : "ow_session"}=${token}`, origin: page.origin };
   }
   async function organization(id: string, name: string) {
     await database.organization.putOrganization({ id, name, joinPolicy: "invitation", createdAt: Date.now(), createdBy: "test" });
   }
   const call = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object | string, headers: Headers = {}) => {
-    const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
+    const response = await server.app.inject({ method, url, payload, headers: { host: new URL(config.url!).host, ...headers } });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
   };
   const form = (values: Record<string, string>) => new URLSearchParams(values).toString();

@@ -74,11 +74,14 @@ export const grantCreated = event("identity.grant.item.created", "A person appro
 export const grantRevoked = event("identity.grant.item.revoked", "A resource-bound grant item was revoked for an application.");
 export async function recordGrants(store: AppsRepository, events: Events | undefined, context: ExecutionContext, grant: string,
   items: ReturnType<typeof approvedItems>, now: number) {
+  const recorded: string[] = [];
   for (const { detail, duration } of items) {
     const item = approvedGrantItem(detail, duration, { id: randomUUID(), grant, grantedBy: context.actor.id }, () => now);
     await store.putGrantItem(item, duration === "once");
     await events?.publish(context, grantCreated.type, { grant, item: item.id }, { subject: item.id });
+    recorded.push(item.id);
   }
+  return recorded;
 }
 
 export const grantNarrowed = event("identity.grant.item.narrowed", "A person narrowed the actions, duration or confirmation of a grant item.");

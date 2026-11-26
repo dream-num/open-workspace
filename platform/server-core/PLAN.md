@@ -125,6 +125,10 @@ Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab`
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.
 
+## AP8.2 Chat platform installations
+
+- [x] The API binds the registry before modules start. Slack registers through its package entry and the installation tests discover it through the capability catalog.
+
 ## AP1: Grants bound to acts and resources
 
 - [x] Step 1. Expose grant item coverage through `AUTHORIZATION` (AGP-022).

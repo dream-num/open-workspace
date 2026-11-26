@@ -1,3 +1,4 @@
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
@@ -6,11 +7,29 @@ import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/aud
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { chatPlatformEvents, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
+import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { chatPlatformSender } from "./chat-platform-sender.ts";
+import { TIME } from "@open-workspace/server-core/time";
+import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
+import { installationCapabilities } from "./chat-platform-installations.ts";
+import { CHAT_PRIVATE_SEND, linkCapabilities, type SendPrivate } from "./chat-platform-links.ts";
+import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
+export { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
+import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
+import { platformReplyGrants } from "./chat-platform-deliveries.ts";
+import { platformGrantServices, registerPlatformGrants } from "./chat-platform-grants.ts";
+import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
+import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
+import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
@@ -68,6 +87,9 @@ export const sessionSettings: ConfigDefinition[] = [{
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
+import { chatPlatformNotices } from "./chat-platform-notices.ts";
+export { queuePlatformRequest } from "./chat-platform-sender.ts";
+
 const planned = ["password", "oauth2", "saml"];
 /** Where a provider posts its logout tokens: beside the address it sends people back to. */
 export const backChannelLogout = (method: string) => `${routes.signIn(method)}/back-channel-logout`;
@@ -93,15 +115,16 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
-      configuration: [...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const catalog = services.find(CAPABILITIES);
       const apps = services.find(APPS_REPOSITORY);
-      if (apps && catalog) catalog.registerGrantStore(grantStore(apps));
+      const repository = services.find(CHAT_PLATFORM_REPOSITORY);
+      if (apps && catalog) catalog.registerGrantStore(platformReplyGrants(grantStore(apps), repository));
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
@@ -112,12 +135,55 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
       services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
-      return signIn.serve(context);
+      const running = signIn.serve(context);
+      const platforms = services.find(CHAT_PLATFORMS);
+      const secrets = services.find(SECRETS);
+      const events = services.find(EVENTS);
+      const transport = services.find(OUTSIDE_TRANSPORT);
+      const tasks = services.find(TASKS);
+      const audit = services.find(AUDIT_LOG);
+      if (repository && platforms && secrets && events && transport && tasks && audit) {
+        const time = services.find(TIME);
+        const chat = { repository, platforms, secrets, events, apps, configuration: services.find(CONFIGURATION), identity: signIn.identity,
+          accounts: services.get(ACCOUNTS_REPOSITORY), grants: services.find(PLATFORM_GRANT_REPOSITORY), now: time ? () => Date.parse(time.now()) : Date.now };
+        const sender = chatPlatformSender(chat, transport, tasks, audit);
+        const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {
+          await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
+        };
+        services.provide(CHAT_PRIVATE_SEND, sendPrivate);
+        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION));
+        const page = installation?.origin ?? context.config.url;
+        if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];
+      } else {
+        services.provide(CHAT_PRIVATE_SEND, async () => { throw new WorkspaceError("not_configured", "Chat platform sending is unavailable."); });
+      }
+      return running;
     },
   };
 }
 
 export const identity = accountModule();
+
+// Copilot consumes Identity. Start the platform's consumers after any optional run provider.
+const platformWork: ServerModule = {
+  manifest: {
+    id: "identityplatformwork", version: "0.1.0", platform: 1, essential: true, requires: [IDENTITY],
+    optional: [CHAT_PLATFORM_REPOSITORY, CHAT_PLATFORMS, CHAT_PRIVATE_SEND, ACCOUNTS_REPOSITORY, EVENTS, TASKS, CAPABILITIES, TIME,
+      ...platformGrantServices, ...platformAgentRunServices, ...platformScheduleServices],
+  },
+  async start(context, services) {
+    const running: RunningModule = {};
+    await registerPlatformGrants(context, services, running);
+    await registerPlatformAgentRuns(context, services, running);
+    await registerPlatformSchedules(context, services, running);
+    return running;
+  },
+};
+
+export function accountModules(installation?: InstallationSessions): ServerModule[] {
+  return [installation ? accountModule(installation) : identity, chatPlatformNotices, platformWork];
+}
 
 /** Where no browser can be kept: none stands, so protected content reaches nobody. */
 const noBrowsers: BrowserKeys = {
@@ -148,7 +214,7 @@ const everyoneInFirst: Memberships = {
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
   extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
+  { identity: Identity; sessionCookie: string; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -486,5 +552,5 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
+  return { identity, sessionCookie, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

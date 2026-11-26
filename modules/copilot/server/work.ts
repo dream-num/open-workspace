@@ -120,7 +120,7 @@ export interface BackgroundRuns {
 
 export interface WorkOptions {
   repository: CopilotRepository;
-  registry: Pick<CapabilityRegistry, "execute" | "definitions" | "agentDecision">;
+  registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision">;
   models: ModelService;
   configuration: ConfigurationService;
   agents: Pick<Agents, "acting" | "prepare">;

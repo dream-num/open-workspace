@@ -619,7 +619,7 @@ copilotScenario("a confirmed tool still needs the originating application's live
     assert.equal((await capability("copilot.policy.update", { key, value, expectedVersion: 0 }, ada)).status, 200);
   }
   await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Draft" } }] }, { text: "Stopped." }]);
-  const start = await capability("copilot.run.start", { prompt: "Summarize the draft." }, browser.headers);
+  const start = await capability("copilot.run.start", { prompt: "Create a Drive folder named Draft." }, browser.headers);
   assert.equal(start.status, 200, JSON.stringify(start.body));
   const read = async () => (await capability("copilot.run.read", { id: start.body.id }, ada)).body.run;
   let run = await read();

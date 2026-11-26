@@ -256,7 +256,7 @@ function expectedTables() {
 }
 
 test("sqlite: the source of a move contains the expected rows in each table", async context => {
-  const { directory } = await seeded(context);
+  const { directory, now } = await seeded(context);
   const source = openDatabase(directory, workspaceMigrations);
   context.after(() => source.close());
   const counts = workspaceTables.map(table => {
@@ -264,6 +264,12 @@ test("sqlite: the source of a move contains the expected rows in each table", as
     return { table, rows };
   });
   assert.deepEqual(counts, expectedTables());
+  const platforms = sqliteChatPlatforms(source);
+  const disabled = await platforms.installation("default", "disabled");
+  assert.equal(disabled?.appName, "Example app");
+  assert.equal(disabled.reason, "revoked");
+  assert.equal(disabled.revokedAt, now);
+  assert.equal((await platforms.installation("default", "active"))?.verifiedAt, now);
 });
 
 test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {

@@ -208,6 +208,29 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
 /** What every store of apps, grants and tokens must do (K1). `make` gives it with the store of accounts on the same database. */
 export function appsRepositoryContract(name: string, make: () => Promise<{ apps: AppsRepository; accounts: AccountsRepository }> | { apps: AppsRepository; accounts: AccountsRepository }) {
   const app = { id: "app-1", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: 1 };
+  test(`${name}: resource items belong to their parent grant and a single use is marked exactly once`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    const grant = { id: "g-items", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 2 };
+    await apps.putGrant(grant);
+    await apps.putToken("item-token", grant.id, "access", 2, 100);
+    const first = { id: "item-a", grant: grant.id, acts: ["read"], resource: { kind: "file" },
+      audience: ["team"], confirm: false, source: "consent" as const, grantedBy: ada.id, createdAt: 3 };
+    const second = { ...first, id: "item-b", resource: { kind: "file", id: "sheet" }, expiresAt: 90 };
+    await apps.putGrantItem(first, true);
+    await apps.putGrantItem(second);
+    assert.deepEqual(await apps.grantItems(grant.id), [first, second]);
+    assert.deepEqual(await apps.grantItemsOf(ada.id, "default", app.id), [first, second]);
+    assert.deepEqual(await apps.grantItemsOf(ada.id, "elsewhere"), []);
+    assert.deepEqual((await Promise.all([apps.touchGrantItem(first.id, 4), apps.touchGrantItem(first.id, 4)])).sort(), [false, true]);
+    assert.equal(await apps.revokeGrantItem(first.id, 5), false);
+    assert.equal((await apps.token("item-token"))?.revokedAt, undefined);
+    assert.equal(await apps.touchGrantItem(second.id, 90), false);
+    await apps.revokeGrant(grant.id, 6);
+    assert.deepEqual(await apps.grantItems(grant.id), [{ ...first, usedAt: 4, revokedAt: 4 }, { ...second, revokedAt: 6 }]);
+  });
+
   test(`${name}: a grant's tokens stand for its person and app until either is taken back`, async () => {
     const { apps, accounts } = await make();
     await accounts.putUser(ada, 1);

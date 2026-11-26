@@ -104,7 +104,7 @@ export const nextcloud: ServerModule = {
         }, (_input, as) => described(as)),
         capability<{ login: string; appPassword: string }>({
           ...base, id: "nextcloud.account.connect", kind: "command", effect: "write", idempotent: true, openWorld: true,
-          acts: [{ act: "connect", resource: "nextcloud.account", reaches: ["outside"], undo: "nextcloud.account.disconnect" }],
+          acts: [{ act: "connect", resource: "nextcloud.account", reaches: ["outside"] }],
           channels: ["http", "cli"], leftOut: personal, requires: { scopes: ["write"] },
           description: "Connects the caller's own Nextcloud account: the server signs in to the organization's Nextcloud with the login name and app password given, asks it whose sign-in that is, and keeps both sealed for the caller alone. Connecting again replaces what was kept. Answers with the account Nextcloud named; the app password is never shown again.",
           input: {

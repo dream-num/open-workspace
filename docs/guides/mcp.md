@@ -17,6 +17,8 @@ How an AI assistant, an MCP client, the command line or any other program uses t
 
 In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`.
 
+Mention task references use a separate exchange. Task bearers require AP2 to check their recorded reach before an MCP tool runs. That admission binding is pending. [Mention task credentials](accounts.md#mention-task-credentials)
+
 ## Over HTTP
 
 `GET /workspace-api/capabilities` answers with the catalog the caller may use: each capability's definition, its schemas, the channels it is served over and, in `leftOut`, why it is not served on the others, and whether it can run now, with the reason when it cannot. `POST /workspace-api/capabilities/<id>` runs one; the body is its input and the answer its output as JSON, or a picture. A refusal comes with a status and `{ "code", "message" }`: 400 `invalid_input`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 409 `conflict`, 503 `not_configured` or `unavailable`. The routes are in the OpenAPI document at `/workspace-api/openapi.json`, served by [protocols/http/src/http.ts](../../protocols/http/src/http.ts).

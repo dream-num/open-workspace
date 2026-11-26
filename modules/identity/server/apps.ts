@@ -5,7 +5,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { routes, type Principal, type Scope, type User } from "@open-workspace/core/api";
+import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE, type Principal, type Scope, type User } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -23,6 +23,7 @@ import type { AccountsRepository, SessionHolder } from "./repository.ts";
 import { basicCredentials, CredentialsError, serviceAccounts } from "./service-accounts.ts";
 import { signedInAfter, signInParameters, SignInRefusal, signInScopes, signInService, SigningUnavailable, type SignInParameters } from "./openid.ts";
 import type { SsoAppEntry } from "./apps-repository.ts";
+import { taskTokens } from "./task-tokens.ts";
 
 /*
  * The workspace as an OAuth 2.1 authorization server for apps and programs (K1; docs/design/clients.md). An app
@@ -58,6 +59,7 @@ const ACCESS_LIFE = 60 * 60 * 1000;
 const REFRESH_LIFE = 30 * 24 * 60 * 60 * 1000;
 const CODE_LIFE = 5 * 60 * 1000;
 const DEVICE_LIFE = 10 * 60 * 1000;
+const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const DEVICE_INTERVAL = 5;
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 // Letters that cannot be mistaken for one another, as RFC 8628 suggests.
@@ -208,6 +210,7 @@ export function appsServer(options: AppsOptions) {
     if (!match) return null;
     const now = Date.now();
     const held = await repository.token(hash(match[1]));
+    // A task bearer needs its reach checked by admission. Scope-only routes cannot accept it.
     if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
     // A sign-in app's token reaches the user's details alone, never the API or MCP (K8).
     if (held.signIn) return null;
@@ -353,6 +356,25 @@ export function appsServer(options: AppsOptions) {
   };
 
   /* ---- the token endpoint's grants ---- */
+  const tasks = taskTokens(repository, standing, ACCESS_LIFE);
+
+  async function exchangeTask(body: Record<string, string | undefined>) {
+    if (!body.subject_token || body.subject_token_type !== TASK_REFERENCE_TOKEN_TYPE) {
+      throw new OAuthError("invalid_request", "A subject_token and its task reference type are required.");
+    }
+    if (body.requested_token_type && body.requested_token_type !== ACCESS_TOKEN_TYPE) {
+      throw new OAuthError("invalid_request", "A task reference can be exchanged only for an access token.");
+    }
+    if (body.actor_token || body.actor_token_type) throw new OAuthError("invalid_request", "The task already identifies its actor.");
+    if ((body.resource && body.resource !== issuer && body.resource !== issuer + routes.mcp)
+      || (body.audience && body.audience !== issuer)) throw new OAuthError("invalid_target", "This token is for this workspace.");
+    if (body.scope && body.scope !== "read write") throw new OAuthError("invalid_scope", "A task uses its assigned scopes.");
+    const access = await tasks.exchange(body.subject_token, body.client_id);
+    if (!access) throw new OAuthError("invalid_grant", "The task reference is no longer valid.");
+    return { access_token: access, token_type: "Bearer", issued_token_type: ACCESS_TOKEN_TYPE,
+      expires_in: ACCESS_LIFE / 1000, scope: "read write" };
+  }
+
   async function exchangeCode(body: Record<string, string | undefined>, now: number, request: { secret?: string; address: string; id: string }) {
     // A sign-in app proves itself first, with its secret or, a public one, with none; nothing about the code is said before.
     const app = await ssoApp(body.client_id);
@@ -433,7 +455,7 @@ export function appsServer(options: AppsOptions) {
       revocation_endpoint: `${issuer}${routes.oauthRevoke}`,
       device_authorization_endpoint: `${issuer}${routes.oauthDevice}`,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT, "client_credentials"],
+      grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT, "client_credentials", TASK_TOKEN_EXCHANGE],
       code_challenge_methods_supported: ["S256"],
       // Apps are public clients; a service account proves itself with its secret or a signed assertion (K6).
       token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post", "private_key_jwt"],
@@ -520,7 +542,7 @@ export function appsServer(options: AppsOptions) {
       });
 
       scope.post(routes.oauthToken, {
-        schema: { summary: "Get tokens", description: "The token endpoint: an authorization code with its verifier, a refresh token, a device code, or a service account's client credentials.", tags: ["oauth"] },
+        schema: { summary: "Get tokens", description: "Exchange an authorization code, refresh token, device code, service credential or one-use mention task reference.", tags: ["oauth"] },
       }, async (request, reply) => {
         const body = bodyOf(request.body);
         const now = Date.now();
@@ -541,6 +563,9 @@ export function appsServer(options: AppsOptions) {
           const basic = basicCredentials(request.headers.authorization);
           if (basic && body.client_id && basic.id !== body.client_id) throw new OAuthError("invalid_client", "client_id does not match the credential.", 401);
           if (basic) body.client_id = basic.id;
+          if (body.grant_type === TASK_TOKEN_EXCHANGE) {
+            return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(await exchangeTask(body));
+          }
           if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
           const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id };
           const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now, presented)
@@ -703,7 +728,7 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
-  return { identify, delegation, serve, admitted, issuer, services, sso };
+  return { identify, delegation, serve, admitted, issuer, services, sso, taskCredentials: tasks.port };
 }
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */

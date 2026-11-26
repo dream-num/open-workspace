@@ -18,6 +18,8 @@ import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-co
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { TASK_CREDENTIALS, type TaskCredentials } from "./task-credentials.ts";
+export { TASK_CREDENTIALS, type TaskCredentials } from "./task-credentials.ts";
 import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
@@ -93,7 +95,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
   return {
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, TASK_CREDENTIALS],
       configuration: [...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
@@ -103,6 +105,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
       });
       services.provide(IDENTITY, signIn.identity);
+      services.provide(TASK_CREDENTIALS, signIn.taskCredentials);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
       // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
@@ -144,7 +147,7 @@ const everyoneInFirst: Memberships = {
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
   extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
+  { identity: Identity; taskCredentials: TaskCredentials; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -482,5 +485,9 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
+  const taskCredentials = apps?.taskCredentials ?? {
+    registerTasks() {}, async end() {}, async resolve() { return undefined; },
+    async reference() { throw new SettingError("Task credentials require the store of apps."); },
+  };
+  return { identity, serviceAccounts, taskCredentials, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

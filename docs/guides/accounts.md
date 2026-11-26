@@ -107,6 +107,12 @@ With accounts, the workspace is an OAuth 2.1 authorization server for the apps a
 
 There are no personal access tokens: scripts sign in with a device code, as the command line does ([mcp.md](mcp.md#from-a-terminal)).
 
+### Mention task credentials
+
+For a mention task, the connector redeems its one-use reference at `POST /workspace-api/oauth/token`. Send a URL-encoded form with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the reference in `subject_token`, and `subject_token_type=https://github.com/dream-num/open-workspace#task-reference`. The reference lasts ten minutes. A second redemption, an expired reference or an ended task returns `invalid_grant`.
+
+The response contains a bearer access token with the scopes `read write` and a maximum lifetime of one hour. Identity binds it to the mention author, connector, organization and task. The task resolver checks the current task and grant. Dispatch and admission of the bearer to HTTP and MCP calls depend on the Automation and AP2 integrations.
+
 Work an app asks for that runs later, in a task, keeps the grant it came through. Before each attempt the worker asks again whether the grant stands, the person still belongs and the organization still allows the app, and runs with what the grant allows now; taken back, the task ends as refused and does nothing more (AG-04, AT-13). The audit log names the app a call came through.
 
 ## The workspace as a sign-in service for other tools

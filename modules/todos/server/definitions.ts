@@ -159,56 +159,56 @@ const expectedVersion = { type: "integer", minimum: 1, description: "The version
 export const todoOperations = {
   listLists: {
     ...query, id: "todos.list.list",
-    acts: { act: "read", resource: "todos.list" },
+    acts: [{ act: "read", resource: "todos.list" }],
     description: "Lists the caller's lists of to-dos, \"My tasks\" first, then the lists others shared with them, each with what the caller may do with it. Use the ids with todos.item.list and todos.item.create.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "array", items: listSchema },
   },
   createList: {
     ...command, id: "todos.list.create",
-    acts: { act: "create", resource: "todos.list", undo: "todos.list.delete" },
+    acts: [{ act: "create", resource: "todos.list", undo: "todos.list.delete" }],
     description: "Makes a list of to-dos of the caller's own, beside \"My tasks\", and answers with it. To-dos are put in it with todos.item.create or moved there with todos.item.update.",
     input: { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200, description: "The list's name." } } },
     output: listSchema,
   },
   updateList: {
     ...command, id: "todos.list.update",
-    acts: { act: "edit", resource: "todos.list", reaches: ["people"] },
+    acts: [{ act: "edit", resource: "todos.list", reaches: ["people"] }],
     description: "Renames one of the caller's lists. Give expectedVersion, the version todos.list.list showed, so that a change made meanwhile is not overwritten.",
     input: { type: "object", additionalProperties: false, required: ["list", "title"], properties: { list: listId, title: { type: "string", minLength: 1, maxLength: 200 }, expectedVersion: { type: "integer", minimum: 0 } } },
     output: listSchema,
   },
   deleteList: {
     ...command, effect: "destructive", id: "todos.list.delete",
-    acts: { act: "delete", resource: "todos.list" },
+    acts: [{ act: "delete", resource: "todos.list" }],
     description: "Deletes one of the caller's own lists with every to-do in it, for good. \"My tasks\" is not deleted. Move to-dos out first with todos.item.update to keep them.",
     input: { type: "object", additionalProperties: false, required: ["list"], properties: { list: listId } },
     output: { type: "object", additionalProperties: false, required: ["list", "deleted"], properties: { list: { type: "string" }, deleted: { type: "boolean" } } },
   },
   listAccess: {
     ...query, id: "todos.list.access",
-    acts: { act: "read", resource: "todos.list" },
+    acts: [{ act: "read", resource: "todos.list" }],
     description: "Says whom one of the caller's lists is shared with and at which level: read sees its to-dos, write also puts and changes to-dos in it. Only its owner asks.",
     input: { type: "object", additionalProperties: false, required: ["list"], properties: { list: listId } },
     output: accessListSchema,
   },
   shareList: {
     ...command, idempotent: true, id: "todos.list.share",
-    acts: { act: "share", resource: "todos.list", reaches: ["people"] },
+    acts: [{ act: "share", resource: "todos.list", reaches: ["people"] }],
     description: "Shares one of the caller's lists with a person or a group: read to see its to-dos, write to also add and change them. Sharing again changes the level. Answers who it is shared with now.",
     input: { type: "object", additionalProperties: false, required: ["list", "subject", "level"], properties: { list: listId, subject, level: { type: "string", enum: ["read", "write"] } } },
     output: accessListSchema,
   },
   unshareList: {
     ...command, idempotent: true, id: "todos.list.unshare",
-    acts: { act: "revoke", resource: "todos.list" },
+    acts: [{ act: "revoke", resource: "todos.list" }],
     description: "Stops sharing a list with a person or a group; someone it is shared with may also leave it themselves. The to-dos in it stay. Answers who it is shared with now.",
     input: { type: "object", additionalProperties: false, required: ["list", "subject"], properties: { list: listId, subject } },
     output: accessListSchema,
   },
   listItems: {
     ...query, id: "todos.item.list",
-    acts: { act: "read", resource: "todos.todo" },
+    acts: [{ act: "read", resource: "todos.todo" }],
     description: "Lists the to-dos the caller may see: their own, those shared with them and those in lists shared with them, steps included with their parent. view narrows them as the Tasks view's filters do; from and to keep only those due or planned between two instants, as the calendar draws them, pending ones left out.",
     input: {
       type: "object", additionalProperties: false,
@@ -227,14 +227,14 @@ export const todoOperations = {
   },
   getItem: {
     ...query, id: "todos.item.get",
-    acts: { act: "read", resource: "todos.todo" },
+    acts: [{ act: "read", resource: "todos.todo" }],
     description: "Reads one to-do the caller may see, with its due date, planned time, repetition, steps counted, related members and its source, which shows only if the caller may read it now.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, timeZone: { ...timeZoneSchema, description: "The zone overdue is read in." } } },
     output: todoSchema,
   },
   createItem: {
     ...command, id: "todos.item.create",
-    acts: { act: "create", resource: "todos.todo", reaches: ["people"], undo: "todos.item.delete" },
+    acts: [{ act: "create", resource: "todos.todo", reaches: ["people"], undo: "todos.item.delete" }],
     description: "Makes a to-do as the caller, in their \"My tasks\" or a list they may write to, and answers with it. One the person asked for goes straight into the list; set proposed when an agent or a program suggests it on its own, and it waits in the person's pending. Give parent to make a step of another to-do.",
     input: {
       type: "object", additionalProperties: false, required: ["title"],
@@ -252,7 +252,7 @@ export const todoOperations = {
   },
   updateItem: {
     ...command, id: "todos.item.update",
-    acts: { act: "edit", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "edit", resource: "todos.todo", reaches: ["people"] }],
     description: "Changes a to-do: its title, notes, due date, repetition, list, place, related members, whether they may change it, or whose step it is. A field left out stays; null takes a due date, a repetition or a parent away. The planned time is changed with todos.item.schedule.",
     input: {
       type: "object", additionalProperties: false, required: ["item"],
@@ -270,7 +270,7 @@ export const todoOperations = {
   },
   scheduleItem: {
     ...command, id: "todos.item.schedule",
-    acts: { act: "edit", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "edit", resource: "todos.todo", reaches: ["people"] }],
     description: "Plans a time to work on a to-do: a block in its owner's calendar, which makes them busy unless busy is false. Moving or stretching the block is planning it again. The due date never changes with it.",
     input: {
       type: "object", additionalProperties: false, required: ["item", "start", "end"],
@@ -285,14 +285,14 @@ export const todoOperations = {
   },
   unscheduleItem: {
     ...command, idempotent: true, id: "todos.item.unschedule",
-    acts: { act: "edit", resource: "todos.todo" },
+    acts: [{ act: "edit", resource: "todos.todo" }],
     description: "Removes a to-do's planned block from the calendar and nothing else: the to-do stays in its list with its due date, to be planned again with todos.item.schedule.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId } },
     output: todoSchema,
   },
   completeItem: {
     ...command, id: "todos.item.complete",
-    acts: { act: "edit", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "edit", resource: "todos.todo", reaches: ["people"] }],
     description: "Finishes a to-do, in every view at once. With open steps, say what becomes of them with steps: complete or leave. A repeating to-do makes its next occurrence, its planned block moved by the same step; skip moves it to the next occurrence without finishing this one.",
     input: {
       type: "object", additionalProperties: false, required: ["item"],
@@ -306,35 +306,35 @@ export const todoOperations = {
   },
   reopenItem: {
     ...command, idempotent: true, id: "todos.item.reopen",
-    acts: { act: "edit", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "edit", resource: "todos.todo", reaches: ["people"] }],
     description: "Undoes finishing a to-do: it is open again in every view. A repeating to-do's next occurrence, made when it was finished, stays.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId } },
     output: todoSchema,
   },
   confirmItem: {
     ...command, id: "todos.item.confirm",
-    acts: { act: "approve", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "approve", resource: "todos.todo", reaches: ["people"] }],
     description: "Accepts a pending to-do, one proposed to the caller or assigned to them, with any change to its title, due date or list. It needs no date. An assigned one becomes the caller's, the one who assigned it staying a related member.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, title, due: dueInput, dueTimeZone, list: listId } },
     output: todoSchema,
   },
   dismissItem: {
     ...command, idempotent: true, id: "todos.item.dismiss",
-    acts: { act: "decline", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "decline", resource: "todos.todo", reaches: ["people"] }],
     description: "Declines a pending to-do. One proposed to the caller is dismissed and not proposed again; one assigned to them goes back, open, to whoever assigned it.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId } },
     output: todoSchema,
   },
   assignItem: {
     ...command, id: "todos.item.assign",
-    acts: { act: "assign", resource: "todos.todo", reaches: ["people"] },
+    acts: [{ act: "assign", resource: "todos.todo", reaches: ["people"] }],
     description: "Gives one of the caller's to-dos to another member: it waits in their pending until they confirm it, and becomes theirs then. It grants them that to-do and nothing else, not its source.",
     input: { type: "object", additionalProperties: false, required: ["item", "to"], properties: { item: itemId, to: { type: "string", minLength: 1, description: "The member's user id, as organization.people.search gives it." } } },
     output: todoSchema,
   },
   deleteItem: {
     ...command, effect: "destructive", id: "todos.item.delete",
-    acts: { act: "delete", resource: "todos.todo" },
+    acts: [{ act: "delete", resource: "todos.todo" }],
     description: "Deletes a to-do of the caller's, with its steps, for good. Finishing it with todos.item.complete keeps it as done instead.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId } },
     output: { type: "object", additionalProperties: false, required: ["item", "deleted"], properties: { item: { type: "string" }, deleted: { type: "boolean" } } },

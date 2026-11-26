@@ -18,6 +18,8 @@ For an app mention, `team_id` and `event.user` identify the speaker in Slack. Th
 
 ## Requests to send
 
+Both methods put the answer in a literal `text` element of a `rich_text` block and escape Slack control characters in the top-level fallback for notifications and screen readers. Both set `parse: "none"` and `link_names: false` to suppress automatic links and mentions, and the initial post also disables link and media unfurls. [Slack formatting](https://docs.slack.dev/messaging/formatting-message-text/) and [rich text elements](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block/).
+
 `answer` and `state` build a JSON POST to `chat.postMessage`. When given the id of the earlier message, they build a `chat.update` request with that id as `ts`. Direct messages and file replies yield a typed unsupported result. Each request declares bearer authorization. Its headers carry only the content type. The sender reads the installation's bot token from its secret reference at send time. The connector's `sent` reads the HTTP status and response body. A success returns Slack's `ts` as `message` for the next edit. Refusals map to `rate_limited`, `not_in_conversation`, `revoked` or `unknown`. [Posting a message](https://docs.slack.dev/reference/methods/chat.postMessage/) and [updating a message](https://docs.slack.dev/reference/methods/chat.update/).
 
 ## Setting up the app

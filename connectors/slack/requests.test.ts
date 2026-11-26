@@ -4,14 +4,25 @@ import { slackAnswer, slackSent, slackState } from "./requests.ts";
 
 const target = { conversation: "test-channel", thread: "1800000000.123999" };
 const headers = { "content-type": "application/json" };
+const answer = "@channel @here @everyone #general *literal* <!channel> <@U123> & https://example.test/";
+const fallback = "@channel @here @everyone #general *literal* &lt;!channel&gt; &lt;@U123&gt; &amp; https://example.test/";
+
+function expectedContent(text: string, fallbackText: string) {
+  return {
+    channel: target.conversation, text: fallbackText,
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }] }],
+    parse: "none", link_names: false,
+  };
+}
 
 test("an answer and a first state build credential-free JSON requests for the thread", () => {
-  for (const [text, request] of [
-    ["Answer", slackAnswer({ ...target, text: "Answer" })], ["queued", slackState(target, "queued")],
+  for (const [content, request] of [
+    [expectedContent(answer, fallback), slackAnswer({ ...target, text: answer })],
+    [expectedContent("queued", "queued"), slackState(target, "queued")],
   ] as const) {
     assert.deepEqual(request, {
       kind: "request", method: "POST", url: "https://slack.com/api/chat.postMessage", authorization: "bearer", headers,
-      body: JSON.stringify({ channel: target.conversation, thread_ts: target.thread, text, mrkdwn: false, unfurl_links: false, unfurl_media: false }),
+      body: JSON.stringify({ ...content, thread_ts: target.thread, unfurl_links: false, unfurl_media: false }),
     });
   }
 });
@@ -20,12 +31,13 @@ test("edits use the earlier message id and preserve its thread", () => {
   const sent = slackSent({ status: 200, body: '{"ok":true,"ts":"1800000001.000001","channel":"test-channel"}' });
   assert.ok("message" in sent);
   const previous = sent.message;
-  for (const [text, request] of [
-    ["Revised", slackAnswer({ ...target, text: "Revised" }, previous)], ["running", slackState(target, "running", previous)],
+  for (const [content, request] of [
+    [expectedContent(answer, fallback), slackAnswer({ ...target, text: answer }, previous)],
+    [expectedContent("running", "running"), slackState(target, "running", previous)],
   ] as const) {
     assert.deepEqual(request, {
       kind: "request", method: "POST", url: "https://slack.com/api/chat.update", authorization: "bearer", headers,
-      body: JSON.stringify({ channel: target.conversation, ts: previous, text, parse: "full", link_names: false }),
+      body: JSON.stringify({ ...content, ts: previous }),
     });
   }
 });

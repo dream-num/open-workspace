@@ -4,9 +4,15 @@ import type { TaskState } from "@open-workspace/core/task";
 function message(target: PlatformReplyTarget, text: string, messageId?: string): PlatformRequest {
   if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
   const method = messageId === undefined ? "chat.postMessage" : "chat.update";
+  const content = {
+    channel: target.conversation,
+    text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }] }],
+    parse: "none", link_names: false,
+  };
   const body = messageId === undefined
-    ? { channel: target.conversation, thread_ts: target.thread, text, mrkdwn: false, unfurl_links: false, unfurl_media: false }
-    : { channel: target.conversation, ts: messageId, text, parse: "full", link_names: false };
+    ? { ...content, thread_ts: target.thread, unfurl_links: false, unfurl_media: false }
+    : { ...content, ts: messageId };
   return { kind: "request", method: "POST", url: `https://slack.com/api/${method}`,
     authorization: "bearer", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }

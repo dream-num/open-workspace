@@ -68,8 +68,7 @@ export function installationCapabilities({ repository, platforms, secrets, event
     }),
     admin<{ id: string; state?: InstallationState; signingSecret?: string; botToken?: string; botUserId?: string }>(ops.update, async (input, as) => {
       const before = await existing(repository, as, input.id);
-      const connector = sender.connector(before);
-      checkManualId(connector, input.botUserId);
+      if (input.botUserId !== undefined) checkManualId(sender.connector(before), input.botUserId);
       let botUserId = input.botUserId;
       let revoked = false;
       let retry: RetryLater | WorkspaceError | undefined;
@@ -106,7 +105,9 @@ export function installationCapabilities({ repository, platforms, secrets, event
           await sender.revoke(store, row, as);
           return view(row);
         }
-        row.state = revoked ? "off" : retry && desired === "active" ? "pending" : desired;
+        row.state = desired;
+        if (revoked) row.state = "off";
+        else if (retry && desired === "active") row.state = "pending";
         row.updatedAt = Math.max(now(), row.updatedAt + 1);
         await store.update(row);
         await changed(as, row, "updated");

@@ -47,7 +47,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     }
     if ("failed" in result && result.failed === "rate_limited") {
       const message = "The chat platform asked to retry later.";
-      if (response.retryAfterMs !== undefined) throw new RetryLater(message, response.retryAfterMs);
+      const wait = response.retryAfterMs;
+      if (wait !== undefined && wait >= 0 && Number.isSafeInteger(now() + Math.ceil(wait))) throw new RetryLater(message, Math.ceil(wait));
       throw new WorkspaceError("rate_limited", message);
     }
     return result;
@@ -84,9 +85,11 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   tasks.define({ kind: sendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
     async run({ id, request }: { id: string; request: PlatformRequest }, { context }) {
       if (request.kind === "unsupported") return request;
-      const row = await repository.installation(context.workspace, id);
-      if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
-      const token = await secrets.read(row.tokenRef);
+      const { row, token } = await repository.atomically(async store => {
+        const row = await store.installation(context.workspace, id);
+        if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
+        return { row, token: await secrets.read(row.tokenRef) };
+      });
       if (!token) throw new WorkspaceError("not_configured", "The installation has no bot token.");
       const platform = connector(row);
       const result = await transmit(request, token, response => platform.sent(response));
@@ -108,16 +111,21 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     return transmit(request, token, response => platform.identified(response));
   }
 
+  function stillIdentifying(row: StoredInstallation | undefined, input: QueuedIdentification): row is StoredInstallation {
+    return row !== undefined && row.tokenRef === input.tokenRef && !row.botUserId
+      && (row.state !== "off" || row.updatedAt === input.updatedAt);
+  }
+
   tasks.define({ kind: identifyTask, queue: OUTSIDE_QUEUE, description: "Finish identifying a rate-limited installation with its configured token.",
     async run(input: QueuedIdentification, { context }) {
       const row = await repository.installation(context.workspace, input.id);
-      if (!row || row.tokenRef !== input.tokenRef || row.botUserId) return;
+      if (!stillIdentifying(row, input)) return;
       const token = await secrets.read(input.tokenRef);
       if (!token) return;
       const result = await identify(row, token);
       await repository.atomically(async store => {
         const current = await store.installation(context.workspace, input.id);
-        if (!current || current.tokenRef !== input.tokenRef || current.botUserId) return;
+        if (!stillIdentifying(current, input)) return;
         if ("failed" in result && result.failed === "revoked") return revoke(store, current, context);
         if (!("botUserId" in result)) throw new WorkspaceError("invalid_input", "The platform could not identify a bot for this token.");
         current.botUserId = result.botUserId;

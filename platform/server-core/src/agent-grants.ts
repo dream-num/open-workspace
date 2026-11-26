@@ -31,6 +31,7 @@ export interface TaskReach {
   operation?: { key: string; fingerprint: string; idempotencyKey?: string };
   /** Which conditions applied when the capability was called. */
   conditions?: Record<string, boolean>;
+  acts?: Pick<CapabilityAct, "act" | "resource">[];
   channel: ExecutionContext["channel"];
   items: readonly string[];
   uses: ResourceUse[];
@@ -76,7 +77,7 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
 
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
-  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
+  acts: readonly Pick<CapabilityAct, "act" | "resource">[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
   if (!acts.length) return;
   if (!store || !covers) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock(), operation);

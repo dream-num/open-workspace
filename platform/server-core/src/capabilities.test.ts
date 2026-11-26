@@ -41,8 +41,10 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
     note({ definition: definition({ id: "Notes.Add" }) }),
     note({ definition: definition({ id: "other.note.add" }) }),
     note({ definition: definition({ kind: "query" }) }),
+    note({ definition: definition({ acts: [{ act: "add", resource: "note", undo: "missing-identifier" }] }) }),
     note({ definition: definition({ input: { type: "object", properties: { text: { type: "text" } } } }) }),
   ]), (error: Error) => {
+    assert.match(error.message, /invalid acts declaration/);
     assert.match(error.message, /Notes\.Add: an id is <module>\.<noun>\.<verb> in lower case/);
     assert.match(error.message, /other\.note\.add: the id must start with its module, notes/);
     assert.match(error.message, /a query changes nothing, so its effect is none/);
@@ -51,6 +53,17 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
   });
   registry.register([note()]);
   assert.throws(() => registry.register([note()]), /notes\.note\.add: registered twice/);
+});
+
+test("a capability declares a nonempty list of acts conditioned on its own input properties", async () => {
+  const registry = createRegistry();
+  const add = { act: "add", resource: "note" };
+  const tint = { act: "edit", resource: "note", when: "color" };
+  const register = (acts: CapabilityDefinition["acts"]) => registry.register([note({ definition: definition({ acts }) })]);
+  assert.throws(() => register([]), /invalid acts declaration/);
+  assert.throws(() => register([add, { ...tint, when: "toString" }]), /acts.when "toString" must name a declared input property/);
+  register([add, tint]);
+  assert.deepEqual((await registry.catalog(person()))[0].acts, [add, tint]);
 });
 
 test("each stage refuses with its own code", async () => {
@@ -413,4 +426,21 @@ test("a queued service can use its original resource but cannot acquire a later 
   const refused = await tasks.get(later);
   assert.deepEqual([completed?.state, completed?.output], ["done", { id: "n1" }]);
   assert.deepEqual([refused?.state, refused?.error?.detail], ["failed", { resolution: "ask_resource_owner" }]);
+});
+
+test("transient input requires policy but no stored consent or item lookup", async () => {
+  const registry = createRegistry();
+  registry.registerGrantStore({
+    items: async () => assert.fail("transient input has no item"),
+    consume: async () => assert.fail("transient input consumes nothing"),
+    bindTask: async () => assert.fail("no task was created"),
+  });
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ acts }) }), note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
+  const caller = { ...person(), delegation: { client: "app", name: "App", grant: "grant" } };
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "Draft" }, caller), { id: "n1" });
+  await assert.rejects(registry.execute("notes.note.send", { text: "Draft" }, caller), (error: WorkspaceError) => {
+    assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+    return true;
+  });
 });

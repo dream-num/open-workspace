@@ -114,6 +114,16 @@ export const authorization: ServerModule = {
     // Protection as a policy extension (EN2, decision 0044): approved browsers, kept by the identity module.
     const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
     const service = protection.extend(base);
+    // The directory grants read access to active members of the current organization.
+    if (memberships) service.register({
+      type: "organization.organization",
+      async resolve(workspace, ids, context) {
+        if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
+        const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
+        if (!member && context.actor.kind !== "service") return new Map();
+        return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
+      },
+    });
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);

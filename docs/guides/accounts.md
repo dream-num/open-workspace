@@ -105,6 +105,16 @@ With accounts, the workspace is an OAuth 2.1 authorization server for the apps a
 - **Calls.** A request with `Authorization: Bearer …` is the person, through the app: reading and writing as the grant says, administration only when it says `administer`. Every call asks again whether the grant stands, whether the person is still a member, and whether the organization allows the app.
 - **Taking access back.** The person removes an app from the account menu's "Apps with access to your account", where each grant is listed under its organization's name and taken back on its own; an organization's administrators trust or block apps in Admin › Security › App access control, and the setting "Apps people may use" (`identity.appAccess`) lets them allow only trusted apps. Either way the app's next call is refused.
 
+An app can include an RFC 9396 `authorization_details` array in its authorization or device request. For example:
+
+```json
+[{"type":"open_workspace_grant","actions":["drive.file.read"],"resource":{"kind":"drive.file","id":"sales"}}]
+```
+
+Each selected detail creates one item under the token's existing grant. Omit the resource id for all reachable resources of its kind. The consent response uses the request index and a duration from the choices the server offered. `identity.app.grant.list` accepts an optional app id. `identity.app.grant.narrow` can drop actions, shorten the end or require confirmation. `identity.app.grant.revoke` takes back one item. The organization administrator can inspect a parent's items with `identity.grant.item.list`. These capabilities use HTTP or their underscore-separated MCP tool names. Per-call enforcement follows in AP2.
+
+The organization settings `identity.grantDefault`, `identity.grantMaximum` and `identity.grantUntilRevoked` default to `P30D`, `P90D` and false. Their deployment variables are `WORKSPACE_IDENTITY_GRANT_DEFAULT`, `WORKSPACE_IDENTITY_GRANT_MAXIMUM` and `WORKSPACE_IDENTITY_GRANT_UNTIL_REVOKED`. In `identity.grantAppRules` (`WORKSPACE_IDENTITY_GRANT_APP_RULES`), each entry gives the client id, preferred duration, longest bounded duration and whether to offer an unlimited duration, for example `sales P1D P7D false`. The allowed values are `once`, `P1D`, `P7D`, `P30D`, `P90D` and, when enabled, `until_revoked`.
+
 There are no personal access tokens: scripts sign in with a device code, as the command line does ([mcp.md](mcp.md#from-a-terminal)).
 
 Work an app asks for that runs later, in a task, keeps the grant it came through. Before each attempt the worker asks again whether the grant stands, the person still belongs and the organization still allows the app, and runs with what the grant allows now; taken back, the task ends as refused and does nothing more (AG-04, AT-13). The audit log names the app a call came through.

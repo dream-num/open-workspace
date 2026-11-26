@@ -212,7 +212,7 @@ export function createTasks(options: TaskOptions): Tasks {
     if (!current) return undefined;
     if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
       || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw missingGrant();
-    const context = { ...current, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
+    const context = { ...current, taskId: task.id, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
     if (reach && recheck) {
       if (!agentCheck) throw missingGrant();
       await agentCheck(context, reach);

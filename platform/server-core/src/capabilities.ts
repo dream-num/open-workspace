@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { isStoredGrantResourceKind } from "@open-workspace/core/grant";
 import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -219,6 +220,7 @@ export function confirmedAgentCall(context: ExecutionContext, fingerprint: strin
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
+export { missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
 
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
@@ -231,8 +233,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
     const { id, module } = definition;
-    if (definition.acts !== undefined && !validActs(definition.acts)) {
-      found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
+    if (definition.acts !== undefined) {
+      if (validActs(definition.acts)) found.push(...actConditionProblems(definition.acts, definition.input).map(problem => `${id}: ${problem}`));
+      else found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
     }
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);
     if (!id.startsWith(`${module}.`)) found.push(`${id}: the id must start with its module, ${module}`);
@@ -279,10 +282,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const context = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
       await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
       await checkAccess(context, entry.definition, reach.uses);
-      const acts = entry.definition.acts;
-      if (acts && context.delegation && context.actor.kind !== "service") {
-        if (!grants || !resources) throw missingGrant();
-        await checkItems(grants, resources.covers, context, acts.act, reach.targets, now, false);
+      if (context.delegation && context.actor.kind !== "service") {
+        // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
+        const current = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
+        const acts = [...current, ...(reach.acts ?? []).filter(old => !current.some(act => old.act === act.act && old.resource === act.resource))];
+        if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context.taskId);
+        await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
       }
     },
     registerGrantStore(store) {
@@ -345,7 +350,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     async check(id, input, context) {
       try {
-        const { capability, given, context: checked } = await admitted(id, input, context);
+        const { capability, given, context: checked } = await admitted(id, input, context, {}, true);
         return { findings: await capability.check?.(given as Record<string, unknown>, checked) ?? [] };
       } catch (error) {
         if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
@@ -414,7 +419,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
-  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}) {
+  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}, checking = false) {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
@@ -435,31 +440,48 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       ({ callback, ...given } = given as { callback: string });
       if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
-    let uses = capability.resources?.(given as Record<string, unknown>, context) ?? [];
-    let targets = uses.map(use => use.resource);
-    if (definition.acts && agentCall(context) && !uses.length) {
-      const binding = resources?.targets(definition, given as Record<string, unknown>, context);
-      if (binding) ({ uses, targets } = binding);
+    const values = given as Record<string, unknown>;
+    const selected = selectCapabilityActs(definition.acts, values);
+    const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
+    const uses = [...(capability.resources?.(values, context) ?? [])];
+    const targets = uses.map(use => use.resource);
+    if (agentCall(context)) {
+      for (const kind of new Set(acts.map(act => act.resource))) {
+        if (targets.some(target => target.type === kind)) continue;
+        const binding = resources?.targets(definition, kind, values, context);
+        if (binding) {
+          targets.push(...binding.targets);
+          uses.push(...binding.uses);
+        } else if (context.actor.kind === "service") {
+          throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+        }
+      }
     }
     checkServiceTaskTargets(targets, uses);
     await checkAccess(context, definition, uses);
-
-    const { acts } = definition;
-    if (acts && agentCall(context) && !targets.length) {
-      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
-    }
-    if (acts && context.actor.kind === "agent" && !context.delegation) throw missingGrant();
+    if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
-    if (delegated && grants && !context[itemCeiling]) {
+    let grantOperation: TaskReach["operation"];
+    if (delegated && acts.length) {
+      const fingerprint = fingerprintOf(id, given);
+      const previous = context[admittedReach]?.operation;
+      if ((context.taskId || checking) && previous?.fingerprint === fingerprint && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey)) {
+        grantOperation = previous;
+      } else {
+        grantOperation = { key: randomUUID(), fingerprint, idempotencyKey: context.idempotencyKey };
+      }
+    }
+    if (delegated && grants && (!definition.acts || acts.length) && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }
     const grantCheck = async (consume: boolean) => {
-      if (!acts || !delegated) return;
-      if (!grants || !resources || targets.some(target => target.type !== acts.resource)) throw missingGrant();
-      await checkItems(grants, resources.covers, context, acts.act, targets, now, consume);
+      if (delegated) await checkItems(grants, resources?.covers, context, acts, targets, now, consume, grantOperation?.key);
     };
     await grantCheck(false);
-    if (agentCall(context)) context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, ...(confirmedInput && { confirmedInput }) } };
+    if (agentCall(context)) {
+      const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
+      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }) } };
+    }
     return { entry, capability, definition, given, callback, context, grantCheck };
   }
 

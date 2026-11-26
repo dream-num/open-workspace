@@ -158,6 +158,11 @@ const grantItems = (time: string) => `
   CREATE INDEX oauth_grant_items_resource ON oauth_grant_items(resource_kind,resource_id);
 `;
 
+const grantReceipts = `
+  ALTER TABLE oauth_grant_items ADD COLUMN use_operation TEXT;
+  ALTER TABLE oauth_grant_items ADD COLUMN use_task TEXT;
+`;
+
 export const appsMigrations: Migration[] = [
   { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // The audit log names the app a call came through (AG-03).
@@ -165,4 +170,5 @@ export const appsMigrations: Migration[] = [
   { id: 170, name: "service accounts, their credentials and attempts", sqlite: serviceAccounts("INTEGER"), postgres: serviceAccounts("BIGINT") },
   { id: 183, name: "sign-in apps of organizations, and the keys ID tokens are signed with", sqlite: signInService("INTEGER"), postgres: signInService("BIGINT") },
   { id: 230, name: "OAuth resource grant items", sqlite: grantItems("INTEGER"), postgres: grantItems("BIGINT") },
+  { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
 ];

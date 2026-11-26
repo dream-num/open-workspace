@@ -324,6 +324,8 @@ The server checks every definition when the module starts and stops with the rea
 
 A capability goes by the same rules as the routes of its module. Drive's capabilities call the catalog rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), exactly as its routes do. [mcp.md](mcp.md) lists the capabilities that exist.
 
+A capability may declare `acts`, a nonempty list of entries with an `act` and a `resource` kind. An entry may also name whom it `reaches` and the capability that can `undo` it. An entry without `when` applies to every call. To require an additional act for particular input, set `when` to a field in `input.properties`. Its presence selects the act unless the value is `false`, `null` or an empty list. Both `0` and `""` select it. The HTTP catalog publishes the list as `acts`, and MCP publishes it in the tool's `_meta["open-workspace/acts"]`.
+
 ## Outside programs: subscriptions and callbacks
 
 A program outside the workspace follows what happens in it by subscribing an address ([decision 0038](../decisions/0038-outside-subscriptions.md)). A module does nothing for it: every event it declares can be subscribed to, and every capability it runs as a task can be called with a callback.

@@ -125,6 +125,10 @@ Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab`
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Validate optional acts and expose grant coverage through `AUTHORIZATION` (AGP-022, AGP-024).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
@@ -133,4 +137,4 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 
 ## AP2.1 One decision for every way in
 
-The registry asks the policy provider for delegated and service calls. A declared act checks the resolved resources before the item store. Tasks store their item ceiling and recheck their original act before execution and delivery. The API composition needs to register the AP1 store.
+The registry asks the policy provider for delegated and service calls. Every selected act on a stored resource needs coverage. Tasks retain their grant ceiling and selected conditions and recheck them before execution and delivery. Identity registers the grant service and keeps single-use receipts for retries.

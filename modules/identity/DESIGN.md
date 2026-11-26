@@ -240,13 +240,15 @@ The reporter also receives state-only `queued`, `running` and `cancelled`, `comp
 
 ### C. Scheduled work as the organization (AGP-061, AGP-012)
 
-The schedule names the local installation, conversation and the service account chosen by an administrator. Its first kind is a weekly report at a local start time in an IANA time zone with an explicit DST policy. Validate the organization and active account through `SERVICE_ACCOUNTS.of`. Resolve that account's own standing for enqueue and again at execution. AP2 checks its resource ACLs and admitted task targets. The service posts through the same sender as B. No person's grant is part of a schedule.
+The administrator chooses the local installation, conversation, service account and Drive folder or shared drive (`sourceId`). Its first kind is a weekly report at a local start time in an IANA time zone with an explicit DST policy. Validate the organization and active account through `SERVICE_ACCOUNTS.of`. Resolve that account's own standing for enqueue and again at execution. AP2 checks its resource ACLs and admitted task targets. The service posts through the same sender as B. No person's grant is part of a schedule.
 
 AP1 declares `read`, `create`, `edit`, `rotate` and `revoke` on `identity.serviceaccount` for management of those accounts. An installation schedule configures the bot. Its add, list and remove capabilities declare `edit`, `read` and `edit` on `identity.app`, with remove as the undo for add. Stream C still checks the administrator's role and organization when managing the schedule.
 
-Migration 243 stores the weekly rule and its next UTC occurrence. A delayed worker task advances the occurrence and enqueues the report in the same transaction. The timer can keep time while an installation or account is off. The report task and its sender carry the service account's own grant. At execution Identity reloads the schedule, installation and account. A checkpoint commits with the sender task so a retry cannot enqueue a second post.
+Migration 243 stores the source catalog ID, weekly rule and next UTC occurrence. A delayed worker task advances the occurrence and enqueues the report in the same transaction. The timer can keep time while an installation or account is off. The report task and its sender carry the service account's own grant. At execution Identity reloads the schedule, installation and account. A checkpoint commits with the sender task so a retry cannot enqueue a second post.
 
-The first report counts the entries returned by `drive.file.list` under that task's service principal. A refused read is audited as the account and posts a generic notice in the organization's language. Removing the schedule stops queued reports that have yet to hand a post to the sender.
+The report covers the last completed calendar week at the scheduled occurrence, using the organization's first weekday and time zone. The worker runs `drive.file.list` as the service account. It checks read access to the named container and uses the Drive documents port for current metadata within it, including descendants. It excludes unreadable and protected files the account cannot open. A file created and then edited that week counts once as added. The bot posts localized totals and the ten newest names with ordinary workspace file URLs, followed by the number left. A quiet week gets one line. Opening a URL checks the reader's own access. [Decision on issue #455](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189284456).
+
+Drive supplies the current parent, creation time and last modification time. A later edit can hide a previous week's edit, and a move or deletion can change the files visible in the source before the report runs. A refused read is audited as the account and posts a generic notice in the organization's language. Removing the schedule stops queued reports that have yet to hand a post to the sender.
 
 ### Repository and file ownership
 
@@ -261,4 +263,5 @@ The registration hooks own their optional service lists. The receiver and the li
 ### Open
 
 - AP6 is deciding how a signed-in answer reaches a waiting run when the API and worker are separate processes. [AP6 approval delivery](https://github.com/dream-num/open-workspace/issues/454#issuecomment-7188241671)
-- Which data sources and measures should the weekly report include? The provisional report gives the count of Drive entries the named service account can see. Each future source needs admission under that account.
+- Which Drive capability will provide service-account-readable activity for a folder and time interval, including earlier edits, moves and deletions? The current report uses the available catalog timestamps.
+- Can the platform answer contract carry validated workspace links alongside literal text? Slack renders the supplied file URLs as literal text with automatic linking disabled. [Slack reply format](../../connectors/slack/DESIGN.md).

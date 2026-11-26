@@ -114,7 +114,8 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Add, list and remove weekly conversation schedules over HTTP and administrative MCP, scoped to the installation's organization.
 - [x] Resolve the designated service account at execution. Exercise local time and daylight-saving transitions, removal, inactive installations and refusal of a personal principal.
 - [x] Audit a refused Drive read under the service account and send a localized notice. Retrying the report after the notice was queued preserves the refusal and queues no second notice.
-- [ ] Pass the [granted Drive listing scenario](../../apps/api/src/chat-platform-schedules.test.ts). AP2's resource check currently refuses the read before Drive can return the account's count.
+- [x] Store the named folder or shared drive in migration 243. Test the completed local week, distinct additions and edits, the ten newest names, ordinary workspace URLs, overflow and quiet weeks in English and Chinese.
+- [ ] Pass the [scheduled folder, shared drive, quiet week and source-refusal scenarios](../../apps/api/src/chat-platform-schedules.test.ts). AP2 currently refuses the delegated listing before Drive can evaluate the source.
 
 ## AP1: Grants bound to acts and resources
 

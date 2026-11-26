@@ -3,12 +3,14 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { platformScheduleCapabilities as ops, platformScheduleEvents, platformScheduleRunTask, type PlatformSchedule, type PlatformScheduleRunTask } from "@open-workspace/core/chat-platform-schedules";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
+import { fileRef } from "@open-workspace/core/files";
 import { automationDstPolicy, type Instant } from "@open-workspace/core/localization";
 import { administers } from "@open-workspace/core/organization";
-import { formatMessage, loadMessageRuntime } from "@open-workspace/intl/messages";
 import { addDays, atTime, createTimeService, dateOf, daysBetween, epochMilliseconds, timeOf, type ITimeService } from "@open-workspace/intl/time";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization } from "@open-workspace/server-core/localization";
@@ -21,10 +23,11 @@ import { APPS_REPOSITORY } from "./apps-repository.ts";
 import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
 import { PLATFORM_SCHEDULE_REPOSITORY } from "./chat-platform-schedules-repository.ts";
 import { queuePlatformRequest } from "./chat-platform-sender.ts";
+import { reportFiles, reportWeek, weeklyReport, type ListedFile } from "./chat-platform-weekly-report.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-export const platformScheduleServices = [SERVICE_ACCOUNTS, PLATFORM_SCHEDULE_REPOSITORY, APPS_REPOSITORY, LOCALIZATION];
+export const platformScheduleServices = [SERVICE_ACCOUNTS, PLATFORM_SCHEDULE_REPOSITORY, APPS_REPOSITORY, LOCALIZATION, DOCUMENTS, AUDIT_LOG];
 export const registeredPlatformScheduleEvents = Object.values(platformScheduleEvents);
 const due = "identity.platform.schedule.due";
 type Weekly = PlatformSchedule["schedule"];
@@ -56,11 +59,12 @@ function nextWeekly(time: ITimeService, schedule: Weekly, from: Instant, include
   }
 }
 
-export function registerPlatformSchedules(_context: ServerContext, services: Services, running: RunningModule) {
+export function registerPlatformSchedules(server: ServerContext, services: Services, running: RunningModule) {
   const repository = services.find(PLATFORM_SCHEDULE_REPOSITORY), installations = services.find(CHAT_PLATFORM_REPOSITORY);
   const accounts = services.find(SERVICE_ACCOUNTS), apps = services.find(APPS_REPOSITORY), resolve = services.get(IDENTITY).delegation;
   const platforms = services.find(CHAT_PLATFORMS), registry = services.find(CAPABILITIES), tasks = services.find(TASKS), events = services.find(EVENTS);
   if (!repository || !installations || !accounts || !apps || !resolve || !platforms || !registry || !tasks || !events) return;
+  const documents = services.find(DOCUMENTS), audit = services.find(AUDIT_LOG);
   const time = services.find(TIME) ?? createTimeService();
   const localization = services.find(LOCALIZATION);
   const organizationLocale = async (workspace: string) => await localization?.resolve({ workspace }) ?? productLocalization;
@@ -103,7 +107,7 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
   });
 
   tasks.define({ kind: platformScheduleRunTask, queue: OUTSIDE_QUEUE, description: "Read a weekly report under the service account's own grants and queue the bot's post.",
-    async run({ installationId, id }: PlatformScheduleRunTask, run) {
+    async run({ installationId, id, occurrence }: PlatformScheduleRunTask, run) {
       const { context } = run;
       const row = await repository.get(context.workspace, installationId, id);
       if (!row) return;
@@ -120,12 +124,19 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
       const locale = await organizationLocale(context.workspace);
       const as = { ...context, role: current.role, scopes: context.scopes.filter(scope => current.scopes.includes(scope)), localization: locale };
       const catalog = locale.uiLocale === "zh-CN" ? chinese : english;
+      if (!documents || !audit) throw new WorkspaceError("not_configured", "The weekly report requires Drive and the audit log.");
       let text: string;
       let refusal: WorkspaceError | undefined;
+      let sourceRefused = false;
       try {
-        const visible = await registry.execute("drive.file.list", {}, as, run.signal) as unknown[];
-        await loadMessageRuntime();
-        text = formatMessage(locale.uiLocale, catalog["identity.platformSchedule.report"], { count: visible.length });
+        const visible = await registry.execute("drive.file.list", {}, as, run.signal) as ListedFile[];
+        const week = reportWeek(time, occurrence, locale);
+        const files = await reportFiles(visible, row.sourceId, week.start, documents, callerOf(as));
+        if (!files) {
+          sourceRefused = true;
+          throw new WorkspaceError("forbidden", "The reporting account cannot read the scheduled folder or shared drive.");
+        }
+        text = await weeklyReport(files, week, locale, server.config.url);
       } catch (error) {
         if (!isWorkspaceError(error) || error.code !== "forbidden") throw error;
         refusal = error;
@@ -135,6 +146,11 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
       if (request.kind === "unsupported") throw new WorkspaceError("unsupported", "The chat platform cannot post a report to this conversation.");
       await repository.atomically(async store => {
         if (alreadyPosted(await run.readCheckpoint()) || !await store.get(context.workspace, installationId, id)) return;
+        if (sourceRefused) await audit.add({
+          id: randomUUID(), at: epochMilliseconds(time.now()), workspace: as.workspace, actor: as.actor, channel: as.channel,
+          capability: platformScheduleRunTask, requestId: as.requestId, taskId: as.taskId, correlationId: as.correlationId,
+          delegation: as.delegation, outcome: "forbidden", operation: { resource: fileRef(as.workspace, row.sourceId) },
+        });
         await queuePlatformRequest(tasks, as, installationId, request);
         await run.saveCheckpoint(refusal?.toBody() ?? true);
       });

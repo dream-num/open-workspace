@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { attachChatScreen, chatViewports } from "./support/chat-platforms";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
@@ -8,11 +8,16 @@ for (const viewport of chatViewports) {
     test.setTimeout(120_000);
     const pages = await prepareAccounts(browser);
     const [page] = pages;
+    let installation: string | undefined;
     try {
       await page.setViewportSize(viewport);
       const address = randomBytes(32).toString("base64url");
       const hash = createHash("sha256").update(address).digest("hex");
-      const seed = await page.request.post(api("testing/chat-platform-link"), { data: { hash } });
+      const made = await call<{ installation: { id: string } }>(page, "identity.platform.installation.create",
+        { platform: "test-chat", installation: "test-team-" + randomUUID(), appName: "Example bot" });
+      installation = made.installation.id;
+      await call(page, "identity.platform.installation.update", { id: installation, signingSecret: "fixture-signing", botToken: "fixture-token" });
+      const seed = await page.request.post(api("testing/chat-platform-link"), { data: { hash, installation } });
       expect(seed.status()).toBe(200);
       const speaker: { platform: string; workspace: string; user: string } = await seed.json();
       const session = await (await page.request.get(api("session"))).json();
@@ -29,19 +34,27 @@ for (const viewport of chatViewports) {
       for (const text of [speaker.platform, speaker.workspace, speaker.user, session.principal.user.name, session.principal.workspace.name]) {
         await expect(card).toContainText(text);
       }
-      await attachChatScreen(page, info, "Review accounts");
-      await card.getByRole("button", { name: "Confirm link" }).click();
+      const approve = card.getByRole("button", { name: "Link account and allow selected access" });
+      const reply = card.getByRole("checkbox", { name: "Reply in conversations where I mention this bot" });
+      await expect(reply).not.toBeChecked();
+      await expect(approve).toBeDisabled();
+      await reply.check();
+      await card.getByRole("combobox", { name: "Duration" }).selectOption("P7D");
+      await expect(approve).toBeEnabled();
+      await attachChatScreen(page, info, "Review accounts and selected access");
+      await approve.click();
       await expect(card.getByRole("status")).toContainText("Your chat account is linked");
       await attachChatScreen(page, info, "Linked");
       const links = await call<{ speaker: typeof speaker; account: string }[]>(page, "identity.platform.link.list");
       expect(links.find(link => link.speaker.user === speaker.user)?.account).toEqual(session.principal.user.id);
       await visit(page, `#/platform-link/${address}`);
       await expect(page.getByRole("main").getByRole("status")).toContainText("This link has been used, has expired");
-      await expect(page.getByRole("button", { name: "Confirm link" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Link account and allow selected access" })).toHaveCount(0);
       await attachChatScreen(page, info, "Used link");
       await call(page, "identity.platform.link.remove", { speaker });
     } finally {
-      await closeAccounts(pages);
+      try { if (installation) await call(page, "identity.platform.installation.remove", { id: installation }); }
+      finally { await closeAccounts(pages); }
     }
   });
 }

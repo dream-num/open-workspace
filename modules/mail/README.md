@@ -22,7 +22,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `mail.*` capabilities and events for flows. Each capability declares its grantable act and resource. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).
+- `mail.*` capabilities and events for flows. Each capability declares its grantable acts and resources. Downloading a complete message as an `.eml` file requires `export` on the message. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).
 - Sending as a person or a shared mailbox, checked as the caller
 - The organization's Stalwart as its own mail server for the workspace's own mail, registered with `OUTBOUND_MAIL` ([guides/workspace-mail.md](../../docs/guides/workspace-mail.md))
 

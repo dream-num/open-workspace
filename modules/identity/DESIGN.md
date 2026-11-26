@@ -244,6 +244,10 @@ The schedule names the local installation, conversation and the service account 
 
 AP1 declares `read`, `create`, `edit`, `rotate` and `revoke` on `identity.serviceaccount` for management of those accounts. An installation schedule configures the bot. Its add, list and remove capabilities declare `edit`, `read` and `edit` on `identity.app`, with remove as the undo for add. Stream C still checks the administrator's role and organization when managing the schedule.
 
+Migration 243 stores the weekly rule and its next UTC occurrence. A delayed worker task advances the occurrence and enqueues the report in the same transaction. The timer can keep time while an installation or account is off. The report task and its sender carry the service account's own grant. At execution Identity reloads the schedule, installation and account. A checkpoint commits with the sender task so a retry cannot enqueue a second post.
+
+The first report counts the entries returned by `drive.file.list` under that task's service principal. A refused read is audited as the account and posts a generic notice in the organization's language. Removing the schedule stops queued reports that have yet to hand a post to the sender.
+
 ### Repository and file ownership
 
 | Stream | Server, database and tests |
@@ -257,4 +261,4 @@ The registration hooks own their optional service lists. The receiver and the li
 ### Open
 
 - AP6 is deciding how a signed-in answer reaches a waiting run when the API and worker are separate processes. [AP6 approval delivery](https://github.com/dream-num/open-workspace/issues/454#issuecomment-7188241671)
-- The specification names a weekly report but leaves its content and data sources open. C's contract fixes the destination, recurrence and acting service account. A report's reads must be admitted as that account.
+- Which data sources and measures should the weekly report include? The provisional report gives the count of Drive entries the named service account can see. Each future source needs admission under that account.

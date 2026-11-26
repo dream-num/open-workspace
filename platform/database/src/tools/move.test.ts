@@ -11,6 +11,8 @@ import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
+import { postgresPlatformSchedules } from "../postgres/chat-platform-schedules.ts";
+import { sqlitePlatformSchedules } from "../sqlite/chat-platform-schedules.ts";
 import { postgresChatPlatforms } from "../postgres/chat-platforms.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
@@ -125,6 +127,9 @@ async function seeded() {
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
     signingRef: "secret:" + signingId, tokenRef: "secret:" + tokenId });
+  await sqlitePlatformSchedules(database).add("default", { id: "weekly", installationId: "active", conversation: "channel", serviceAccount: "sa",
+    kind: "weekly_report", schedule: { start: "2026-11-01T09:00", timeZone: "Asia/Tokyo", recurrence: "FREQ=WEEKLY",
+      dst: { skipped: "skip", repeated: "earlier" } } }, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
@@ -258,6 +263,7 @@ function expectedTables() {
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 },
+    { table: "chat_platform_schedules", rows: 1 },
   ];
 }
 
@@ -287,6 +293,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  const schedules = postgresPlatformSchedules(target);
+  assert.deepEqual(await schedules.list("default", "active"), await sqlitePlatformSchedules(source).list("default", "active"));
+  assert.ok(await schedules.advance("default", "active", "weekly", "2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"));
   const platforms = postgresChatPlatforms(target);
   assert.deepEqual(await platforms.links("default"), await sqliteChatPlatforms(source).links("default"));
   const hash = "a".repeat(64);

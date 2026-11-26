@@ -13,6 +13,7 @@
     "./chat-platform-repository": "./chat-platform-repository.ts",
     "./apps-repository": "./apps-repository.ts",
     "./testing": "./testing.ts",
+    "./chat-platform-task-page": "./chat-platform-task-page.ts",
     "./chat-platform-testing": "./chat-platform-testing.ts",
     "./own-accounts": "./own-accounts.ts",
     "./authenticator": "./authenticator.ts",

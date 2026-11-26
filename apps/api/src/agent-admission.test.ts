@@ -56,7 +56,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         run: () => ({ summarized: true }),
       }, {
         definition: {
-          id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline",
+          id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline", idempotent: true,
           description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp"], requires: { scopes: ["read"] },
           acts: [{ act: "read", resource: "test.fixture" }],
           input: { type: "object", required: ["id"], properties: { id: { type: "string" } } },

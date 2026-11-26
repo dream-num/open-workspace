@@ -60,6 +60,8 @@ Public installation views expose whether each credential is set. The mention han
 
 The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
 
+`PlatformLink` binds one organization's outside speaker to the account that confirmed the link. The personal and administrator list contracts expose the link and its timestamps. The mention event has an optional `account` field for the resolved account. Identity will register the link capabilities and events with their handlers in step 3.
+
 ## Open
 
 - How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried

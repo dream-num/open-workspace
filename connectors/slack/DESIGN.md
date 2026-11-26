@@ -22,7 +22,11 @@ The conversation comes from `event.channel`. The parent thread is `event.thread_
 
 ## Requests to send
 
-Both methods put the answer in a literal `text` element of a `rich_text` block and escape Slack control characters in the top-level fallback for notifications and screen readers. Both set `parse: "none"` and `link_names: false` to suppress automatic links and mentions, and the initial post also disables link and media unfurls. [Slack formatting](https://docs.slack.dev/messaging/formatting-message-text/) and [rich text elements](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block/).
+`identify()` builds an `auth.test` request. On a successful bot response, `identified` returns `user_id` as `botUserId`. A successful user-token response without `bot_id` yields `unknown`. [Slack auth.test](https://docs.slack.dev/reference/methods/auth.test/).
+
+`private(target, speaker, text)` builds a `chat.postEphemeral` request addressed to the speaker's user id in the original channel and thread. It uses the same literal text and escaped fallback as a public reply. Slack returns `message_ts` for an ephemeral post. [Slack chat.postEphemeral](https://docs.slack.dev/reference/methods/chat.postEphemeral/).
+
+`answer` and `state` put the answer in a literal `text` element of a `rich_text` block and escape Slack control characters in the top-level fallback for notifications and screen readers. Both set `parse: "none"` and `link_names: false` to suppress automatic links and mentions, and the initial post also disables link and media unfurls. [Slack formatting](https://docs.slack.dev/messaging/formatting-message-text/) and [rich text elements](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block/).
 
 `answer` and `state` build a JSON POST to `chat.postMessage`. When given the id of the earlier message, they build a `chat.update` request with that id as `ts`. Direct messages and file replies yield a typed unsupported result. Each request declares bearer authorization. Its headers carry only the content type. The sender reads the installation's bot token from its secret reference at send time. The connector's `sent` reads the HTTP status and response body. A success returns Slack's `ts` as `message` for the next edit. Refusals map to `rate_limited`, `not_in_conversation`, `revoked` or `unknown`. [Posting a message](https://docs.slack.dev/reference/methods/chat.postMessage/) and [updating a message](https://docs.slack.dev/reference/methods/chat.update/).
 
@@ -31,7 +35,7 @@ HTTP 429 takes precedence over the body. For a 2xx refusal (`ok: false`), the co
 | Slack response | Connector reason |
 | --- | --- |
 | HTTP 429, `ratelimited`, `rate_limited` | `rate_limited` |
-| `not_in_channel`, `channel_not_found` | `not_in_conversation` |
+| `not_in_channel`, `user_not_in_channel`, `channel_not_found` | `not_in_conversation` |
 | `token_revoked`, `invalid_auth`, `account_inactive`, `not_authed`, `token_expired` | `revoked` |
 | Any other non-2xx status, unknown error, malformed body or success without a valid `ts` | `unknown` |
 

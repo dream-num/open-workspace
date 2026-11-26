@@ -82,6 +82,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 The API binds one `CHAT_PLATFORMS` registry per server. Each installed connector registers its id, support flags, connector factory and a reader for the signed destination. Identity selects a connector at request time using that registry.
 
+The API binds `OUTSIDE_TRANSPORT` to the webhook sender's guarded HTTPS connection for identity. It makes one request to a public address, limits each body to 64 KiB, and returns the status, response body and optional `retryAfterMs`. A redirect returns its status to the caller.
+
 ## Open
 
 - A cluster refuses a machine of a role that shares the stores unless they are PostgreSQL and an object store (N2); the design says it also needs the bus. Refusing a token for `api`, `collab` or `worker` while `WORKSPACE_BUS` is `memory` would add the bus to the cluster's view of its stores (`@open-workspace/core/cluster`, by addition) and to N2's tests, which join an `api` machine without one. Until then machines on the bus in memory share the database correctly and hear each other only through the outbox, and cached settings follow within 5 seconds (N3, to be settled with N5).

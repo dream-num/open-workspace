@@ -23,6 +23,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Supports | In this step |
 | --- | --- |
+| Bot identification and replies visible to one speaker | `identify` and `privateReplies` are true. The connector builds `auth.test` and `chat.postEphemeral` requests. |
 | Threads, editing an answer, showing task states | Yes. The connector builds requests for the original conversation and thread and displays the caller's task state text literally. |
 | Direct messages, files | Slack supports both. The connector has yet to implement either feature, so `directMessages` and `files` are false. A later step enables each flag when it implements that feature. |
 

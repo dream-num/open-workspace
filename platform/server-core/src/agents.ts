@@ -31,6 +31,10 @@ export const defaultAgentPolicy: AgentPolicy = {
   },
 };
 
+export function agentCall(context: ExecutionContext) {
+  return Boolean(context.delegation || context.actor.agent || context.actor.kind === "agent" || context.actor.kind === "service");
+}
+
 /** An agent's account. `active` is false while its person is not an active member of the organization. */
 export interface AgentAccount {
   id: string;

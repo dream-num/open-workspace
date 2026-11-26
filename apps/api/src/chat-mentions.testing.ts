@@ -146,10 +146,10 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     assert.match(encrypted.body.message, /encrypt/i);
     await assert.rejects(posts.post({ ...posted, id: randomUUID() }));
     await server.database.chat.putConversation(room);
-    await ok("workspace.module.turn", { module: "chat", on: false });
+    assert.equal((await server.capability("workspace.module.turn", { module: "chat", on: false }, owner)).status, 200);
     await assert.rejects(posts.post(posted));
     await assert.rejects(posts.setState({ ...target, task, state: "completed" }));
-    await ok("workspace.module.turn", { module: "chat", on: true });
+    assert.equal((await server.capability("workspace.module.turn", { module: "chat", on: true }, owner)).status, 200);
     assert.ok(await registry.putConnector({ ...admitted, enabled: false, version: 3 }, admitted.version));
     await assert.rejects(posts.post({ ...posted, id: randomUUID() }));
     await assert.rejects(posts.setState({ ...target, task, state: "failed" }));

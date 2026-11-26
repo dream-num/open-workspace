@@ -28,13 +28,16 @@ const command = { ...base, kind: "command", requires: { scopes: ["write"] } } as
 const key = object({ installationId: id, id });
 export const platformScheduleCapabilities = {
   add: { ...command, id: "identity.platform.schedule.add", effect: "write", idempotent: false,
+    acts: [{ act: "edit", resource: "identity.app", undo: "identity.platform.schedule.remove" }],
     description: "Schedules a weekly report for an installation conversation under the organization's designated service account.",
     input: object({ ...fields, schedule: { ...weekly, required: ["start", "recurrence"],
       description: "Omit timeZone to use the organization's zone and dst to use the workspace automation policy." } }), output: platformScheduleSchema },
   list: { ...base, id: "identity.platform.schedule.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.app" }],
     description: "Lists scheduled work for the specified installation in the administrator's current organization.",
     input: object({ installationId: id }), output: { type: "array", items: platformScheduleSchema } },
   remove: { ...command, id: "identity.platform.schedule.remove", effect: "destructive", idempotent: true,
+    acts: [{ act: "edit", resource: "identity.app" }],
     description: "Removes a schedule from the specified installation and stops future occurrences of its weekly report.",
     input: key, output: object({ removed: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;

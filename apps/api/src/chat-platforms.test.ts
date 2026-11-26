@@ -123,13 +123,15 @@ for (const engine of engines) {
 
     const agent = await ws.app("Platform administration", admin, "read write administer");
     const mcp = async (id: string, input: object = {}) => {
-      const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, agent.headers);
+      const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, admin);
       noCredentials(result);
       assert.equal(result.status, 200);
       assert.ok(result.body.result && !result.body.result.isError);
       return JSON.parse(result.body.result.content[0].text);
     };
     assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
+    const ungranted = await ws.mcp("tools/call", { name: toolName(ops.platforms.id), arguments: {} }, agent.headers);
+    assert.deepEqual(ungranted.body.result.structuredContent.detail, { resolution: "approve_yourself", act: "read" });
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
     const made = await mcp(ops.create.id, input);
     const key = made.installation.id;

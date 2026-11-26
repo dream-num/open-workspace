@@ -161,7 +161,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const http = (id: string, who: Headers, input = {}) => ws.capability(id, input, who);
     const mcp = async (id: string, input = {}) => {
-      const answer = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, program.headers);
+      const answer = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, ada);
       assert.equal(answer.status, 200);
       assert.ok(answer.body.result && !answer.body.result.isError);
       return JSON.parse(answer.body.result.content[0].text);
@@ -171,6 +171,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await http(ops.list.id, other)).body, []);
     assert.deepEqual((await http(ops.remove.id, grace, { speaker })).body, { removed: false });
     assert.deepEqual((await http(ops.list.id, grace)).body.map((link: PlatformLink) => link.account), ["test-grace"]);
+    const ungranted = await ws.mcp("tools/call", { name: toolName(ops.list.id), arguments: {} }, program.headers);
+    assert.deepEqual(ungranted.body.result.structuredContent.detail, { resolution: "approve_yourself", act: "read" });
     assert.deepEqual(await mcp(ops.list.id), (await http(ops.list.id, ada)).body);
     assert.equal((await http("admin.setting.change", ada, { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
     const all = await mcp(ops.adminList.id);

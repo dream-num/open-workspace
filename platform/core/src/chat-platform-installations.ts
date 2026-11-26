@@ -53,24 +53,35 @@ const command = { ...base, kind: "command", effect: "write", idempotent: false, 
 
 export const chatPlatformCapabilities = {
   platforms: {
-    ...query, id: `${prefix}.list`, description: "Lists the chat platforms registered on this server and the operations each supports, so an administrator can choose which platform to install.",
+    ...query, id: `${prefix}.list`,
+    acts: [{ act: "read", resource: "workspace.catalog" }],
+    description: "Lists the chat platforms registered on this server and the operations each supports, so an administrator can choose which platform to install.",
     output: { type: "array", items: object({ platform: id, supports: platformSupportSchema }) },
   },
   create: {
-    ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation and returns the manifest and public events URL. A manual bot user id is accepted only on platforms without token-based identification.",
+    ...command, id: `${prefix}.installation.create`,
+    acts: [{ act: "create", resource: "identity.app", undo: "identity.platform.installation.remove" }],
+    description: "Creates a pending installation and returns the manifest and public events URL. A manual bot user id is accepted only on platforms without token-based identification.",
     input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
   },
   update: {
-    ...command, id: `${prefix}.installation.update`, description: "Sets or rotates credentials and turns the installation off or on. When on, it activates automatically once both credentials and the bot user id are present.",
+    ...command, id: `${prefix}.installation.update`,
+    acts: [{ act: "edit", resource: "identity.app" },
+      { act: "rotate", resource: "identity.app", when: "signingSecret" }, { act: "rotate", resource: "identity.app", when: "botToken" }],
+    description: "Sets or rotates credentials and turns the installation off or on. When on, it activates automatically once both credentials and the bot user id are present.",
     input: object({ id, state: { enum: ["off", "on"] }, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {
-    ...query, id: `${prefix}.installation.list`, description: "Lists the organization's chat installations with their manifest, events URL, credential presence, first verified request time and any revocation.",
+    ...query, id: `${prefix}.installation.list`,
+    acts: [{ act: "read", resource: "identity.app" }],
+    description: "Lists the organization's chat installations with their manifest, events URL, credential presence, first verified request time and any revocation.",
     output: { type: "array", items: chatInstallationSchema },
   },
   remove: {
-    ...command, effect: "destructive", id: `${prefix}.installation.remove`, description: "Removes the organization's installation, its saved deliveries and its credentials. Its public address stops accepting deliveries.",
+    ...command, effect: "destructive", id: `${prefix}.installation.remove`,
+    acts: [{ act: "delete", resource: "identity.app" }],
+    description: "Removes the organization's installation, its saved deliveries and its credentials. Its public address stops accepting deliveries.",
     input: object({ id }), output: object({ removed: flag }),
   },
 } satisfies Record<string, CapabilityDefinition>;
@@ -92,16 +103,20 @@ const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cl
 export const platformLinkCapabilities = {
   list: {
     ...personal, id: "identity.platform.link.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.account" }],
     description: "Lists the signed-in person's chat account links in the current organization, including creation, usage and revocation times.",
     input: object({}), output: links,
   },
   remove: {
     ...personal, id: "identity.platform.link.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "disconnect", resource: "identity.account" }],
     description: "Revokes the signed-in person's link to the specified chat speaker in the current organization.",
     input: object({ speaker: platformSpeakerSchema }), output: object({ removed: flag }),
   },
   adminList: {
-    ...query, id: "identity.platform.link.admin.list", description: "Lists the chat speakers linked to accounts in the administrator's organization, with their link and usage times.",
+    ...query, id: "identity.platform.link.admin.list",
+    acts: [{ act: "read", resource: "identity.account" }],
+    description: "Lists the chat speakers linked to accounts in the administrator's organization, with their link and usage times.",
     output: links,
   },
 } satisfies Record<string, CapabilityDefinition>;

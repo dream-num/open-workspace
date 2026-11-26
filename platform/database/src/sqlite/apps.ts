@@ -4,6 +4,7 @@ import type {
   AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, CredentialAttempts, ServiceAccountEntry, SsoAppEntry, StoredServiceAccount, StoredServiceCredential,
   StoredSigningKey, StoredSsoApp, TokenHolder,
 } from "@open-workspace/identity-server/apps-repository";
+import { platformAppMethods } from "../chat-platform-grants.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface ClientRow { id: string; name: string; redirect_uris: string; uri: string | null; created_at: number }
@@ -378,5 +379,5 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);
     },
-  });
+  }, { joinMethods: platformAppMethods });
 }

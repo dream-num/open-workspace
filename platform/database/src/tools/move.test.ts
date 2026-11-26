@@ -28,6 +28,8 @@ import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
+import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
+import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
 import { sqliteChatPlatforms } from "../sqlite/chat-platforms.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
@@ -128,6 +130,13 @@ async function seeded() {
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
+  const platformGrants = sqlitePlatformGrants(database);
+  await apps.putClient({ id: "active", name: "Example app", redirectUris: [], createdAt: now });
+  await apps.putGrant({ id: "platform-grant", workspace: "default", userId: "u-ada", clientId: "active", scopes: ["read", "write"], createdAt: now });
+  await platformGrants.setDetails("active", []);
+  await platformGrants.bindAddress("a".repeat(64), "active");
+  await platformGrants.bindLink("default", speaker, "platform-grant");
+  await platformGrants.bindDelivery("active", "event", "platform-grant");
   // A connection to a model provider with its key sealed, a model as its default, a use and one call of it.
   const models = sqliteModels(database);
   await models.putConnection({
@@ -223,7 +232,7 @@ function expectedTables() {
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
-    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_grant_items", rows: 1 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
@@ -257,7 +266,7 @@ function expectedTables() {
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
-    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 },
+    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
   ];
 }
 
@@ -293,6 +302,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const address = await sqliteChatPlatforms(source).linkAddress("default", hash, now);
   assert.ok(address);
   assert.deepEqual(await platforms.linkAddress("default", hash, now), address);
+  const platformGrants = postgresPlatformGrants(target);
+  assert.deepEqual(await platformGrants.details("default", "active"), []);
+  assert.equal(await platformGrants.addressInstallation("default", "a".repeat(64)), "active");
+  assert.equal(await platformGrants.deliveryGrant("active", "event"), "platform-grant");
+  assert.deepEqual(await platformGrants.linkedGrant("default", { platform: "slack", workspace: "team", user: "speaker" }, "active"), { account: "u-ada", grant: "platform-grant" });
   assert.ok(await platforms.takeLinkAddress("default", address.speaker, hash, now));
   assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
   assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));

@@ -1,6 +1,7 @@
+import type { ChatTaskState } from "@open-workspace/core/mention-task";
 import { token } from "./module.ts";
 
-export type ChatTaskState = "queued" | "running" | "waiting_for_input" | "completed" | "failed" | "cancelled";
+export type { ChatTaskState } from "@open-workspace/core/mention-task";
 
 export interface ChatPostTarget {
   workspace: string;

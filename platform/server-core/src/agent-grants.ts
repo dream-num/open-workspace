@@ -4,6 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GrantItem } from "@open-workspace/core/grant";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { TaskReach } from "@open-workspace/core/task";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
 
@@ -22,15 +23,7 @@ export interface AgentResources {
 
 export const missingGrant = () => new WorkspaceError("forbidden", "Approve this act on this resource for the app.", { detail: { resolution: "approve_yourself" } });
 
-/** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
-export interface TaskReach {
-  capability: string;
-  confirmedInput?: string;
-  channel: ExecutionContext["channel"];
-  items: readonly string[];
-  uses: ResourceUse[];
-  targets: ResourceRef[];
-}
+export type { TaskReach } from "@open-workspace/core/task";
 
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");

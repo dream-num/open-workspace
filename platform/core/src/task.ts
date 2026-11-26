@@ -1,5 +1,7 @@
+import type { ExecutionContext } from "./context.ts";
 import { errorBodySchema, type ErrorGuidance } from "./errors.ts";
 import type { EventDefinition } from "./event.ts";
+import { resourceRefSchema, type ResourceRef, type ResourceUse } from "./resource.ts";
 
 /*
  * Tasks: work that runs apart from the request that asked for it (decision 0016, decision 0021). A task waits in
@@ -17,6 +19,27 @@ export const finished = (state: TaskState) => state === "done" || state === "fai
 
 /** Work a person waits for on a page goes before work nobody is watching. */
 export type TaskPriority = "interactive" | "batch";
+
+/** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
+export interface TaskReach {
+  capability: string;
+  confirmedInput?: string;
+  channel: ExecutionContext["channel"];
+  items: readonly string[];
+  uses: ResourceUse[];
+  targets: ResourceRef[];
+}
+
+const id = { type: "string", minLength: 1 };
+export const taskReachSchema = {
+  type: "object", additionalProperties: false, required: ["capability", "channel", "items", "uses", "targets"],
+  properties: {
+    capability: id, confirmedInput: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
+    items: { type: "array", items: id }, targets: { type: "array", items: resourceRefSchema },
+    uses: { type: "array", items: { type: "object", additionalProperties: false, required: ["resource", "action"],
+      properties: { resource: resourceRefSchema, action: id } } },
+  },
+};
 
 /** A task as its owner, or the organization's administrators, see it. */
 export interface TaskView {

@@ -1,5 +1,6 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { chatTaskStates, type ChatTaskState } from "@open-workspace/core/mention-task";
 import type { Mention } from "./text.ts";
 
 /*
@@ -64,8 +65,7 @@ export const chatConnectorSchema: JsonSchema = {
     description: { type: "string", description: "One line approved for the picker." } },
 };
 
-export const chatTaskStates = ["queued", "running", "waiting_for_input", "completed", "failed", "cancelled"] as const;
-export type ChatTaskState = (typeof chatTaskStates)[number];
+export { chatTaskStates, type ChatTaskState };
 
 /** The task id opens its view. Only the requester may cancel, while the task can still be cancelled. */
 export interface ThreadTask { task: string; state: ChatTaskState; requester: string; canCancel: boolean }

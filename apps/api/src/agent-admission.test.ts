@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -14,6 +15,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   let tasks: Tasks;
   let effects = 0;
+  const attempted = new Set<string>();
   const fixture: ServerModule = {
     manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
     start(_context, services) {
@@ -28,10 +30,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
           acts: [{ act: "edit", resource: "drive.file" }],
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" } } }, output: { type: "number" },
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" }, retry: { type: "boolean" } } }, output: { type: "number" },
         },
         resources: (input, context) => [{ resource: { workspace: context.workspace, type: "drive.file", id: String(input.id) }, action: "edit" }],
         async run(input, context) {
+          if (input.retry && context.taskId && !attempted.has(context.taskId)) {
+            attempted.add(context.taskId);
+            const other = await registry.check("apfixture.file.process", { id: input.id }, context);
+            assert.equal(other.refusal?.code, "forbidden", "the receipt cannot authorize a different input in the same task");
+            throw new WorkspaceError("conflict", "Retry the operation.");
+          }
           if (input.thenRead) await registry.execute("drive.file.read", { id: input.thenRead }, context);
           return ++effects;
         },
@@ -41,11 +49,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           description: "Summarizes input for a file and optionally shares the result.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
           acts: [{ act: "read", resource: "office.input" }, { act: "edit", resource: "drive.file" }, { act: "spend", resource: "models.use" },
             { act: "share", resource: "drive.file", when: "share" }],
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "boolean" },
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "object", properties: { summarized: { type: "boolean" } } },
         },
         resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
           { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
-        run: () => true,
+        run: () => ({ summarized: true }),
       }] };
     },
   };
@@ -128,7 +136,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const id = await file("Granted file", member);
         const input = { id, rows: [["Approved"]] };
         await refuses("office.sheet.write", input, "forbidden", "approve_yourself");
-        await add(id, "office.sheet.write");
+        await add(id, "office.sheet.write", "drive.file", true);
         tasks.start(25);
         try {
           const written = await call("office.sheet.write", input);
@@ -189,16 +197,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
           assert.equal(share.act, "share");
           assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
-          assert.equal((await call(summarize, { id, share: false })).value, true);
+          assert.equal((await call(summarize, { id, share: false })).value.summarized, true);
           await add(id, "share");
-          assert.equal((await call(summarize, { id, share: true })).value, true);
+          assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
       });
-      await scenario("single use survives result delivery only for its own task (AGP-071)", async () => {
+      await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
         const id = await file("Single use", member);
         await add(id, "edit", "drive.file", true);
-        const queued = await call("apfixture.file.process", { id });
+        const queued = await call("apfixture.file.process", { id, retry: true });
         assert.equal(queued.ok, true, queued.value?.message);
+        await tasks.tick();
+        await tasks.idle();
+        const first = await tasks.get(queued.value.id);
+        assert.deepEqual([first?.state, first?.error?.message], ["failed", "Retry the operation."]);
+        await tasks.retry(queued.value.id);
         await tasks.tick();
         await tasks.idle();
         assert.equal((await tasks.get(queued.value.id))?.state, "done");

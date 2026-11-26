@@ -1,5 +1,4 @@
 import { authorizationDetailType, validAuthorizationDetails, type AuthorizationDetail } from "@open-workspace/core/grant";
-import type { ExecutionContext } from "@open-workspace/core/context";
 import { approvedItems, grantOffers, recordGrants } from "./grants.ts";
 import { developerCapabilities, organizationGrantRevoked } from "@open-workspace/core/developer";
 import type { Events } from "@open-workspace/server-core/events";

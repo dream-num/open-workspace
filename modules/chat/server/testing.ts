@@ -142,6 +142,27 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.stats("default"), { conversations: 1, messages: 4 });
   });
 
+  test(`${name}: app replies keep their requester and task state without sharing a person's identity`, async () => {
+    const store = await make();
+    const room = conversation("c1", { encrypted: true });
+    await store.putConversation(room);
+    await store.putMember(member("c1", "grace"));
+    assert.equal((await store.conversationMembership("default", "c1", "grace"))?.conversation.encrypted, true);
+
+    await store.putMessage(message("m1", 1));
+    const reply = message("status", 2, { thread: "m1", sender: "grace",
+      app: { name: "Reviewer", requester: "ada", task: "review", state: "queued" } });
+    await store.putMessage(reply);
+    assert.deepEqual(await store.messageByEvent("default", reply.eventId), reply);
+    const update = { ...reply, app: { ...reply.app!, state: "running" as const } };
+    await store.putMessage(update);
+    assert.deepEqual(await store.timeline("default", "c1", { thread: "m1", from: 0, limit: 5, order: "asc" }), [update]);
+    assert.deepEqual(await store.threads("default", "c1", ["m1"], 0), [
+      { root: "m1", replies: 1, lastAt: reply.sentAt, lastPosition: 2, repliers: [] },
+    ]);
+    assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m1"], 0), [{ root: "m1", unread: 1, mentions: 0 }]);
+  });
+
   test(`${name}: simultaneous acknowledgements advance a read position once`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

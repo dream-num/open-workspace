@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type ThreadTask } from "@open-workspace/chat-contracts";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
@@ -199,6 +199,7 @@ export interface MessageActions {
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
   remove?(message: ChatMessage): void;
+  cancelTask(message: ChatMessage, task: string): Promise<void>;
   copyLink(message: ChatMessage): void;
 }
 
@@ -232,6 +233,25 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   const language = languageName(from, locale);
   const label = original ? t("chat.showTranslation") : language ? t("chat.viewOriginalIn", { language }) : t("chat.viewOriginal");
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
+}
+
+function TaskState({ task, me, onCancel }: { task: ThreadTask; me: string; onCancel(id: string): Promise<void> }) {
+  const t = useT();
+  const [request, setRequest] = useState<"sending" | "requested">();
+  const [error, setError] = useState("");
+  const active = task.state === "queued" || task.state === "running" || task.state === "waiting_for_input";
+  async function cancel() {
+    setRequest("sending");
+    setError("");
+    try { await onCancel(task.task); setRequest("requested"); }
+    catch (failure) { setError(errorText(failure)); setRequest(undefined); }
+  }
+  return <div className="ch-task" role="group" aria-label={t("chat.task.status")}>
+    <span role="status">{t(`chat.task.${task.state}`)}</span>
+    {active && task.requester === me && task.canCancel && <button type="button" className="ch-follow" disabled={Boolean(request)} onClick={() => void cancel()}>
+      {request === "requested" ? t("chat.task.cancelRequested") : t("chat.task.cancel")}</button>}
+    {error && <span className="ch-error" role="alert">{error}</span>}
+  </div>;
 }
 
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
@@ -284,15 +304,16 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
-        {app && !message.unavailable ? <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
-          : message.voice ? <VoiceMessage message={message}/>
+        {message.voice && !app ? <VoiceMessage message={message}/>
           : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+          : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
           : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translatedMentions(message, translation)} everyone={message.everyone} people={people} me={me}/></div>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
         </div>}
+        {app && message.thread && message.task && <TaskState key={message.task.task} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {!app && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}

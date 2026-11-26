@@ -486,6 +486,10 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
     remove: (entry) => void chatApi.removeMessage(id, entry.id).then(() => refreshMessage(entry.id, entry.thread ?? null), (failure) => setError(errorText(failure))),
+    cancelTask: async (entry, task) => {
+      await chatApi.cancelTask(task);
+      await refreshMessage(entry.id, entry.thread ?? null);
+    },
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
   async function edit(entry: ChatMessage, draft: Draft) {

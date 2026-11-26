@@ -18,6 +18,9 @@ import type { CopilotRepository } from "@open-workspace/copilot-server/repositor
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import type { AppsRepository } from "@open-workspace/identity-server/apps-repository";
+import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
+import { postgresChatPlatforms } from "./postgres/chat-platforms.ts";
+import { sqliteChatPlatforms } from "./sqlite/chat-platforms.ts";
 import type { OrganizationRepository } from "@open-workspace/organization-server/repository";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
@@ -119,6 +122,7 @@ export interface WorkspaceDatabase {
   meet: MeetRepository;
   accounts: AccountsRepository;
   apps: AppsRepository;
+  chatPlatforms: ChatPlatformRepository;
   organization: OrganizationRepository;
   automation: AutomationRepository;
   /** Business calendars and their versions (G4). */
@@ -197,7 +201,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
+      kind, chatPlatforms: postgresChatPlatforms(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -217,7 +221,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
+    kind, chatPlatforms: sqliteChatPlatforms(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

@@ -158,8 +158,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.getByText(answer, { exact: true })).toBeVisible();
       await grace.goto(details(held));
       await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
-      await expect(grace.getByText(answer)).toHaveCount(0);
-      expect((await list(privateRoot.id, grace)).some(row => row.text === answer)).toBe(false);
+      await expect(grace.getByText(answer, { exact: true })).toBeVisible();
+      expect((await list(privateRoot.id, grace)).some(row => row.text === answer)).toBe(true);
 
       const active = await send("@Poll keep running");
       const current = await taskOf(active.id, "waiting_for_input");
@@ -177,6 +177,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await taskOf(failure.id, "failed");
       await page.goto(href + "/t/" + failure.id);
       await expect(status.getByRole("status")).toHaveText("Failed");
+
+      const denied = await send("@Poll check the policy");
+      const deniedTask = await taskOf(denied.id, "waiting_for_input");
+      await command({ externalActions: "forbidden" });
+      try {
+        await command({ approve: deniedTask });
+        await taskOf(denied.id, "failed");
+        await page.goto(details(deniedTask));
+        await expect(page.getByText(/copilot\.agentExternalActions/)).toBeVisible();
+        await grace.goto(details(deniedTask));
+        await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Failed");
+        await expect(grace.getByText(/copilot\.agentExternalActions/)).toHaveCount(0);
+      } finally { await command({ externalActions: "allowed" }); }
 
       await command("enableTool");
       await page.goto(href);
@@ -201,8 +214,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(grace.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
       await allow.click();
       await taskOf(message.id, "completed");
-      await page.goto(href + "/t/" + message.id);
-      await expect(page.getByRole("article", { name: /^Message from Sales/ }).getByText("The Acme renewal was reviewed.")).toBeVisible();
+      const salesAnswer = "The Acme renewal was reviewed.";
+      await page.goto(details(toolTask));
+      await expect(page.getByText(salesAnswer, { exact: true })).toBeVisible();
+      await grace.goto(href + "/t/" + message.id);
+      const notice = grace.getByRole("link", { name: "View answer in task" });
+      await expect(notice).toHaveAttribute("href", new URL(details(toolTask)).hash);
+      expect((await list(message.id, grace)).some(row => row.text.includes(salesAnswer))).toBe(false);
+      await notice.click();
+      await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
+      await expect(grace.getByText(salesAnswer)).toHaveCount(0);
       expect((await command("calls")).calls).toEqual([["ada", "list_opportunities"], ["ada", "create_task"]]);
     } finally { await grace.close(); }
   });

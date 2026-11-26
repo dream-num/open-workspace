@@ -2,18 +2,16 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { mentionThreadFixture } from "../../apps/api/src/mention-task-fixture.ts";
+import { mentionConsentFixture, mentionThreadFixture } from "../../apps/api/src/mention-task-fixture.ts";
 import { compose, installed } from "../../apps/api/src/server.ts";
 import { turnOnWithDefaults } from "../../apps/api/src/testing.ts";
 import { automationModule } from "../../modules/automation/server/index.ts";
-import { TASK_CREDENTIALS } from "../../modules/automation/server/mention-dispatch.ts";
 import { AUTOMATION_REPOSITORY } from "../../modules/automation/server/repository.ts";
 import { sendOutside } from "../../modules/automation/server/testing.ts";
-import { APPS_REPOSITORY } from "../../modules/identity/server/apps-repository.ts";
+import { APPS_REPOSITORY, type AppsRepository } from "../../modules/identity/server/apps-repository.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
 import { ORGANIZATION_REPOSITORY } from "../../modules/organization/server/repository.ts";
 import type { AuthorizationDetail } from "../../platform/core/src/grant.ts";
-import type { MentionTask } from "../../platform/core/src/mention-task.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
 import { createHomeserver } from "./matrix-homeserver.mjs";
@@ -22,14 +20,15 @@ import { startModelStub } from "./model-stub.mjs";
 
 const sessions: Record<string, string> = {};
 const consent = new Map<string, AuthorizationDetail[]>();
-// Let the browser observe the first queued state while the credential provider is looking up the grant.
+// Keep the first queued state visible until the browser is ready for the consent request.
 const lookup = Promise.withResolvers<void>();
+let apps: AppsRepository;
 let approve: (task: string) => Promise<void>;
 const grant = randomUUID();
 const poll = "https://poll.example/a2a";
 const fixture: ServerModule = {
   manifest: {
-    id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, provides: [TASK_CREDENTIALS],
+    id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
     requires: [ACCOUNTS_REPOSITORY, ORGANIZATION_REPOSITORY, AUTOMATION_REPOSITORY, APPS_REPOSITORY],
   },
   async start(_host, services) {
@@ -52,26 +51,10 @@ const fixture: ServerModule = {
       data: { kinds: ["*"], private: false }, operations: [], card: { name: "Poll", description: "Create a poll in Chat", skills: [], iconUrl: "https://poll.example/icon.png", fetchedAt: now },
       version: 1, createdAt: now, changedAt: now, changedBy: "owner",
     });
-    const apps = services.get(APPS_REPOSITORY);
-    // Identity's consent preparation and reference issuance are the test seam until connector registration is settled.
-    // The worker still reads AP1's real items and the pipeline applies the author's policy and grant.
+    apps = services.get(APPS_REPOSITORY);
+    // Identity owns this binding once connector consent is installed.
     await apps.putClient({ id: "poll", name: "Poll", redirectUris: [], createdAt: now });
     await apps.putGrant({ id: grant, workspace: "default", clientId: "poll", userId: "ada", scopes: ["read", "write"], createdAt: now });
-    let readTask: (workspace: string, task: string) => Promise<MentionTask | undefined>;
-    services.provide(TASK_CREDENTIALS, {
-      registerTasks(read) { readTask = read; },
-      async grantItems(binding) { await lookup.promise; return apps.grantItemsOf(binding.person, binding.workspace, binding.client); },
-      async consentUrl(binding, details) {
-        consent.set(binding.task, details);
-        return "/#/authorize?" + new URLSearchParams({ client_id: binding.client, authorization_details: JSON.stringify(details) });
-      },
-      async reference(binding) {
-        const task = await readTask(binding.workspace, binding.task);
-        assert.ok(task && task.author === binding.person && task.connector === binding.client);
-        return randomUUID();
-      },
-      async end() {},
-    });
     approve = async (task) => {
       const details = consent.get(task);
       assert.ok(details, "The worker must request consent before approval");
@@ -86,6 +69,7 @@ const sales = await startMcpService();
 const model = await startModelStub();
 const cancelled = new Set<string>();
 const started = new Set<string>();
+const firstConsent = mentionConsentFixture(() => apps);
 const automation = automationModule(async request => {
   if (request.url === sales.mcp) return sendOutside(request);
   assert.equal(request.url, poll);
@@ -104,6 +88,13 @@ const automation = automationModule(async request => {
     ...(outcome === "INPUT_REQUIRED" && !text.includes("silent question") && { message: { parts: [{ text: "Which day should the poll suggest?" }] } }) },
     ...(outcome === "COMPLETED" && { artifacts: [{ parts: [{ text: "<b>Poll results</b> https://poll.example/results" }] }] }) };
   return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ jsonrpc: "2.0", id, result: method === "SendMessage" ? { task } : task }) };
+}, {
+  grantItems: firstConsent.grantItems,
+  async consentUrl(binding, details) {
+    await lookup.promise;
+    consent.set(binding.task, details);
+    return firstConsent.consentUrl(binding, details);
+  },
 });
 
 const key = randomUUID();
@@ -136,7 +127,8 @@ await call("automation.connector.connect", { connector: tool.id, key: "key-ada" 
 await call("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, "ada");
 process.send!({ origin, sessions, tool: tool.id });
 
-process.on("message", async (command: { approve: string } | { checkCancel: string } | { started: string } | "lookup" | "enableTool" | "calls" | "stop") => {
+let externalPolicyVersion = 0;
+process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { approve: string } | { checkCancel: string } | { started: string } | "lookup" | "enableTool" | "calls" | "stop") => {
   try {
     if (command === "stop") {
       lookup.resolve();
@@ -164,6 +156,10 @@ process.on("message", async (command: { approve: string } | { checkCancel: strin
     } else if (command === "calls") {
       const calls = await (await fetch(sales.url + "/stub/calls")).json() as { user: string; tool: string }[];
       process.send!({ calls: calls.map(call => [call.user, call.tool]) });
+    } else if ("externalActions" in command) {
+      await call("admin.setting.change", { key: "copilot.agentExternalActions", value: command.externalActions, expectedVersion: externalPolicyVersion });
+      externalPolicyVersion++;
+      process.send!({ ok: true });
     } else if ("started" in command) {
       process.send!({ started: started.has(command.started) });
     } else if ("checkCancel" in command) {

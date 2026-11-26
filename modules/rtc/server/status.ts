@@ -187,7 +187,7 @@ export function statusCapabilities(status: ReturnType<typeof rtcStatus>): Capabi
   const get: Capability = {
     definition: {
       ...reads, id: "rtc.service.get", version: 1, module: "rtc",
-      acts: { act: "read", resource: "workspace.module" },
+      acts: [{ act: "read", resource: "workspace.module" }],
       description: "Answers what calls can do for your organization now: the media provider they are bound to and the outside clients it declares (none: only the workspace's own), whether a call joined now would carry audio and video and why not, whether STUN and TURN servers are set and given to devices with short-lived credentials, and the organization's defaults for new calls. Calls turned off for the organization are refused as not_enabled.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {
@@ -204,7 +204,7 @@ export function statusCapabilities(status: ReturnType<typeof rtcStatus>): Capabi
   const check: Capability = {
     definition: {
       ...reads, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, id: "rtc.deployment.check", version: 1, module: "rtc",
-      acts: { act: "read", resource: "workspace.deployment", reaches: ["outside"] },
+      acts: [{ act: "read", resource: "workspace.deployment", reaches: ["outside"] }],
       description: "Checks how calls are set up, for an administrator: the provider, whether the media service answers with the workspace's secret and the protocol it speaks, the join grant key, the media service's region against the organization's residency policy, where browsers reach its media ports and whether it enforces the media authorization lease, and the STUN and TURN servers, each asked over UDP, TCP or TLS as a browser would, with a TURN credential made as a device's is. Each check says ok, degraded or failed, and whether it affects only what people get or stops work. Never answers the media service's address or a secret.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {

@@ -21,6 +21,7 @@
     "./busy": "./src/busy.ts",
     "./calls": "./src/calls.ts",
     "./call-exits": "./src/call-exits.ts",
+    "./chat-posts": "./src/chat-posts.ts",
     "./capabilities": "./src/capabilities.ts",
     "./config": "./src/config.ts",
     "./config/brand": "./src/config/brand.ts",

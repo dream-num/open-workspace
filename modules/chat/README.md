@@ -37,7 +37,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | done |
 | M1.4 | Search, retention, the Admin page and meeting cards | done; a meeting card's Join waits for Meet |
 | AP6 step 2a (server) | Connector mentions and app posts in threads through the Chat ports | built. Step 2b supplies the task handler |
-| AP6 step 2b (client) | Task page, private grant prompt and disabled MCP entries | Chat and Automation use the shared reader projection and answer schemas. The requester can allow or decline a tool write from the task page |
+| AP6 step 2b (client) | Task page, private grant prompt and disabled MCP entries | The completed state links to the answer in the reader's language. Automation authorizes the answer using the inputs read. The requester can see a refusal reason and allow or decline a tool write from the task page |
 | After the first release | Optional app grants and event subscriptions, GitHub notifications, and an agent task started by a mention | planned |
 | R2 | Calls from a conversation: direct and group, ringing, the call card as a projection of the call's state (`chat.call.start`) | done. Members join a running call by being members, so there is no `chat.call.invite`; a missed call has its card, and the notifications module tells it (RTC-056) |
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |

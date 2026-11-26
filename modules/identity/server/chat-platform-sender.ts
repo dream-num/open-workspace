@@ -83,25 +83,28 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       { idempotencyKey: row.id });
   }
 
+  async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext) {
+    const { row, token } = await repository.atomically(async store => {
+      const row = await store.installation(context.workspace, id);
+      if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
+      return { row, token: await secrets.read(row.tokenRef) };
+    });
+    if (!token) throw new WorkspaceError("not_configured", "The installation has no bot token.");
+    const platform = connector(row);
+    const result = await transmit(request, token, response => platform.sent(response));
+    if ("failed" in result && result.failed === "revoked") {
+      await repository.atomically(async store => {
+        const current = await store.installation(context.workspace, id);
+        // A refusal for a token replaced while this request was in flight cannot disable its replacement.
+        if (current && current.tokenRef === row.tokenRef) await revoke(store, current, context);
+      });
+    }
+    return result;
+  }
+
   tasks.define({ kind: sendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
     async run({ id, request }: { id: string; request: PlatformRequest }, { context }) {
-      if (request.kind === "unsupported") return request;
-      const { row, token } = await repository.atomically(async store => {
-        const row = await store.installation(context.workspace, id);
-        if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
-        return { row, token: await secrets.read(row.tokenRef) };
-      });
-      if (!token) throw new WorkspaceError("not_configured", "The installation has no bot token.");
-      const platform = connector(row);
-      const result = await transmit(request, token, response => platform.sent(response));
-      if ("failed" in result && result.failed === "revoked") {
-        await repository.atomically(async store => {
-          const current = await store.installation(context.workspace, id);
-          // A refusal for a token replaced while this request was in flight cannot disable its replacement.
-          if (current && current.tokenRef === row.tokenRef) await revoke(store, current, context);
-        });
-      }
-      return result;
+      return request.kind === "unsupported" ? request : sendNow(id, request, context);
     },
   });
 
@@ -138,7 +141,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     },
   });
 
-  return { identify, revoke, connector,
+  return { identify, revoke, connector, sendNow,
     retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
       return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
     },

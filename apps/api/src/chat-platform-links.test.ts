@@ -8,10 +8,10 @@ import { toolName } from "@open-workspace/core/capability";
 import type { PlatformLink } from "@open-workspace/core/chat-platform";
 import { chatPlatformCapabilities as installs, chatPlatformEvents, platformLinkCapabilities as ops, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { CHAT_PRIVATE_SEND } from "@open-workspace/identity-server";
 import { CHAT_PLATFORMS, type ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { TIME } from "@open-workspace/server-core/time";
 import { createLogger } from "./logs.ts";
 import { installed } from "./modules.ts";
@@ -23,28 +23,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const page = "https://workspace.example.test";
     const clock = fixedClock("2026-11-01T00:00:00Z");
     const now = () => Date.parse(clock.now());
-    const privateReplies: { installation: string; method: string; channel: string; user: string; text: string; thread_ts: string }[] = [];
+    const botToken = "test-only-link-bot";
+    const addresses: string[] = [];
+    const captured: Buffer[] = [];
+    const writers = [process.stdout, process.stderr].map(stream => t.mock.method(stream, "write", (chunk: string | Uint8Array) => {
+      captured.push(Buffer.from(chunk)); return true;
+    }));
+    t.after(() => {
+      for (const writer of writers) writer.mock.restore();
+      const output = Buffer.concat(captured).toString();
+      assert.ok([testSecret, botToken, ...addresses].every(secret => !output.includes(secret)), "a credential appeared in process output");
+    });
+    const privateReplies: { authenticated: boolean; method: string; channel: string; user: string; text: string; thread_ts: string }[] = [];
     let slackPlatform!: () => ChatPlatform;
-    let sendFails = false;
+    let response: "sent" | "error" | "revoked" = "sent";
+    let outsideCalls = 0;
+    let firstReceiptCommitted = false;
     let events!: Events;
     const fixture: ServerModule = {
-      manifest: { id: "linkfixture", version: "0.1.0", platform: PLATFORM_API, requires: [EVENTS, CHAT_PLATFORMS], provides: [TIME, CHAT_PRIVATE_SEND] },
+      manifest: { id: "linkfixture", version: "0.1.0", platform: PLATFORM_API, requires: [EVENTS, CHAT_PLATFORMS], provides: [TIME] },
       start(_context, services) {
         events = services.get(EVENTS);
         const registry = services.get(CHAT_PLATFORMS);
         slackPlatform = () => registry.get("slack")!;
         services.provide(TIME, createTimeService({ clock }));
-        services.provide(CHAT_PRIVATE_SEND, async (row, request) => {
-          privateReplies.push({ installation: row.id, method: request.url, ...JSON.parse(request.body) });
-          if (sendFails) throw new Error(request.body);
-        });
         return {};
       },
     };
     const logLines: string[] = [];
     const log = createLogger({ level: "debug", format: "json", write: line => logLines.push(line) });
+    const outsideTransport: GuardedOutsideTransport = async request => {
+      outsideCalls++;
+      if (request.url === "https://slack.com/api/auth.test") return { status: 200, body: JSON.stringify({ ok: true, bot_id: "test-bot", user_id: botUserId }) };
+      if (!privateReplies.length) firstReceiptCommitted = (await ws.database.chatPlatforms.delivery(id, "first"))?.state === "ignored";
+      privateReplies.push({ ...JSON.parse(request.body), method: request.url, authenticated: request.headers.authorization === `Bearer ${botToken}` });
+      if (response === "error") throw new Error(request.body + request.headers.authorization);
+      if (response === "revoked") return { status: 200, body: '{"ok":false,"error":"token_revoked"}' };
+      return { status: 200, body: '{"ok":true,"message_ts":"123.45"}' };
+    };
     const ws = await accountsServer(t, { WORKSPACE_URL: page, ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) },
-      [...installed, fixture], { log });
+      [...installed, fixture], { log, outsideTransport });
     if (pg) t.after(() => pg.stop());
     const ada = await ws.person("test-ada", "owner");
     const grace = await ws.person("test-grace", "member");
@@ -52,27 +70,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const other = await ws.person("other-owner", "owner", "second");
     const store = ws.database.chatPlatforms;
     const speaker = { platform: "slack", workspace: mention.team_id, user: mention.event.user };
-    const made = await ws.capability(installs.create.id, { platform: "slack", installation: mention.team_id, botUserId }, ada);
+    const made = await ws.capability(installs.create.id, { platform: "slack", installation: mention.team_id }, ada);
     assert.equal(made.status, 200);
     const id = made.body.installation.id;
-    const botToken = "test-only-link-bot";
     assert.equal((await ws.capability(installs.update.id, { id, signingSecret: testSecret, botToken, state: "active" }, ada)).status, 200);
-    const deliver = async (eventId: string, user = speaker.user, expectedStatus = 200) => {
+    const deliver = async (eventId: string, user = speaker.user) => {
       const raw = JSON.stringify({ ...mention, event_id: eventId, event: { ...mention.event, user } });
       const signature = signed(raw, String(Math.floor(now() / 1000)));
       const response = await ws.call("POST", new URL(made.body.requestUrl).pathname, raw,
         { ...signature.headers as Headers, "content-type": "application/json" });
-      assert.equal(response.status, expectedStatus);
+      assert.equal(response.status, 200);
       return response;
     };
     const emitted = (type: string) => ws.database.work.outbox.list({ workspace: "default", type, limit: 100 });
     const preview = (token: string, who: Headers) => ws.call("POST", routes.platformLinkRequest, { token }, who);
     const confirm = (token: string, tag: string, who: Headers) => ws.call("POST", routes.platformLinkConfirm, { token }, { ...who, "if-match": tag });
-    const addresses: string[] = [];
     function address(user: string) {
       const last = privateReplies.at(-1)!;
       assert.equal(last.method, "https://slack.com/api/chat.postEphemeral");
-      assert.equal(last.installation, id);
+      assert.ok(last.authenticated, "the sender uses the installation bearer token");
       assert.equal(last.channel, mention.event.channel);
       assert.equal(last.thread_ts, mention.event.ts);
       assert.equal(last.user, user);
@@ -82,7 +98,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return token;
     }
 
+    const setupCalls = outsideCalls;
     await Promise.all([deliver("first"), deliver("first")]);
+    assert.equal(outsideCalls - setupCalls, 1);
+    assert.ok(firstReceiptCommitted);
     assert.equal(privateReplies.length, 1);
     const first = address(speaker.user);
     assert.equal((await store.delivery(id, "first"))?.outcome, "not_linked");
@@ -178,12 +197,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(privateReplies.length, before);
       assert.equal((await store.delivery(id, "unsupported"))?.outcome, "not_linked");
     } finally { unsupported.mock.restore(); }
-    sendFails = true;
-    const failedSend = await deliver("sender-failure", secondUser, 502);
+    response = "error";
+    const failedSend = await deliver("sender-failure", secondUser);
     const unsent = address(secondUser);
     const unsentHash = createHash("sha256").update(unsent).digest("hex");
     assert.equal((await store.linkAddress("default", unsentHash, now()))?.expiresAt, now() + 180_000);
-    const visible = JSON.stringify([attempts, failedSend, all, logLines, await ws.database.work.audit.list({ workspace: "default", limit: 100 }),
+    assert.equal((await store.delivery(id, "sender-failure"))?.outcome, "not_linked");
+    const count = privateReplies.length;
+    await deliver("sender-failure", secondUser);
+    assert.equal(privateReplies.length, count);
+    response = "revoked";
+    await deliver("another-mention", secondUser);
+    assert.equal(privateReplies.length, count + 1);
+    assert.ok(address(secondUser) !== unsent, "a fresh mention gets a new address");
+    assert.equal((await store.installation("default", id))?.state, "off");
+    const tasks = await ws.database.work.tasks.list({ limit: 100 });
+    assert.ok(!tasks.some(task => task.kind === "identity.platform.send"), "a private link never enters the send queue");
+    const visible = JSON.stringify([attempts, failedSend, all, logLines, tasks, await ws.database.work.audit.list({ workspace: "default", limit: 100 }),
       await ws.database.work.outbox.list({ workspace: "default", limit: 100 })]);
     assert.ok([testSecret, botToken, mention.event.text, ...addresses].every(secret => !visible.includes(secret)), "private data stayed out of outputs");
   });

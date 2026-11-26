@@ -1,3 +1,4 @@
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
@@ -13,7 +14,7 @@ import { chatPlatformSender } from "./chat-platform-sender.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
-import { CHAT_PRIVATE_SEND, linkCapabilities } from "./chat-platform-links.ts";
+import { CHAT_PRIVATE_SEND, linkCapabilities, type SendPrivate } from "./chat-platform-links.ts";
 import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
 export { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
 import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
@@ -21,7 +22,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
@@ -106,8 +107,8 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_PRIVATE_SEND, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
@@ -133,11 +134,17 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (repository && platforms && secrets && events && transport && tasks && audit) {
         const time = services.find(TIME);
         const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
-        const servicesWithSender = { ...chat, sender: chatPlatformSender(chat, transport, tasks, audit) };
-        serveChatPlatformEvents(context, chat, services.find(CHAT_PRIVATE_SEND), services.find(CONFIGURATION), services.find(LOCALIZATION));
+        const sender = chatPlatformSender(chat, transport, tasks, audit);
+        const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {
+          await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
+        };
+        services.provide(CHAT_PRIVATE_SEND, sendPrivate);
+        serveChatPlatformEvents(context, chat, sendPrivate, services.find(CONFIGURATION), services.find(LOCALIZATION));
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
-        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(servicesWithSender, context.config.url), ...linkCapabilities(chat)];
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config.url), ...linkCapabilities(chat)];
+      } else {
+        services.provide(CHAT_PRIVATE_SEND, async () => { throw new WorkspaceError("not_configured", "Chat platform sending is unavailable."); });
       }
       return running;
     },

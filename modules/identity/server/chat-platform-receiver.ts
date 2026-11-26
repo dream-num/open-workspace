@@ -11,7 +11,7 @@ import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 const bodyLimit = 1024 * 1024;
 
 export function serveChatPlatformEvents({ app, config }: ServerContext, { platforms, repository, events, secrets, now }: ChatPlatformServices,
-  send?: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService) {
+  send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService) {
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -54,16 +54,16 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, { platfo
         if (claimed && link) {
           await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
             { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account }, { subject: row.id });
-        } else if (claimed && send && config.url && connector.supports.privateReplies) {
+        } else if (claimed && config.url && connector.supports.privateReplies) {
           const privateRequest = await privateLinkRequest(store, connector, row.workspace, mention, config.url, at, settings, localization);
           if (privateRequest) return { status: 200, row, privateRequest };
         }
         return { status: 200 };
       });
       // The address must already exist when the speaker receives it. Network I/O holds no database lock.
-      if (result.privateRequest && send) {
-        try { await send(result.row, result.privateRequest); }
-        catch { return reply.code(502).send(); } // A transport exception can contain the private request body.
+      if (result.privateRequest) {
+        try { await send(result.row, result.privateRequest, request.id); }
+        catch { /* Acknowledge the committed receipt. A fresh mention can request another address. */ }
       }
       return reply.code(result.status).send(result.body);
     });

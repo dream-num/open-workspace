@@ -169,6 +169,6 @@ export const appsMigrations: Migration[] = [
   { id: 12, name: "the app behind an audited call", sqlite: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;", postgres: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;" },
   { id: 170, name: "service accounts, their credentials and attempts", sqlite: serviceAccounts("INTEGER"), postgres: serviceAccounts("BIGINT") },
   { id: 183, name: "sign-in apps of organizations, and the keys ID tokens are signed with", sqlite: signInService("INTEGER"), postgres: signInService("BIGINT") },
-  { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
   { id: 230, name: "OAuth resource grant items", sqlite: grantItems("INTEGER"), postgres: grantItems("BIGINT") },
+  { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
 ];

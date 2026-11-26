@@ -220,6 +220,7 @@ export function confirmedAgentCall(context: ExecutionContext, fingerprint: strin
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
+export { missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
 
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
@@ -460,11 +461,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     await checkAccess(context, definition, uses);
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
-    const previous = context[admittedReach]?.operation;
-    const inputFingerprint = delegated ? fingerprintOf(id, given) : undefined;
-    const grantOperation = !inputFingerprint ? undefined : context.taskId && previous?.fingerprint === inputFingerprint
-      && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey) ? previous
-      : { key: randomUUID(), fingerprint: inputFingerprint, idempotencyKey: context.idempotencyKey };
+    let grantOperation: TaskReach["operation"];
+    if (delegated && acts.length) {
+      const fingerprint = fingerprintOf(id, given);
+      const previous = context[admittedReach]?.operation;
+      if (context.taskId && previous?.fingerprint === fingerprint && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey)) {
+        grantOperation = previous;
+      } else {
+        grantOperation = { key: randomUUID(), fingerprint, idempotencyKey: context.idempotencyKey };
+      }
+    }
     if (delegated && grants && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }

@@ -148,22 +148,23 @@ const noInput = { type: "object" as const, properties: {}, additionalProperties:
 
 const definitions = {
   get: {
-    ...everyone, id: "admin.brand.get",
+    ...everyone, id: "admin.brand.get", acts: { act: "read", resource: "admin.brand" },
     description: "The brand of the caller's organization as the workspace shows it: its name, its logo and mark as images served from the workspace's own address, its color with the primary ramp worked out from it, its font, its corner shape and the links it adds to the apps launcher. A part that is not set is null or its default. For everyone in the organization.",
     input: noInput, output: brandSchema,
   },
   check: {
-    ...everyone, id: "admin.brand.color.check",
+    ...everyone, id: "admin.brand.color.check", acts: { act: "read", resource: "admin.brand" },
     description: "Measures a color as a brand color would be measured, without keeping anything: its contrast as text on its own light tint and under white text, whether both reach 4.5 to 1, the ramp it would give, and the nearest shade that can be read when it cannot. admin.brand.update refuses a color this calls unreadable.",
     input: { type: "object", required: ["color"], additionalProperties: false, properties: { color } }, output: checkSchema,
   },
   settings: {
     ...administration, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "admin.brand.settings.get",
+    acts: { act: "read", resource: "admin.brand" },
     description: "The brand as the organization's administrators set it: the brand in effect, and for each part its value, where it comes from, what the organization keeps of its own and the version a change names, with the limits images, links and the name are held to. For the organization's owners and administrators.",
     input: noInput, output: settingsSchema,
   },
   update: {
-    ...command, id: "admin.brand.update",
+    ...command, id: "admin.brand.update", acts: { act: "edit", resource: "admin.brand", reaches: ["people"] },
     description: "Changes parts of the organization's brand together, all or none: its name, color, font, corner shape and navigation links, each from the version it was read at, and removes its logo or mark. A color text cannot be read in is refused with the contrast measured and the nearest shade that can. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
     input: {
       type: "object", required: ["changes"], additionalProperties: false,
@@ -185,7 +186,7 @@ const definitions = {
     output: settingsSchema,
   },
   image: {
-    ...command, id: "admin.brand.image.set",
+    ...command, id: "admin.brand.image.set", acts: { act: "edit", resource: "admin.brand", reaches: ["people"] },
     description: "Sets the organization's logo or its small mark from an image sent in base64: a PNG, JPEG, GIF or WebP picture, told by its bytes and never by its name, within the organization's limits of size and of width and height. SVG is refused, since it can carry scripts. The workspace keeps the image itself and serves it from its own address. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
     input: {
       type: "object", required: ["slot", "content", "expectedVersion"], additionalProperties: false,

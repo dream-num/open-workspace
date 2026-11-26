@@ -39,6 +39,7 @@ if (process.platform === "win32" && !data) {
   await accountsServer(t, { ...(data ? { WORKSPACE_DATA: data } : {}), WORKSPACE_AUTH: "accounts", WORKSPACE_TESTING: "1" }, [...installed, reader]);
   const definitions = registry.definitions();
   const modules = [
+    "admin",
     "nextcloud",
   ];
   for (const module of modules) await t.test(module, () => {

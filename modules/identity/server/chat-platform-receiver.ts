@@ -1,13 +1,17 @@
 import { isUtf8 } from "node:buffer";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { LocalizationService } from "@open-workspace/server-core/localization";
+import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 
 // Same limit as the automation callback (modules/automation/server/connections.ts).
 const bodyLimit = 1024 * 1024;
 
-export function serveChatPlatformEvents({ app }: ServerContext, { platforms, repository, events, secrets, now }: ChatPlatformServices) {
+export function serveChatPlatformEvents({ app, config }: ServerContext, { platforms, repository, events, secrets, now }: ChatPlatformServices,
+  send?: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService) {
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -38,15 +42,26 @@ export function serveChatPlatformEvents({ app }: ServerContext, { platforms, rep
         if (!deliveryId) return { status: 400 };
         // Installations of the same app may share its signing secret. Bind even ignored events to the signed destination.
         if (registered.installation(delivery) !== row.installation) return { status: 404 };
-        const mention = event.kind === "mention" ? event.mention : undefined;
+        if (await store.delivery(row.id, deliveryId)) return { status: 200 };
+        if (event.kind === "ignored") {
+          await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: event.reason, state: "ignored" });
+          return { status: 200 };
+        }
+        const { mention } = event;
+        const link = await store.useLink(row.workspace, mention.speaker, at);
         const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
-          outcome: event.kind === "mention" ? "mention" : event.reason, state: mention ? "handed" : "ignored", mention });
-        if (claimed && mention) {
+          ...(link ? { outcome: "mention", state: "handed", mention } : { outcome: "not_linked", state: "ignored" }) });
+        if (claimed && link) {
           await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
-            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId }, { subject: row.id });
+            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account }, { subject: row.id });
+        } else if (claimed && send && config.url && connector.supports.privateReplies) {
+          const privateRequest = await privateLinkRequest(store, connector, row.workspace, mention, config.url, at, settings, localization);
+          if (privateRequest) return { status: 200, row, privateRequest };
         }
         return { status: 200 };
       });
+      // The address must already exist when the speaker receives it. Network I/O holds no database lock.
+      if (result.privateRequest && send) await send(result.row, result.privateRequest);
       return reply.code(result.status).send(result.body);
     });
   });

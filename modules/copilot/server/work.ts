@@ -740,9 +740,14 @@ export function createWork(options: WorkOptions) {
       if (explained.decision === "forbidden") {
         await answer(context, proposal, "failed", { answeredBy: context.actor.id, reason: explained.because });
         await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
-        throw new WorkspaceError("forbidden", explained.because);
+        throw new WorkspaceError("forbidden", explained.because, { detail: { resolution: "forbidden_by_policy", rule: explained.rule.key, level: explained.rule.level } });
       }
       const given = input ?? proposal.input;
+      if (acting.delegation) {
+        // A connected app cannot consume the proposal while the underlying act still needs the person's approval.
+        const { refusal } = await registry.check(proposal.capability, given, acting);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+      }
       // Taken first, so that two acceptances at once run it once.
       const taken = await answer(context, proposal, "accepted", { answeredBy: context.actor.id, input: given });
       await options.agents.prepare(acting);

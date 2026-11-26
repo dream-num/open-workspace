@@ -19,7 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `calendar.*` capabilities and events for flows
+- `calendar.*` capabilities and events for flows. Grants distinguish free/busy lookup from reading event details. Creating, changing or deleting an event can notify its guests by mail (AGP-024, AGP-025).
 - Time for programs and business calendars at a version, read by automation's schedules through `calendar.businesscalendar.get`
 - `CALL_EVENTS`: what another module attaches to the events a call's origin is held at, a meeting's recording first
 

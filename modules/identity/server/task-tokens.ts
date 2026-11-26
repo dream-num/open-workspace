@@ -2,9 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Principal, User } from "@open-workspace/core/api";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { MentionTask } from "@open-workspace/core/mention-task";
-import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
+import type { ReadMentionTask, TaskBinding, TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import type { AppClient, AppGrant, AppsRepository } from "./apps-repository.ts";
-import type { ReadTask, TaskBinding, TaskCredentials } from "./task-credentials.ts";
 
 const TASK_REFERENCE_LIFE = 10 * 60 * 1000;
 const secret = () => randomBytes(32).toString("base64url");
@@ -17,25 +16,9 @@ function activeTask(record: MentionTask | undefined, binding: TaskBinding): reco
     && (record.state === "queued" || record.state === "running" || record.state === "waiting_for_input");
 }
 
-function sameResource(left: ResourceRef, right: ResourceRef) {
-  return left.workspace === right.workspace && left.type === right.type && left.id === right.id
-    && left.source?.connection === right.source?.connection && left.source?.id === right.source?.id;
-}
-
-function checkTaskReach(workspace: string, reach: MentionTask["reach"], targets: ResourceRef[], uses: ResourceUse[]) {
-  const hasAction = (target: ResourceRef) => uses.some(use => sameResource(target, use.resource));
-  const allowed = (use: ResourceUse) => use.resource.workspace === workspace
-    && reach.targets.some(target => sameResource(target, use.resource))
-    && reach.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource));
-  if (!targets.length || !targets.every(hasAction) || !uses.every(allowed)) {
-    throw new WorkspaceError("forbidden", "The request is outside this mention task's reach.", { detail: { resolution: "ask_resource_owner" } });
-  }
-  return reach.items;
-}
-
 export function taskTokens(repository: AppsRepository,
-  standing: (grant: AppGrant, client: AppClient, user: User) => Promise<Principal | null>, accessLife: number) {
-  let readTask: ReadTask | undefined;
+  standing: (grant: AppGrant, client: AppClient, user: User) => Promise<Principal | null>,
+  readTask: ReadMentionTask | undefined, lifetimeSeconds: (workspace: string) => Promise<number>) {
   async function currentTask(binding: TaskBinding) {
     const record = await readTask?.(binding.workspace, binding.task);
     return activeTask(record, binding) ? record : undefined;
@@ -50,14 +33,10 @@ export function taskTokens(repository: AppsRepository,
     const scopes = held.grant.scopes.filter(scope => scope === "read" || scope === "write");
     const principal = await standing({ ...held.grant, scopes }, held.client, held.user);
     if (!principal?.via) return;
-    return { principal: { ...principal, via: { ...principal.via, task: task.id } }, task };
+    return { ...principal, via: { ...principal.via, task: task.id } };
   }
 
   const taskCredentials: TaskCredentials = {
-    registerTasks(read) {
-      if (readTask) throw new Error("Two modules supply mention tasks to Identity.");
-      readTask = read;
-    },
     async reference(binding) {
       if (!await currentTask(binding)) throw new WorkspaceError("forbidden", "This task cannot receive a credential.");
       const reference = secret();
@@ -72,21 +51,20 @@ export function taskTokens(repository: AppsRepository,
       return reference;
     },
     end: (workspace, task) => repository.revokeTaskCredentials(workspace, task, Date.now()),
-    async resolve(access) {
-      const held = await taskHolder(hash(access), "task-access");
-      if (!held) return;
-      return { principal: held.principal, checkReach: (targets, uses) => checkTaskReach(held.task.workspace, held.task.reach, targets, uses) };
-    },
   };
 
   async function exchange(reference: string, client?: string) {
     const id = hash(reference);
-    const held = await taskHolder(id, "task-reference");
-    if (!held || (client !== undefined && client !== held.principal.via.client)) return;
+    const principal = await taskHolder(id, "task-reference");
+    if (!principal?.workspace || (client !== undefined && client !== principal.via.client)) return;
+    const seconds = await lifetimeSeconds(principal.workspace.id);
     const access = secret();
     const now = Date.now();
-    if (await repository.exchangeTaskReference(id, hash(access), now, now + accessLife)) return access;
+    if (await repository.exchangeTaskReference(id, hash(access), now, now + seconds * 1000)) {
+      return { access, seconds, scopes: principal.scopes };
+    }
   }
 
-  return { port: taskCredentials, exchange };
+  const authenticate = (access: string) => taskHolder(hash(access), "task-access");
+  return { port: taskCredentials, exchange, authenticate };
 }

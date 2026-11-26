@@ -16,6 +16,8 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import { taskCredentialLifetime } from "@open-workspace/server-core/config";
+import type { AuthenticateTaskBearer, ReadMentionTask } from "@open-workspace/server-core/task-credentials";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
@@ -66,6 +68,7 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const USER_CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const bearerOf = (header: string) => /^Bearer\s+([\w\-.~+/]+=*)$/i.exec(header)?.[1];
 const secret = () => randomBytes(32).toString("base64url");
 const loopback = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
@@ -74,7 +77,7 @@ export const appSettings: ConfigDefinition[] = [{
   key: "identity.appAccess", version: 1, type: "enum", options: ["any", "trusted"], label: "Apps people may use",
   description: "any: people may give any app access to their account, apart from apps the administrators blocked. trusted: only apps the administrators trust.",
   default: "any", scopes: ["organization"], effect: "live",
-}];
+}, taskCredentialLifetime];
 
 /** A redirect address an app may register: HTTPS, a loopback address over HTTP, or a scheme of its own (RFC 8252). */
 export function acceptableRedirect(uri: string) {
@@ -141,6 +144,7 @@ export interface AppsOptions {
   accounts: AccountsRepository;
   memberships: Memberships;
   configuration?: ConfigurationService;
+  readTask?: ReadMentionTask;
   events?: Events;
   /** Where a service account's sign-ins and refusals are recorded. */
   audit?: AuditRepository;
@@ -206,10 +210,10 @@ export function appsServer(options: AppsOptions) {
   async function identify(request: IncomingMessage): Promise<Principal | null | undefined> {
     const header = request.headers.authorization;
     if (!header) return undefined;
-    const match = /^Bearer\s+([\w\-.~+/]+=*)$/i.exec(header);
-    if (!match) return null;
+    const bearer = bearerOf(header);
+    if (!bearer) return null;
     const now = Date.now();
-    const held = await repository.token(hash(match[1]));
+    const held = await repository.token(hash(bearer));
     // A task bearer needs its reach checked by admission. Scope-only routes cannot accept it.
     if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
     // A sign-in app's token reaches the user's details alone, never the API or MCP (K8).
@@ -363,7 +367,8 @@ export function appsServer(options: AppsOptions) {
   }
 
   /* ---- the token endpoint's grants ---- */
-  const tasks = taskTokens(repository, standing, ACCESS_LIFE);
+  const tasks = taskTokens(repository, standing, options.readTask, async organization =>
+    await configuration?.value<number>(taskCredentialLifetime.key, { organization }) ?? taskCredentialLifetime.default);
 
   async function exchangeTask(body: Record<string, string | undefined>) {
     if (!body.subject_token || body.subject_token_type !== TASK_REFERENCE_TOKEN_TYPE) {
@@ -378,8 +383,8 @@ export function appsServer(options: AppsOptions) {
     if (body.scope && body.scope !== "read write") throw new OAuthError("invalid_scope", "A task uses its assigned scopes.");
     const access = await tasks.exchange(body.subject_token, body.client_id);
     if (!access) throw new OAuthError("invalid_grant", "The task reference is no longer valid.");
-    return { access_token: access, token_type: "Bearer", issued_token_type: ACCESS_TOKEN_TYPE,
-      expires_in: ACCESS_LIFE / 1000, scope: "read write" };
+    return { access_token: access.access, token_type: "Bearer", issued_token_type: ACCESS_TOKEN_TYPE,
+      expires_in: access.seconds, scope: access.scopes.join(" ") };
   }
 
   async function exchangeCode(body: Record<string, string | undefined>, now: number, request: { secret?: string; address: string; id: string }) {
@@ -735,7 +740,11 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
-  return { identify, delegation, serve, admitted, issuer, services, sso, taskCredentials: tasks.port };
+  const authenticateTask: AuthenticateTaskBearer = async request => {
+    const bearer = bearerOf(request.headers.authorization ?? "");
+    return bearer ? tasks.authenticate(bearer) : undefined;
+  };
+  return { identify, delegation, serve, admitted, issuer, services, sso, taskCredentials: tasks.port, authenticateTask };
 }
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */

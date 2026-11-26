@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { displayFormats } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ArrowLeft, Copy, RefreshCw } from "@open-workspace/client-core/ui/icons";
 import type { PlatformSupport } from "@open-workspace/core/chat-platform";
@@ -11,7 +12,7 @@ import "./apps.css";
 import "./chat-platforms.css";
 
 interface Platform { platform: string; supports: PlatformSupport }
-interface Created { installation: ChatInstallation; manifest: Record<string, unknown>; requestUrl: string }
+interface Created { installation: ChatInstallation }
 const home = "#/admin/p/identity.platforms";
 const features = {
   identify: "identity.platformSetup.identify", privateReplies: "identity.platformSetup.privateReplies",
@@ -19,16 +20,21 @@ const features = {
   directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files",
 } satisfies Record<keyof PlatformSupport, string>;
 
-function Status({ state }: Pick<ChatInstallation, "state">) {
+function Status({ row }: { row: ChatInstallation }) {
   const t = useT();
+  const locale = useLocale();
   const style = { pending: "planned", off: "not_loaded", active: "" };
-  return <span className={`ad-status ${style[state]}`}>{t(`identity.platformSetup.${state}`)}</span>;
+  const label = row.state === "active" && row.verifiedAt === undefined ? "waiting" : row.state;
+  const options = { dateStyle: "medium", timeStyle: "short" } as const;
+  return <><span className={`ad-status ${style[row.state]}`}>{t(`identity.platformSetup.${label}`)}</span>
+    {row.reason === "revoked" && row.revokedAt !== undefined && <span>{t("identity.platformSetup.revoked", {
+      time: displayFormats()?.dateTime(row.revokedAt, options) ?? new Intl.DateTimeFormat(locale, options).format(row.revokedAt),
+    })}</span>}</>;
 }
 
 export default function ChatPlatforms({ route }: AdminPageProps) {
   const t = useT();
   const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[] }>();
-  const [created, setCreated] = useState<Created & { appName: string }>();
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const refresh = () => setRevision(value => value + 1);
@@ -50,20 +56,18 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
   if (route) {
     const row = installations.find(item => item.id === route);
     const platform = platforms.find(item => row ? item.platform === row.platform : route === `new/${encodeURIComponent(item.platform)}`);
-    const add = (result: Created, appName: string) => {
-      setCreated({ ...result, appName });
+    const add = (result: Created) => {
       setCatalog({ platforms, installations: [...installations.filter(item => item.id !== result.installation.id), result.installation] });
       location.replace(home + "/" + result.installation.id);
       refresh();
     };
     return <section className="id-platforms id-platform-detail">{back}
-      {row ? <Installation key={row.id} row={row} platform={platform} config={created?.installation.id === row.id ? created : undefined}
+      {row ? <Installation key={row.id} row={row} platform={platform}
         onUpdate={updated => {
           setCatalog({ platforms, installations: installations.map(item => item.id === updated.id ? updated : item) });
           refresh();
         }} refresh={refresh} onRemove={() => {
           setCatalog({ platforms, installations: installations.filter(item => item.id !== row.id) });
-          setCreated(undefined);
           location.hash = home;
           refresh();
         }}/> : platform ? <Create key={platform.platform} platform={platform.platform} onCreate={add}/> :
@@ -86,13 +90,13 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
     <section className="ad-section"><h2>{t("identity.platformSetup.installations")}</h2>
       {!installations.length ? <p>{t("identity.platformSetup.empty")}</p> : <div className="id-scroll"><table className="ad-table" aria-label={t("identity.platformSetup.installations")}>
         <thead><tr><th>{t("identity.platformSetup.installation")}</th><th>{t("identity.platformSetup.platform")}</th><th>{t("identity.platformSetup.status")}</th></tr></thead>
-        <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{row.installation}</a></td><td>{row.platform}</td><td><Status state={row.state}/></td></tr>)}</tbody>
+        <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{row.installation}</a></td><td>{row.platform}</td><td><Status row={row}/></td></tr>)}</tbody>
       </table></div>}
     </section>
   </div>;
 }
 
-function Create({ platform, onCreate }: { platform: string; onCreate: (result: Created, appName: string) => void }) {
+function Create({ platform, onCreate }: { platform: string; onCreate: (result: Created) => void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -103,7 +107,7 @@ function Create({ platform, onCreate }: { platform: string; onCreate: (result: C
     setBusy(true);
     setError("");
     try {
-      onCreate(await callCapability<Created>(ops.create.id, { platform, appName, installation: String(fields.get("installation")).trim() }), appName);
+      onCreate(await callCapability<Created>(ops.create.id, { platform, appName, installation: String(fields.get("installation")).trim() }));
     } catch (cause) {
       setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "identity.platformSetup.publicUrl" :
         cause instanceof CapabilityRefusal && cause.code === "conflict" ? "identity.platformSetup.conflict" : "identity.platformSetup.createError");
@@ -137,8 +141,8 @@ function CopyValue({ label, value }: { label: string; value: string }) {
     {result && <small role="status">{t(result)}</small>}</div>;
 }
 
-function Installation({ row, platform, config, onUpdate, refresh, onRemove }: {
-  row: ChatInstallation; platform?: Platform; config?: Created & { appName: string }; onUpdate: (row: ChatInstallation) => void; refresh: () => void; onRemove: () => void;
+function Installation({ row, platform, onUpdate, refresh, onRemove }: {
+  row: ChatInstallation; platform?: Platform; onUpdate: (row: ChatInstallation) => void; refresh: () => void; onRemove: () => void;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -167,13 +171,12 @@ function Installation({ row, platform, config, onUpdate, refresh, onRemove }: {
     finally { setBusy(false); }
   }
   return <>
-    <h1>{config ? t("identity.platformSetup.setupFor", { platform: row.platform }) : row.installation}</h1>
-    {config ? <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2>
-      <p>{config.appName} · {row.installation}</p></section> : <p className="ad-lead">{row.platform}</p>}
+    <h1>{row.installation}</h1>
+    <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {row.platform}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
-      {config && <p>{t("identity.platformSetup.copyInstructions")}</p>}
-      {config ? <><CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(config.manifest, null, 2)}/>
-        <CopyValue label={t("identity.platformSetup.address")} value={config.requestUrl}/></> : <p>{t("identity.platformSetup.creationOnly")}</p>}
+      <p>{t("identity.platformSetup.copyInstructions")}</p>
+      <CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(row.manifest, null, 2)}/>
+      <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/>
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
       {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: row.platform })}</p>}
@@ -188,11 +191,11 @@ function Installation({ row, platform, config, onUpdate, refresh, onRemove }: {
     </form>
     <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
       <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
-      <div role="status"><Status state={row.state}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
+      <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
       <div className="id-actions">
-        {row.state !== "active" && <button className="ad-button" disabled={busy || !row.signingSecretSet || !row.botTokenSet || !row.botUserId}
-          onClick={() => void update({ state: "active" })}>{t("identity.platformSetup.activate")}</button>}
-        <button className="ad-button" disabled={busy || row.state === "off"} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>
+        {row.state === "off" ? <button className="ad-button" disabled={busy || (row.reason === "revoked" && !row.botTokenSet)}
+          onClick={() => void update({ state: "on" })}>{t("identity.platformSetup.turnOn")}</button> :
+          <button className="ad-button" disabled={busy} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>}
         <button className="ad-button" disabled={busy} onClick={() => { setError(""); setRemoving(true); }}>{t("identity.platformSetup.remove")}</button></div>
     </section>
     {error && !removing && <p role="alert" className="ad-error">{t(error)}</p>}

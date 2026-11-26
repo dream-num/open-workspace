@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,4 +30,17 @@ test("only EPERM and EBUSY on Windows hand the directory to the detached cleaner
       }
     }
   }
+});
+
+test("the detached cleaner removes the directories handed to it when their owner exits", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "workspace-cleanup-"));
+  context.after(() => removeTestDirectory(root));
+  const directories = ["first-", "second-"].map((prefix) => mkdtempSync(join(root, prefix)));
+  // Inject the Windows removal error so the real parent/child handoff runs on every system.
+  execFileSync(process.execPath, ["--input-type=module", "--eval", `
+    import { removeTestDirectory } from ${JSON.stringify(import.meta.resolve("./directory.ts"))};
+    const remove = () => { throw Object.assign(Error("fixture is busy"), { code: "EBUSY" }); };
+    for (const directory of process.argv.slice(1)) removeTestDirectory(directory, { platform: "win32", remove });
+  `, ...directories]);
+  await context.waitFor(() => assert.ok(directories.every((path) => !existsSync(path))), { timeout: 10_000 });
 });

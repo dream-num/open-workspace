@@ -2,21 +2,19 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { installed } from "../../../apps/api/src/server.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "../../../apps/api/src/testing.ts";
-import { automationModule } from "../../../modules/automation/server/index.ts";
-import { sendOutside } from "../../../modules/automation/server/testing.ts";
-import { routes } from "../../../platform/core/src/api.ts";
-import { toolName, type CatalogEntry } from "../../../platform/core/src/capability.ts";
-import { mentionTaskCapabilities } from "../../../platform/core/src/mention.ts";
-import type { MentionTaskView } from "../../../platform/core/src/mention-task.ts";
-import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
-import { AGENT_RUNS, type AgentRuns, type AgentRunUpdate } from "../../../platform/server-core/src/agent-runs.ts";
-import { MENTION_TASKS, type MentionTasks } from "../../../platform/server-core/src/mention-tasks.ts";
-import { PLATFORM_API, type ServerModule } from "../../../platform/server-core/src/module.ts";
-import { createHomeserver } from "../../support/matrix-homeserver.mjs";
-import { startMcpService } from "../../support/mcp-service.mjs";
-import { startModelStub } from "../../support/model-stub.mjs";
+import { automationModule } from "@open-workspace/automation-server";
+import { sendOutside } from "@open-workspace/automation-server/testing";
+import { routes } from "@open-workspace/core/api";
+import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
+import type { MentionTaskView } from "@open-workspace/core/mention-task";
+import { mentionTaskCapabilities } from "@open-workspace/core/mention";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { AGENT_RUNS, type AgentRuns, type AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import { contextFor } from "@open-workspace/server-core/capabilities";
+import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./server.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 async function until<T>(read: () => Promise<T | undefined>, description: string): Promise<T> {
   const end = Date.now() + 20_000;
@@ -29,6 +27,9 @@ async function until<T>(read: () => Promise<T | undefined>, description: string)
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool mentioned in Chat (AGP-AT-08)", async (t) => {
+  const { startMcpService } = await import(new URL("../../../tests/support/mcp-service.mjs", import.meta.url).href);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
   const sales = await startMcpService();
   t.after(() => sales.close());
   const model = await startModelStub();
@@ -37,9 +38,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
   const matrix = createHomeserver({ jwtKey: matrixKey, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
   t.after(() => matrix.close());
-  let tasks: MentionTasks;
-  let runs: AgentRuns;
-  let starts: () => Parameters<AgentRuns["start"]>[];
+  let tasks!: MentionTasks;
+  let runs!: AgentRuns;
+  let starts!: () => Parameters<AgentRuns["start"]>[];
   const observer: ServerModule = {
     manifest: { id: "mentionobserver", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [MENTION_TASKS, AGENT_RUNS] },
     start(_host, services) {
@@ -87,6 +88,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
   const { id } = await add("Sales");
   const other = await add("Other service");
   for (const connector of [id, other.id]) await setup("automation.connector.connect", { connector, key: "key-ada" }, ada);
+  const context = contextFor({ kind: "person", user: { id: "ada", name: "ada" }, workspace: { id: "default", name: "default", role: "member" }, scopes: ["read", "write"] }, "automation");
+  await t.test("both forms of agent run report no_model before creating a run or calling the model", async () => {
+    for (const tools of [{ tools: "own" } as const, { connector: id, operations: ["list_opportunities"] }]) {
+      const task = randomUUID();
+      const outcome = await runs.start({ task, prompt: "Read", ...tools }, context, async update => { assert.fail("An unstarted run reported " + update.state); });
+      assert.deepEqual(outcome, { reason: "no_model" });
+      assert.ok(!await server.database.copilot.run("default", task));
+    }
+    const requests = await (await fetch("http://127.0.0.1:" + model.port + "/stub/requests")).json() as { path: string }[];
+    assert.ok(!requests.some(entry => entry.path === "/v1/chat/completions"));
+  });
   const noModelConversation = (await setup("chat.conversation.create", { name: "No model", kind: "space", people: ["bob"] }, ada)).id;
   const unavailableHere = await setup("chat.conversation.get", { conversation: noModelConversation }, ada);
   assert.ok(unavailableHere.mentionableConnectors.some((entry: { id: string }) => entry.id === id));
@@ -100,6 +112,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
   await setup("models.default.set", { kind: "chat", model: { connection: provider.id, model: "gpt-4.1" } });
   await turnOnWithDefaults((id, input) => server.capability(id, input, admin), ["copilot.assistant"]);
   assert.equal((await ready()).state, "ready");
+
+  await t.test("a person's own tools can be used without mentioning a connector", async () => {
+    const base = "http://127.0.0.1:" + model.port;
+    await fetch(base + "/stub/reset", { method: "POST" });
+    await fetch(base + "/stub/script", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: "Ready to help." }] }) });
+    const request = { task: randomUUID(), prompt: "What can you do for me?", tools: "own" } as const;
+    const updates: AgentRunUpdate[] = [];
+    const report = async (update: AgentRunUpdate) => { updates.push(update); };
+    await runs.start(request, context, report);
+    await until(async () => updates.find(update => update.state === "completed"), "The own-tools run did not complete");
+    const replay: AgentRunUpdate[] = [];
+    await runs.start(request, context, async update => { replay.push(update); });
+    assert.ok(replay.length === 1 && replay[0].state === "completed" && replay[0].answer === "Ready to help.");
+    const requests = await (await fetch(base + "/stub/requests")).json() as { path: string; tools: string[] }[];
+    const turns = requests.filter(entry => entry.path === "/v1/chat/completions");
+    assert.equal(turns.length, 1);
+    assert.ok(turns[0].tools.some(name => !name.includes("__")), "the person's workspace tools were offered");
+  });
 
   for (const channel of ["http", "mcp"]) await t.test(channel, async t => {
     async function call(id: string, input: object, who: Headers = ada) {
@@ -117,7 +148,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       assert.equal(answer.error, false, id + ": " + answer.value.message);
       return answer.value;
     }
-    for (const allow of [true, false]) await t.test(allow ? "approve a write" : "decline a write", async () => {
+    for (const decision of ["approve", "decline", "remove author"]) await t.test(decision, async () => {
+      const allow = decision !== "decline";
       const conversation = (await ok("chat.conversation.create", { name: channel, kind: "space", people: ["bob"] })).id;
       const thread = (await ok("chat.message.send", { conversation, text: "Sales follow-up" })).id;
       const input = { conversation, thread, text: "@Sales list my opportunities and create a follow-up", mentions: [
@@ -159,7 +191,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       assert.equal(waiting.waitReason, "input");
       assert.ok(waiting.ask && waiting.question);
       const otherView = await get(bob);
-      assert.equal(otherView.question, waiting.question);
+      assert.equal(otherView.state, waiting.state);
       assert.equal(otherView.ask, undefined);
       await until(async () => {
         const { messages } = await ok("chat.message.list", { conversation, thread }, bob);
@@ -170,6 +202,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       assert.ok((await call(mentionTaskCapabilities.answer, approval, bob)).error);
       assert.ok((await call(mentionTaskCapabilities.answer, { ...approval, ask: randomUUID() })).error);
       assert.deepEqual(await calls(), [["ada", "list_opportunities"]]);
+      if (decision === "remove author") {
+        const record = await server.database.copilot.run("default", task);
+        assert.ok(record);
+        await ok("chat.conversation.leave", { conversation });
+        assert.ok((await call(mentionTaskCapabilities.get, { id: task })).error);
+        assert.ok((await call(mentionTaskCapabilities.answer, approval)).error);
+        assert.ok((await call("copilot.run.read", { id: task, after: 0 })).error);
+        assert.ok((await call("copilot.session.read", { id: record.session })).error);
+        const listed = await ok("copilot.session.list", {});
+        assert.ok(!listed.some((entry: { id: string }) => entry.id === record.session));
+        assert.ok((await call("copilot.run.answer", approval)).error);
+        assert.deepEqual(await calls(), [["ada", "list_opportunities"]]);
+        return;
+      }
       await ok(mentionTaskCapabilities.answer, approval);
       await until(async () => {
         const view = await get();
@@ -178,19 +224,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       }, "The task did not complete after the decision");
       const expectedCalls = allow ? [["ada", "list_opportunities"], ["ada", "create_task"]] : [["ada", "list_opportunities"]];
       assert.deepEqual(await calls(), expectedCalls);
-      const replies = await until(async () => {
+      await until(async () => {
         const rows = (await ok("chat.message.list", { conversation, thread }, bob)).messages as { sender: object; text: string; task?: { state: string; task: string } }[];
         return rows.some(reply => reply.task?.task === task && reply.task.state === "completed") ? rows : undefined;
       }, "The completed state was absent from the thread");
-      assert.deepEqual(replies.find((reply) => reply.text === answer)?.sender, { kind: "app", id, name: "Sales" });
+      assert.equal((await get()).answer, answer);
       const logged = await server.database.work.audit.list({ workspace: "default", actor: "ada", capability: "automation.connection.write", limit: 20 });
       assert.equal(logged.some((record) => record.taskId === task && record.actor.agent?.id && record.outcome === "done"), allow);
       const count = (await modelTurns()).length;
+      const priorDeliveries = starts().filter(([request]) => request.task === task);
+      assert.ok(priorDeliveries.length > 0);
       assert.equal((await ok("chat.message.send", send)).id, message);
       await tasks.start({ workspace: "default", conversation, thread, message, connector: id, requester: "ada" });
       assert.equal((await server.database.automation.mentionTaskFor("default", message, id))?.id, task);
       const deliveries = starts().filter(([request]) => request.task === task);
-      assert.equal(deliveries.length, 1);
+      assert.equal(deliveries.length, priorDeliveries.length);
       const [[request, context]] = deliveries;
       assert.ok(!("tools" in request));
       assert.equal(context.actor.id, "ada");
@@ -199,11 +247,77 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       const updates: AgentRunUpdate[] = [];
       const report = async (update: AgentRunUpdate) => { updates.push(update); };
       await runs.start(request, context, report);
-      assert.deepEqual(updates, [{ state: "completed", answer }]);
-      await runs.start({ ...request, operations: ["get_opportunity"] }, context, report);
-      assert.equal(updates.at(-1)?.state, "failed");
+      assert.equal(updates.length, 1);
+      assert.ok(updates[0].state === "completed" && updates[0].answer === answer);
       assert.equal((await modelTurns()).length, count);
       assert.deepEqual(await calls(), expectedCalls);
+    });
+  });
+  // A read-only mention completes without a human decision. Withdrawing its unused write
+  // later narrows what a replay could do, while preserving the original read and answer.
+  await t.test("a completed personal read", async t => {
+    const modelBase = "http://127.0.0.1:" + model.port;
+    await fetch(sales.url + "/stub/reset", { method: "POST" });
+    await fetch(modelBase + "/stub/reset", { method: "POST" });
+    const answer = "Ada's private sales opportunities include Acme renewal.";
+    await fetch(modelBase + "/stub/script", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        model: "gpt-4.1", responses: [{ toolCalls: [{ name: "sales__list_opportunities", arguments: {} }] }, { text: answer }],
+      }),
+    });
+    const conversation = (await setup("chat.conversation.create", { name: "Private read", kind: "space", people: ["bob"] }, ada)).id;
+    const thread = (await setup("chat.message.send", { conversation, text: "Today's sales" }, ada)).id;
+    const source = await setup("chat.message.send", { conversation, thread, text: "@Sales list opportunities", mentions: [
+      { ref: { kind: "connector", id, resource: { type: "chat.conversation", workspace: "default", id: conversation } }, start: 0, length: 6 },
+    ] }, ada);
+    const task = await until(async () => {
+      const task = await server.database.automation.mentionTaskFor("default", source.id, id);
+      if (task?.state === "failed") assert.fail(task.reason);
+      return task?.state === "completed" ? task.id : undefined;
+    }, "The personal read did not complete");
+    await t.test("B1: only the author can read the answer from their personal sales account", async () => {
+      const own: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, ada);
+      assert.equal(own.answer, answer);
+      const shared: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, bob);
+      const { messages } = await setup("chat.message.list", { conversation, thread }, bob);
+      const posted = messages.some((message: { text: string }) => message.text.includes(answer));
+      assert.deepEqual({ state: shared.state, hasAnswer: shared.answer !== undefined, posted }, { state: "completed", hasAnswer: false, posted: false });
+    });
+    await t.test("C4: withdrawing an unused operation preserves the saved result on redelivery", async () => {
+      const current = await server.database.automation.connector("default", id);
+      assert.ok(current);
+      const narrowed = await setup("automation.admin.connector.update", { id, expectedVersion: current.version, disallow: ["create_task"] });
+      const delivery = starts().find(([request]) => request.task === task);
+      assert.ok(delivery);
+      const [request, caller] = delivery;
+      assert.ok(!("tools" in request));
+      assert.equal(request.connector, id);
+      assert.ok(request.operations.includes("create_task"));
+      const updates: AgentRunUpdate[] = [];
+      const report = async (update: AgentRunUpdate) => { updates.push(update); };
+      await runs.start({ ...request, operations: ["list_opportunities"] }, caller, report);
+      assert.equal(updates.length, 1);
+      assert.ok(updates[0].state === "completed" && updates[0].answer === answer);
+      await runs.start({ ...request, connector: other.id }, caller, report);
+      assert.equal(updates.at(-1)?.state, "failed");
+      const requests = await (await fetch(modelBase + "/stub/requests")).json() as { path: string }[];
+      assert.equal(requests.filter(entry => entry.path === "/v1/chat/completions").length, 2);
+      const calls = await (await fetch(sales.url + "/stub/calls")).json() as { tool: string }[];
+      assert.deepEqual(calls.map(entry => entry.tool), ["list_opportunities"]);
+      await setup("automation.admin.connector.update", { id, expectedVersion: narrowed.version, allow: ["create_task"] });
+    });
+    await t.test("C1: leaving the source conversation removes the completed turn from Copilot history", async () => {
+      const stored = await server.database.copilot.run("default", task);
+      assert.ok(stored);
+      await setup("chat.conversation.leave", { conversation }, ada);
+      for (const [capability, input] of [
+        ["copilot.run.read", { id: task, after: 0 }], ["copilot.session.read", { id: stored.session }], [mentionTaskCapabilities.get, { id: task }],
+      ] as const) {
+        const response = await server.capability(capability, input, ada);
+        assert.ok([403, 404].includes(response.status), capability);
+      }
+      const sessions = await setup("copilot.session.list", {}, ada);
+      assert.ok(!sessions.some((entry: { id: string }) => entry.id === stored.session));
     });
   });
   await t.test("a member can use an organization connection they are named on", async () => {

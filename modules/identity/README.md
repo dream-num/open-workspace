@@ -39,7 +39,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | AP8.3 | Bot identification, outbound delivery and revocation notices | implemented |
 | AP8.3 | Chat platform setup in Admin (AGP-091) | implemented against the installation capabilities |
-| AP8.3 | Speaker confirmation, scoped link capabilities and account resolution (AGP-060) | implemented with an injected private sender |
+| AP8.3 | Speaker confirmation, scoped link capabilities and account resolution (AGP-060) | implemented with post-commit private delivery |
 | AP8.2 | Administrator capabilities, signed receipt and mention hand-over | implemented |
 | Done | OpenID Connect sign-in, sessions, the sign-in page, the account menu | done |
 | K1 | The workspace as an OAuth 2.1 authorization server for apps and programs, MCP with accounts ([decision 0023](../../docs/decisions/0023-apps-sign-in-with-oauth.md)) | done |

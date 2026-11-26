@@ -60,7 +60,7 @@ Public installation views expose whether each credential is set. The mention han
 
 The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
 
-`PlatformLink` binds one organization's outside speaker to the account that confirmed the link. The personal and administrator list contracts expose the link and its timestamps. The mention event has an optional `account` field for the resolved account. Identity will register the link capabilities and events with their handlers in step 3.
+`PlatformLink` binds one organization's outside speaker to the account that confirmed the link. The personal and administrator list contracts expose the link and its timestamps. The mention event has an optional `account` field for the resolved account. Identity registers these capabilities for HTTP and MCP and publishes the link events when confirmation or revocation commits.
 
 ## Open
 

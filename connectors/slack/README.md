@@ -33,7 +33,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | AP8.1 | Connector, shared contract tests and manifest | done against signed fixtures |
 | AP8.2 | Register Slack for identity's installation capabilities and signed receiver | done against signed HTTP fixtures |
-| AP8 integration | Task handoff, account linking, Admin setup and scheduled work | planned |
+| AP8.3 | Bot identification, private account linking and Admin setup | implemented and tested with signed fixtures |
+| AP8 integration | Delegated task handoff, Slack answers and scheduled work | planned |
 
 ## Rules here
 

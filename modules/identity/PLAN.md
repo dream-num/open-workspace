@@ -103,7 +103,10 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Bind a one-use address to an unlinked speaker, take confirmation from the signed-in session, and expose personal list and removal and administrator listing over HTTP and MCP (AGP-060).
 - [x] Resolve two speakers in one conversation independently, record use, and stop hand-over after revocation (first half of AGP-AT-03).
-- [ ] Connect the receiver's private send function to the installation sender at step integration.
+- [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
+- [ ] Run the sign-in and confirmation browser scenario in Chrome. Unify the card when the shared consent card from [#453](https://github.com/dream-num/open-workspace/issues/453) is available.
+- [ ] Apply the grant and the speaker's delegation with AP1 and AP2. Hand linked mentions to AP6 tasks and deliver their answers in Slack.
+- [ ] Run scheduled team work as the organization's service account (AGP-061).
 
 ## Every step
 

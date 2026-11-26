@@ -47,6 +47,10 @@ import { moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
 
+const weeklySchedule = { id: "weekly", installationId: "active", conversation: "channel", serviceAccount: "sa", sourceId: "folder",
+  kind: "weekly_report", schedule: { start: "2026-11-01T09:00", timeZone: "Asia/Tokyo", recurrence: "FREQ=WEEKLY",
+    dst: { skipped: "skip", repeated: "earlier" } } } as const;
+
 let server: Promise<TestPostgres> | undefined;
 async function targetDatabase() {
   server ??= startTestPostgres();
@@ -127,9 +131,7 @@ async function seeded() {
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
     signingRef: "secret:" + signingId, tokenRef: "secret:" + tokenId });
-  await sqlitePlatformSchedules(database).add("default", { id: "weekly", installationId: "active", conversation: "channel", serviceAccount: "sa",
-    kind: "weekly_report", schedule: { start: "2026-11-01T09:00", timeZone: "Asia/Tokyo", recurrence: "FREQ=WEEKLY",
-      dst: { skipped: "skip", repeated: "earlier" } } }, "2026-11-01T00:00:00Z");
+  await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
@@ -276,6 +278,7 @@ test("sqlite: the source of a move contains the expected rows in each table", as
     return { table, rows };
   });
   assert.deepEqual(counts, expectedTables());
+  assert.deepEqual(await sqlitePlatformSchedules(source).get("default", "active", "weekly"), weeklySchedule);
   const platforms = sqliteChatPlatforms(source);
   const disabled = await platforms.installation("default", "disabled");
   assert.equal(disabled?.appName, "Example app");
@@ -294,6 +297,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
   const schedules = postgresPlatformSchedules(target);
+  assert.deepEqual(await schedules.get("default", "active", "weekly"), weeklySchedule);
   assert.deepEqual(await schedules.list("default", "active"), await sqlitePlatformSchedules(source).list("default", "active"));
   assert.ok(await schedules.advance("default", "active", "weekly", "2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"));
   const platforms = postgresChatPlatforms(target);

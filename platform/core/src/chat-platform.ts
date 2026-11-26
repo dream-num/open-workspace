@@ -55,6 +55,7 @@ export interface PlatformSupport {
   states: boolean;
   directMessages: boolean;
   files: boolean;
+  links: boolean;
 }
 
 export interface PlatformReplyTarget {
@@ -65,6 +66,8 @@ export interface PlatformReplyTarget {
 
 export interface PlatformAnswer extends PlatformReplyTarget {
   text: string;
+  /** Render each HTTPS link after the answer text, in order, with its literal label. */
+  links?: { text: string; url: string }[];
   /** Platform file ids to include with the reply. */
   files?: readonly string[];
 }
@@ -107,6 +110,7 @@ export interface ChatPlatformConnector {
   identify(): PlatformRequest;
   identified(response: PlatformResponse): PlatformIdentified;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
+  /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
   state(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest;
   /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
@@ -140,11 +144,12 @@ export const platformEventSchema: JsonSchema = {
     object({ kind: { const: "ignored" }, reason: { enum: platformIgnoreReasons } }),
   ],
 };
-const features = { identify: flag, privateReplies: flag, threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
+const features = { identify: flag, privateReplies: flag, threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag, links: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
 export const platformSupportSchema = object(features);
 const target = { conversation: id, thread: id, directMessage: flag };
 export const platformReplyTargetSchema = object(target, ["conversation"]);
-export const platformAnswerSchema = object({ ...target, text, files: { type: "array", items: id } }, ["conversation", "text"]);
+export const platformAnswerLinksSchema = { type: "array", items: object({ text, url: id }) };
+export const platformAnswerSchema = object({ ...target, text, links: platformAnswerLinksSchema, files: { type: "array", items: id } }, ["conversation", "text"]);
 export const platformStateSchema = object({ state: { enum: taskStates }, text });
 export const platformRequestSchema: JsonSchema = {
   oneOf: [

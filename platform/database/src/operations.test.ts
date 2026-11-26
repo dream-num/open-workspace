@@ -1,6 +1,7 @@
+import { removeTestDirectory } from "./testing/directory.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -33,7 +34,7 @@ let server: TestPostgres;
 const opened: PostgresDatabase[] = [];
 before(async () => { server = await startTestPostgres(); });
 after(async () => {
-  for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories) removeTestDirectory(directory);
   for (const database of opened) await database.close();
   await server?.stop();
 });

@@ -350,7 +350,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     async check(id, input, context) {
       try {
-        const { capability, given, context: checked } = await admitted(id, input, context);
+        const { capability, given, context: checked } = await admitted(id, input, context, {}, true);
         return { findings: await capability.check?.(given as Record<string, unknown>, checked) ?? [] };
       } catch (error) {
         if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
@@ -419,7 +419,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
-  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}) {
+  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}, checking = false) {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
@@ -465,7 +465,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (delegated && acts.length) {
       const fingerprint = fingerprintOf(id, given);
       const previous = context[admittedReach]?.operation;
-      if (context.taskId && previous?.fingerprint === fingerprint && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey)) {
+      if ((context.taskId || checking) && previous?.fingerprint === fingerprint && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey)) {
         grantOperation = previous;
       } else {
         grantOperation = { key: randomUUID(), fingerprint, idempotencyKey: context.idempotencyKey };

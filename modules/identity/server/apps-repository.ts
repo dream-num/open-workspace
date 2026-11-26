@@ -202,7 +202,7 @@ export interface AppsRepository {
   /** An operation can resume its own single use on the task to which it was bound. */
   recordGrantReceipt(id: string, operation: string, task?: string): Promise<void>;
   bindGrantReceipts(grant: string, operation: string, task: string): Promise<void>;
-  grantReceipts(grant: string, operation: string, task: string): Promise<string[]>;
+  grantReceipts(grant: string, operation: string, task?: string): Promise<string[]>;
   touchGrantItem(id: string, now: number): Promise<boolean>;
   narrowGrantItem(id: string, acts: string[], expiresAt: number | undefined, confirm: boolean): Promise<void>;
   putGrant(grant: AppGrant): Promise<void>;

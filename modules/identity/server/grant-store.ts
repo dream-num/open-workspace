@@ -7,7 +7,7 @@ export function grantStore(apps: AppsRepository): GrantStore {
     async items(context, at, operation) {
       const app = context.delegation!;
       const items = await apps.grantItemsOf(context.actor.id, context.workspace, app.client);
-      const receipts = operation && context.taskId ? await apps.grantReceipts(app.grant, operation, context.taskId) : [];
+      const receipts = operation ? await apps.grantReceipts(app.grant, operation, context.taskId) : [];
       return items.filter(item => item.grant === app.grant && (item.expiresAt === undefined || item.expiresAt > at)
         && (item.revokedAt === undefined || receipts.includes(item.id)))
         .map(item => item.revokedAt === undefined ? item : { ...item, revokedAt: undefined });

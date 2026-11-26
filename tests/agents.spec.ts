@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { organizationDetails, api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -88,7 +88,7 @@ test.describe("a workspace of one's own", () => {
     const selectedAddress = await address.textContent();
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: "Copy VS Code · .vscode/mcp.json" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await example.innerText());
+    expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")).toBe(await example.innerText());
     const vscode = JSON.parse(await example.innerText());
     expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
     await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
@@ -122,7 +122,7 @@ test.describe("a workspace with accounts", () => {
     const registered = await (await grace.request.post(api("oauth/register"), { data: { client_name: `Chat app ${Date.now()}`, redirect_uris: [callback] } })).json() as { client_id: string; client_name: string };
     const verifier = randomBytes(32).toString("base64url");
     const query = new URLSearchParams({
-      response_type: "code", client_id: registered.client_id, redirect_uri: callback, scope: "read write", state: "s",
+      authorization_details: organizationDetails, response_type: "code", client_id: registered.client_id, redirect_uri: callback, scope: "read write", state: "s",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
     });
     await grace.route(`${callback}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Connected." }));

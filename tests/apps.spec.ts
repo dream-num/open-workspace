@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * Apps and programs signing in (K1; modules/identity/server/apps.ts), on the server with accounts. Grace gives an
@@ -26,6 +26,10 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   const { client_id: client, client_name: name } = await registered.json() as { client_id: string; client_name: string };
   const verifier = randomBytes(32).toString("base64url");
   const query = new URLSearchParams({
+    authorization_details: JSON.stringify([
+      { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } },
+      { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: "quote" } },
+    ]),
     response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
   });
@@ -35,10 +39,17 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   await expect(grace.getByRole("heading", { name: `${name} wants to access your Open Workspace account` })).toBeVisible();
   await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
   await expect(grace.getByText("Make, change and organize files, as you can")).toBeVisible();
+  await grace.getByRole("checkbox", { name: /office.sheet.write/ }).uncheck();
+  await grace.getByRole("combobox", { name: "Duration" }).first().selectOption("P7D");
   await grace.getByRole("button", { name: "Allow", exact: true }).click();
   await grace.waitForURL(`${CALLBACK}**`);
   const answer = new URL(grace.url());
   expect(answer.searchParams.get("state")).toBe("xyz");
+  const saved = await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json();
+  expect(saved).toEqual([
+    expect.objectContaining({ acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } }),
+  ]);
+  expect(saved[0].expiresAt - saved[0].createdAt).toBe(7 * 86_400_000);
 
   const tokens = await (await grace.request.post(api("oauth/token"), form({
     grant_type: "authorization_code", client_id: client, code: answer.searchParams.get("code")!, redirect_uri: CALLBACK, code_verifier: verifier,
@@ -61,7 +72,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   const cli = await (await grace.request.post(api("oauth/register"), {
     data: { client_name: `Workspace CLI ${stamp}`, grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] },
   })).json() as { client_id: string };
-  const device = await (await grace.request.post(api("oauth/device"), form({ client_id: cli.client_id, scope: "read" }))).json() as {
+  const device = await (await grace.request.post(api("oauth/device"), form({ authorization_details: organizationDetails, client_id: cli.client_id, scope: "read" }))).json() as {
     device_code: string; user_code: string; verification_uri: string;
   };
   expect(device.verification_uri).toBe(`${PAGE}/#/device`);

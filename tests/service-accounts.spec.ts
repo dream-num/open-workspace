@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, workIn } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, workIn } from "./support/accounts";
 
 /*
  * Service accounts and consent (K6, decision 0056; AGF-030, AGF-031), on the server with accounts, as a person sees
@@ -37,7 +37,7 @@ test("the consent page names Hedy's account and the organization, lets her choos
     async function connect(choose?: string, extra: Record<string, string> = {}) {
       const verifier = randomBytes(32).toString("base64url");
       const query = new URLSearchParams({
-        response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "s",
+        authorization_details: organizationDetails, response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "s",
         code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", ...extra,
       });
       await hedy.goto("about:blank");

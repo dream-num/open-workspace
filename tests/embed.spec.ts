@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { EMBED_APP_BRIDGE, EMBED_PROTOCOL, embedRoutes, type AppEmbedSession, type EmbedContent, type EmbedEntry, type EmbedFrameMessage, type EmbedGrant, type EmbedHostMessage, type EmbedWrite } from "../platform/core/src/embedding";
-import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 const originsKey = "workspace.embedOrigins";
 let portal: Server;
@@ -188,7 +188,7 @@ test("an app opens, edits and saves a document in its WebView without a browser 
   try {
     // The app signs in for its person with a device code she confirms on the page (K1).
     const { client_id: client } = await (await owner.request.post(api("oauth/register"), { data: { client_name: appName, grant_types: [DEVICE, "refresh_token"] } })).json() as { client_id: string };
-    const device = await (await owner.request.post(api("oauth/device"), form({ client_id: client, scope: "read write" }))).json() as { device_code: string; user_code: string };
+    const device = await (await owner.request.post(api("oauth/device"), form({ authorization_details: organizationDetails, client_id: client, scope: "read write" }))).json() as { device_code: string; user_code: string };
     await visit(owner, "#/device");
     await owner.getByLabel("Enter the code shown on your device").fill(device.user_code);
     await owner.getByRole("button", { name: "Next", exact: true }).click();

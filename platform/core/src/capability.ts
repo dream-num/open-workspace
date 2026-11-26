@@ -13,6 +13,22 @@ export type JsonSchema = { [keyword: string]: unknown };
 /** The ways in that can serve a capability. */
 export type Channel = "http" | "mcp" | "cli" | "automation";
 
+/** The module's description of one grantable act. Undo names the capability that reverses it. */
+export interface CapabilityActs {
+  act: string;
+  resource: string;
+  reaches?: readonly ("people" | "outside")[];
+  undo?: string;
+}
+export const capabilityActsSchema = {
+  type: "object", additionalProperties: false, required: ["act", "resource"],
+  properties: {
+    act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
+    reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
+    undo: { type: "string", pattern: "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+$" },
+  },
+};
+
 export interface CapabilityDefinition {
   /** `<module>.<noun>.<verb>` in lower case, such as `drive.file.list`. Stable: a new meaning gets a new id or version. */
   id: string;
@@ -30,6 +46,7 @@ export interface CapabilityDefinition {
   /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
   toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
+  acts?: CapabilityActs;
   requires: { scopes: readonly Scope[] };
   /**
    * What running it does outside the answer, so that a client can ask before it runs a destructive one. `none` is the

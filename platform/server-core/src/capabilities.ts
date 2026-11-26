@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import type { AuditRepository } from "./audit.ts";
+import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
+import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
@@ -76,7 +79,7 @@ export interface CallFinding {
  * capability's own check found.
  */
 export interface CheckResult {
-  refusal?: { code: ErrorCode; message: string };
+  refusal?: ErrorBody;
   findings: CallFinding[];
 }
 
@@ -97,6 +100,13 @@ export class Picture {
 }
 
 export interface CapabilityRegistry {
+  recheckTask(context: ExecutionContext, reach: TaskReach): Promise<void>;
+  registerGrantStore(store: GrantStore): void;
+  registerAgentResources(resources: AgentResources): void;
+  registerAgentPolicy(policy: AgentPolicy): void;
+  /** What a run shows before it starts an act. Execution always checks the current rule again. */
+  agentDecision: AgentPolicy["decide"];
+
   /** Adds a module's capabilities. It throws, with the reasons, when one of them breaks a rule of the catalog. */
   register(capabilities: Capability[]): void;
   /** Every definition, in the order they were registered, for an adapter that sets up its routes at start. */
@@ -173,7 +183,7 @@ export interface ExecutionRecord {
  */
 export function contextFor(principal: RequestPrincipal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
   const { user, kind, scopes, workspace, via } = principal;
-  if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.");
+  if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.", { detail: { resolution: "ask_admin" } });
   const localization = principal[principalLocalization];
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
@@ -204,15 +214,26 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
   return { ...definition, input: { ...definition.input, properties: { ...properties, callback: callbackSchema } } };
 }
 
+/** Server-only proof of the exact tool input the inside agent showed its person. */
+export function confirmedAgentCall(context: ExecutionContext, fingerprint: string): ExecutionContext {
+  return Object.assign({ ...context }, { [approval]: fingerprint });
+}
+export type { AgentResources, GrantStore } from "./agent-grants.ts";
+export { fingerprintOf } from "./idempotency.ts";
+
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
   // Union types (`["string", "null"]`) are how the inputs say "this or empty"; other unknown keywords are mistakes.
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
+  const validActs = ajv.compile(capabilityActsSchema);
   // `definition` is the capability's as the catalog shows it: a task's input takes a callback as well.
   const entries = new Map<string, { capability: Capability; definition: CapabilityDefinition; input: ValidateFunction; output: ValidateFunction }>();
 
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
     const { id, module } = definition;
+    if (definition.acts !== undefined && !validActs(definition.acts)) {
+      found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
+    }
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);
     if (!id.startsWith(`${module}.`)) found.push(`${id}: the id must start with its module, ${module}`);
     if (entries.has(id)) found.push(`${id}: registered twice`);
@@ -228,6 +249,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   const now = options.now ?? Date.now;
+  let policy = defaultAgentPolicy;
+  let grants: GrantStore | undefined;
+  let resources: AgentResources | undefined;
+  const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
+
 
   const nothingOff: ReadonlySet<string> = new Set();
   async function availabilityOf(capability: Capability, off: ReadonlySet<string>, context: ExecutionContext): Promise<Availability> {
@@ -247,6 +273,35 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
+    async recheckTask(caller, reach) {
+      const entry = entries.get(reach.capability);
+      if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
+      const context = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
+      await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
+      await checkAccess(context, entry.definition, reach.uses);
+      const acts = entry.definition.acts;
+      if (acts && context.delegation && context.actor.kind !== "service") {
+        if (!grants || !resources) throw missingGrant();
+        await checkItems(grants, resources.covers, context, acts.act, reach.targets, now, false);
+      }
+    },
+    registerGrantStore(store) {
+      if (grants) throw new Error("Two modules provide agent grant items.");
+      grants = store;
+    },
+    registerAgentResources(provider) {
+      if (resources) throw new Error("Two modules resolve agent resources.");
+      resources = provider;
+    },
+    registerAgentPolicy(provider) {
+      if (policy !== defaultAgentPolicy) throw new Error("Two modules provide the agent policy.");
+      policy = provider;
+    },
+    async agentDecision(context, definition) {
+      const ruling = await policy.decide(context, definition);
+      if (ruling.decision === "forbidden") await audit(definition.id, context, "forbidden", { rule: auditedRule(ruling) });
+      return ruling;
+    },
     register(capabilities) {
       const found: string[] = [];
       const compiled: [Capability, CapabilityDefinition, ValidateFunction, ValidateFunction][] = [];
@@ -293,51 +348,85 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         const { capability, given, context: checked } = await admitted(id, input, context);
         return { findings: await capability.check?.(given as Record<string, unknown>, checked) ?? [] };
       } catch (error) {
-        if (error instanceof WorkspaceError) return { refusal: { code: error.code, message: error.message }, findings: [] };
+        if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
         throw error;
       }
     },
 
     async execute(id, input, context, signal) {
-      const record = async (outcome: ExecutionRecord["outcome"]) => {
-        options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
-        // A query that answered is not recorded, unless it says so: the log says what was done, and what was refused.
-        const definition = entries.get(id)?.definition;
-        if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited)) return;
-        await options.audit.add({
-          id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
-          requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
-          ...(context.delegation ? { delegation: context.delegation } : {}),
-        // The call has happened either way; a record that could not be written does not undo it.
-        }).catch(() => undefined);
-      };
+      const operation: NonNullable<AuditRecord["operation"]> = {};
       try {
-        const output = await run(id, input, context, signal);
-        await record("done");
+        const output = await run(id, input, context, operation, signal);
+        await audit(id, context, "done", operation);
         return output;
       } catch (error) {
-        await record(error instanceof WorkspaceError ? error.code : "internal");
+        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", operation);
         throw error;
       }
     },
   };
 
+  async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"]) {
+    options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
+    const definition = entries.get(id)?.definition;
+    if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited && !operation?.scopeFallback)) return;
+    await options.audit.add({
+      id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
+      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...(context.delegation ? { delegation: context.delegation } : {}), ...(operation && Object.keys(operation).length && { operation }),
+    }).catch(() => undefined);
+  }
+
+  async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string) {
+    const { id } = definition;
+    if (agentCall(context)) {
+      const ruling = await policy.decide(context, definition);
+      if (!definition.acts) operation.scopeFallback = true;
+      if (ruling.decision === "forbidden") {
+        operation.rule = auditedRule(ruling);
+        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+      }
+      if (ruling.decision === "ask" && (context.delegation || !confirmedInput)) {
+        operation.rule = auditedRule(ruling);
+        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "approve_yourself" } });
+      }
+    }
+    const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
+    const availability = await availabilityOf(capability, await offFor(context), context);
+    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+    await options.gate?.(id, definition, context);
+  }
+
+  async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
+    if (definition.acts && agentCall(context) && uses.length && !options.authorize) {
+      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+    }
+    try {
+      await options.authorize?.(context, definition, uses);
+    } catch (error) {
+      if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
+        throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_resource_owner" } });
+      }
+      throw error;
+    }
+  }
+
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
-  async function admitted(id: string, input: unknown, caller: ExecutionContext) {
+  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}) {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
-    const context = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
+    caller = withinTask(caller);
+    let context: GrantContext = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     // A preview is asked only of a capability that promises to change nothing when asked for one.
     if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
-    const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing }, hint: "Reconnect with the permissions required by this action." });
-    const availability = await availabilityOf(capability, await offFor(context), context);
-    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
-    await options.gate?.(id, definition, context);
+    const confirmedInput = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
+    await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.
@@ -346,12 +435,36 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       ({ callback, ...given } = given as { callback: string });
       if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
-    await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
-    return { entry, capability, definition, given, callback, context };
+    let uses = capability.resources?.(given as Record<string, unknown>, context) ?? [];
+    let targets = uses.map(use => use.resource);
+    if (definition.acts && agentCall(context) && !uses.length) {
+      const binding = resources?.targets(definition, given as Record<string, unknown>, context);
+      if (binding) ({ uses, targets } = binding);
+    }
+    checkServiceTaskTargets(targets, uses);
+    await checkAccess(context, definition, uses);
+
+    const { acts } = definition;
+    if (acts && agentCall(context) && !targets.length) {
+      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+    }
+    if (acts && context.actor.kind === "agent" && !context.delegation) throw missingGrant();
+    const delegated = context.delegation && context.actor.kind !== "service";
+    if (delegated && grants && !context[itemCeiling]) {
+      context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
+    }
+    const grantCheck = async (consume: boolean) => {
+      if (!acts || !delegated) return;
+      if (!grants || !resources || targets.some(target => target.type !== acts.resource)) throw missingGrant();
+      await checkItems(grants, resources.covers, context, acts.act, targets, now, consume);
+    };
+    await grantCheck(false);
+    if (agentCall(context)) context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, ...(confirmedInput && { confirmedInput }) } };
+    return { entry, capability, definition, given, callback, context, grantCheck };
   }
 
-  async function run(id: string, input: unknown, caller: ExecutionContext, signal?: AbortSignal): Promise<unknown> {
-    const { entry, capability, definition, given, callback, context } = await admitted(id, input, caller);
+  async function run(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>, signal?: AbortSignal): Promise<unknown> {
+    const { entry, capability, definition, given, callback, context, grantCheck } = await admitted(id, input, caller, operation);
     const { output: validOutput } = entry;
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
@@ -384,10 +497,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     let output: unknown;
     try {
+      if (!resumed && !context.preview) await grantCheck(true);
       output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context, signal);
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
-      if (error instanceof WorkspaceError) throw error;
+      if (error instanceof WorkspaceError) {
+        if (error.code === "forbidden" && definition.administrative && !administers(context.role) && !context.scopes.includes("admin") && !error.toBody().detail) {
+          throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_admin" } });
+        }
+        throw error;
+      }
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));

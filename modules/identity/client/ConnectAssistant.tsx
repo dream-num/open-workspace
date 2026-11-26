@@ -103,7 +103,7 @@ export default function ConnectAssistant({ app }: AppPageProps) {
             <code>npm install -g @open-workspace/cli</code>
           </div>
           <p className="ca-note">{t("identity.connect.installLater")}</p>
-          <Copyable label={t("identity.connect.fromCopy")} value={`pnpm cli login --server ${origin}`}/>
+          <Copyable label={t("identity.connect.fromCopy")} value={`pnpm cli login --server ${origin} --authorization-details '<grant-items-json>'`}/>
         </div>
         <div className="ca-row">
           <h3>{t("identity.connect.skills")}</h3>

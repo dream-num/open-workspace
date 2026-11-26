@@ -5,12 +5,13 @@ import { hintFor, errorForChannel, errorBodySchema, errorCodes, isWorkspaceError
 
 const valid = new Ajv().compile(errorBodySchema);
 
-test("every legacy refusal retains its code, message and two-field wire body", () => {
+test("every refusal retains its code and message, with the way out for sign-in and disabled features", () => {
   for (const code of errorCodes) {
     const error = new WorkspaceError(code, "The request failed.");
     assert.ok(error instanceof Error && isWorkspaceError(error));
     assert.equal(error.code, code);
-    assert.deepEqual(error.toBody(), { code, message: error.message });
+    const detail = code === "unauthenticated" ? { resolution: "sign_in" } : code === "not_enabled" ? { resolution: "not_enabled" } : undefined;
+    assert.deepEqual(error.toBody(), { code, message: error.message, ...(detail && { detail }) });
     assert.ok(valid(error.toBody()));
   }
 });
@@ -62,4 +63,11 @@ test("domains and file names stay intact when a hint also references a capabilit
   assert.equal(hintFor(hint, "mcp", ["office.sheet.read"]), hint.replace("office.sheet.read", "office_sheet_read"));
   assert.equal(hintFor(hint, "cli", ["office.sheet.read"]), hint.replace("office.sheet.read", "open-workspace office sheet read"));
   assert.equal(hintFor(hint, "cli"), hint);
+});
+
+test("AGP-034 requires the deciding rule and level on a policy refusal", () => {
+  const body = { code: "forbidden", message: "This rule forbids it." };
+  assert.equal(valid({ ...body, detail: { resolution: "forbidden_by_policy", rule: "example", level: "organization" } }), true);
+  assert.equal(valid({ ...body, detail: { resolution: "forbidden_by_policy" } }), false);
+  assert.equal(valid({ ...body, detail: { resolution: "unknown" } }), false);
 });

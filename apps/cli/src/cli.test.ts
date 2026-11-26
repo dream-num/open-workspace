@@ -36,6 +36,8 @@ const catalog = [
   },
 ];
 
+const grantDetails = JSON.stringify([{ type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: "f1" } }]);
+
 function fakeServer() {
   const calls: string[] = [];
   let polls = 0;
@@ -61,6 +63,7 @@ function fakeServer() {
         return answer(201, { client_id: "cli-1" });
       case "/workspace-api/oauth/device":
         assert.equal(form.get("scope"), "read write");
+        assert.equal(form.get("authorization_details"), grantDetails);
         return answer(200, { device_code: "dev-1", user_code: "BCDF-GHJK", verification_uri: `${SERVER}/#/device`, verification_uri_complete: `${SERVER}/#/device?code=BCDF-GHJK`, interval: 1, expires_in: 600 });
       case "/workspace-api/oauth/token":
         if (form.get("grant_type") === "refresh_token") {
@@ -143,7 +146,7 @@ test("login signs in with a device code, keeps the tokens for its owner alone, a
   assert.equal(await run("files"), exitCodes.unauthenticated);
   assert.match(err.pop()!, /Not signed in/);
 
-  assert.equal(await run("login"), 0);
+  assert.equal(await run("login", "--authorization-details", grantDetails), 0);
   assert.ok(out.some((line) => line.includes("BCDF-GHJK") && line.includes(`${SERVER}/#/device`)));
   assert.match(out.at(-1)!, /^Signed in to http:\/\/workspace\.test, in Acme, to read, write\.$/);
   // It waited as the server asked: the interval, and five seconds more once told to slow down.
@@ -185,7 +188,9 @@ test("a declined sign-in, an unknown scope and an unknown command end with the r
     return server.fetch(input, init);
   }) as typeof globalThis.fetch;
   const { used, err } = terminal(context, declining);
-  assert.equal(await main(["login", "--server", SERVER], used), exitCodes.forbidden);
+  assert.equal(await main(["login", "--server", SERVER], used), exitCodes.usage);
+  assert.match(err.pop()!, /authorization-details/);
+  assert.equal(await main(["login", "--server", SERVER, "--authorization-details", grantDetails], used), exitCodes.forbidden);
   assert.match(err.pop()!, /declined/);
   assert.equal(await main(["login", "--server", SERVER, "--scope", "read everything"], used), exitCodes.usage);
   assert.match(err.pop()!, /everything is not a scope/);
@@ -199,7 +204,7 @@ async function signedIn(context: TestContext) {
   const server = fakeServer();
   const used = terminal(context, server.fetch);
   const run = (...argv: string[]) => main(argv, used.used, { WORKSPACE_SERVER: SERVER });
-  assert.equal(await run("login"), 0);
+  assert.equal(await run("login", "--authorization-details", grantDetails), 0);
   return { server, run, ...used };
 }
 

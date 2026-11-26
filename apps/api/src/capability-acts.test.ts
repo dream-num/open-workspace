@@ -50,6 +50,7 @@ if (process.platform === "win32" && !data) {
     "notifications",
     "notificationsfixture",
     "organization",
+    "outbound",
     "region",
     "regionfixture",
     "regiontarget",

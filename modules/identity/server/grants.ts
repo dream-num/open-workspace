@@ -1,5 +1,5 @@
-import { administrationLeftOut } from "@open-workspace/core/capability";
 import { randomUUID } from "node:crypto";
+import { administrationLeftOut } from "@open-workspace/core/capability";
 import { approvedGrantItem, grantDurations, grantItemSchema, type AuthorizationDetail, type GrantDuration } from "@open-workspace/core/grant";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -10,7 +10,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
-import type { AppsRepository } from "./apps-repository.ts";
+import type { AppGrant, AppsRepository } from "./apps-repository.ts";
 
 type Offer = NonNullable<ConsentRequestView["items"]>[number];
 const bounded = grantDurations.filter(duration => duration !== "until_revoked");
@@ -82,6 +82,15 @@ export async function recordGrants(store: AppsRepository, events: Events | undef
 }
 
 export const grantNarrowed = event("identity.grant.item.narrowed", "A person narrowed the actions, duration or confirmation of a grant item.");
+
+/** Called inside the grant transaction so subscribers see exactly the items this revocation ended. */
+export async function revokeAppGrant(store: AppsRepository, events: Events | undefined, grant: AppGrant, now: number, context: ExecutionContext) {
+  const items = await store.grantItems(grant.id);
+  await store.revokeGrant(grant.id, now);
+  for (const item of items) if (item.revokedAt === undefined) {
+    await events?.publish({ ...context, workspace: grant.workspace }, grantRevoked.type, { grant: grant.id, item: item.id }, { subject: item.id });
+  }
+}
 
 export function grantCapabilities(repository: AppsRepository, events?: Events): Capability[] {
   const common = { version: 1, module: "identity", channels: ["http", "cli", "mcp"], execution: "inline", openWorld: false, idempotent: true,

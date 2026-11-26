@@ -73,7 +73,7 @@
 @media (max-width: 800px) {
   .cn-heading { flex-wrap: wrap; }
   .cn-catalog-table { min-width: 780px; }
-  .cn-mcp-settings > a { float: none; }
+  .cn-mcp-settings > a { float: none; display: block; width: fit-content; }
 }
 
 .cn-details { max-width: 828px; margin: 0 auto; overflow-wrap: anywhere; }
@@ -100,11 +100,7 @@
 .cn-access-facts { margin: 0; }
 .cn-access-facts div { display: grid; grid-template-columns: 1fr 1fr; padding: 16px 24px; border-top: 1px solid var(--ow-color-outline-variant); }
 .cn-access-facts dd { margin: 0; }
-/* Temporary until Admin pages can request a full page with the console controls out of the tab order. */
-.ad-shell:has(.cn-audience) > :not(.ad-body), .ad-body:has(.cn-audience) > .ad-nav { display: none; }
-.cn-audience { position: fixed; inset: 0; overflow: auto; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
-.cn-audience > header { display: flex; align-items: center; gap: 20px; padding: 12px 20px; font: 400 22px/28px var(--ow-font-family-display); }
-.cn-audience > header a { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ow-color-on-surface-variant); }
+.cn-audience { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-audience form { max-width: 808px; margin: 24px auto; padding: 0 16px; overflow-wrap: anywhere; }
 .cn-audience h1 { text-align: center; margin-bottom: 32px; }
 .cn-audience-identity, .cn-audience-options { background: var(--ow-color-surface); border-radius: 12px; }

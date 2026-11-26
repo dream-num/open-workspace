@@ -1,3 +1,4 @@
+import type { CapabilityAct } from "./capability.ts";
 import type { ExecutionContext } from "./context.ts";
 import { errorBodySchema, type ErrorGuidance } from "./errors.ts";
 import type { EventDefinition } from "./event.ts";
@@ -24,6 +25,11 @@ export type TaskPriority = "interactive" | "batch";
 export interface TaskReach {
   capability: string;
   confirmedInput?: string;
+  /** Private operation identity for idempotent reuse of a single-use item by the same task. */
+  operation?: { key: string; fingerprint: string; idempotencyKey?: string };
+  /** Which conditions applied when the capability was called. */
+  conditions?: Record<string, boolean>;
+  acts?: Pick<CapabilityAct, "act" | "resource">[];
   channel: ExecutionContext["channel"];
   items: readonly string[];
   uses: ResourceUse[];
@@ -35,6 +41,11 @@ export const taskReachSchema = {
   type: "object", additionalProperties: false, required: ["capability", "channel", "items", "uses", "targets"],
   properties: {
     capability: id, confirmedInput: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
+    operation: { type: "object", additionalProperties: false, required: ["key", "fingerprint"],
+      properties: { key: { type: "string" }, fingerprint: { type: "string" }, idempotencyKey: { type: "string" } } },
+    conditions: { type: "object", additionalProperties: { type: "boolean" } },
+    acts: { type: "array", items: { type: "object", additionalProperties: false, required: ["act", "resource"],
+      properties: { act: { type: "string" }, resource: { type: "string" } } } },
     items: { type: "array", items: id }, targets: { type: "array", items: resourceRefSchema },
     uses: { type: "array", items: { type: "object", additionalProperties: false, required: ["resource", "action"],
       properties: { resource: resourceRefSchema, action: id } } },

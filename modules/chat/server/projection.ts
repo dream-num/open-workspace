@@ -73,6 +73,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       ...(app ? { app: { name: app.name, requester: app.requester, task: app.task, state: app.state } } : {}),
+      ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
@@ -130,16 +131,20 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   if (event.type === "edit") {
     const target = await store.messageByEvent(workspace, event.target);
     // A voice message's text is its transcript, which only the workspace writes: an edit of one changes nothing.
-    if (!target || target.voice || target.editEvent === event.eventId || target.removedAt || (target.editedAt ?? 0) > event.at) return undefined;
+    if (!target || target.voice || target.editEvent === event.eventId || target.removedAt) return undefined;
     const app = event.message.app;
     if (target.conversation !== conversation.id) return undefined;
+    // Task updates follow the caller's sequence even when Matrix delivers or timestamps them out of order.
+    if (target.stateSequence !== undefined && (app?.sequence === undefined || app.sequence <= target.stateSequence)) return undefined;
+    if (app?.sequence === undefined && (target.editedAt ?? 0) > event.at) return undefined;
     if (target.app) {
       if (!app || app.connector !== target.sender || app.requester !== target.app.requester || app.task !== target.app.task
         || (await store.editState(workspace, target.id))?.retaining) return undefined;
     } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
     const edited: StoredMessage = {
-      ...target, ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
+      ...target, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
+      ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
     };
     await store.putMessage(edited);

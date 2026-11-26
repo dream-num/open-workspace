@@ -11,5 +11,5 @@ export interface MentionTasks {
   start(input: MentionTaskStart): Promise<void>;
 }
 
-/** Chat checks for this optional service before offering connectors in the picker. */
-export const MENTION_TASKS = token<MentionTasks>("workspace.mention-tasks", "start the task for a connector mentioned in Chat");
+/** Declare optional and find when offering or delivering a mention. Without a task provider Chat offers no connector. */
+export const MENTION_TASKS = token<MentionTasks>("workspace.mention-tasks", "start the task for a connector mentioned in Chat", "on-use");

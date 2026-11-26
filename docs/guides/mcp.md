@@ -223,7 +223,7 @@ Capabilities that change something need the `write` scope. Drive's capabilities 
 The command line ([apps/cli](../../apps/cli/README.md)) is a program like any other: it signs in with a device code and calls the capabilities over HTTP with the person's token, under the same checks. In a copy of the repository:
 
 ```sh
-WORKSPACE_SERVER=https://workspace.example.com pnpm cli login      # shows a code to confirm at <address>/#/device
+WORKSPACE_SERVER=https://workspace.example.com pnpm cli login --authorization-details '[{"type":"open_workspace_grant","actions":["drive.file.read"],"resource":{"kind":"drive.file","id":"sales"}}]'  # shows a code to confirm at <address>/#/device
 pnpm cli drive file list --table                                    # every capability is a command of its own
 pnpm cli drive folder create Plans --key plans-1                    # values fill required fields; --key is the Idempotency-Key
 pnpm cli drive file update <id> --name "Budget 2027" --starred      # flags are read by the capability's input schema

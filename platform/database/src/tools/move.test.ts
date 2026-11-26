@@ -1,10 +1,11 @@
 import { sqliteMeet } from "../sqlite/meet.ts";
 import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { removeTestDirectory } from "../testing/directory.ts";
+import { after, before, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
@@ -43,12 +44,14 @@ import { moveToPostgres } from "./move.ts";
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
 
 let server: TestPostgres;
+const directories: string[] = [];
 before(async () => { server = await startTestPostgres(); });
 after(async () => { await server?.stop(); });
+after(() => { for (const directory of directories) removeTestDirectory(directory); });
 
-async function seeded(context: TestContext) {
+async function seeded() {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  directories.push(directory);
   const database = openDatabase(directory, workspaceMigrations);
   const files = sqliteFiles(database);
   const accounts = sqliteAccounts(database);
@@ -85,6 +88,8 @@ async function seeded(context: TestContext) {
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
   await apps.setPolicy("default", "app", "trusted", "u-ada", now);
   await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
+  await apps.putGrantItem({ id: "item", grant: "grant", acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sheet" },
+    confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
@@ -183,7 +188,7 @@ async function seeded(context: TestContext) {
 }
 
 test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {
-  const { directory, now } = await seeded(context);
+  const { directory, now } = await seeded();
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
@@ -199,7 +204,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
-    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_grant_items", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
@@ -272,6 +277,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await accounts.isAdministrator("u-ada"), true);
   const appsMoved = postgresApps(target);
   assert.deepEqual(await appsMoved.token("token"), await sqliteApps(source).token("token"));
+  assert.deepEqual(await appsMoved.grantItems("grant"), await sqliteApps(source).grantItems("grant"));
+  assert.equal(await appsMoved.touchGrantItem("item", now + 1), true);
+  assert.equal(await appsMoved.touchGrantItem("item", now + 2), false);
   assert.equal(await appsMoved.policy("default", "app"), "trusted");
   // The service account moves with its credential's hash, and a token still knows the credential it was made with.
   assert.deepEqual(await appsMoved.serviceAccount("sa"), await sqliteApps(source).serviceAccount("sa"));
@@ -309,15 +317,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
-test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {
-  const { directory } = await seeded(context);
+test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {
+  const { directory } = await seeded();
   const url = await server.database();
   await moveToPostgres({ directory, url });
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
 });
 
 test("collaborative documents the SDK keeps stop the move, before anything is written", async (context) => {
-  const { directory } = await seeded(context);
+  const { directory } = await seeded();
   const sdk = new Database(join(directory, "collaboration.sqlite"));
   sdk.exec("CREATE TABLE collaboration_units (unit_id TEXT PRIMARY KEY); INSERT INTO collaboration_units VALUES ('doc')");
   sdk.close();
@@ -330,6 +338,6 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
 
 test("a data directory without a workspace says so", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  context.after(() => removeTestDirectory(directory));
   await assert.rejects(moveToPostgres({ directory, url: await server.database() }), /There is no workspace.sqlite/);
 });

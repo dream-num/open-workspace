@@ -1,6 +1,6 @@
 import { errorBodySchema } from "@open-workspace/core/errors";
 import { Ajv } from "ajv";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { capabilityActsSchema, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { errorCodes, type ErrorCode } from "@open-workspace/core/errors";
 import { taskSchema } from "@open-workspace/server-core/tasks/capabilities";
 
@@ -165,6 +165,7 @@ export function catalogDocumentation(errors: Record<number, JsonSchema>): Operat
             id: { type: "string" }, version: { type: "integer" }, module: { type: "string" }, description: { type: "string" },
             kind: { type: "string", enum: ["query", "command"] }, input: { type: "object" }, output: { type: "object" },
             channels: { type: "array", items: { type: "string", enum: ["http", "mcp", "cli", "automation"] } },
+            acts: capabilityActsSchema,
             requires: { type: "object", required: ["scopes"], properties: { scopes: { type: "array", items: { type: "string" } } } },
             availability: {
               type: "object", required: ["state"],

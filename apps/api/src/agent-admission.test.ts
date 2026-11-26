@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -14,24 +15,45 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   let tasks: Tasks;
   let effects = 0;
+  const attempted = new Set<string>();
   const fixture: ServerModule = {
-    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, APPS_REPOSITORY, TASKS] },
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
-      registry.registerGrantStore(services.get(APPS_REPOSITORY));
       tasks = services.get(TASKS);
+      services.get(AUTHORIZATION).register({
+        type: "models.use",
+        resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
+      });
       return { capabilities: [{
         definition: {
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
-          acts: { act: "apfixture.file.process", resource: "drive.file" },
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" } } }, output: { type: "number" },
+          acts: [{ act: "edit", resource: "drive.file" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" }, retry: { type: "boolean" } } }, output: { type: "number" },
         },
         resources: (input, context) => [{ resource: { workspace: context.workspace, type: "drive.file", id: String(input.id) }, action: "edit" }],
         async run(input, context) {
+          if (input.retry && context.taskId && !attempted.has(context.taskId)) {
+            attempted.add(context.taskId);
+            const other = await registry.check("apfixture.file.process", { id: input.id }, context);
+            assert.equal(other.refusal?.code, "forbidden", "the receipt cannot authorize a different input in the same task");
+            throw new WorkspaceError("conflict", "Retry the operation.");
+          }
           if (input.thenRead) await registry.execute("drive.file.read", { id: input.thenRead }, context);
           return ++effects;
         },
+      }, {
+        definition: {
+          id: "apfixture.file.summarize", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: false,
+          description: "Summarizes input for a file and optionally shares the result.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "office.input" }, { act: "edit", resource: "drive.file" }, { act: "spend", resource: "models.use" },
+            { act: "share", resource: "drive.file", when: "share" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "object", properties: { summarized: { type: "boolean" } } },
+        },
+        resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
+          { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
+        run: () => ({ summarized: true }),
       }] };
     },
   };
@@ -55,10 +77,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
-    const add = async (resource: string, act = "drive.file.read") => {
+    const add = async (resource: string, act = "drive.file.read", kind = "drive.file", once = false) => {
       const id = randomUUID();
-      await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind: "drive.file", id: resource },
-        source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" });
+      await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
+        source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, once);
       return id;
     };
     const setting = async (key: string, value: unknown, expectedVersion = 0) => {
@@ -114,13 +136,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const id = await file("Granted file", member);
         const input = { id, rows: [["Approved"]] };
         await refuses("office.sheet.write", input, "forbidden", "approve_yourself");
-        await add(id, "office.sheet.write");
+        await add(id, "office.sheet.write", "drive.file", true);
         tasks.start(25);
         try {
           const written = await call("office.sheet.write", input);
           assert.equal(written.ok, true, written.value?.message);
           assert.equal(written.value.values[0][0], "Approved");
         } finally { tasks.stop(); await tasks.idle(); }
+      });
+      await scenario("organization consent follows the current membership and organization (AGP-011)", async () => {
+        const act = "organization.organization.get";
+        const kind = "organization.organization";
+        await add("other", act, kind);
+        assert.equal((await refuses(act, {}, "forbidden", "approve_yourself")).act, act);
+        const item = await add("default", act, kind);
+        try {
+          const result = await call(act, {});
+          assert.equal(result.ok, true, result.value?.message);
+          assert.equal(result.value.id, "default");
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
       });
       await scenario("a folder item follows current placement (AGP-011)", async () => {
         const folder = await make("Parent", member);
@@ -144,6 +178,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
       });
       await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
+        const before = effects;
         const first = await file("First service resource", owner);
         const later = await file("Later service resource", owner);
         const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Worker " + channel, purpose: "Update the ledger", responsible: "owner" }, owner);
@@ -161,19 +196,57 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await tasks.tick();
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
-        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, 0]);
+        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, before]);
+      });
+      await scenario("all selected stored acts must hold, including model spending (AGP-011)", async () => {
+        const id = await file("Summary", member);
+        const summarize = "apfixture.file.summarize";
+        await add(id, "edit");
+        const spend = await refuses(summarize, { id }, "forbidden", "approve_yourself");
+        assert.equal(spend.act, "spend");
+        const item = await add("apfixture.summary", "spend", "models.use");
+        try {
+          const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
+          assert.equal(share.act, "share");
+          assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
+          assert.equal((await call(summarize, { id, share: false })).value.summarized, true);
+          await add(id, "share");
+          assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
+      await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
+        const id = await file("Single use", member);
+        const item = await add(id, "edit", "drive.file", true);
+        const queued = await call("apfixture.file.process", { id, retry: true });
+        assert.equal(queued.ok, true, queued.value?.message);
+        await tasks.tick();
+        await tasks.idle();
+        const first = await tasks.get(queued.value.id);
+        assert.deepEqual([first?.state, first?.error?.message], ["failed", "Retry the operation."]);
+        await tasks.retry(queued.value.id);
+        await tasks.tick();
+        await tasks.idle();
+        assert.equal((await tasks.get(queued.value.id))?.state, "done");
+        const result = await call("workspace.task.get", { id: queued.value.id });
+        assert.equal(result.ok, true, result.value?.message);
+        assert.equal(result.value.state, "done");
+        const withdrawn = await call("identity.app.grant.revoke", { id: item }, member);
+        assert.equal(withdrawn.value.revoked, true);
+        await refuses("workspace.task.get", { id: queued.value.id }, "forbidden", "approve_yourself");
+        assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
+        const before = effects;
         const id = await file("Queued file", member);
-        const item = await add(id, "apfixture.file.process");
+        const item = await add(id, "edit");
         const queued = await call("apfixture.file.process", { id });
         assert.equal(queued.ok, true);
         assert.equal(await api.database.apps.revokeGrantItem(item, Date.now()), true);
-        await add(id, "apfixture.file.process");
+        await add(id, "edit");
         await tasks.tick();
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
-        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself" }, 0]);
+        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself", act: "edit" }, before]);
       });
     }
     await t.test("tool discovery does not grant or deny execution (AGP-070)", async () => {

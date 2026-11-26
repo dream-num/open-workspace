@@ -236,6 +236,16 @@ Issue #454 step 2b describes a single request, one connector's allowed operation
 
 The schedule names the local installation, conversation and the service account chosen by an administrator. Its first kind is a weekly report at a local start time in an IANA time zone with an explicit DST policy. Validate the organization and active account through `SERVICE_ACCOUNTS.of`. Resolve that account's own standing for enqueue and again at execution. AP2 checks its resource ACLs and admitted task targets. The service posts through the same sender as B. No person's grant is part of a schedule.
 
+### Repository and file ownership
+
+| Stream | Server, database and tests |
+| --- | --- |
+| A | `chat-platform-grants.ts`, the receiver, existing link, installation and consent files. Extend the already bound `CHAT_PLATFORM_REPOSITORY` / `ChatPlatformRepository` and its two `chat-platforms.ts` drivers for installation-specific data. Use `APPS_REPOSITORY` for grant items. Own `schema/chat-platform-grants.ts` (242) and the existing link tests. |
+| B | `chat-platform-agent-runs.ts`, `chat-platform-agent-runs-port.ts` and new `chat-platform-agent-runs.test.ts` cases. Read the existing delivery and use the task queue. No new repository is assigned. Ask before using 244. |
+| C | `chat-platform-schedules.ts`, a new schedule repository and its SQLite/PostgreSQL drivers, `schema/chat-platform-schedules.ts` (243) and new schedule tests. C alone adds the schedule repository export, its database property and driver factories in `platform/database/src/open.ts`, and its binding in `apps/api/src/server.ts`. |
+
+The registration hooks own their optional service lists. The receiver and the link page receive the apps repository and Identity's current-principal resolver through the chat services. B and C use the established sender entry points without editing the sender. The shared API server and database need no additional binding for A or B.
+
 ### Open
 
 - #453 has yet to publish an extracted consent card on the merged tip. A can share the existing item rows when implementing consent. The installation-scoped reply act and authorization resolver must be registered together so OAuth can validate the request.

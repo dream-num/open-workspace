@@ -56,3 +56,5 @@ Capabilities may declare discovery toolsets. Error guidance identifies named cap
 ## AP2.1 One decision for every way in
 
 The shared error schema reserves `detail.resolution`; the policy resolution requires `rule` and `level`. HTTP, MCP and CLI formatters preserve structured guidance.
+
+- [x] Share the task reach type and schema with AP6 and carry the connector task ID in the delegation.

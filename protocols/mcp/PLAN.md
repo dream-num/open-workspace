@@ -40,6 +40,8 @@ The Office module registers `office.slide.*`, `office.base.*`, `office.board.*` 
 
 A missing or lapsed token returns the HTTP challenge and an `unauthenticated` error body with `sign_in` in the JSON-RPC error data.
 
+- [x] Cover the connector's handshake, discovery, allowed and refused tool calls, and task attribution on both databases.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

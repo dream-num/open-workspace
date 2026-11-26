@@ -26,3 +26,7 @@ AGT-09 passes in [the packed consumer test](../../scripts/test-client.ts) throug
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 Task credentials
+
+- [x] Resolve the task bearer at the capability route. Verify an in-reach read, an out-of-reach refusal and the task ID in the audit on both databases.

@@ -491,8 +491,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (delegated && grants && acts.length && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }
+    const checkAudience = resources?.audience;
     const grantCheck = async (consume: boolean) => {
-      if (delegated) await checkItems(grants, resources?.covers, context, acts, targets, now, consume, grantOperation?.key);
+      if (delegated) await checkItems(grants, resources?.covers, context, acts, targets, now, consume, grantOperation?.key,
+        checkAudience && (audience => checkAudience(id, values, context.workspace, audience)));
     };
     await grantCheck(false);
     if (agentCall(context)) {

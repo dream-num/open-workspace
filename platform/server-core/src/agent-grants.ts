@@ -19,6 +19,8 @@ export interface GrantStore {
 }
 
 export interface AgentResources {
+  /** Whether the recipients named by this input are within the item's audience. Unknown recipients refuse a restricted item. */
+  audience?(capability: string, input: Record<string, unknown>, workspace: string, audience: NonNullable<GrantItem["audience"]>): Promise<boolean>;
   covers: NonNullable<Authorization["grantCovers"]>;
   /** Temporary bindings for AP1 acts whose capability implementations still check access inline. */
   targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): ResolvedResources | undefined;
@@ -74,19 +76,21 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
 
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
-  acts: readonly Pick<CapabilityAct, "act" | "resource">[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
+  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string,
+  audience?: (audience: NonNullable<GrantItem["audience"]>) => Promise<boolean>) {
   if (!acts.length) return;
   if (!store) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock(), operation);
   const used = new Map<string, Set<string>>();
-  for (const { act, resource } of acts) {
+  for (const { act, resource, reaches } of acts) {
     const matching = targets.filter(target => target.type === resource);
     // With no verified target only an item covering the entire kind is sufficient.
     for (const target of matching.length ? matching : [undefined]) {
       let found: GrantItem | undefined;
       for (const item of items) {
-        if (item.confirm || item.audience !== undefined || item.resource.kind !== resource || !item.acts.includes(act)
+        if (item.confirm || item.resource.kind !== resource || !item.acts.includes(act)
           || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
+        if (item.audience !== undefined && (!reaches?.includes("people") || !await audience?.(item.audience))) continue;
         if (target && target.workspace !== context.workspace) continue;
         if (item.resource.id === undefined || (target && (item.resource.id === target.id || await covers?.(context, item, context.workspace, act, target)))) {
           found = item;

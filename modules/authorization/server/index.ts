@@ -135,7 +135,17 @@ export const authorization: ServerModule = {
       service.register(taskResourceResolver(tasks));
       if (registry) tasks.registerAgentCheck(registry.recheckTask);
     }
-    registry?.registerAgentResources({ covers: service.grantCovers!, targets: initialAgentTargets });
+    registry?.registerAgentResources({
+      covers: service.grantCovers!, targets: initialAgentTargets,
+      async audience(capability, input, workspace, audience) {
+        // Calendar creates invitations for precisely these member IDs. Updates can also notify earlier guests.
+        if (capability !== "calendar.event.create" || !Array.isArray(input.attendees) || !input.attendees.length
+          || !input.attendees.every(id => typeof id === "string") || !memberships) return false;
+        const attendees = input.attendees;
+        const roles = await memberships.roles?.(workspace, attendees);
+        return attendees.every(id => roles?.has(id) && (audience === "organization" ? roles.get(id) !== "guest" : audience.includes(id)));
+      },
+    });
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],

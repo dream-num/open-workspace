@@ -66,6 +66,8 @@ For each selected act on a stored kind, admission checks the person's access and
 
 The transient `office.input` kind participates in policy decisions and needs no stored grant item.
 
+A task bearer resolves through Identity's `identity.task-credentials` port for capability calls. After checking access, the pipeline passes all targets and uses to the credential's reach check and intersects its returned item IDs with any existing ceiling. Audit entries include the task ID for successful reads and refusals. Starting a durable child under this credential requires a way for the worker to recheck the live parent task after the request ends. The port currently resolves bearers only.
+
 ## The bus between machines (N3)
 
 - One interface, `Bus` (`bus/bus.ts`): `publish` and `subscribe` on named channels, presence with an expiry, `state`, `ready` (a retryable `unavailable`, 503, with `retryAfter` 5 seconds, while the bus is down), and `onResume`, told since when it was down. Messages are hints: publishing while down answers `false` and throws nothing. `shared` says whether messages leave the process.
@@ -95,7 +97,7 @@ The transient `office.input` kind participates in policy decisions and needs no 
 ## Open
 
 - Service accounts have no delegation items or historical ACL snapshot. Their workers can repeat the resource and action pairs admitted at enqueue. Broader work would need a way to evaluate the account's ACLs as of enqueue time.
-- AP3 must bind a declared audience to verified recipients before a restricted item can authorize a call. Until then admission refuses such items.
+- A restricted item requires a selected act that reaches people and verified recipients named by the input. For event creation Calendar invites the supplied attendee IDs. A named audience must include each attendee, and an organization audience requires active non-guest membership for all of them. A room ID alone supplies no verified recipient list. Further recipient bindings belong to AP3.
 
 - A cluster refuses a machine of a role that shares the stores unless they are PostgreSQL and an object store (N2); the design says it also needs the bus. Refusing a token for `api`, `collab` or `worker` while `WORKSPACE_BUS` is `memory` would add the bus to the cluster's view of its stores (`@open-workspace/core/cluster`, by addition) and to N2's tests, which join an `api` machine without one. Until then machines on the bus in memory share the database correctly and hear each other only through the outbox, and cached settings follow within 5 seconds (N3, to be settled with N5).
 - The CI check job runs the bus's tests on Valkey 8 standalone. A Valkey in cluster mode needs a command a service container cannot be given (`--cluster-enabled yes`) and a step that assigns its slots; the tests run on one whenever `WORKSPACE_TEST_REDIS_CLUSTER_URL` names a node of it, and were run on Redis 7.0.15 in cluster mode by hand (N3).

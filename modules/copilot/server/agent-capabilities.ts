@@ -96,7 +96,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define<AgentChange>({
       ...command, id: "copilot.agent.update", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
-      acts: [{ act: "edit", resource: "copilot.agent", reaches: ["people"] }],
+      acts: [{ act: "edit", resource: "copilot.agent" }],
       description: "Changes the caller's Workspace Agent: its name (never a member's), its persona, or its face, given whole as a shape of the set with two colors; a reset gives the first face back, a draw at random gives any face of the set. No picture can be uploaded and no face taken from elsewhere. Saved against the version it was read at; answers with the agent.",
       input: {
         type: "object", required: ["expectedVersion"], additionalProperties: false,

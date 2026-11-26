@@ -254,7 +254,13 @@ AP1 declares `read`, `create`, `edit`, `rotate` and `revoke` on `identity.servic
 
 The registration hooks own their optional service lists. The receiver and the link page receive the apps repository and Identity's current-principal resolver through the chat services. B and C use the established sender entry points without editing the sender. The API binds `database.platformGrants` and `database.platformSchedules` on both engines. A and C fill their own interfaces and factories. B uses the stored delivery and task queue.
 
+### Stream A implementation
+
+Migration 242 registers existing installations as OAuth clients and binds each new consent address to its local installation. A confirmed speaker can grant more than one installation. Each handed delivery records the grant id that stood when the speaker mentioned the bot. Revoking the parent ends those delivery bindings, including when AP1 later reuses the grant id. The `identity.platform.mention.reply` capability takes `installationId`, `deliveryId` and `text`. Its authorization target is the signed delivery under the installation client. The resolver checks the speaker and original grant, and the connector takes the destination from the stored mention. Queueing the answer preserves the delegated caller and the admission decision for the worker.
+
 ### Open
 
+- Which installation capability accepts additional `authorization_details`? The frozen create and update inputs have no field for them. The grant store and consent routes support additional catalog-validated requests. New installations currently request the reply item.
+- Can AP1 publish its consent item list and primary action through a client-core package export? They are local to `Consent.tsx`. The link page follows its message pattern and uses the same consent skin pending that export.
 - AP6 is deciding how a signed-in answer reaches a waiting run when the API and worker are separate processes. [AP6 approval delivery](https://github.com/dream-num/open-workspace/issues/454#issuecomment-7188241671)
 - The specification names a weekly report but leaves its content and data sources open. C's contract fixes the destination, recurrence and acting service account. A report's reads must be admitted as that account.

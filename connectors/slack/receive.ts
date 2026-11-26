@@ -32,22 +32,29 @@ export function readSlack(delivery: PlatformDelivery, botUserId: string): Platfo
   if (value.type === "url_verification") {
     return id(value.challenge) ? { kind: "challenge", challenge: value.challenge } : { kind: "ignored", reason: "incomplete" };
   }
-  const { event, event_id: deliveryId, team_id: workspace } = value;
+  const { event, event_id: deliveryId, team_id: installation } = value;
   if (value.type !== "event_callback") return { kind: "ignored", reason: "not_a_mention" };
   if (!record(event)) return { kind: "ignored", reason: "incomplete" };
   if (event.type === "message" && event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
   if (event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
+  if (value.is_ext_shared_channel === true) return { kind: "ignored", reason: "outside_installation" };
   if ("bot_id" in event || event.user === botUserId || event.subtype === "bot_message") {
     return { kind: "ignored", reason: "from_a_bot" };
   }
   if ("edited" in event || event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
+  const workspace = event.user_team;
+  if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
+  if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
+  if (value.is_ext_shared_channel !== undefined && typeof value.is_ext_shared_channel !== "boolean") {
+    return { kind: "ignored", reason: "incomplete" };
+  }
   const thread = event.thread_ts === undefined ? event.ts : event.thread_ts;
   const time = sentAt(event.ts);
-  if (!id(deliveryId) || !id(workspace) || !id(event.user) || !id(event.channel) || !id(thread) || time === undefined || typeof event.text !== "string") {
+  if (!id(deliveryId) || !id(event.user) || !id(event.channel) || !id(thread) || time === undefined || typeof event.text !== "string") {
     return { kind: "ignored", reason: "incomplete" };
   }
   return { kind: "mention", mention: {
-    speaker: { platform: "slack", workspace, user: event.user }, text: event.text,
+    installation, speaker: { platform: "slack", workspace, user: event.user }, text: event.text,
     conversation: event.channel, thread, deliveryId, sentAt: time,
   } };
 }

@@ -9,15 +9,25 @@ test("a URL challenge carries no delivery id", () => {
   assert.equal(slackDeliveryId(delivery), undefined);
 });
 
-test("a Slack mention carries the signed speaker and the original message time even in an older thread", () => {
+test("a Slack mention carries its installation, speaker and original message time even in an older thread", () => {
   for (const thread of [undefined, "1799999000.000007"]) {
     const event = { ...mention.event, thread_ts: thread, role: "owner", accountId: "claimed-account" };
     const delivery = signed(JSON.stringify({ ...mention, event, event_time: 1800000002 }));
     assert.deepEqual(readSlack(delivery, botUserId), { kind: "mention", mention: {
-      speaker: { platform: "slack", workspace: "test-team", user: "test-speaker" }, text: mention.event.text,
+      installation: "test-team", speaker: { platform: "slack", workspace: "test-team", user: "test-speaker" }, text: mention.event.text,
       conversation: "test-channel", thread: thread ?? mention.event.ts, deliveryId: "test-delivery", sentAt: 1800000000123,
     } });
     assert.equal(slackDeliveryId(delivery), "test-delivery");
+  }
+});
+
+test("Slack ignores other teams and externally shared channels, including a local speaker in a shared channel", () => {
+  for (const payload of [
+    { ...mention, event: { ...mention.event, user_team: "other-team", team: mention.team_id } },
+    { ...mention, is_ext_shared_channel: true },
+    { ...mention, is_ext_shared_channel: true, event: { ...mention.event, user_team: undefined } },
+  ]) {
+    assert.deepEqual(readSlack(signed(JSON.stringify(payload)), botUserId), { kind: "ignored", reason: "outside_installation" });
   }
 });
 
@@ -32,6 +42,7 @@ test("bots, edits, unrelated events and incomplete mentions are ignored with a r
     [{ type: "reaction_added" }, "not_a_mention"],
     [{ ...mention.event, thread_ts: 123 }, "incomplete"],
     [{ ...mention.event, ts: "not-a-time" }, "incomplete"],
+    [{ ...mention.event, user_team: undefined, team: mention.team_id }, "incomplete"],
   ] as const) {
     const result = readSlack(signed(JSON.stringify({ ...mention, event })), botUserId);
     assert.deepEqual(result, { kind: "ignored", reason });
@@ -43,5 +54,8 @@ test("bots, edits, unrelated events and incomplete mentions are ignored with a r
     const delivery = signed(body);
     assert.deepEqual(readSlack(delivery, botUserId), { kind: "ignored", reason });
     assert.equal(slackDeliveryId(delivery), undefined);
+  }
+  for (const payload of [{ ...mention, team_id: undefined }, { ...mention, is_ext_shared_channel: "true" }]) {
+    assert.deepEqual(readSlack(signed(JSON.stringify(payload)), botUserId), { kind: "ignored", reason: "incomplete" });
   }
 });

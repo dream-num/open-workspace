@@ -11,11 +11,14 @@ export interface PlatformDelivery {
  * by signing in (AGP-060). Nothing else the platform says about the speaker or their access is trusted. */
 export interface PlatformSpeaker {
   platform: string;
+  /** The speaker's own team on the platform, never an Open Workspace organization. */
   workspace: string;
   user: string;
 }
 
 export interface PlatformMention {
+  /** The platform id of the installation where the caller claims this deliveryId. */
+  installation: string;
   speaker: PlatformSpeaker;
   text: string;
   conversation: string;
@@ -101,8 +104,8 @@ export const platformDeliverySchema = object({
 });
 export const platformSpeakerSchema = object({ platform: id, workspace: id, user: id });
 export const platformMentionSchema = object({
-  speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
-}, ["speaker", "text", "conversation", "deliveryId", "sentAt"]);
+  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
+}, ["installation", "speaker", "text", "conversation", "deliveryId", "sentAt"]);
 export const platformEventSchema: JsonSchema = {
   oneOf: [
     object({ kind: { const: "challenge" }, challenge: id }),

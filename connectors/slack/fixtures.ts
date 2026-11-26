@@ -11,6 +11,6 @@ export function signed(rawBody: string, timestamp = String(now / 1000), secret =
 
 export const botUserId = "test-bot-user";
 export const mention = {
-  type: "event_callback", team_id: "test-team", event_id: "test-delivery",
-  event: { type: "app_mention", user: "test-speaker", channel: "test-channel", ts: "1800000000.123999", text: "<@test-bot-user> hello" },
+  type: "event_callback", team_id: "test-team", event_id: "test-delivery", is_ext_shared_channel: false,
+  event: { type: "app_mention", user: "test-speaker", user_team: "test-team", channel: "test-channel", ts: "1800000000.123999", text: "<@test-bot-user> hello" },
 };

@@ -56,6 +56,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     for (const { id, event } of value.deliveries) {
       assert.ok(id);
       assert.equal(event.kind, "mention");
+      assert.ok(event.mention.installation);
       assert.equal(event.mention.deliveryId, id);
     }
     assert.equal(repeated.id, first.id);

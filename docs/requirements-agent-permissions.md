@@ -305,3 +305,11 @@ Each with the proposal the documents follow until answered:
 - **How the task's credential reaches an outside agent.** Proposed: a token the agent obtains by OAuth token exchange (RFC 8693) from a reference in the A2A message, so that the credential itself is never in a message.
 - **What the workspace keeps of an outside conversation.** Proposed: only the mention, its task and its answer; the rest of the conversation stays in the platform.
 - **Which platform follows Slack.** The owner names it by where the users are (section 11, item 16).
+
+## 13. Arrangements until confirmations exist
+
+Made by the lead while AP1, AP2, AP6 and AP8 were brought together (2026-11-27), so that what apps did before these packages still works. They are not the owner's answers: each is open for the owner to confirm or change, and AP3 revisits the second.
+
+1. **A request for scopes alone gets one item for all its scopes cover.** An app that asks for `read` and `write` and names no `authorization_details` is shown one item on the consent page, "everything these scopes allow", which the person may untick and may revoke later like any other (AGP-023). Without it every MCP client that does not yet speak RFC 9396 would be refused each call. An app that names its acts and resources gets exactly those, and no item for the rest.
+2. **A rule nobody set does not ask an app or a service account.** Decision 0042's defaults ask first before an act that leaves the workspace or cannot be undone. An outside app and a service account cannot be asked until confirmations exist (AGP-031, AP3), and asking would refuse every delete, send and outside call. For them the default lets the call through to the other checks; a rule that a level did set to "ask first" still applies, and refuses with `approve_yourself`. A person's own agent is asked as before. An app still cannot give its person's answer to their agent's proposal.
+3. **Work an app started stays the app's.** A step of a queued task that names no app runs under the task's delegation and is checked as that app. Work a module queues itself, a scheduled report or a notice's delivery, has no admitted reach to stay within: each call it makes is checked against the grants and access as they stand then (AGP-071).

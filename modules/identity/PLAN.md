@@ -85,6 +85,10 @@ Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).
 
 Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`apps/api/src/workspace-agent.test.ts`).
 
+## AP8.2 Chat platform installations
+
+- [x] The HTTP and MCP tests exercise administrator setup, secret rotation and removal. Signed Slack fixtures exercise AGP-AT-09 through HTTP on both database implementations.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

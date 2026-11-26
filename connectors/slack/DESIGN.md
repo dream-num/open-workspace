@@ -12,7 +12,7 @@ The [package entry](index.ts) takes the installation's bot user id. Every operat
 
 First call `verify(delivery, secret, now)`. The [signature check](signature.ts) uses Slack's v0 HMAC on the timestamp and exact incoming string encoded as UTF-8. The supplied Unix clock is in milliseconds. The five-minute window includes both boundaries. Headers are a plain name-to-value record. Lookup ignores case and requires exactly one value for each signing header. [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/).
 
-Only after verification may the caller use `deliveryId` and `read`. A URL challenge has no delivery id. For event callbacks, Slack retries carry the original `event_id`. The future receiver must durably claim that id per installation before acknowledgment (CHAT-091, AGP-089).
+Only after verification may the caller use `deliveryId` and `read`. A URL challenge has no delivery id. For event callbacks, Slack retries carry the original `event_id`. Identity claims that id per installation and commits the delivery and its mention event before acknowledgment (CHAT-091, AGP-089).
 
 For an app mention, the envelope's `team_id` identifies the installation. The speaker's `workspace` comes from `event.user_team`, the author's own team, and `event.user` identifies the person there. If the teams differ or the envelope sets `is_ext_shared_channel` to true, the reader returns `outside_installation`. [Slack's Enterprise Events API field definitions](https://docs.slack.dev/enterprise/developing-for-enterprise-orgs/#the-events-api) and [event envelope](https://docs.slack.dev/apis/events-api/#callback-field-overview).
 
@@ -47,4 +47,4 @@ The installation scopes the delivery claim, and the speaker's own team scopes ac
 
 ## Open
 
-A live Slack installation can verify the full request URL and exercise delivery once the HTTP receiver and sender exist.
+A live Slack installation still needs to confirm the generated request URL and the envelopes Slack sends for ordinary mentions, retries and Slack Connect channels. The receiver has been exercised with signed fixtures.

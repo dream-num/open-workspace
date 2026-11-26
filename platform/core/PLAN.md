@@ -42,6 +42,10 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 
 The [contract](src/chat-platform.ts) separates signature verification, reading a delivery and building requests for a sender (AGP-089). Mentions carry the installation for the delivery claim and the speaker's own platform team for account linking. Ignored deliveries carry fixed codes for logs and counters. The caller supplies the task state and the text to display. Each connector runs the [server-core contract tests](../server-core/src/testing/chat-platform.ts) against its own fixture. [Slack](../../connectors/slack/README.md) runs them first.
 
+## AP8.2 Chat platform installations
+
+- [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

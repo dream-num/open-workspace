@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AGP-060, AGP-061, AGP-089 to AGP-091 |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md) |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the contract tests |
-| Today | The connector verifies signatures, reads challenges and mentions, builds Web API requests and an app manifest, and reads the message id or refusal from Slack's response. Its caller supplies the events URL and owns sending. |
+| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. |
 
 ## Owns
 
@@ -31,7 +31,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | AP8.1 | Connector, shared contract tests and manifest | done against signed fixtures |
-| AP8 integration | Durable receipt, task handoff, account linking, Admin setup and scheduled work | planned |
+| AP8.2 | Register Slack for identity's installation capabilities and signed receiver | done against signed HTTP fixtures |
+| AP8 integration | Task handoff, account linking, Admin setup and scheduled work | planned |
 
 ## Rules here
 

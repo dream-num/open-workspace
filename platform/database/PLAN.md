@@ -59,6 +59,10 @@ Proves: CL-05 (the database's share: transactions of two releases on one store n
 
 Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), the load test of CAT-27 on its reference deployment, and locks finer than an organization if it asks for them ([DESIGN](DESIGN.md#open)).
 
+## AP8.2 Chat platform installations
+
+- [x] The SQLite and PostgreSQL drivers run the same chat platform repository contract for duplicate claims, rollback, organization-scoped expiry and removal.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

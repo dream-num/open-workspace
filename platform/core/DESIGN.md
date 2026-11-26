@@ -54,6 +54,12 @@ Adapters can call `error.toBody()` and validate or describe its JSON with `error
 
 - Where the file model lives: here. `WorkspaceFile`, the containers, the kinds and the catalog rules are the platform's, because every app that makes files uses them and both cores need them; what only Drive uses moves to `modules/drive/contracts` when that package is made ([decision 0011](../../docs/decisions/0011-file-model-is-the-platforms.md))
 
+## Chat platform installations (AP8.2)
+
+Public installation views expose whether each credential is set. The mention hand-over identifies its installation, platform speaker, conversation and delivery id. Its text stays in identity's delivery store.
+
+The five public capabilities and two events use the case-sensitive `identity.chatPlatform` namespace specified by AP8. The live channel and subscription filters accept those event names and their prefixes.
+
 ## Open
 
 - How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried

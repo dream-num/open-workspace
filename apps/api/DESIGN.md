@@ -27,6 +27,10 @@ export function compose(config: Config, available?: ServerModule[]): Promise<{ a
 - Stateless: any number of instances behind a balancer once PostgreSQL holds the data. The live channel's connections are the one thing an instance holds; a client that reconnects to another resumes from the outbox, and events committed on another instance reach its connections once N3 brings the bus.
 - The live channel (`live.ts`, K2): the server's `upgrade` event for `/workspace-api/live`, beside collaboration's; who is calling as for every route; the connection handed to server-core's hub; a ping every 30 seconds and who each connection is asked again every 2; closed first when the server stops.
 
+## Chat platform installations (AP8.2)
+
+The composition binds the database's chat platform repository and a registry for connector modules. The accounts module owns the public receiver. Capability calls still pass through the organization's normal authorization and audit pipeline.
+
 ## Open
 
 - Whether the cluster's release should follow only the machines that hold the stores, as built (N7): a gateway or an optional service keeps the release it joined with in its row, and does not hold the cluster back. Proposal: yes, since they are reached through the control listener only; their own compatibility is that listener's.

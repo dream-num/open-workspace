@@ -142,8 +142,15 @@ The sign-in page and the account menu follow Google's: the account chooser, and 
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## Chat platform installations (AP8.2)
+
+The installation address identifies the platform and its installation id. Administrator calls use the caller's organization. The callback verifies the exact body with the installation's signing secret. Within one transaction it claims the delivery, stores the parsed mention or ignore code and publishes the text-free hand-over for a new mention. Account linking and task creation follow in later steps.
+
+An off or unknown installation returns the same 404. An active installation checks the signed destination even for ignored events because two installations of a Slack app can share a signing secret. A signed event without a delivery id returns 400.
+
 ## Open
 
+- Should an installation accept events before its bot token is set? During setup a pending installation can answer a signed challenge with just the signing secret. Activation currently requires both credentials.
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

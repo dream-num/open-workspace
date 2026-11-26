@@ -216,6 +216,12 @@ The tools had shorter names before W2 (`files_list`, `sheet_write`); a client co
 
 Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Renaming needs an editor's role, moving and trashing a manager's in personal storage, and adding to a folder an editor's role on it. In a Team Drive, moving content out needs a Manager or Content manager, and copying follows the Drive's ceilings and file settings; a star is the caller's own. Deleting for good is not a tool; that stays with people.
 
+### Organization chat installations
+
+With accounts enabled, an administrator can list registered platforms using `identity.chatPlatform.list`. Use `identity.chatPlatform.installation.create` with the platform id, its installation id and its bot user id. The response contains the manifest and the public request URL derived from the deployment's HTTPS `WORKSPACE_URL`. Use `.update` to set or rotate the signing secret and bot token and to switch the installation on or off. `.list` shows whether each credential is set. `.remove` forgets the credentials and saved deliveries. Over MCP the names use underscores, and the organization must open administration to the administrator's app.
+
+The platform sends signed requests to `POST /workspace-api/chat-platforms/:platform/:installation/events`. Identity publishes `identity.chatPlatform.installation.changed` for administrator changes and `identity.chatPlatform.mention.received` for each new accepted mention. The hand-over identifies the delivery without exposing the mention text. [Slack setup and delivery](../../connectors/slack/DESIGN.md).
+
 ## From a terminal
 
 The command line ([apps/cli](../../apps/cli/README.md)) is a program like any other: it signs in with a device code and calls the capabilities over HTTP with the person's token, under the same checks. In a copy of the repository:

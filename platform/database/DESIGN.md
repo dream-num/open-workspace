@@ -54,6 +54,10 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 - **The lowest PostgreSQL is 15.** The SDK's adapters need 13; 13 and 14 are past the PostgreSQL project's support. CI runs the tests and the end-to-end suite on 15, and the tests on a developer's machine start 18.
 - **The SDK's tables are not copied by the moving command.** Today they hold the records of Office conversions, which are made again. Collaborative documents (W8) would need the SDK's own export; until then a source that holds any stops the move with that reason.
 
+## Chat platform installations (AP8.2)
+
+Migration 240 gives each platform and external installation id one address. A delivery's primary key combines the local installation id and the platform delivery id. One conflict-checked insert claims it. The outbox joins that transaction. Removing an installation cascades to its deliveries.
+
 ## Open
 
 - Locks finer than an organization in Chat, per conversation, if the load test of CAT-27 on its reference deployment asks for them: the order of an organization's messages (`chat_counters`) and the reads by message id or event name no conversation, so Chat's own transactions would have to name their conversation, a change to its module. Other stores keep turns by store: each keeps rules across its rows that would have to be checked one by one before it names parts.

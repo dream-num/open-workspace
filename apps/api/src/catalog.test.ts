@@ -54,7 +54,7 @@ test("each app's capabilities are listed on HTTP, MCP, the command line and flow
   const theirs = (await call("GET", "/workspace-api/capabilities", undefined, adas.headers)).body as CatalogEntry[];
   const tools = await toolsOf(mcp, adas.headers);
   const readActs = catalog.find(entry => entry.id === "drive.file.read")?.acts;
-  assert.deepEqual(readActs, [{ act: "drive.file.read", resource: "drive.file" }]);
+  assert.deepEqual(readActs, [{ act: "read", resource: "drive.file", reaches: ["outside"] }]);
   assert.deepEqual(tools.find(tool => tool.name === "drive_file_read")?._meta?.["open-workspace/acts"], readActs);
   assert.deepEqual(tools.map((tool) => tool.name), theirs.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready").map((entry) => toolName(entry.id)).sort());
   for (const tool of tools) {

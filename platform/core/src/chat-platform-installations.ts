@@ -15,6 +15,12 @@ export interface ChatInstallation {
   installation: string;
   botUserId?: string;
   state: InstallationState;
+  appName: string;
+  manifest: Record<string, unknown>;
+  requestUrl: string;
+  verifiedAt?: number;
+  reason?: "revoked";
+  revokedAt?: number;
   signingSecretSet: boolean;
   botTokenSet: boolean;
   createdAt: number;
@@ -31,8 +37,9 @@ const time = { type: "integer" };
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)) =>
   ({ type: "object" as const, additionalProperties: false, properties, required });
 export const chatInstallationSchema = object({
-  id, platform: id, installation: id, botUserId: id, state, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
-}, ["id", "platform", "installation", "state", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
+  id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
+  verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
+}, ["id", "platform", "installation", "state", "appName", "manifest", "requestUrl", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
 
 const prefix = "identity.platform";
 const base = {
@@ -53,11 +60,11 @@ export const chatPlatformCapabilities = {
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
   },
   update: {
-    ...command, id: `${prefix}.installation.update`, description: "Sets or rotates credentials and changes the installation state. Where supported, entering a bot token looks up its user id. Activation requires the bot user id, signing secret and bot token.",
-    input: object({ id, state, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
+    ...command, id: `${prefix}.installation.update`, description: "Sets or rotates credentials and turns the installation off or on. When on, it activates automatically once both credentials and the bot user id are present.",
+    input: object({ id, state: { enum: ["off", "on"] }, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {
-    ...query, id: `${prefix}.installation.list`, description: "Lists the administrator's organization's chat platform installations, their state and which credentials have been supplied.",
+    ...query, id: `${prefix}.installation.list`, description: "Lists the organization's chat installations with their manifest, events URL, credential presence, first verified request time and any revocation.",
     output: { type: "array", items: chatInstallationSchema },
   },
   remove: {
@@ -68,7 +75,7 @@ export const chatPlatformCapabilities = {
 
 export const chatPlatformEvents = {
   changed: {
-    type: `${prefix}.installation.changed`, version: 1, description: "An administrator created, updated or removed the organization's installation of a chat platform.",
+    type: `${prefix}.installation.changed`, version: 1, description: "A chat installation was created, updated or removed, including automatic activation, first verified contact and token revocation.",
     data: object({ id, platform: id, installation: id, change: { enum: ["created", "updated", "removed"] } }),
   },
   mention: {

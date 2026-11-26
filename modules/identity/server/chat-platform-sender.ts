@@ -8,6 +8,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { requireLiveReply } from "./chat-platform-deliveries.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
@@ -30,9 +31,9 @@ export function platformAnswerRequest(connector: ChatPlatformConnector, answer: 
 }
 
 /** Connectors build these requests without credentials. Only the worker adds the current bearer. */
-export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: string, request: PlatformRequest) {
+export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: string, request: PlatformRequest, deliveryId?: string) {
   if (request.kind === "unsupported") return request;
-  return tasks.enqueue(platformSendTask, { id, request }, as);
+  return tasks.enqueue(platformSendTask, { id, request, deliveryId }, as);
 }
 
 interface QueuedIdentification {
@@ -96,10 +97,14 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     await tasks.enqueue(revokedNotice, { platform: row.platform, installation: row.installation }, as);
   }
 
-  async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext) {
+  async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext, deliveryId?: string) {
     const { row, token } = await repository.atomically(async store => {
       const row = await store.installation(context.workspace, id);
       if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
+      if (deliveryId !== undefined) {
+        if (!chat.grants) throw new WorkspaceError("not_configured", "The platform grant store is unavailable.");
+        await requireLiveReply(store, chat.grants, tasks, context, id, deliveryId, now(), true);
+      }
       return { row, token: await secrets.read(row.tokenRef) };
     });
     if (!token) throw new WorkspaceError("not_configured", "The installation has no bot token.");
@@ -116,8 +121,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   }
 
   tasks.define({ kind: platformSendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
-    async run({ id, request }: { id: string; request: PlatformRequest }, { context }) {
-      return request.kind === "unsupported" ? request : sendNow(id, request, context);
+    async run({ id, request, deliveryId }: { id: string; request: PlatformRequest; deliveryId?: string }, { context }) {
+      return request.kind === "unsupported" ? request : sendNow(id, request, context, deliveryId);
     },
   });
 

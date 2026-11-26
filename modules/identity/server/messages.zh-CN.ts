@@ -11,5 +11,6 @@ export default {
   "identity.platformAgent.done": "你的工作区智能助理已完成任务。",
   "identity.platformAgent.failed": "你的工作区智能助理未能完成任务。",
   "identity.platformAgent.cancelled": "你的工作区智能助理任务已取消。",
+  "identity.platformAgent.replyEnded": "这次回复的授权已结束。请再次提及机器人，为新任务授权。",
   "identity.platformAgent.no_model": "你的工作区智能助理暂时不可用。",
 };

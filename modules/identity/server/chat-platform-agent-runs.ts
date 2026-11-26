@@ -8,14 +8,17 @@ import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabiliti
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
-import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import type { RunningModule, ServerContext, Services } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { TIME } from "@open-workspace/server-core/time";
 import { reportPlatformRun } from "./chat-platform-agent-updates.ts";
-import { replyDestination } from "./chat-platform-grants.ts";
+import { holdsReply, platformRunId, replyDestination } from "./chat-platform-deliveries.ts";
 import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
+import { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
 import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
+import english from "./messages.ts";
+import chinese from "./messages.zh-CN.ts";
 
 export const platformAgentRunServices = [AGENT_RUNS, MEMBERSHIPS];
 const verifiedMention = Symbol("received platform mention");
@@ -28,7 +31,8 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
   const grants = services.find(PLATFORM_GRANT_REPOSITORY);
   if (!store || !grants || !platforms || !events || !tasks || !registry) return;
 
-  const taskId = (input: PlatformAgentRunTask) => fingerprintOf(platformAgentRunTask, [input.installationId, input.deliveryId]);
+  const clock = services.find(TIME), sendPrivate = services.find(CHAT_PRIVATE_SEND);
+  const now = clock ? () => Date.parse(clock.now()) : Date.now;
 
   // The pipeline captures the speaker's grant ceiling at enqueue and rechecks it for each worker attempt.
   (running.capabilities ??= []).push({
@@ -44,7 +48,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
     },
     async run({ installationId, deliveryId }, as) {
       const input = { installationId: installationId as string, deliveryId: deliveryId as string };
-      const id = taskId(input);
+      const id = platformRunId(input.installationId, input.deliveryId);
       return (await tasks.enqueue(platformAgentRunTask, input, as, { id, idempotencyKey: id, priority: "interactive" })).id;
     },
   });
@@ -56,7 +60,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       const { account, delegation, deliveryId } = event.data as Partial<DelegatedPlatformMention>;
       if (!account || !delegation || !deliveryId || !event.subject) return;
       const input = { installationId: event.subject, deliveryId };
-      if (await tasks.get(taskId(input))) return;
+      if (await tasks.get(platformRunId(input.installationId, input.deliveryId))) return;
       const [speaker] = await memberships?.people(event.workspace, [account]) ?? [];
       if (!speaker) return;
       const principal = await identity.delegation?.(delegation.grant, speaker);
@@ -65,7 +69,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       const as = { ...contextFor(principal, "automation", event.requestid), correlationId: event.correlationid,
         causationId: event.id, [verifiedMention]: true };
       const original = await store.atomically(tx => replyDestination(tx, grants, as, input.installationId, deliveryId));
-      if (!original) return;
+      if (!original || !holdsReply(original.item, input.installationId, now())) return;
       const { speaker: outside, conversation, installation } = event.data as DelegatedPlatformMention;
       const { mention } = original;
       if (installation !== mention.installation || conversation !== mention.conversation || outside?.platform !== mention.speaker.platform
@@ -78,12 +82,29 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
     kind: platformAgentRunTask, queue: "capabilities", description: "Run the speaker's Workspace Agent and deliver its updates to the original thread.",
     async run(input: PlatformAgentRunTask, run) {
       const { context } = run;
-      if (!context.delegation || run.task.id !== taskId(input)) throw new WorkspaceError("forbidden", signedOnly);
+      if (!context.delegation || run.task.id !== platformRunId(input.installationId, input.deliveryId)) throw new WorkspaceError("forbidden", signedOnly);
       const original = await store.atomically(tx => replyDestination(tx, grants, context, input.installationId, input.deliveryId));
-      if (!original) throw new WorkspaceError("forbidden", "This mention no longer has a linked speaker and active installation.");
+      if (!original || !holdsReply(original.item, input.installationId, now(), run.task.id)) throw new WorkspaceError("forbidden", "This mention no longer has a linked speaker and active installation.");
       const connector = platforms.get(original.row.platform)?.connect(original.row.botUserId);
       if (!connector) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
-      await reportPlatformRun(runs, run, tasks, store, original.row.id, connector, original.mention, server.config.url);
+      try {
+        await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url);
+      } catch (error) {
+        if (!sendPrivate || !connector.supports.privateReplies) throw error;
+        // Only a still-linked speaker whose item ended during this run receives a private consent notice.
+        const notify = await store.atomically(async tx => {
+          const current = await replyDestination(tx, grants, context, input.installationId, input.deliveryId);
+          return current && !holdsReply(current.item, input.installationId, now(), run.task.id) &&
+            await grants.claimLapseNotice(input.installationId, input.deliveryId);
+        });
+        if (notify) {
+          const catalog = context.localization?.uiLocale === "zh-CN" ? chinese : english;
+          const { conversation, thread, speaker } = original.mention;
+          const request = connector.private({ conversation, thread }, speaker, catalog["identity.platformAgent.replyEnded"]);
+          if (request.kind === "request") await sendPrivate(original.row, request, context.requestId);
+        }
+        throw error;
+      }
     },
   });
 }

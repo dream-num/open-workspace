@@ -7,9 +7,11 @@ import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/autho
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import type { RunningModule, ServerContext, Services } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { TIME } from "@open-workspace/server-core/time";
 import { grantTo } from "./apps.ts";
 import { APPS_REPOSITORY } from "./apps-repository.ts";
-import { PLATFORM_GRANT_REPOSITORY, type PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
+import { holdsReply, replyDestination, replyItemParent, requireLiveReply } from "./chat-platform-deliveries.ts";
+import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import { CHAT_PLATFORM_REPOSITORY, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sender.ts";
@@ -19,23 +21,12 @@ export const platformGrantServices = [APPS_REPOSITORY, PLATFORM_GRANT_REPOSITORY
 export const platformReplyCapability = "identity.platform.mention.reply";
 const id = { type: "string", minLength: 1 };
 
-export async function replyDestination(store: ChatPlatformRepository, grants: PlatformGrantRepository, as: ExecutionContext, local: string, delivery: string) {
-  if (as.actor.kind !== "person" || as.delegation?.client !== local) return;
-  const row = await store.installation(as.workspace, local);
-  if (row?.state !== "active") return;
-  const receipt = await store.delivery(local, delivery);
-  const mention = receipt?.mention;
-  if (receipt?.state !== "handed" || receipt.outcome !== "mention" || !mention || mention.deliveryId !== delivery ||
-    mention.installation !== row.installation || mention.speaker.platform !== row.platform) return;
-  if ((await grants.deliveryItem(local, delivery))?.grant !== as.delegation.grant) return;
-  const link = await grants.linkedGrant(as.workspace, mention.speaker, local);
-  if (link?.grant === as.delegation.grant && link.account === as.actor.id) return { row, mention };
-}
-
 export function registerPlatformGrants(server: ServerContext, services: Services, running: RunningModule) {
   const authorization = services.find(AUTHORIZATION), repository = services.find(CHAT_PLATFORM_REPOSITORY);
   const grants = services.find(PLATFORM_GRANT_REPOSITORY), platforms = services.find(CHAT_PLATFORMS), tasks = services.find(TASKS);
   if (!authorization || !repository || !grants || !platforms || !tasks) return;
+  const clock = services.find(TIME);
+  const now = clock ? () => Date.parse(clock.now()) : Date.now;
   authorization.register({ type: platformMentionReply.resource, async resolve(workspace, ids, as) {
     const placements = new Map<string, Placement>();
     const client = as.delegation?.client;
@@ -46,7 +37,7 @@ export function registerPlatformGrants(server: ServerContext, services: Services
       for (const target of ids) {
         if (!target.startsWith(prefix)) continue;
         const verified = await replyDestination(store, grants, as, client, target.slice(prefix.length));
-        if (verified) placements.set(target, { owner: verified.row.createdBy, parents: [client], boundary: { id: client, role: "commenter" } });
+        if (verified) placements.set(target, { owner: verified.row.createdBy, parents: [replyItemParent(verified.item.id), client], boundary: { id: client, role: "commenter" } });
       }
     });
     return placements;
@@ -58,18 +49,19 @@ export function registerPlatformGrants(server: ServerContext, services: Services
       requires: { scopes: ["write"] }, input: { type: "object", additionalProperties: false, required: ["installationId", "deliveryId", "text"],
         properties: { installationId: id, deliveryId: id, text: id, links: platformAnswerLinksSchema } },
       output: { type: "object", required: ["task"], properties: { task: id } } },
-    resources: ({ installationId, deliveryId }, as) => [{ resource: { workspace: as.workspace, type: platformMentionReply.resource, id: installationId + "/" + deliveryId }, action: "comment" }],
+    async resources({ installationId, deliveryId }, as) {
+      await repository.atomically(store => requireLiveReply(store, grants, tasks, as, String(installationId), String(deliveryId), now()));
+      return [{ resource: { workspace: as.workspace, type: platformMentionReply.resource, id: installationId + "/" + deliveryId }, action: "comment" }];
+    },
     async run({ installationId, deliveryId, text, links }, as) {
       const local = String(installationId), delivery = String(deliveryId);
       return repository.atomically(async store => {
-        const destination = await replyDestination(store, grants, as, local, delivery);
-        if (!destination) throw new WorkspaceError("forbidden", "This delivery is outside the speaker's delegation.");
-        const { row, mention } = destination;
+        const { row, mention } = await requireLiveReply(store, grants, tasks, as, local, delivery, now());
         const connector = platforms.get(row.platform)?.connect(row.botUserId);
         if (!connector) throw new WorkspaceError("unsupported", "The chat platform cannot answer this mention.");
         const request = platformAnswerRequest(connector, { conversation: mention.conversation, thread: mention.thread,
           text: String(text), links: links as PlatformAnswer["links"] }, server.config.url);
-        const task = await queuePlatformRequest(tasks, as, local, request);
+        const task = await queuePlatformRequest(tasks, as, local, request, delivery);
         if (!("id" in task)) throw new WorkspaceError("unsupported", "The chat platform cannot answer this mention.");
         return { task: task.id };
       });
@@ -126,9 +118,7 @@ export async function resolvePlatformMentionLink(chat: Pick<ChatPlatformServices
   const link = await grants.linkedGrant(installation.workspace, mention.speaker, installation.id);
   if (!link) return;
   const items = await apps.grantItems(link.grant);
-  const item = items.find(item => item.id === link.item && item.resource.kind === platformMentionReply.resource && item.resource.id === installation.id &&
-    item.acts.includes(platformMentionReply.act) && !item.confirm && !item.audience && item.revokedAt === undefined &&
-    (item.expiresAt === undefined || item.expiresAt > now));
+  const item = items.find(item => item.id === link.item && holdsReply(item, installation.id, now));
   if (!item) return;
   const principal = await grants.withTransactionReads(() => delegation(link.grant, { id: link.account, name: link.account }));
   if (principal?.workspace?.id === installation.workspace && principal.via?.client === installation.id) {

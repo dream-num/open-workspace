@@ -4,6 +4,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished } from "@open-workspace/core/task";
 import type { AgentRuns, AgentRunStartReason, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import { requireLiveReply } from "./chat-platform-deliveries.ts";
+import type { PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
 import type { ChatPlatformRepository } from "./chat-platform-repository.ts";
 import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sender.ts";
 import english from "./messages.ts";
@@ -19,7 +21,7 @@ interface Progress {
 }
 
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
-  installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined) {
+  grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined) {
   const { context, signal, task } = run;
   const target = { conversation: mention.conversation, thread: mention.thread };
   const catalog = context.localization?.uiLocale === "zh-CN" ? chinese : english;
@@ -37,8 +39,9 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     for (const notice of progress.pending.slice()) {
       signal.throwIfAborted();
       if (!progress.sending) {
-        await store.atomically(async () => {
-          const child = await queuePlatformRequest(tasks, context, installation, build(notice));
+        await store.atomically(async tx => {
+          await requireLiveReply(tx, grants, tasks, context, installation, mention.deliveryId, now(), true);
+          const child = await queuePlatformRequest(tasks, context, installation, build(notice), mention.deliveryId);
           if ("id" in child) progress.sending = child.id;
           await run.saveCheckpoint(progress);
         });

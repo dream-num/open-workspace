@@ -20,6 +20,7 @@ import { CHAT_PRIVATE_SEND, linkCapabilities, type SendPrivate } from "./chat-pl
 import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
 export { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
 import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
+import { platformReplyGrants } from "./chat-platform-deliveries.ts";
 import { platformGrantServices, registerPlatformGrants } from "./chat-platform-grants.ts";
 import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
 import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
@@ -122,7 +123,8 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     start(context, services) {
       const catalog = services.find(CAPABILITIES);
       const apps = services.find(APPS_REPOSITORY);
-      if (apps && catalog) catalog.registerGrantStore(grantStore(apps));
+      const repository = services.find(CHAT_PLATFORM_REPOSITORY);
+      if (apps && catalog) catalog.registerGrantStore(platformReplyGrants(grantStore(apps), repository));
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
@@ -134,7 +136,6 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
       services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
       const running = signIn.serve(context);
-      const repository = services.find(CHAT_PLATFORM_REPOSITORY);
       const platforms = services.find(CHAT_PLATFORMS);
       const secrets = services.find(SECRETS);
       const events = services.find(EVENTS);

@@ -11,5 +11,6 @@ export default {
   "identity.platformAgent.done": "Your Workspace Agent finished the task.",
   "identity.platformAgent.failed": "Your Workspace Agent could not finish the task.",
   "identity.platformAgent.cancelled": "Your Workspace Agent task was cancelled.",
+  "identity.platformAgent.replyEnded": "Your permission for this reply ended. Mention the bot again to give permission for a new task.",
   "identity.platformAgent.no_model": "Your Workspace Agent is unavailable.",
 };

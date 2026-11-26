@@ -259,8 +259,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([proposal.capability, proposal.input, proposal.title], ["automation.connection.write", { connector: added.id, operation: "create_task", arguments: { opportunity: "op-2", title: "Send the pilot plan" } }, "Sales Cloud: create_task"]);
     await until(() => ok<{ current: object[] }>("copilot.agent.status", {}, ada), (status) => !status.current.length, "the agent's work ended");
     assert.deepEqual((await toolCalls()).map((call) => call.tool), ["list_opportunities", "create_task", "list_opportunities"], "the agent read, and wrote nothing");
-    // Ada accepts, over MCP through her assistant: the task is made as hers.
-    const accepted = await done<{ proposal: { state: string } }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
+    // An app cannot give the person's answer to a write that leaves the workspace: through her assistant the
+    // acceptance is refused, and the proposal still waits. Ada accepts herself, and the task is made as hers.
+    const through = await w.tool("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
+    assert.equal(through.isError, true, "an app does not accept an outside write for its person");
+    const accepted = await done<{ proposal: { state: string } }>("copilot_proposal_accept", { id: proposal.id }, ada);
     assert.equal(accepted.proposal.state, "accepted");
     assert.deepEqual((await stub<{ by: string; title: string }[]>("/stub/tasks")).map((task) => [task.by, task.title]), [["ada", "Call Acme"], ["ada", "Send the pilot plan"]]);
     const writes = await w.audit("automation.connection.write");

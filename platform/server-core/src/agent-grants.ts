@@ -52,6 +52,9 @@ export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
 export function withinTask(caller: GrantContext): GrantContext {
   const task = taskPrincipal.getStore();
   if (!task) return caller;
+  // Work an app started is the app's work to its end: a step that names no app runs under the task's delegation,
+  // and is checked as the app, instead of being refused for naming none or let through as the person.
+  if (!caller.delegation && task.delegation && task.workspace === caller.workspace && task.actor.id === caller.actor.id) caller = { ...caller, delegation: task.delegation };
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
     || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
     || task.delegation?.task !== caller.delegation?.task) throw taskAuthorityLost(task.actor.kind);

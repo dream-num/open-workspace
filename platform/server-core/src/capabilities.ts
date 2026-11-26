@@ -392,7 +392,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string) {
     const { id } = definition;
     if (agentCall(context)) {
-      const ruling = await policy.decide(context, definition);
+      const decided = await policy.decide(context, definition);
+      // "Ask first" that nobody set is the default for an agent that can ask its person. An outside app and a
+      // service account cannot be asked, and what the app may do was approved item by item: for them an unset
+      // rule lets the call through, and only a rule that a level did set asks, which refuses until it can be asked.
+      const cannotAsk = context.actor.kind === "service" || (context.delegation !== undefined && !context.actor.agent && context.actor.kind !== "agent");
+      const ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && cannotAsk ? { ...decided, decision: "allowed" } : decided;
       if (ruling.decision === "forbidden" || (ruling.decision === "ask" && context.actor.kind === "service")) {
         operation.rule = auditedRule(ruling);
         throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });

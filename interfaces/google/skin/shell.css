@@ -240,6 +240,32 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-code label { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .consent-code input { height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-20)/var(--ow-font-line-24) var(--ow-font-family-display); letter-spacing: 2px; text-transform: uppercase; }
 .consent-code input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -1px; border-color: transparent; }
+.consent-grants { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-wrap: anywhere; }
+.consent-grants > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin: -12px -36px 28px; padding: 0 24px 16px; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); }
+.consent-grants h1 { margin-top: 8px; font-size: var(--ow-font-size-44); line-height: var(--ow-font-line-52); }
+.consent-grants .sign-in-ways { min-width: 0; padding-top: 0; }
+.consent-grants .consent-organization { margin-block: 24px 0; max-width: 100%; }
+.consent-organization select { max-width: 100%; }
+.consent-grants .sign-in-person { max-width: 100%; }
+.consent-notice { display: flex; align-items: flex-start; gap: 12px; padding: 16px; margin-bottom: 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-primary-container); }
+.consent-notice svg, .consent-grants h2 strong, .consent-items > li > svg { color: var(--ow-color-primary); }
+.consent-notice svg { flex: none; }
+.consent-notice p + p { margin-top: 8px; }
+.consent-grants input[type="checkbox"] { margin: 0; accent-color: var(--ow-color-primary); }
+.consent-grants .sign-in-check { min-height: var(--ow-control-height-40); }
+.consent-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ow-color-outline-variant); }
+.consent-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; align-items: start; gap: 16px; min-height: 81px; padding-block: 16px; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.consent-items input { align-self: start; }
+.consent-items summary { display: list-item; width: fit-content; margin-top: 4px; color: var(--ow-color-primary); cursor: pointer; }
+.consent-items details[open] p { margin-block-start: 6px; }
+.consent-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.consent-duration select { min-height: var(--ow-control-height-32); padding-inline: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: inherit; font: inherit; }
+.consent-grants .consent-actions { flex-wrap: wrap; }
+.consent-grants .consent-actions button { max-width: 100%; padding-block: 8px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .consent-grants > header { margin: 0; padding-inline: 0; }
+  .consent-grants h1 { font-size: var(--ow-font-size-36); line-height: var(--ow-font-line-44); }
+}
 @media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
 
 /* The apps with access to one's account (AppsWithAccess.tsx), in the dialog of the account menu. */

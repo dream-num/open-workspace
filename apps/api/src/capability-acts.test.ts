@@ -73,4 +73,7 @@ if (process.platform === "win32" && !data) {
       }
     }
   });
+  const actsOf = (id: string) => definitions.find(entry => entry.id === id)?.acts;
+  assert.deepEqual(actsOf("admin.audit.export"), [{ act: "export", resource: "admin.audit" }]);
+  assert.deepEqual(actsOf("admin.setting.change"), [{ act: "change", resource: "workspace.setting" }]);
 });

@@ -16,15 +16,15 @@ export function indexingCapabilities(controls: IndexingControls | undefined): Ca
     ({ definition, run: run as Capability["run"] });
   return [
     entry({ ...read, id: "admin.indexing.modules", description: "Lists the installed content sources whose indexing this organization can control.",
-    acts: { act: "read", resource: "admin.indexing" },
+    acts: [{ act: "read", resource: "admin.indexing" }],
       input: object({}), output: { type: "array", items: object({ module: text, placeTypes: { type: "array", items: text } }, ["module", "placeTypes"]) } },
     (_input, context) => controls.modules(context)),
     entry<IndexingTarget>({ ...read, id: "admin.indexing.get", description: "Reads one indexing switch, its effective state including parent scopes, and the version for editing.",
-    acts: { act: "read", resource: "admin.indexing" },
+    acts: [{ act: "read", resource: "admin.indexing" }],
       input: object(indexingTargetProperties, ["module"]), output: indexingStateSchema }, controls.inspect),
     entry<IndexingTarget & { enabled: boolean; expectedVersion: number; expectedWorkspace: string }>({ ...base, kind: "command", effect: "write", requires: { scopes: ["write"] },
       id: "admin.indexing.change", description: "Changes indexing for one module or place. Turning it off removes its indexed text and vectors immediately.",
-      acts: { act: "set_policy", resource: "admin.indexing" },
+      acts: [{ act: "set_policy", resource: "admin.indexing" }],
       input: object({ ...indexingTargetProperties, enabled: { type: "boolean" }, expectedVersion: { type: "integer", minimum: 0 }, expectedWorkspace: { type: "string", minLength: 1 } },
         ["module", "enabled", "expectedVersion", "expectedWorkspace"]), output: indexingStateSchema },
     (input, context) => {

@@ -32,7 +32,7 @@ const answerSchema: JsonSchema = { type: "object", required: ["allowed", "reason
 
 export const accessExplain: CapabilityDefinition = {
   id: "admin.access.explain", version: 1, module: "admin", kind: "query", effect: "none", idempotent: true, openWorld: false, execution: "inline",
-  acts: { act: "read", resource: "authorization.grant" },
+  acts: [{ act: "read", resource: "authorization.grant" }],
   channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, audited: true, requires: { scopes: ["read"] },
   description: "Why a person can or cannot open, change, download or share a file of the organization, for its administrators: each with whether it is allowed and every reason, from their membership, their role on the file and where it comes from, the file's settings and the organization's policy, the file's protection and the person's approved browsers where those are kept, and the access taken away from the file. Reads no content.",
   input: {

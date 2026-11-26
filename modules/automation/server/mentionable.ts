@@ -19,7 +19,7 @@ export function connectorAudience(memberships?: Pick<Memberships, "groupsOf">) {
 }
 
 export function mentionableConnectors(repository: AutomationRepository, memberships: Pick<Memberships, "groupsOf"> | undefined,
-  isOn: (workspace: string) => Promise<boolean>, agentReady?: (workspace: string, person: string) => Promise<boolean>): Mentionable {
+  isOn: (workspace: string) => Promise<boolean>): Mentionable {
   const { offeredTo } = connectorAudience(memberships);
   async function view(connector: Connector, person: string, place: MentionPlace): Promise<MentionableConnector | undefined> {
     if (!connector.enabled || !connector.audience.places.includes(place) || !await offeredTo(connector, person)) return;
@@ -41,9 +41,7 @@ export function mentionableConnectors(repository: AutomationRepository, membersh
     async get(workspace, person, place, id) {
       if (!await isOn(workspace)) return;
       const connector = await repository.connector(workspace, id);
-      const admitted = connector && await view(connector, person, place);
-      if (admitted?.kind === "mcp" && !await agentReady?.(workspace, person)) return;
-      return admitted;
+      return connector && view(connector, person, place);
     },
   };
 }

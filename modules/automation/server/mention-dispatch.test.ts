@@ -55,7 +55,7 @@ async function fixture(transport?: OutsideTransport) {
     return item.acts.includes(act) && item.resource.kind === target.type && item.resource.id === target.id;
   } });
   let references = 0;
-  const credentials = { async end() {}, async grantItems() { return items; }, async reference() { references++; return "one-use"; } };
+  const credentials = { async end() {}, async grantItems() { return items; }, async consentUrl() { return undefined; }, async reference() { references++; return "one-use"; } };
   const api = startMentionDispatch({
     repository, registry, identity, credentials: () => credentials, mentionable: mentionableConnectors(repository, undefined, async () => true),
     now: () => 3, timeoutMs: async () => 30_000, origin: () => "https://workspace.test", checkSending: async () => {}, transport,
@@ -74,6 +74,17 @@ test("a mention grant cannot replace a revoked item or combine grants from diffe
   items[1].acts = ["read"];
   items.push({ ...threadItem, id: "different", grant: "another", acts: ["reply"] });
   assert.equal(await api.grant(first, context), undefined);
+});
+
+test("AP2 admits a named file under the same file-read act Identity requests for Drive", async () => {
+  const { api, items } = await fixture();
+  const reach = mentionReach(context.workspace, task.thread, ["sheet"], [threadItem.id, "sheet-item"]);
+  const named = { ...task, files: ["sheet"], reach };
+  items.push({ ...threadItem, id: "sheet-item", acts: ["read"], resource: { kind: "drive.file", id: "sheet" } });
+  assert.equal(await api.grant(named, context), undefined);
+  items[1].acts = ["drive.file.read"];
+  assert.deepEqual(await api.grant(named, context), { id: threadItem.grant, items: reach.items });
+  assert.ok(await api.admittedContext(named, context, threadItem.grant));
 });
 
 test("AP2 refuses a text-only send without the reply grant before issuing a credential", async () => {
@@ -126,7 +137,7 @@ test("the first send consumes its admitted single-use item even when another cov
   assert.equal(references(), 1);
 });
 
-test("AP2 rechecks a mention's original item ceiling when a replacement is granted after enqueue", async () => {
+test("AP2 rechecks a mention's original item ceiling when a replacement is granted after enqueue", async t => {
   const { api: dispatch, repository, registry, items, references } = await fixture(async () => assert.fail("The replacement reached the transport"));
   const queue = memoryTasks();
   const tasks = createTasks({ repository: queue, contextOf: async queued => ({ ...context, actor: queued.actor,
@@ -141,9 +152,19 @@ test("AP2 rechecks a mention's original item ceiling when a replacement is grant
   const mentionable = mentionableConnectors(repository, undefined, async () => true);
   const provider = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now: () => 3,
     posts: () => ({ async post() { return "post"; }, async setState() { return "state"; } }), runs: () => undefined, grantDays: async () => 7 });
-  await provider.start({ workspace: context.workspace, conversation: "room", thread: "thread", message: "thread", connector: connector.id, requester: context.actor.id });
+  const input = { workspace: context.workspace, conversation: "room", thread: "thread", message: "thread", connector: connector.id, requester: context.actor.id };
+  const stopped = t.mock.method(tasks, "enqueue", () => { throw Error("Interrupted before enqueue"); }, { times: 1 });
+  await assert.rejects(provider.start(input), /Interrupted before enqueue/);
+  const draft = await repository.mentionTaskFor(context.workspace, input.message, connector.id);
+  assert.ok(draft);
+  assert.equal(await provider.record(context.workspace, draft.id, "consent"), undefined);
+  stopped.mock.restore();
+  await provider.start(input);
   const stored = await repository.mentionTaskFor(context.workspace, "thread", connector.id);
   assert.ok(stored);
+  assert.equal(stored.id, draft.id);
+  assert.equal((await provider.record(context.workspace, draft.id, "consent"))?.id, draft.id);
+  assert.equal(await provider.record(context.workspace, draft.id), undefined);
   const queued = await queue.get(stored.id);
   assert.equal(queued?.grantId, threadItem.grant);
   assert.deepEqual(queued?.actor.reach?.items, [threadItem.id]);
@@ -209,7 +230,7 @@ test("lowering an agent's time limit shortens the original task deadline across 
 
 test("after the work deadline a cancellation can find its original context and confirm the same task", async () => {
   const methods: string[] = [];
-  const { api, references } = await fixture(async outgoing => {
+  const { api, references, current, items } = await fixture(async outgoing => {
     assert.equal(outgoing.timeoutMs, 30_000);
     const request = JSON.parse(outgoing.body!);
     methods.push(request.method);
@@ -225,10 +246,19 @@ test("after the work deadline a cancellation can find its original context and c
     }
     return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ id: request.id, jsonrpc: "2.0", result }) };
   });
-  const ended = { ...task, state: "cancelled" as const, remoteContext: task.id, cancelPending: true, deadline: 2 };
+  const ended = { ...task, state: "cancelled" as const, grant: threadItem.grant, remoteContext: task.id, cancelPending: true, deadline: 2 };
+  // Identity closes its task reader at cancellation. AP2 must still authorize cleanup against the original live grant.
+  items.length = 0;
+  current([{ ...threadItem }]);
   const found = await api.rpc(ended, context, threadItem.grant, { method: "find", contextId: task.id });
   assert.equal(found.task, "remote");
-  const result = await api.rpc({ ...ended, remoteId: found.task }, context, threadItem.grant, { method: "cancel", remote: found.task });
+  const bound = { ...ended, remoteId: found.task };
+  const cancel = { method: "cancel" as const, remote: found.task };
+  current([{ ...threadItem, id: "replacement" }]);
+  await assert.rejects(api.rpc(bound, context, threadItem.grant, cancel), { code: "forbidden" });
+  assert.deepEqual(methods, ["ListTasks"]);
+  current([{ ...threadItem }]);
+  const result = await api.rpc(bound, context, threadItem.grant, cancel);
   assert.equal(result.state, "canceled");
   assert.equal(references(), 0);
   assert.deepEqual(methods, ["ListTasks", "CancelTask"]);

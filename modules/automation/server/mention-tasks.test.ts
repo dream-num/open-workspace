@@ -3,12 +3,14 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskView } from "@open-workspace/core/mention-task";
-import type { AgentRunRequest } from "@open-workspace/server-core/agent-runs";
+import { taskEvents } from "@open-workspace/core/task";
+import type { AgentRunRequest, AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import { createTasks } from "@open-workspace/server-core/tasks";
+import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryAutomation } from "./memory.ts";
 import { mentionReach, startMentionDispatch } from "./mention-dispatch.ts";
@@ -35,7 +37,7 @@ test("mention details and answers follow the reader and the current source", asy
   registry.register([{ definition: { id: "chat.message.list", module: "chat", version: 1, kind: "query", execution: "inline", effect: "none",
     openWorld: false, idempotent: true, channels: ["mcp"], requires: { scopes: ["read"] }, description: "Read visible thread messages.",
     input: { type: "object" }, output: { type: "object" } }, run: () => ({ messages: stateVisible ? [{ task: { task: record.id } }] : [] }) }]);
-  registry.register(mentionViews(repository, registry, undefined, async () => assert.fail("The app must not submit an answer"), () => undefined));
+  registry.register(mentionViews(repository, registry, undefined, async () => assert.fail("The app must not submit an answer")));
   const read = async (caller: ExecutionContext) => await registry.execute(mentionTaskCapabilities.get, { id: record.id }, caller) as MentionTaskView;
   assert.equal((await read(person)).grantUrl, record.grantUrl);
   const privateView = await read(app);
@@ -53,12 +55,16 @@ test("mention details and answers follow the reader and the current source", asy
   await assert.rejects(read(person), { code: "not_found" });
 });
 
-test("a mentioned tool receives the requesting member's admitted operations and posts its answer once", async () => {
+async function toolTasks(runs: AgentRuns, timeoutMs = 30_000) {
   const repository = memoryAutomation();
   const registry = createRegistry();
-  const tasks = createTasks({ repository: memoryTasks() });
-  tasks.defineQueue({ name: "automation", concurrency: 1, timeoutMs: 30_000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
-  const events = createEvents({ outbox: memoryOutbox(), tasks });
+  let clock = 1000;
+  const now = () => clock;
+  let events: ReturnType<typeof createEvents>;
+  const tasks = createTasks({ repository: memoryTasks(), now, ending: task => announceEndings(events)(task) });
+  tasks.defineQueue({ name: "automation", concurrency: 1, timeoutMs, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
+  events = createEvents({ outbox: memoryOutbox(), tasks, now });
+  events.declare("workspace", taskEvents);
   events.declare("automation", [mentionChanged]);
   const tool: Connector = { workspace: "org", id: "lookup", kind: "mcp", name: "Lookup", address: "https://lookup.example.org",
     audience: { everyone: true, people: [], groups: [], places: ["chat"] }, operations: [
@@ -66,36 +72,149 @@ test("a mentioned tool receives the requesting member's admitted operations and 
       { name: "remove", reads: false, input: { type: "object" }, state: "off", seenAt: 1 },
     ], data: { kinds: ["*"], private: false }, signIn: { kind: "none" }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "owner" };
   await repository.putConnector(tool);
-  const mentionable = mentionableConnectors(repository, undefined, async () => true, async () => true);
-  const dispatch = startMentionDispatch({ repository, registry, mentionable, now: Date.now, origin: () => "https://workspace.example.org",
+  const mentionable = mentionableConnectors(repository, undefined, async () => true);
+  const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin: () => "https://workspace.example.org",
     credentials: () => undefined, timeoutMs: async () => 30_000 });
-  const requester = "ada", prompt = "@Lookup find the report";
-  registry.register([{ definition: { id: "chat.message.get", kind: "query", module: "chat", version: 1, channels: ["automation"], requires: { scopes: ["read"] },
+  const author: ExecutionContext = { workspace: "org", actor: { kind: "person", id: "ada", name: "Ada" },
+    channel: "http", scopes: ["read", "write"], requestId: "request" };
+  const prompt = "@Lookup find the report";
+  let removed = false;
+  registry.register([{ definition: { id: "chat.message.get", kind: "query", module: "chat", version: 1, channels: ["http", "automation"], requires: { scopes: ["read"] },
     execution: "inline", effect: "none", idempotent: true, description: "Read the message as its author.", input: { type: "object" }, output: { type: "object" } },
-    run: () => ({ id: "message", text: prompt, sender: { kind: "person", id: requester }, files: [] }) }]);
-  const requests: AgentRunRequest[] = [], posted: string[] = [];
-  const answer = "a".repeat(4095) + "\u{1f4c4}" + " report";
-  const provider = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now: Date.now,
+    run: input => ({ id: input.message, text: prompt, sender: author.actor, files: [], removed }) }]);
+  const posted: string[] = [];
+  const provider = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, runs: () => runs,
     grantDays: async () => 7,
     posts: () => ({ async post(input) { posted.push(input.text); return input.id!; }, async setState() { return "state"; } }),
-    runs: () => ({ async start(request, context, report) {
-      assert.equal(context.actor.id, requester);
+  });
+  registry.register(provider.capabilities);
+  async function mention(message = "message") {
+    await provider.start({ workspace: "org", conversation: "room", thread: message, message, connector: tool.id, requester: author.actor.id });
+    return (await repository.mentionTaskFor("org", message, tool.id))!.id;
+  }
+  async function tick() { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+  return { repository, registry, tasks, tool, mention, tick, author, prompt, posted,
+    advance(ms: number) { clock += ms; }, removeSource() { removed = true; } };
+}
+
+test("a mentioned tool receives the requesting member's admitted operations and posts its answer once", async () => {
+  const requests: AgentRunRequest[] = [];
+  const answer = "a".repeat(4095) + "\u{1f4c4}" + " report";
+  const site = await toolTasks({
+    async start(request, context, report) {
+      assert.equal(context.actor.id, "ada");
       assert.equal(context.delegation, undefined);
       requests.push(request);
       await report({ state: "running" });
       await report({ state: "completed", answer, read: [] });
-    }, async answer() { assert.fail("This read does not ask for approval."); } }),
+    }, async answer() { assert.fail("This read does not ask for approval."); },
   });
-  const input = { workspace: "org", conversation: "room", thread: "message", message: "message", connector: tool.id, requester };
-  await provider.start(input);
+  const { repository, tool, posted, prompt } = site;
+  const id = await site.mention();
   await repository.putConnector({ ...tool, operations: tool.operations.map(operation => ({ ...operation, state: "allowed" })) }, tool.version);
-  await tasks.tick();
-  await tasks.idle();
-  await provider.start(input);
-  const record = await repository.mentionTaskFor("org", input.message, tool.id);
+  await site.tick();
+  assert.equal(await site.mention(), id);
+  const record = await repository.mentionTask("org", id);
   assert.equal(record?.state, "completed");
   assert.deepEqual(requests, [{ task: record.id, prompt, connector: tool.id, operations: ["find"] }]);
   assert.deepEqual(posted, ["a".repeat(4095), "\u{1f4c4} report"]);
+});
+
+test("a late approval reattaches to the same task once while unrelated work uses its worker slot", async () => {
+  const limit = 100;
+  const attempts: string[] = [];
+  let approved = false, writes = 0, unrelated = 0;
+  const site = await toolTasks({
+    async start(request, _context, report, signal) {
+      attempts.push(request.task);
+      if (attempts.length === 1) {
+        await report({ state: "running" });
+        await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+        assert.equal(signal!.reason.message, "timeout");
+        signal!.throwIfAborted();
+      }
+      if (attempts.length === 2) return report({ state: "running" });
+      if (!approved) return report({ state: "waiting_for_input", ask: "approval", question: "May I send the report?" });
+      writes++;
+      await report({ state: "completed", answer: "Sent", read: [] });
+    },
+    async answer(decision, context) {
+      assert.deepEqual(decision, { task: id, ask: "approval", allow: true });
+      assert.equal(context.actor.id, "ada");
+      assert.equal(approved, false);
+      approved = true;
+    },
+  }, limit);
+  const id = await site.mention();
+  const read = () => site.registry.execute(mentionTaskCapabilities.get, { id }, site.author) as Promise<MentionTaskView>;
+  await site.tick();
+  assert.equal((await read()).state, "running");
+  site.advance(1000);
+  await site.tick();
+  assert.equal((await site.tasks.get(id))?.waitingFor, "Waiting for the Workspace Agent.");
+  site.advance(1000);
+  await site.tick();
+  const waiting = await read();
+  assert.deepEqual(waiting.ask, { id: "approval", question: "May I send the report?" });
+  assert.equal((await site.tasks.get(id))?.state, "waiting");
+  site.tasks.define({ kind: "automation.other.run", queue: "automation", description: "Run unrelated work.", async run() { unrelated++; } });
+  await site.tasks.enqueue("automation.other.run", {}, site.author);
+  site.advance(limit + 1);
+  await site.tick();
+  assert.equal(unrelated, 1);
+  assert.equal(writes, 0);
+  const decision = { id, ask: waiting.ask!.id, allow: true };
+  await site.registry.execute(mentionTaskCapabilities.answer, decision, site.author);
+  assert.equal((await read()).state, "running");
+  await assert.rejects(site.registry.execute(mentionTaskCapabilities.answer, decision, site.author), { code: "conflict" });
+  site.advance(1000);
+  await site.tick();
+  await site.tick();
+  assert.equal((await read()).state, "completed");
+  assert.equal((await site.tasks.get(id))?.state, "done");
+  assert.deepEqual(attempts, [id, id, id, id]);
+  assert.equal(writes, 1);
+  assert.deepEqual(site.posted, ["Sent"]);
+});
+
+test("cancelling a parked tool task stops its bound run even after the source was removed", async () => {
+  const cancelled: string[] = [];
+  const site = await toolTasks({
+    async start(request, context, report, signal) {
+      if (signal?.aborted) {
+        assert.equal(signal.reason.message, "cancelled");
+        assert.equal(context.actor.id, "ada");
+        assert.equal(context.workspace, "org");
+        assert.equal(request.connector, "lookup");
+        cancelled.push(request.task);
+        return report({ state: "cancelled" });
+      }
+      await report({ state: "waiting_for_input", ask: "approval", question: "May I send?" });
+    }, async answer() { assert.fail(); },
+  });
+  const id = await site.mention();
+  await site.tick();
+  assert.equal((await site.tasks.get(id))?.state, "waiting");
+  site.removeSource();
+  await site.tasks.cancel(id);
+  await site.tick();
+  assert.equal((await site.repository.mentionTask("org", id))?.state, "cancelled");
+  assert.deepEqual(cancelled, [id]);
+  assert.deepEqual(site.posted, []);
+});
+
+test("a missing model at dispatch fails the task and tells the author why", async () => {
+  const site = await toolTasks({
+    async start() { return { reason: "no_model" }; }, async answer() { assert.fail(); },
+  });
+  const id = await site.mention();
+  await site.tick();
+  assert.equal((await site.tasks.get(id))?.state, "failed");
+  const read = (context: ExecutionContext) => site.registry.execute(mentionTaskCapabilities.get, { id }, context) as Promise<MentionTaskView>;
+  assert.equal((await read(site.author)).reason, "No model is configured for the Workspace Agent.");
+  assert.deepEqual(await read({ ...site.author, actor: { ...site.author.actor, id: "bob" } }), {
+    id, conversation: "room", thread: "message", state: "failed",
+  });
 });
 
 test("a reported personal connection and an incomplete read report keep the answer with the requester", async () => {
@@ -104,7 +223,7 @@ test("a reported personal connection and an incomplete read report keep the answ
   registry.register([{ definition: { id: "chat.message.get", module: "chat", version: 1, kind: "query", execution: "inline", effect: "none",
     openWorld: false, idempotent: true, channels: ["http"], requires: { scopes: ["read"] }, description: "Read the source message.",
     input: { type: "object" }, output: { type: "object" } }, run: () => ({ files: [] }) }]);
-  registry.register(mentionViews(repository, registry, undefined, async () => assert.fail(), () => undefined));
+  registry.register(mentionViews(repository, registry, undefined, async () => assert.fail()));
   const context = (id: string): ExecutionContext => ({ workspace: "org", actor: { id, name: id, kind: "person" },
     channel: "http", requestId: "request", scopes: ["read"] });
   const resource = { workspace: "org", type: "sales.opportunity", id: "renewal", source: { connection: "ada-sales", id: "acme" } };
@@ -135,4 +254,45 @@ test("a delegated thread read contributes to the answer while the worker's place
   const reads = await taskReads(task, audit);
   assert.deepEqual(reads, { resources: [{ workspace: "org", type: "chat.thread", id: "root" }] });
   assert.equal(await canReadAnswer(createRegistry(), task, reads, { ...receipt, scopes: ["read"], channel: "automation" }, "thread"), false);
+});
+
+test("an A2A answer with an unconfirmed file read stays private and still requires access to that file", async () => {
+  const audit = memoryAudit(), registry = createRegistry();
+  const files = ["sheet"];
+  const task = { id: "mention", author: "ada", workspace: "org", conversation: "room", thread: "root", message: "msg", connector: "agent",
+    files, reach: mentionReach("org", "root", files), grant: "grant", state: "running" as const, sequence: 1, createdAt: 0, grantExpiresAt: 100 };
+  const caller: ExecutionContext = { workspace: task.workspace, actor: { kind: "person", id: task.author, name: "Ada" },
+    requestId: "read", channel: "http", scopes: ["read"] };
+  const file = { workspace: task.workspace, type: "drive.file", id: files[0] };
+  const receipt = { ...caller, at: 1, delegation: { client: task.connector, name: "Agent", grant: task.grant, task: task.id }, outcome: "done" as const };
+  let hasAccess = true;
+  registry.register([{ definition: { id: "chat.file.check", module: "chat", version: 1, kind: "query", execution: "inline", effect: "none",
+    idempotent: true, channels: ["http"], requires: { scopes: ["read"] }, description: "Check each file in the room.",
+    input: { type: "object" }, output: { type: "object" } }, run: input => {
+    assert.deepEqual(input.files, files);
+    return { files: [{ file: { id: file.id, state: hasAccess ? "ok" : "restricted" }, cannotOpen: [] }] };
+  } }]);
+  const noReceipt = { resources: [], incomplete: true };
+  assert.deepEqual(await taskReads(task, audit), noReceipt);
+  assert.deepEqual(await taskReads({ ...task, reads: { resources: [] } }, audit), noReceipt);
+  assert.deepEqual(await taskReads(task, { ...audit, async list() { throw Error("Audit unavailable"); } }), noReceipt);
+
+  const read = { ...receipt, id: "read", capability: "drive.file.read" };
+  const download = { ...receipt, id: "download", capability: "drive.file.download", operation: { resource: file } };
+  await audit.add(read);
+  const unconfirmed = await taskReads(task, audit);
+  assert.deepEqual(unconfirmed, noReceipt);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "thread"), false);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, { ...caller, actor: { ...caller.actor, id: "bob" } }, "reader"), false);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "reader"), true);
+  hasAccess = false;
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "reader"), false);
+
+  const downloadOnly = memoryAudit();
+  await downloadOnly.add(download);
+  assert.deepEqual(await taskReads(task, downloadOnly), { resources: [file], incomplete: true });
+  await audit.add(download);
+  assert.deepEqual(await taskReads(task, audit), { resources: [file] });
+  assert.deepEqual(await taskReads({ ...task, files: [...files, "second"] }, audit), { resources: [file], incomplete: true });
+  assert.deepEqual(await taskReads({ ...task, grant: undefined, operations: ["search"], reads: { resources: [] } }, audit), { resources: [] });
 });

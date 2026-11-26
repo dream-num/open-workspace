@@ -3,7 +3,6 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import { mentionTaskAnswerSchema, mentionTaskViewSchema, type MentionTaskAnswer, type MentionTaskView } from "@open-workspace/core/mention-task";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -38,31 +37,43 @@ type Reads = NonNullable<StoredMentionTask["reads"]>;
 
 /** Outside sources and an incomplete report have no audience Chat can check. */
 export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMentionTask, reads: Reads, context: ExecutionContext, audience: "thread" | "reader") {
-  const files: string[] = [];
   const requester = audience === "reader" && isRequester(task, context);
   if (reads.incomplete && !requester) return false;
+  // When a task credential could have read a file without leaving a receipt, its author still needs access.
+  const files = new Set(reads.incomplete && task.grant ? task.files : []);
   for (const ref of reads.resources) {
-    if (!ref.source && ref.type === "drive.file" && ref.workspace === task.workspace) files.push(ref.id);
+    if (!ref.source && ref.type === "drive.file" && ref.workspace === task.workspace) files.add(ref.id);
     else if (!requester) return false;
   }
-  if (!files.length) return true;
-  const check = await registry.execute("chat.file.check", { conversation: task.conversation, files }, context) as {
+  if (!files.size) return true;
+  const check = await registry.execute("chat.file.check", { conversation: task.conversation, files: [...files] }, context) as {
     files: { file: { id: string; state: string }; cannotOpen: unknown[] }[];
   };
-  return files.every(id => check.files.some(row => row.file.id === id && row.file.state === "ok" && (audience === "reader" || !row.cannotOpen.length)));
+  return [...files].every(id => check.files.some(row => row.file.id === id && row.file.state === "ok" && (audience === "reader" || !row.cannotOpen.length)));
 }
 
 export async function taskReads(task: StoredMentionTask, audit?: AuditRepository): Promise<Reads> {
-  if (task.reads) return task.reads;
-  if (task.operations || task.grant && !audit) return { resources: [], incomplete: true };
-  if (!task.grant || !audit) return { resources: [] };
+  let report = task.reads;
+  if (!report) {
+    if (task.operations || task.grant && !audit) return { resources: [], incomplete: true };
+    if (!task.grant || !audit) return { resources: [] };
+    report = await auditedReads(task, audit);
+  }
+  // Until #459 makes delegated audit writes mandatory, a missing row cannot prove that a named file went unread.
+  if (task.grant && !report.incomplete && task.files.some(id => !report.resources.some(ref =>
+    ref.workspace === task.workspace && ref.type === "drive.file" && !ref.source && ref.id === id))) return { ...report, incomplete: true };
+  return report;
+}
+
+async function auditedReads(task: StoredMentionTask, audit: AuditRepository): Promise<Reads> {
   const resources = new Map<string, ResourceRef>();
   const downloads = new Set<string>(), reads = new Set<string>();
   // Completed work without a sealed report may have outlived its audit receipts.
   let incomplete = task.state === "completed";
   let before: string | undefined;
   do {
-    const page = await audit.list({ workspace: task.workspace, actor: task.author, outcome: "done", from: task.dispatchStartedAt ?? task.createdAt, limit: 100, before });
+    const page = await audit.list({ workspace: task.workspace, actor: task.author, outcome: "done", from: task.dispatchStartedAt ?? task.createdAt, limit: 100, before }).catch(() => undefined);
+    if (!page) { incomplete = true; break; }
     for (const record of page) {
       const who = record.delegation;
       if (who?.task !== task.id || who.client !== task.connector || who.grant !== task.grant) continue;
@@ -81,7 +92,7 @@ export async function taskReads(task: StoredMentionTask, audit?: AuditRepository
     }
     before = page.length === 100 ? page[page.length - 1].id : undefined;
   } while (before);
-  if ([...reads].some(request => !downloads.has(request))) incomplete = true;
+  if ([...reads].some(request => !downloads.has(request)) || [...downloads].some(request => !reads.has(request))) incomplete = true;
   return { resources: [...resources.values()], ...(incomplete && { incomplete: true }) };
 }
 
@@ -94,7 +105,7 @@ const base = {
 } as const;
 
 export function mentionViews(repository: AutomationRepository, registry: CapabilityRegistry, audit: AuditRepository | undefined,
-  accept: (task: StoredMentionTask, answer: string, context: ExecutionContext) => Promise<void>, runs: () => AgentRuns | undefined): Capability[] {
+  accept: (task: StoredMentionTask, answer: MentionTaskAnswer, context: ExecutionContext) => Promise<void>): Capability[] {
   async function read(id: string, context: ExecutionContext) {
     const task = await repository.mentionTask(context.workspace, id);
     if (!task) throw new WorkspaceError("not_found", "There is no such mention task.");
@@ -147,13 +158,12 @@ export function mentionViews(repository: AutomationRepository, registry: Capabil
         const { task, message } = await read(input.id, context);
         if (!isRequester(task, context) || !message || !readableFiles(task, message)) throw new WorkspaceError("forbidden", "Only the author with access to the task may answer it.");
         if (task.waitReason !== "input" || task.reply) throw new WorkspaceError("conflict", "The task is not waiting for this answer.");
-        if (task.remoteId && "answer" in input) await accept(task, input.answer, context);
-        else if (!task.remoteId && "ask" in input) {
-          if (input.ask !== task.askId) throw new WorkspaceError("conflict", "The approval question changed.");
-          const agent = runs();
-          if (!agent) throw new WorkspaceError("not_configured", "The Workspace Agent is not installed.");
-          await agent.answer({ task: task.id, ask: input.ask, allow: input.allow }, context);
-        } else throw new WorkspaceError("invalid_input", "Answer the question requested by this task.");
+        const expected = task.remoteId ? "answer" : "ask";
+        if (!(expected in input)) {
+          throw new WorkspaceError("invalid_input", "Answer the question requested by this task.");
+        }
+        if ("ask" in input && input.ask !== task.askId) throw new WorkspaceError("conflict", "The approval question changed.");
+        await accept(task, input, context);
         return { id: task.id };
       } },
   ];

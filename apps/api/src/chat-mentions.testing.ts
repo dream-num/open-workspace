@@ -5,12 +5,11 @@ import { setTimeout as wait } from "node:timers/promises";
 import { automationModule } from "@open-workspace/automation-server";
 import type { Connector } from "@open-workspace/automation-server/repository";
 import { TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
-import { APPS_REPOSITORY, type AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import { toolName } from "@open-workspace/core/capability";
 import { CHAT_POSTS, type ChatPosts } from "@open-workspace/server-core/chat-posts";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
-import { mentionConsentFixture, mentionThreadFixture } from "./mention-task-fixture.ts";
+import { approveMentionConsent } from "./mention-task-fixture.ts";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -26,7 +25,6 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
   const port = await matrix.listen(0);
   let getPosts!: () => ChatPosts;
   let lookups = 0;
-  let apps: AppsRepository;
   const sentMentions: string[] = [];
   const automation = automationModule(async request => {
     const { id, method, params } = JSON.parse(request.body!);
@@ -39,7 +37,7 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const result = { task: { id: params.message.messageId, status: { state: "TASK_STATE_COMPLETED" },
       artifacts: [{ parts: [{ text: "@Poll has an answer" }] }] } };
     return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ jsonrpc: "2.0", id, result }) };
-  }, mentionConsentFixture(() => apps));
+  });
   const startAutomation = automation.start;
   let credentialLookups = 0;
   automation.start = async (host, services) => {
@@ -59,9 +57,8 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
   };
   const fixture: ServerModule = {
     manifest: { id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
-      requires: [APPS_REPOSITORY], provides: withTasks ? [] : [MENTIONABLE], optional: [CHAT_POSTS] },
+      provides: withTasks ? [] : [MENTIONABLE], optional: [CHAT_POSTS] },
     start(host, services) {
-      apps = services.get(APPS_REPOSITORY);
       if (withTasks) {
         const order = host.modules!.map(module => module.id);
         assert.ok(order.includes("chat") && order.includes("automation"));
@@ -78,12 +75,12 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
   const chat = installed.find(module => module.manifest.id === "chat")!;
   const ordered = withTasks ? (mode === "tasks-first" ? [automation, chat] : [chat, automation]) : [chat];
   const server: Awaited<ReturnType<typeof accountsServer>> = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",files,drive,office,automation,mentionthreadfixture,directoryfixture,models,copilot" : ""),
+    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",files,drive,office,automation,directoryfixture,models,copilot" : ""),
     WORKSPACE_TESTING: "1", WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
-  }, [...ordered, ...modules, mentionThreadFixture, fixture])
+  }, [...ordered, ...modules, fixture])
     .finally(() => t.after(() => matrix.close()));
 
   const owner = await server.person("ada", "owner", "default", 3_600_000);
@@ -141,11 +138,7 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
 
     const before = (await events("chat.mention.created")).length;
     const send = { ...draft, id: randomUUID() };
-    await apps.putClient({ id, name: "Poll", redirectUris: [], createdAt: Date.now() });
-    const grant = randomUUID();
-    await apps.putGrant({ id: grant, userId: "ada", clientId: id, workspace: "default", scopes: ["read", "write"], createdAt: Date.now() });
-    await apps.putGrantItem({ id: randomUUID(), grant, acts: ["read", "reply"], resource: { kind: "chat.thread", id: send.id },
-      grantedBy: "ada", source: "consent", createdAt: Date.now(), confirm: false });
+    assert.equal(await server.database.apps.client(id), undefined);
     const first = await ok("chat.message.send", send);
     const sent = await events("chat.mention.created");
     assert.equal(sent.length, before + 1);
@@ -162,12 +155,19 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const target = { workspace: "default", conversation, thread: first.id, connector: id, requester: "ada" };
     const until = Date.now() + 10_000;
     let realTask = await registry.mentionTaskFor("default", first.id, id);
+    let approved = false;
     while (realTask?.state !== "completed") {
       if (realTask?.state === "failed") assert.fail(realTask.reason);
+      if (!approved && realTask?.waitReason === "grant") {
+        const view = await ok("automation.mentiontask.get", { id: realTask.id });
+        assert.equal(await approveMentionConsent(server, view.grantUrl, owner), "/#/chat/" + conversation + "/task/" + realTask.id);
+        approved = true;
+      }
       assert.ok(Date.now() < until, "Automation did not finish the mention");
       await wait(50);
       realTask = await registry.mentionTaskFor("default", first.id, id);
     }
+    assert.equal(approved, true);
     assert.ok(credentialLookups > 0);
     assert.deepEqual(sentMentions.filter(message => message === first.id), [first.id]);
     await ok("chat.message.edit", { ...draft, message: first.id, everyone: false });

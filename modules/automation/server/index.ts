@@ -37,7 +37,7 @@ import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
 import { mentionableConnectors } from "./mentionable.ts";
-import { startMentionDispatch, type MentionConsent } from "./mention-dispatch.ts";
+import { startMentionDispatch } from "./mention-dispatch.ts";
 import { mentionChanged, startMentionTasks } from "./mention-tasks.ts";
 import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
@@ -221,7 +221,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
-export const automationModule = (transport?: OutsideTransport, mentionConsent?: MentionConsent): ServerModule => ({
+export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
     id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
@@ -232,12 +232,7 @@ export const automationModule = (transport?: OutsideTransport, mentionConsent?: 
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
     const registry = services.get(CAPABILITIES);
-    const mentionable = mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn, async (workspace, person) => {
-      if (!services.find(AGENT_RUNS)) return false;
-      const entry = (await registry.catalog({ workspace, actor: { id: person, name: person, kind: "person" },
-        scopes: ["read", "write"], channel: "automation", requestId: randomUUID() })).find(item => item.id === "copilot.run.start");
-      return entry?.availability.state === "ready";
-    });
+    const mentionable = mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn);
     services.provide(MENTIONABLE, mentionable);
     // One clock for what is planned and for what is recorded: the one the server was given, or the system's.
     const time = services.find(TIME) ?? createTimeService();
@@ -290,7 +285,7 @@ export const automationModule = (transport?: OutsideTransport, mentionConsent?: 
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
     const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
-      credentials: () => services.find(TASK_CREDENTIALS), consent: mentionConsent, authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
+      credentials: () => services.find(TASK_CREDENTIALS), authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
     const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG),
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace) });

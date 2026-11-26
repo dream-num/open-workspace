@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -46,6 +47,7 @@ const postTarget = (task: StoredMentionTask) => ({
 
 export function startMentionTasks(deps: Dependencies) {
   const { repository, tasks, events, registry, dispatch, now } = deps;
+  const admitting = new AsyncLocalStorage<string>();
   const posts = () => {
     const service = deps.posts();
     if (!service) throw new WorkspaceError("not_configured", "Chat is not installed to deliver this task.");
@@ -76,7 +78,9 @@ export function startMentionTasks(deps: Dependencies) {
 
   async function start(input: MentionTaskStart) {
     const { workspace, requester, message, connector, conversation, thread } = input;
-    if (await repository.mentionTaskFor(workspace, message, connector)) return;
+    const existing = await repository.mentionTaskFor(workspace, message, connector);
+    // A replay finishes admission if the process stopped after creating the record Identity needs to read.
+    if (existing && (existing.state !== "queued" || existing.sequence !== 0 || await tasks.get(existing.id))) return;
     const context = await author(workspace, requester);
     const admitted = await deps.mentionable.get(workspace, requester, "chat", connector);
     if (!admitted) throw new WorkspaceError("forbidden", "The connector is not admitted in Chat for this author.");
@@ -86,12 +90,14 @@ export function startMentionTasks(deps: Dependencies) {
     const createdAt = now();
     const operations = admitted.kind === "mcp" ? (await repository.connector(workspace, connector))?.operations
       .filter(operation => operation.state === "allowed").map(operation => operation.name) ?? [] : undefined;
-    const task: StoredMentionTask = { id: randomUUID(), workspace, conversation, thread, message, author: requester, connector, files,
+    const task: StoredMentionTask = existing ?? { id: randomUUID(), workspace, conversation, thread, message, author: requester, connector, files,
       reach: mentionReach(workspace, thread, files), operations, state: "queued", sequence: 0, createdAt, grantExpiresAt: createdAt + await deps.grantDays(workspace) * 86_400_000 };
+    if (task.author !== requester || task.conversation !== conversation || task.thread !== thread) return;
     let caller = context;
     if (admitted.kind === "agent") {
+      if (!existing && !await repository.addMentionTask(task)) return;
       try {
-        const grant = await dispatch.grant(task, context);
+        const grant = await admitting.run(task.id, () => dispatch.grant(task, context));
         if (grant) {
           task.grant = grant.id;
           task.reach.items = grant.items;
@@ -100,15 +106,18 @@ export function startMentionTasks(deps: Dependencies) {
         }
       } catch (error) {
         if (!(error instanceof WorkspaceError)) throw error;
-        const failed: StoredMentionTask = { ...task, state: "failed", reason: refusalReason(error) };
+        const failed: StoredMentionTask = { ...task, sequence: task.sequence + 1, state: "failed", reason: refusalReason(error) };
         await repository.atomically(async store => {
-          if (await store.addMentionTask(failed)) await announce(failed, context);
+          if (await store.updateMentionTask(failed, task.sequence)) await announce(failed, context);
         });
         return;
       }
     }
     await repository.atomically(async store => {
-      if (!await store.addMentionTask(task)) return;
+      if (admitted.kind === "agent") {
+        task.sequence++;
+        if (!await store.updateMentionTask(task, task.sequence - 1)) return;
+      } else if (!await store.addMentionTask(task)) return;
       await tasks.enqueue(RUN, {}, caller, { id: task.id, priority: "interactive" });
       await announce(task, context);
     });
@@ -156,13 +165,22 @@ export function startMentionTasks(deps: Dependencies) {
   }
 
   // Identity consults both stores before issuing or accepting a credential, even before a cancellation event is delivered.
-  async function record(workspace: string, id: string) {
+  async function record(workspace: string, id: string, purpose?: "consent") {
     const task = await repository.mentionTask(workspace, id);
-    if (!task?.grant || (task.state !== "running" && task.waitReason !== "input") || task.answer !== undefined) return;
+    if (!task || endedMention(task) || task.answer !== undefined) return;
+    if (!task.grant && now() >= task.grantExpiresAt) return;
+    if (purpose !== "consent" && (!task.grant || (task.state !== "running" && task.waitReason !== "input"))) return;
     if (task.deadline !== undefined && now() >= task.deadline) return;
+    if (task.grant) {
+      const connector = await repository.connector(workspace, task.connector);
+      if (connector?.kind !== "agent" || connector.address !== task.endpoint) return;
+    }
     if (await hasRemoteConflict(repository, task)) return;
     const queued = await tasks.get(id);
-    if (queued && !queued.cancelRequested && ["queued", "running", "waiting", "retrying"].includes(queued.state)) return task;
+    // Only Identity's initial grant lookup may see a record before its bounded queue entry is committed.
+    if (!queued) return purpose === "consent" && admitting.getStore() === id ? task : undefined;
+    if (queued.workspace === workspace && queued.kind === RUN && queued.actor.id === task.author
+      && !queued.cancelRequested && ["queued", "running", "waiting", "retrying"].includes(queued.state)) return task;
   }
 
   async function finishAnswer(task: StoredMentionTask, answer: string, context: ExecutionContext) {
@@ -232,7 +250,11 @@ export function startMentionTasks(deps: Dependencies) {
             await finishAnswer(task, update.answer, context);
             return;
           }
-          if (update.state === "waiting_for_input") task = await save(task, { state: update.state, waitReason: "input", question: update.question, askId: update.ask }, context);
+          if (update.state === "waiting_for_input") {
+            if (task.askId !== update.ask || task.question !== update.question) {
+              task = await save(task, { state: update.state, waitReason: "input", question: update.question, askId: update.ask }, context);
+            }
+          }
           else if (update.state === "failed") throw new WorkspaceError("precondition_failed", update.reason);
           else if (update.state === "cancelled") { await tasks.cancel(task.id); throw new WorkspaceError("conflict", "The Workspace Agent cancelled the run."); }
           else if (task.state !== update.state) task = await save(task, { state: update.state }, context);
@@ -241,7 +263,11 @@ export function startMentionTasks(deps: Dependencies) {
         const stopped = await runs.start({ task: task.id, prompt: source.text, connector: task.connector,
           operations: (task.operations ?? []).filter(name => allowed.has(name)) }, context, report, signal);
         if (stopped?.reason === "no_model") throw new WorkspaceError("not_configured", "No model is configured for the Workspace Agent.");
-        if (!endedMention(await load(task.workspace, task.id))) throw new WorkspaceError("unavailable", "The Workspace Agent did not return a final state.");
+        const current = await load(task.workspace, task.id);
+        if (!endedMention(current)) {
+          // A question or a run owned by another worker releases this slot. Redelivery follows the same task.
+          throw new RetryLater(current.askId ? "Waiting for the author's approval." : "Waiting for the Workspace Agent.", 1000);
+        }
         return;
       }
 
@@ -348,16 +374,34 @@ export function startMentionTasks(deps: Dependencies) {
           cancelPending }, context);
       }
       if (!task.reads) task = await save(task, { reads: await taskReads(task, deps.audit) }, context);
+      if (cancelled && task.operations) {
+        const runs = deps.runs();
+        if (!runs) throw new WorkspaceError("not_configured", "The Workspace Agent is not installed.");
+        // An already-aborted start only stops the bound task. It needs no copy of a possibly deleted prompt.
+        await runs.start({ task: id, connector: task.connector, operations: task.operations, prompt: "" }, context,
+          async () => {}, AbortSignal.abort(new Error("cancelled")));
+      }
       await cancelRemote(task, context);
     } });
 
-  return { start, record, capabilities: mentionViews(repository, registry, deps.audit, async (task, reply, context) => {
-    try { await save(task, { reply, replyMessageId: randomUUID() }, context); }
+  return { start, record, capabilities: mentionViews(repository, registry, deps.audit, async (task, input, context) => {
+    if ("ask" in input) {
+      const runs = deps.runs();
+      if (!runs) throw new WorkspaceError("not_configured", "The Workspace Agent is not installed.");
+      await runs.answer({ task: task.id, ask: input.ask, allow: input.allow }, context);
+      try { await save(task, { state: "running" }, context); }
+      catch (error) {
+        // A concurrent delivery already observed the next question or outcome of this accepted decision.
+        if (!(error instanceof RetryLater)) throw error;
+      }
+      return;
+    }
+    try { await save(task, { reply: input.answer, replyMessageId: randomUUID() }, context); }
     catch (error) {
       if (error instanceof RetryLater) throw new WorkspaceError("conflict", "The question changed. Read the task before answering again.");
       throw error;
     }
-  }, deps.runs) };
+  }) };
 }
 
 function refusalReason(error: unknown) {

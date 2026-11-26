@@ -17,23 +17,16 @@ import type { Connectors } from "./connectors.ts";
 import { answerBody, send, type OutsideTransport } from "./outside.ts";
 import type { AutomationRepository, Connector, StoredMentionTask } from "./repository.ts";
 
-/** The two consent operations Identity will add to its task credential port. */
-export interface MentionConsent {
-  grantItems(binding: TaskBinding): Promise<GrantItem[]>;
-  consentUrl(binding: TaskBinding, details: AuthorizationDetail[]): Promise<string | undefined>;
-}
-
 const dispatchId = "automation.mentiontask.dispatch";
 const dispatchActs = [
   { act: "read", resource: "chat.thread" }, { act: "reply", resource: "chat.thread" },
-  { act: "read", resource: "drive.file", when: "files" },
+  { act: "drive.file.read", resource: "drive.file", when: "files" },
 ];
 type GrantTarget = Pick<MentionTask, "thread" | "files">;
 export function mentionGrantDetails(task: GrantTarget): AuthorizationDetail[] {
   return [
     { type: authorizationDetailType, actions: ["read", "reply"], resource: { kind: "chat.thread", id: task.thread } },
-    // Dispatch and Drive's content reader declare separate acts for reading the same named file.
-    ...task.files.map((id): AuthorizationDetail => ({ type: authorizationDetailType, actions: ["read", "drive.file.read"], resource: { kind: "drive.file", id } })),
+    ...task.files.map((id): AuthorizationDetail => ({ type: authorizationDetailType, actions: ["drive.file.read"], resource: { kind: "drive.file", id } })),
   ];
 }
 
@@ -60,8 +53,7 @@ interface Options {
   authorization?: Authorization;
   identity?: Identity;
   mentionable: Mentionable;
-  credentials(): (TaskCredentials & Partial<MentionConsent>) | undefined;
-  consent?: MentionConsent;
+  credentials(): TaskCredentials | undefined;
   checkSending?: Connectors["checkSending"];
   origin(): string;
   now(): number;
@@ -84,8 +76,8 @@ export function startMentionDispatch(options: Options) {
   async function grant(task: MentionTask, author: ExecutionContext, expectedGrant?: string) {
     if (author.actor.kind !== "person" || author.actor.agent || author.workspace !== task.workspace || author.actor.id !== task.author
       || (author.delegation && (author.delegation.grant !== expectedGrant || author.delegation.client !== task.connector))) throw noGrant();
-    const credentials = options.consent ?? options.credentials();
-    if (!credentials?.grantItems) throw new WorkspaceError("not_configured", "Identity cannot check the author's grants for this mention task.");
+    const credentials = options.credentials();
+    if (!credentials) throw new WorkspaceError("not_configured", "Identity cannot check the author's grants for this mention task.");
     const found = await credentials.grantItems(bindingOf(task));
     const active = found.filter(item => !item.confirm && item.audience === undefined && item.revokedAt === undefined
       && (item.expiresAt === undefined || item.expiresAt > options.now()) && (!expectedGrant || expectedGrant === item.grant)
@@ -242,14 +234,13 @@ export function startMentionDispatch(options: Options) {
   return { capabilities: [capability], grant, admittedContext, timeoutMs,
     end: (workspace: string, id: string) => options.credentials()?.end(workspace, id),
     async consentUrl(task: MentionTask) {
-      const url = await (options.consent ?? options.credentials())?.consentUrl?.(bindingOf(task), mentionGrantDetails(task));
-      if (!url) return;
-      const target = new URL(url, options.origin());
-      if (target.origin !== options.origin() || target.username || target.password) return;
-      if (target.pathname === routes.oauthAuthorize || (target.pathname === "/" && target.hash.startsWith("#/authorize?"))) return target.href;
+      const url = await options.credentials()?.consentUrl(bindingOf(task), mentionGrantDetails(task));
+      if (url?.startsWith("/#/authorize?")) return url;
     },
     async rpc(task: StoredMentionTask, author: ExecutionContext, grantId: string, request: MentionRpc, signal?: AbortSignal): Promise<Result> {
-      if (!task.reach.items.length || !await grant(task, author, grantId)) throw noGrant();
+      // Identity closes the task credential on cancellation. AP2 still checks the pinned grant for the remote cleanup.
+      const cleanup = task.state === "cancelled" && task.cancelPending && (request.method === "find" || request.method === "cancel");
+      if (!task.reach.items.length || (cleanup ? grantId !== task.grant : !await grant(task, author, grantId))) throw noGrant();
       const caller = await withinReach(task, author, grantId);
       caller[dispatch] = { task, request };
       return await registry.execute(dispatchId, inputOf(task), caller, signal) as Result;

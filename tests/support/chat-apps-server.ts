@@ -2,34 +2,28 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { mentionConsentFixture, mentionThreadFixture } from "../../apps/api/src/mention-task-fixture.ts";
 import { compose, installed } from "../../apps/api/src/server.ts";
 import { turnOnWithDefaults } from "../../apps/api/src/testing.ts";
 import { automationModule } from "../../modules/automation/server/index.ts";
 import { AUTOMATION_REPOSITORY } from "../../modules/automation/server/repository.ts";
 import { sendOutside } from "../../modules/automation/server/testing.ts";
-import { APPS_REPOSITORY, type AppsRepository } from "../../modules/identity/server/apps-repository.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
 import { ORGANIZATION_REPOSITORY } from "../../modules/organization/server/repository.ts";
-import type { AuthorizationDetail } from "../../platform/core/src/grant.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
+import { TASKS, type Tasks } from "../../platform/server-core/src/tasks/queue.ts";
 import { createHomeserver } from "./matrix-homeserver.mjs";
 import { startMcpService } from "./mcp-service.mjs";
 import { startModelStub } from "./model-stub.mjs";
 
 const sessions: Record<string, string> = {};
-const consent = new Map<string, AuthorizationDetail[]>();
-// Keep the first queued state visible until the browser is ready for the consent request.
-const lookup = Promise.withResolvers<void>();
-let apps: AppsRepository;
-let approve: (task: string) => Promise<void>;
-const grant = randomUUID();
+const releaseQueue = Promise.withResolvers<void>();
+let tasks!: Tasks;
 const poll = "https://poll.example/a2a";
 const fixture: ServerModule = {
   manifest: {
     id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
-    requires: [ACCOUNTS_REPOSITORY, ORGANIZATION_REPOSITORY, AUTOMATION_REPOSITORY, APPS_REPOSITORY],
+    requires: [ACCOUNTS_REPOSITORY, ORGANIZATION_REPOSITORY, AUTOMATION_REPOSITORY, TASKS],
   },
   async start(_host, services) {
     const now = Date.now();
@@ -51,16 +45,7 @@ const fixture: ServerModule = {
       data: { kinds: ["*"], private: false }, operations: [], card: { name: "Poll", description: "Create a poll in Chat", skills: [], iconUrl: "https://poll.example/icon.png", fetchedAt: now },
       version: 1, createdAt: now, changedAt: now, changedBy: "owner",
     });
-    apps = services.get(APPS_REPOSITORY);
-    // Identity owns this binding once connector consent is installed.
-    await apps.putClient({ id: "poll", name: "Poll", redirectUris: [], createdAt: now });
-    await apps.putGrant({ id: grant, workspace: "default", clientId: "poll", userId: "ada", scopes: ["read", "write"], createdAt: now });
-    approve = async (task) => {
-      const details = consent.get(task);
-      assert.ok(details, "The worker must request consent before approval");
-      for (const item of details) await apps.putGrantItem({ id: randomUUID(), grant, acts: item.actions, resource: item.resource,
-        grantedBy: "ada", source: "consent", createdAt: Date.now(), confirm: false });
-    };
+    tasks = services.get(TASKS);
     return {};
   },
 };
@@ -69,7 +54,6 @@ const sales = await startMcpService();
 const model = await startModelStub();
 const cancelled = new Set<string>();
 const started = new Set<string>();
-const firstConsent = mentionConsentFixture(() => apps);
 const automation = automationModule(async request => {
   if (request.url === sales.mcp) return sendOutside(request);
   assert.equal(request.url, poll);
@@ -88,13 +72,6 @@ const automation = automationModule(async request => {
     ...(outcome === "INPUT_REQUIRED" && !text.includes("silent question") && { message: { parts: [{ text: "Which day should the poll suggest?" }] } }) },
     ...(outcome === "COMPLETED" && { artifacts: [{ parts: [{ text: "<b>Poll results</b> https://poll.example/results" }] }] }) };
   return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ jsonrpc: "2.0", id, result: method === "SendMessage" ? { task } : task }) };
-}, {
-  grantItems: firstConsent.grantItems,
-  async consentUrl(binding, details) {
-    await lookup.promise;
-    consent.set(binding.task, details);
-    return firstConsent.consentUrl(binding, details);
-  },
 });
 
 const key = randomUUID();
@@ -108,12 +85,14 @@ const origin = "http://127.0.0.1:" + port;
 const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,automation,models,copilot,mentionfixture,mentionthreadfixture",
+  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,automation,models,copilot,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
-const server = await compose(config, [...installed.map(module => module.manifest.id === "automation" ? automation : module), fixture, mentionThreadFixture]);
+const server = await compose(config, [...installed.map(module => module.manifest.id === "automation" ? automation : module), fixture]);
 await server.app.listen({ port, host: "127.0.0.1" });
+
+tasks.define({ kind: "mentionfixture.queue.wait", queue: "automation", description: "Hold a worker slot.", run: () => releaseQueue.promise });
 
 async function call(id: string, input: object, user = "owner") {
   const reply = await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/" + id,
@@ -128,10 +107,10 @@ await call("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forM
 process.send!({ origin, sessions, tool: tool.id });
 
 let externalPolicyVersion = 0;
-process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { approve: string } | { checkCancel: string } | { started: string } | "lookup" | "enableTool" | "calls" | "stop") => {
+process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { checkCancel: string } | { started: string } | "holdQueue" | "releaseQueue" | "enableTool" | "calls" | "stop") => {
   try {
     if (command === "stop") {
-      lookup.resolve();
+      releaseQueue.resolve();
       await server.close();
       await Promise.all([matrix.close(), sales.close(), model.close()]);
       process.disconnect();
@@ -150,8 +129,16 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
       }) });
       assert.ok(response.ok);
       process.send!({ ok: true });
-    } else if (command === "lookup") {
-      lookup.resolve();
+    } else if (command === "holdQueue") {
+      // Keep the mention in the real queue until the browser observes its first state.
+      const queue = (await tasks.stats()).find(row => row.queue.name === "automation")!.queue;
+      for (let i = 0; i < Math.min(queue.concurrency, queue.organizationShare); i++) {
+        await tasks.enqueue("mentionfixture.queue.wait", {}, { workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" },
+          scopes: ["read"], channel: "automation", requestId: randomUUID() }, { priority: "interactive" });
+      }
+      process.send!({ ok: true });
+    } else if (command === "releaseQueue") {
+      releaseQueue.resolve();
       process.send!({ ok: true });
     } else if (command === "calls") {
       const calls = await (await fetch(sales.url + "/stub/calls")).json() as { user: string; tool: string }[];
@@ -164,9 +151,6 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
       process.send!({ started: started.has(command.started) });
     } else if ("checkCancel" in command) {
       process.send!({ cancelled: cancelled.has(command.checkCancel) });
-    } else {
-      await approve(command.approve);
-      process.send!({ ok: true });
     }
   } catch (error) { process.send!({ error: error instanceof Error ? error.message : "Fixture command failed" }); }
 });

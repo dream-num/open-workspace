@@ -40,17 +40,10 @@ test("list and lookup expose only the reviewed connector admitted here for this 
     operations: [{ name: "read", reads: true, input: { type: "object" }, state: "allowed", seenAt: 1 }] };
   await repository.putConnector(poll, poll.version);
   await repository.putConnector(tool);
-  const picker = mentionableConnectors(repository, undefined, async () => true, async (workspace, person) => {
-    assert.equal(workspace, "one");
-    assert.equal(person, "ada");
-    return on;
-  });
-  on = false;
+  const picker = mentionableConnectors(repository, undefined, async () => true);
   const listed = async () => (await picker.list("one", "ada", "chat")).map(item => item.id).sort();
   assert.deepEqual(await listed(), ["lookup", "poll"]);
   assert.deepEqual(await picker.get("one", "ada", "chat", poll.id), offered);
-  assert.equal(await picker.get("one", "ada", "chat", tool.id), undefined);
-  on = true;
   assert.equal((await picker.get("one", "ada", "chat", tool.id))?.kind, "mcp");
   await repository.putConnector({ ...tool, operations: tool.operations.map(operation => ({ ...operation, state: "off" })) }, tool.version);
   assert.deepEqual(await listed(), ["poll"]);

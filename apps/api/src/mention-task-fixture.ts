@@ -1,48 +1,25 @@
-import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
-import type { AuthorizationDetail } from "@open-workspace/core/grant";
-import type { AppsRepository } from "@open-workspace/identity-server/apps-repository";
-import type { TaskBinding } from "@open-workspace/server-core/task-credentials";
-import { isWorkspaceError } from "@open-workspace/core/errors";
-import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
-import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+﻿import assert from "node:assert/strict";
+import { routes } from "@open-workspace/core/api";
+import type { ConsentRequestView } from "@open-workspace/core/service-account";
+import type { Headers } from "./testing.ts";
 
-// Identity will provide these two operations when connector consent lands.
-export function mentionConsentFixture(apps: () => AppsRepository) {
-  return {
-    grantItems: (binding: TaskBinding) => apps().grantItemsOf(binding.person, binding.workspace, binding.client),
-    async consentUrl(binding: TaskBinding, details: AuthorizationDetail[]) {
-      return "/#/authorize?" + new URLSearchParams({ client_id: binding.client, authorization_details: JSON.stringify(details) });
-    },
-  };
+type ConsentApi = { call(method: "POST", url: string, body: object, who: Headers): Promise<{ status: number; body: any }> };
+
+/** Follow the link from the author's task the same way the workspace's consent page does. */
+export async function approveMentionConsent(api: ConsentApi, grantUrl: string, who: Headers) {
+  const target = new URL(grantUrl, who.origin);
+  assert.equal(target.origin, who.origin);
+  assert.ok(target.hash.startsWith("#/authorize?"));
+  const request = Object.fromEntries(new URLSearchParams(target.hash.slice("#/authorize?".length)));
+  const asked = await api.call("POST", routes.oauthRequest, request, who);
+  assert.equal(asked.status, 200, asked.body?.message);
+  const view: ConsentRequestView = asked.body;
+  assert.equal(view.refusal, undefined);
+  assert.equal(view.workspace.id, request.resource);
+  assert.equal(view.app.id, request.client_id);
+  assert.deepEqual(view.items?.map(item => item.detail), JSON.parse(request.authorization_details));
+  const selected = view.items!.map((item, index) => ({ index, duration: item.duration }));
+  const given = await api.call("POST", routes.oauthConsent, { ...request, selected, approve: true, account: view.person.id, workspace: view.workspace.id }, who);
+  assert.equal(given.status, 200, given.body?.message);
+  return given.body.redirect as string;
 }
-
-// Stand in for the pending Chat thread resolver. The real Chat reader decides whether this caller can see the root.
-export const mentionThreadFixture: ServerModule = {
-  manifest: { id: "mentionthreadfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
-    requires: [CHAT_REPOSITORY, AUTHORIZATION, CAPABILITIES] },
-  start(_host, services) {
-    const chat = services.get(CHAT_REPOSITORY);
-    const capabilities = services.get(CAPABILITIES);
-    services.get(AUTHORIZATION).register({
-      type: "chat.thread",
-      async resolve(workspace, ids, context) {
-        const placements = new Map<string, Placement>();
-        for (const id of ids) {
-          const root = await chat.message(workspace, id);
-          if (!root || root.thread || root.removedAt || workspace !== context.workspace) continue;
-          try {
-            const view = await capabilities.execute("chat.message.get", { conversation: root.conversation, message: id }, context) as { removed?: object; unavailable?: boolean };
-            if (view.removed || view.unavailable) continue;
-            const room = await capabilities.execute("chat.conversation.get", { conversation: root.conversation }, context) as { may: { post: { allowed: boolean } } };
-            placements.set(id, { owner: "", parents: [], boundary: { id: root.conversation, role: room.may.post.allowed ? "commenter" : "viewer" } });
-          } catch (error) {
-            if (!isWorkspaceError(error) || !["forbidden", "not_found"].includes(error.code)) throw error;
-          }
-        }
-        return placements;
-      },
-    });
-    return {};
-  },
-};

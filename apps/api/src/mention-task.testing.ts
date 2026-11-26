@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { automationModule } from "@open-workspace/automation-server";
 import { sendOutside } from "@open-workspace/automation-server/testing";
-import { TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
+import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
-import type { AuthorizationDetail } from "@open-workspace/core/grant";
+import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
-import { APPS_REPOSITORY, type AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import { IDENTITY, type Identity } from "@open-workspace/server-core/identity";
 import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASK_BEARER, MENTION_TASK_RECORD, type AuthenticateTaskBearer, type ReadMentionTask } from "@open-workspace/server-core/task-credentials";
-import { mentionConsentFixture, mentionThreadFixture } from "./mention-task-fixture.ts";
+import { createLogger } from "./logs.ts";
+import { approveMentionConsent } from "./mention-task-fixture.ts";
 import { installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
@@ -27,7 +29,7 @@ const [engine, directory] = process.argv.slice(2);
 assert.ok(directory && ["sqlite", "postgres"].includes(engine));
 
 async function eventually<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const until = Date.now() + 20_000;
+  const until = Date.now() + 60_000;
   do {
     const value = await read();
     if (value !== undefined) return value;
@@ -36,9 +38,13 @@ async function eventually<T>(read: () => Promise<T | undefined>, what: string): 
   assert.fail(what);
 }
 
-async function outsideAgent(t: TestContext, consent: ReturnType<typeof mentionConsentFixture>) {
+async function outsideAgent(t: TestContext) {
   const requests: Request[] = [];
+  const destinations: { url: string; headers?: Record<string, string> }[] = [];
+  const remoteTasks = new Map<string, string>();
+  let loseAfter: Promise<void> | undefined;
   let complete = false;
+  let confirmCancel = true;
   let ask = false;
   let firstTaskId: string | undefined;
   let pendingSend: Promise<void> | undefined;
@@ -53,17 +59,26 @@ async function outsideAgent(t: TestContext, consent: ReturnType<typeof mentionCo
       return;
     }
     assert.equal(request.url, "/a2a");
-    assert.equal(request.headers.authorization, undefined);
+    assert.ok(request.headers.authorization === undefined);
     let body = "";
     for await (const chunk of request) body += chunk;
     const rpc: Request = JSON.parse(body);
     requests.push(rpc);
+    const message = rpc.params.message;
+    if (message && !message.taskId && !remoteTasks.has(message.messageId)) remoteTasks.set(message.messageId, firstTaskId ?? message.messageId);
+    if (rpc.method === "SendMessage" && loseAfter) {
+      const redeemed = loseAfter;
+      loseAfter = undefined;
+      await redeemed;
+      response.destroy();
+      return;
+    }
     if (rpc.method === "SendMessage" && pendingSend) await pendingSend;
     let state = "WORKING";
-    if (rpc.method === "CancelTask") state = "CANCELED";
+    if (rpc.method === "CancelTask") state = confirmCancel ? "CANCELED" : "WORKING";
     else if (rpc.params.message?.taskId || rpc.method === "GetTask" && complete) state = "COMPLETED";
     else if (ask) state = "INPUT_REQUIRED";
-    const task = { id: rpc.params.id ?? rpc.params.message?.taskId ?? firstTaskId ?? rpc.params.message?.messageId,
+    const task = { id: rpc.params.id ?? message?.taskId ?? (message && remoteTasks.get(message.messageId)),
       status: { state: "TASK_STATE_" + state, ...(state === "INPUT_REQUIRED" && { message: { parts: [{ text: "Which tab?" }] } }) },
       ...(state === "COMPLETED" && { artifacts: [{ parts: [{ text: answer }] }] }) };
     response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: rpc.method === "SendMessage" ? { task } : task }));
@@ -73,22 +88,25 @@ async function outsideAgent(t: TestContext, consent: ReturnType<typeof mentionCo
   const local = stub.address();
   assert.ok(local && typeof local !== "string");
   const automation = automationModule(outgoing => {
+    destinations.push({ url: outgoing.url, headers: outgoing.headers });
     const target = new URL(outgoing.url);
     assert.equal(target.origin, new URL(address).origin);
     assert.deepEqual(outgoing.rules, { loopback: false, privateNetworks: false });
     return sendOutside({ ...outgoing, url: "http://127.0.0.1:" + local.port + target.pathname, rules: { ...outgoing.rules, loopback: true } });
-  }, consent);
-  return { automation, requests, finish(value: boolean) { complete = value; }, ask(value: boolean) { ask = value; },
+  });
+  return { automation, requests, remoteTasks, destinations, loseNextResponseAfter(redeemed: Promise<void>) { loseAfter = redeemed; },
+    confirmCancellation(value: boolean) { confirmCancel = value; },
+    finish(value: boolean) { complete = value; }, ask(value: boolean) { ask = value; },
     firstTask(id?: string) { firstTaskId = id; },
     holdSend(until?: Promise<void>) { pendingSend = until; } };
 }
 
 test(engine + ": Chat mentions become A2A tasks without a configured model", async t => {
-  let apps: AppsRepository;
-  const stub = await outsideAgent(t, mentionConsentFixture(() => apps));
+  const stub = await outsideAgent(t);
   const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
   const key = "mention-task-fixture";
-  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const matrixData = join(directory, "matrix.json");
+  const matrix = createHomeserver({ data: matrixData, jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
   let taskProvider: () => MentionTasks | undefined;
   let authenticate: AuthenticateTaskBearer;
@@ -96,9 +114,8 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
   let identity: Identity;
   const fixture: ServerModule = {
     manifest: { id: "mentionfixture", platform: PLATFORM_API, version: "1", testing: true,
-      requires: [APPS_REPOSITORY, IDENTITY, TASK_BEARER, MENTION_TASK_RECORD, MENTION_TASKS] },
+      requires: [IDENTITY, TASK_BEARER, MENTION_TASK_RECORD, MENTION_TASKS] },
     start(_context, services) {
-      apps = services.get(APPS_REPOSITORY);
       identity = services.get(IDENTITY);
       authenticate = services.get(TASK_BEARER);
       readTask = services.get(MENTION_TASK_RECORD);
@@ -106,20 +123,34 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       return {};
     },
   };
-  const api = await accountsServer(t, {
+  const lines: string[] = [], bearers: string[] = [];
+  const log = createLogger({ format: "json", level: "debug", write: line => lines.push(line) });
+  const startServer = () => accountsServer(t, {
     WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
-    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,mentionfixture,mentionthreadfixture",
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,mentionfixture",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port,
     WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
-  }, [...installed.map(module => module.manifest.id === "automation" ? stub.automation : module), mentionThreadFixture, fixture])
-    .finally(() => t.after(() => matrix.close()));
+  }, [...installed.map(module => module.manifest.id === "automation" ? stub.automation : module), fixture], { log });
+  t.after(() => matrix.close());
+  let api = await startServer();
+  // A real listener also exercises the request logger, including OAuth requests carrying credentials.
+  let base = await api.server.app.listen({ port: 0, host: "127.0.0.1" });
+  async function post(path: string, payload: object | URLSearchParams, who: Headers = {}) {
+    const form = payload instanceof URLSearchParams;
+    const response = await fetch(new URL(path, base), { method: "POST",
+      headers: { "content-type": form ? "application/x-www-form-urlencoded" : "application/json", ...who },
+      body: form ? payload : JSON.stringify(payload) });
+    const text = await response.text();
+    return { status: response.status, body: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text };
+  }
+  const consentApi = { call: (_: "POST", path: string, payload: object, who: Headers) => post(path, payload, who) };
   await api.database.accounts.addAdministrator("owner@example.com", Date.now());
-  const owner = await api.person("owner", "owner", "default", 600_000);
+  const owner = await api.person("owner", "owner", "default", 3_600_000);
   await api.database.accounts.claimAdministrator("owner@example.com", "owner");
-  const ada = await api.person("ada", "member", "default", 600_000);
-  const bob = await api.person("bob", "member", "default", 600_000);
-  const guest = await api.person("guest", "guest", "default", 600_000);
+  const ada = await api.person("ada", "member", "default", 3_600_000);
+  const bob = await api.person("bob", "member", "default", 3_600_000);
+  const guest = await api.person("guest", "guest", "default", 3_600_000);
   const setup = async (id: string, input: object, who = owner) => {
     const { status, body } = await api.capability(id, input, who);
     assert.equal(status, 200, id + ": " + body?.message);
@@ -129,29 +160,26 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
   for (const member of ["ada", "bob"]) await setup("organization.group.add", { id: group, kind: "user", member });
   await setup("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
   await setup("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, bob);
+  // Redelivery, token exchange and the subsequent file read share one live task deadline.
+  await setup("admin.setting.change", { key: "automation.mentionTimeoutMs", value: 120_000, expectedVersion: 0 });
   assert.equal((await api.capability("automation.admin.connector.create", { kind: "agent", address, timeoutMs: 0 }, owner)).status, 400);
-  const agent = await setup("automation.admin.connector.create", { kind: "agent", address, timeoutMs: 90_000 });
-  const connector: string = agent.id;
-  assert.equal(agent.card.skills[0].name, "Review");
-  assert.equal(agent.timeoutMs, 90_000);
-  const admitted = await setup("automation.admin.connector.update", { id: connector, expectedVersion: agent.version,
-    review: "allowed", timeoutMs: 60_000, audience: { groups: [group], places: ["chat"] } });
-  assert.equal(admitted.timeoutMs, 60_000);
-
-  // AP1 owns the client and the person's grant. Use its real rows while the connector-to-consent UI is assembled.
-  await api.database.apps.putClient({ id: connector, name: agent.name, redirectUris: [], createdAt: Date.now() });
-  const grant = randomUUID();
-  await api.database.apps.putGrant({ id: grant, userId: "ada", clientId: connector, workspace: "default", scopes: ["read", "write"], createdAt: Date.now() });
-  const bobGrant = randomUUID();
-  await api.database.apps.putGrant({ id: bobGrant, userId: "bob", clientId: connector, workspace: "default", scopes: ["read", "write"], createdAt: Date.now() });
-
   for (const channel of ["http", "mcp"]) await t.test(channel, async t => {
+    const agent = await setup("automation.admin.connector.create", { kind: "agent", address, timeoutMs: 90_000 });
+    const connector: string = agent.id;
+    assert.equal(agent.card.skills[0].name, "Review");
+    assert.equal(agent.timeoutMs, 90_000);
+    const admitted = await setup("automation.admin.connector.update", { id: connector, expectedVersion: agent.version,
+      review: "allowed", timeoutMs: 120_000, audience: { groups: [group], places: ["chat"] } });
+    assert.equal(admitted.timeoutMs, 120_000);
+    assert.equal(await api.database.apps.client(connector), undefined);
+    assert.equal(await api.database.apps.grantOf("default", "ada", connector), undefined);
     async function call(id: string, input: object, who: Headers = ada) {
       if (channel === "http") {
-        const { status, body } = await api.capability(id, input, who);
+        const { status, body } = await post(routes.capability(id), input, who);
         return { failed: status !== 200, body };
       }
-      const response = await api.mcp("tools/call", { name: toolName(id), arguments: input }, who);
+      const response = await post("/workspace-api/mcp?toolsets=all", { jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: toolName(id), arguments: input } }, { ...who, accept: "application/json, text/event-stream" });
       if (response.status !== 200) return { failed: true, body: response.body.error?.data ?? response.body };
       const { result, error } = response.body;
       assert.ok(result, id + ": " + error?.message);
@@ -192,18 +220,20 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       const view = await detail(record.id, caller);
       assert.equal(view.waitReason, "grant");
       const details: AuthorizationDetail[] = view.authorization_details;
-      const consent = new URL(view.grantUrl);
+      const consent = new URL(view.grantUrl, caller.origin);
       const query = new URLSearchParams(consent.hash.split("?")[1]);
       assert.equal(query.get("client_id"), connector);
       assert.deepEqual(JSON.parse(query.get("authorization_details")!), details);
-      assert.ok(details.some(item => item.resource.id === (thread ?? id) && item.actions.includes("read") && item.actions.includes("reply")));
-      for (const file of files) assert.ok(details.some(item => item.resource.id === file && item.actions.includes("drive.file.read")));
+      assert.deepEqual(details, [
+        { type: authorizationDetailType, actions: ["read", "reply"], resource: { kind: "chat.thread", id: thread ?? id } },
+        ...files.map(id => ({ type: authorizationDetailType, actions: ["drive.file.read"], resource: { kind: "drive.file", id } })),
+      ]);
       const other = await call(mentionTaskCapabilities.get, { id: record.id }, requester === "ada" ? bob : ada);
       assert.ok(other.failed || !other.body.grantUrl && !other.body.authorization_details);
       assert.equal(record.grantExpiresAt - record.createdAt, 7 * 86_400_000);
       return { id, task: record.id, async approve() {
-        for (const item of details) await api.database.apps.putGrantItem({ id: randomUUID(), grant: requester === "ada" ? grant : bobGrant, acts: item.actions, resource: item.resource,
-          grantedBy: requester, source: "consent", createdAt: Date.now(), confirm: false });
+        const redirect = await approveMentionConsent(consentApi, view.grantUrl, caller);
+        assert.equal(redirect, "/#/chat/" + conversation + "/task/" + record.id);
       } };
     }
     const state = (task: string, expected: string) => eventually(async () => {
@@ -215,12 +245,14 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
     const sent = (task: string) => eventually(async () => sends().find(row => row.params.message?.parts.some(part => part.data?.task === task)), "SendMessage did not arrive");
     async function redeem(reference: string) {
       const values = { grant_type: TASK_TOKEN_EXCHANGE, subject_token: reference, subject_token_type: TASK_REFERENCE_TOKEN_TYPE };
-      const result = await api.token(values);
+      const result = await post(routes.oauthToken, new URLSearchParams(values));
       assert.equal(result.status, 200, "Identity exchanges the reference sent by Automation");
-      assert.equal((await api.token(values)).body.error, "invalid_grant");
+      assert.equal((await post(routes.oauthToken, new URLSearchParams(values))).body.error, "invalid_grant");
+      bearers.push(result.body.access_token);
       return bearer(result.body.access_token);
     }
     // Until #459 connects the adapters, wire Identity's real authenticator to this one named file read.
+    let reportedIngress = false;
     async function readNamedFile(task: string, id: string, headers: Headers) {
       const principal = await authenticate({ headers });
       assert.equal(principal?.via?.task, task);
@@ -229,6 +261,11 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.ok(record?.reach.targets.some(ref => ref.type === "drive.file" && ref.id === id));
       const routed = await call("drive.file.read", { id }, headers);
       if (routed.body?.code !== "unauthenticated") return routed;
+      assert.ok(routed.failed);
+      if (!reportedIngress) {
+        t.diagnostic("The ordinary " + channel + " adapter refused the task bearer. Named-file reads below use TASK_BEARER pending #459.");
+        reportedIngress = true;
+      }
       const ordinary = identity.identify.bind(identity);
       const entry = t.mock.method(identity, "identify", (request?: Parameters<Identity["identify"]>[0]) =>
         request?.headers.authorization === headers.authorization ? authenticate(request) : ordinary(request));
@@ -251,19 +288,39 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       }
       assert.equal(sends().length, before);
     });
-    await t.test("a private answer stays in the task and its credential ends (CAT-60, CAT-61, CAT-64)", async t => {
+    await t.test("first consent starts the task and a lost acknowledgement preserves its original bearer (AGP-AT-07, CAT-60, CAT-61, CAT-64)", async t => {
       stub.finish(false);
+      const remoteCount = stub.remoteTasks.size;
       const entry = await waiting([file]);
-      await entry.approve();
-      const request = await sent(entry.task);
+      assert.equal((await api.database.apps.client(connector))?.taskOnly, true);
+      assert.equal(await api.database.apps.grantOf("default", "ada", connector), undefined);
+      let release!: () => void;
+      stub.loseNextResponseAfter(new Promise<void>(resolve => { release = resolve; }));
+      let request: Request, access: Headers;
+      try {
+        await entry.approve();
+        request = await sent(entry.task);
+        access = await redeem(request.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+      } finally { release(); }
       const parts = request.params.message!.parts;
       const data = parts.find(part => part.data)!.data!;
       assert.equal(data.thread.id, entry.id);
       assert.equal(data.thread.conversation, conversation);
       assert.deepEqual(data.files.map(row => row.id), [file]);
       assert.ok(data.credential.tokenEndpoint.endsWith("/workspace-api/oauth/token"));
-      const access = await redeem(data.credential.reference);
-      await t.test("the outside app reads the named sheet as the requester", async () => {
+      const deliveries = await eventually(async () => {
+        const matches = sends().filter(row => row.params.message?.parts.some(part => part.data?.task === entry.task));
+        return matches.length >= 2 ? matches : undefined;
+      }, "Automation did not retry the unacknowledged send");
+      assert.equal(deliveries.length, 2);
+      const retry = deliveries[1].params.message!;
+      assert.ok(retry.messageId === request.params.message!.messageId);
+      assert.ok(retry.parts.find(part => part.data)?.data?.credential.reference === data.credential.reference);
+      assert.equal(stub.remoteTasks.size, remoteCount + 1);
+      const spent = await post(routes.oauthToken, new URLSearchParams({ grant_type: TASK_TOKEN_EXCHANGE,
+        subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference }));
+      assert.equal(spent.body.error, "invalid_grant");
+      await t.test("the bearer redeemed on the first delivery still reads the named sheet after redelivery", async () => {
         const response = await readNamedFile(entry.task, file, access);
         assert.ok(!response.failed, response.body?.message);
         // HTTP encodes the returned snapshot string as JSON. MCP returns the content itself as a text part.
@@ -282,13 +339,12 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.equal(await authenticate({ headers: access }), undefined);
       const tokenHash = createHash("sha256").update(access.authorization.slice(7)).digest("hex");
       await eventually(async () => (await api.database.apps.token(tokenHash))?.revokedAt, "Identity did not revoke the ended task credential");
-      assert.ok(!(JSON.stringify(parts) + JSON.stringify(await replies(entry.id))).includes(access.authorization.slice(7)), "The exchanged bearer stays out of Chat and the A2A envelope");
       assert.equal((await api.capability("drive.file.read", { id: file }, access)).status, 401);
       assert.ok(!(await replies(entry.id, bob)).some(row => row.text === answer));
       const restricted = await detail(entry.task, bob);
       assert.equal(restricted.answer, undefined);
       assert.equal(restricted.read, undefined);
-      assert.equal(sends().filter(row => row.params.message?.parts.some(part => part.data?.task === entry.task)).length, 1);
+      assert.equal(sends().filter(row => row.params.message?.parts.some(part => part.data?.task === entry.task)).length, 2);
     });
     await t.test("a first grant that reaches seven days expires and ends in the thread (AGP-032)", async () => {
       const entry = await waiting();
@@ -299,22 +355,42 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       await state(entry.task, "cancelled");
       await eventually(async () => (await replies(entry.id)).find(row => row.task?.task === entry.task && row.task.state === "cancelled"), "No cancellation state in the thread");
     });
-    await t.test("a named private file that was never read leaves the app's text visible to both readers (AGP-AT-07, AGP-AT-08, CAT-64)", async () => {
+    await t.test("an unconfirmed private file read keeps the answer with the requester (CAT-64)", async () => {
       const before = (await api.database.work.outbox.list({ workspace: "default", type: "chat.mention.created", limit: 100 })).length;
       const entry = await waiting([file]);
       assert.equal((await ok("chat.message.get", { conversation, message: entry.id }, bob)).files[0].state, "restricted");
       await entry.approve();
       await state(entry.task, "completed");
-      for (const reader of [ada, bob]) {
-        const view = await detail(entry.task, reader);
-        assert.deepEqual(view.read, []);
-        assert.equal(view.answer, answer);
-      }
-      const posted = (await replies(entry.id, bob)).filter(row => row.text === answer);
-      assert.equal(posted.length, 1);
-      assert.equal(posted[0].sender.kind, "app");
-      assert.equal(posted[0].sender.id, connector);
+      assert.equal((await detail(entry.task)).answer, answer);
+      assert.deepEqual(await detail(entry.task, bob), { id: entry.task, conversation, thread: entry.id, state: "completed" });
+      assert.ok(!(await replies(entry.id, bob)).some(row => row.text === answer));
       assert.equal((await api.database.work.outbox.list({ workspace: "default", type: "chat.mention.created", limit: 100 })).length, before + 1);
+    });
+    await t.test("an existing grant admits a second mention and its shared sheet answer returns as the app (AGP-AT-07)", async () => {
+      const original = await waiting([file]);
+      await original.approve();
+      await state(original.task, "completed");
+      const first = await api.database.automation.mentionTask("default", original.task);
+      assert.ok(first?.grant && first.reach.items.length);
+      await ok("chat.file.grant", { conversation, files: [file], to: "conversation", role: "viewer" });
+      stub.finish(false);
+      const message = await ok("chat.message.send", { ...draft, thread: original.id, files: [file] });
+      const task = await eventually(async () => api.database.automation.mentionTaskFor("default", message.id, connector), "Second mention was never admitted");
+      try {
+        const request = await sent(task.id);
+        const access = await redeem(request.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+        assert.equal((await readNamedFile(task.id, file, access)).failed, false);
+      } finally { stub.finish(true); }
+      assert.equal((await state(task.id, "completed")).answer, answer);
+      const posted = await eventually(async () => (await replies(original.id, bob)).find(row => row.text === answer), "No shared answer was posted");
+      assert.equal(posted.sender.kind, "app");
+      assert.equal(posted.sender.id, connector);
+      const queued = await api.database.work.tasks.get(task.id);
+      assert.equal(queued?.grantId, first.grant);
+      assert.deepEqual(queued?.actor.reach?.items, first.reach.items);
+      const changes = await api.database.work.outbox.list({ workspace: "default", type: "automation.mentiontask.changed", limit: 1000 });
+      const states = changes.filter(row => row.subject === task.id).map(row => (row.data as { state: string }).state);
+      assert.ok(states.includes("queued") && states.includes("completed") && !states.includes("waiting_for_input"));
     });
     await t.test("removing the mention reply preserves the visible task state in its thread (CHAT-102)", async () => {
       const root = await ok("chat.message.send", { conversation, text: "Quarterly review" });
@@ -350,15 +426,33 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
         assert.ok(!(await replies(refused.thread)).some(message => message.text === answer));
       } finally { stub.firstTask(undefined); }
     });
-    await t.test("the author cancels a running remote task from its thread (CAT-60)", async () => {
+    await t.test("local cancellation ends the bearer and a restarted worker confirms the remote cancellation (CAT-60)", async () => {
       stub.finish(false);
       const entry = await waiting();
       await entry.approve();
       const request = await sent(entry.task);
-      await state(entry.task, "running");
-      await ok(mentionTaskCapabilities.cancel, { id: entry.task });
-      await state(entry.task, "cancelled");
-      await eventually(async () => stub.requests.find(row => row.method === "CancelTask" && row.params.id === request.params.message!.messageId), "CancelTask did not arrive");
+      const access = await redeem(request.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+      const cancellations = () => stub.requests.filter(row => row.method === "CancelTask" && row.params.id === request.params.message!.messageId);
+      stub.confirmCancellation(false);
+      try {
+        await eventually(async () => (await api.database.automation.mentionTask("default", entry.task))?.remoteId, "Remote id was not recorded");
+        await ok(mentionTaskCapabilities.cancel, { id: entry.task });
+        await state(entry.task, "cancelled");
+        await eventually(async () => cancellations()[0], "CancelTask did not arrive");
+        assert.equal(await authenticate({ headers: access }), undefined);
+        assert.equal((await api.database.automation.mentionTask("default", entry.task))?.cancelPending, true);
+        await api.server.close();
+      } finally { stub.confirmCancellation(true); }
+      const attempts = cancellations().length;
+      api = await startServer();
+      base = await api.server.app.listen({ port: 0, host: "127.0.0.1" });
+      const confirmed = await eventually(async () => {
+        const saved = await api.database.automation.mentionTask("default", entry.task);
+        return saved?.cancelPending === false ? saved : undefined;
+      }, "The restarted worker did not confirm cancellation");
+      assert.equal(confirmed.state, "cancelled");
+      assert.ok(cancellations().length > attempts);
+      assert.equal(await authenticate({ headers: access }), undefined);
     });
     await t.test("the requester answers a waiting agent on the same remote task (CHAT-102)", async () => {
       stub.ask(true);
@@ -369,7 +463,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
         const first = await sent(entry.task);
         await eventually(async () => (await detail(entry.task)).waitReason === "input" ? true : undefined, "No input request");
         assert.equal((await detail(entry.task)).question, "Which tab?");
-        assert.equal((await detail(entry.task, bob)).question, "Which tab?");
+        assert.equal((await detail(entry.task, bob)).question, undefined);
         const reply = { id: entry.task, answer: "Summary" };
         assert.ok((await call(mentionTaskCapabilities.answer, reply, bob)).failed);
         await ok(mentionTaskCapabilities.answer, reply);
@@ -378,14 +472,13 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
         assert.ok(continuation?.params.message?.parts.some(part => part.text === reply.answer));
       } finally { stub.ask(false); }
     });
-    await t.test("revoking the author's file access stops the next remote call (CAT-63)", async () => {
+    await t.test("revoking the author's file access during the grant wait stops dispatch (CAT-63)", async () => {
       const id = (await setup("office.document.create", { kind: "sheet", name: "Revocable file" })).id;
       const subject = { kind: "user", id: "ada" };
       await setup("drive.access.grant", { id, subject, role: "viewer" });
       const entry = await waiting([id]);
       await setup("drive.access.revoke", { id, subject });
       const before = sends().length;
-      await entry.approve();
       await state(entry.task, "failed");
       assert.equal(sends().length, before);
     });
@@ -452,5 +545,86 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
         await setup("admin.setting.change", { key: "models.policy.privateData", value: [], expectedVersion: version + 1 });
       }
     });
+    await t.test("reapproving a moved connector leaves its old bearers and unused references invalid (R6)", async () => {
+      const used = await waiting();
+      const unused = await waiting();
+      const release = Promise.withResolvers<void>();
+      stub.holdSend(release.promise);
+      try {
+        await used.approve();
+        await unused.approve();
+        const first = await sent(used.task);
+        const access = await redeem(first.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+        assert.equal((await authenticate({ headers: access }))?.via?.task, used.task);
+        const second = await sent(unused.task);
+        const reference = second.params.message!.parts.find(part => part.data)!.data!.credential.reference;
+        const expectRevoked = async () => {
+          for (const id of [used.task, unused.task]) {
+            assert.equal((await api.database.automation.mentionTask("default", id))?.state, "running");
+          }
+          assert.ok(!await authenticate({ headers: access }));
+          const exchange = await post(routes.oauthToken, new URLSearchParams({ grant_type: TASK_TOKEN_EXCHANGE,
+            subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: reference }));
+          assert.equal(exchange.body.error, "invalid_grant");
+        };
+        const current = (await api.database.automation.connector("default", connector))!;
+        const moved = await setup("automation.admin.connector.update", { id: connector, expectedVersion: current.version, address: address + "-replacement" });
+        assert.equal(moved.review, "changed");
+        await expectRevoked();
+        const reviewed = await setup("automation.admin.connector.update", { id: connector, expectedVersion: moved.version, review: "allowed" });
+        assert.equal(reviewed.review, "allowed");
+        await expectRevoked();
+      } finally { release.resolve(); stub.holdSend(); }
+      await Promise.all([state(used.task, "failed"), state(unused.task, "failed")]);
+    });
+  });
+  await t.test("credentials stay out of stored Chat, audit, outbox and request logs on both deliveries (A3)", async () => {
+    const deliveries = stub.requests.filter(row => row.method === "SendMessage");
+    const references = deliveries.flatMap(row => row.params.message!.parts.flatMap(part => part.data ? [part.data.credential.reference] : []));
+    assert.ok(bearers.length >= 4 && references.length >= bearers.length);
+    const containsSecret = (value: unknown, secrets: string[]) => {
+      const serialized = JSON.stringify(value);
+      return secrets.some(secret => serialized.includes(secret));
+    };
+    for (const rpc of stub.requests) {
+      assert.equal(containsSecret(rpc, bearers), false);
+      const copy = structuredClone(rpc);
+      if (rpc.method === "SendMessage") {
+        const data = copy.params.message!.parts.filter(part => part.data);
+        assert.equal(data.length, 1);
+        assert.ok(data[0].data!.credential.reference);
+        data[0].data!.credential.reference = "";
+      }
+      assert.equal(containsSecret(copy, references), false);
+    }
+
+    const secrets = [...references, ...bearers];
+    const filter = { workspace: "default", limit: 10000 };
+    const audit = await api.database.work.audit.list(filter);
+    const events = await api.database.work.outbox.list(filter);
+    assert.ok(audit.length < filter.limit && audit.some(row => row.capability === "drive.file.download" && row.delegation?.task));
+    assert.ok(events.length < filter.limit && events.some(row => row.type === "automation.mentiontask.changed"));
+    assert.ok(lines.some(line => { const row = JSON.parse(line); return row.msg === "request" && row.route === routes.oauthToken; }));
+    for (const surface of [audit, events, lines, stub.destinations]) assert.equal(containsSecret(surface, secrets), false);
+
+    // Reload both stores: SQL indexes attachments and task state, while Matrix keeps the bodies, edits and metadata.
+    const spaces = await api.database.chat.allConversations("default", 100);
+    assert.equal(spaces.length, 2);
+    const messages = await api.database.chat.messagesAfter("default", 0, 1000);
+    assert.ok(messages.length < 1000 && messages.some(row => row.files.length));
+    assert.ok(messages.some(row => row.app?.state === "completed") && messages.some(row => row.app && !row.app.state));
+    assert.equal(containsSecret(messages, secrets), false);
+    type Room = { events: { event_id: string; content: { body?: string } }[] };
+    const rooms = await eventually(async () => {
+      const { rooms } = JSON.parse(await readFile(matrixData, "utf8")) as { rooms: Record<string, Room> };
+      for (const space of spaces) {
+        const room = rooms[space.room!];
+        if (!room?.events.some(event => event.content.body === answer)) return;
+        const ids = new Set(room.events.map(event => event.event_id));
+        if (messages.some(row => row.conversation === space.id && !row.notice && (!ids.has(row.eventId) || row.editEvent && !ids.has(row.editEvent)))) return;
+      }
+      return rooms;
+    }, "The homeserver did not persist the indexed messages and revisions");
+    assert.equal(containsSecret(rooms, secrets), false);
   });
 });

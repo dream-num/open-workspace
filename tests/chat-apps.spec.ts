@@ -11,8 +11,9 @@ let origin: string, directory: string, child: ChildProcess, exited: Promise<unkn
 let sessions: Record<string, string>;
 const api = (name: string) => origin + "/workspace-api/capabilities/" + name;
 
+test.setTimeout(300_000);
+
 test.beforeEach(async () => {
-  test.setTimeout(120_000);
   directory = await mkdtemp(join(tmpdir(), "workspace-chat-apps-"));
   child = fork(resolve("tests/support/chat-apps-server.ts"), [directory], { execArgv: ["--experimental-strip-types"] });
   exited = once(child, "exit");
@@ -40,7 +41,6 @@ async function call<T>(page: Page, name: string, data: object): Promise<T> {
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`AGP-AT-07/08, CHAT-102/103: real connector tasks at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
-    test.setTimeout(120_000);
     const grace = await browser.newPage({ viewport });
     try {
       await page.setViewportSize(viewport);
@@ -50,6 +50,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const room = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Team planning", people: ["grace"] });
       const href = origin + "/#/chat/c/" + room.id;
       const details = (id: string) => origin + "/#/chat/" + room.id + "/task/" + id;
+      async function approve(task: string) {
+        await page.goto(details(task));
+        await page.getByRole("link", { name: "Review access" }).click();
+        await expect(page.getByRole("checkbox", { name: /chat\.thread/ })).toBeChecked();
+        await page.getByRole("button", { name: "Allow", exact: true }).click();
+        await expect(page).toHaveURL(details(task));
+      }
       const list = async (thread: string, reader = page) =>
         (await call<{ messages: ChatMessage[] }>(reader, "chat.message.list", { conversation: room.id, thread })).messages;
       async function taskOf(thread: string, state: string) {
@@ -96,6 +103,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(field).toHaveValue("@Poll ");
       await field.press("End");
       await field.pressSequentially("Ask a question.");
+      await command("holdQueue");
       const sent = page.waitForResponse(api("chat.message.send"));
       await field.press("Enter");
       const response = await sent;
@@ -106,7 +114,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const thread = href + "/t/" + root.id;
       await page.goto(thread);
       await expect(status.getByRole("status")).toHaveText("Queued");
-      await command("lookup");
+      await command("releaseQueue");
       await taskOf(root.id, "waiting_for_input");
       await page.reload();
       await expect(status.getByRole("link", { name: "Review access" })).toBeVisible();
@@ -118,7 +126,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(grace.getByRole("link", { name: "Review access" })).toHaveCount(0);
       await expect(grace.getByRole("button", { name: "Cancel task" })).toHaveCount(0);
 
-      await command({ approve: task });
+      await approve(task);
       await expect.poll(async () => (await call<{ question?: string }>(page, mentionTaskCapabilities.get, { id: task })).question, { timeout: 20_000 }).toBe("Which day should the poll suggest?");
       await page.reload();
       await page.getByRole("textbox", { name: "Your answer" }).fill("Thursday");
@@ -140,7 +148,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       const silent = await send("@Poll ask a silent question");
       const silentTask = await taskOf(silent.id, "waiting_for_input");
-      await command({ approve: silentTask });
+      await approve(silentTask);
       const silentView = () => call<{ waitReason?: string; question?: string }>(page, mentionTaskCapabilities.get, { id: silentTask });
       await expect.poll(async () => (await silentView()).waitReason, { timeout: 20_000 }).toBe("input");
       expect((await silentView()).question).toBeUndefined();
@@ -152,18 +160,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const file = await call<{ id: string }>(page, "office.document.create", { kind: "sheet", name: "Private planning sheet" });
       const privateRoot = await send("@Poll use my private sheet", [file.id]);
       const held = await taskOf(privateRoot.id, "waiting_for_input");
-      await command({ approve: held });
+      await approve(held);
       await taskOf(privateRoot.id, "completed");
       await page.goto(details(held));
       await expect(page.getByText(answer, { exact: true })).toBeVisible();
       await grace.goto(details(held));
       await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
-      await expect(grace.getByText(answer, { exact: true })).toBeVisible();
-      expect((await list(privateRoot.id, grace)).some(row => row.text === answer)).toBe(true);
+      await expect(grace.getByText(answer, { exact: true })).toHaveCount(0);
+      expect((await list(privateRoot.id, grace)).some(row => row.text === answer)).toBe(false);
 
       const active = await send("@Poll keep running");
       const current = await taskOf(active.id, "waiting_for_input");
-      await command({ approve: current });
+      await approve(current);
       await taskOf(active.id, "running");
       await expect.poll(async () => (await command({ started: current })).started).toBe(true);
       await page.goto(href + "/t/" + active.id);
@@ -173,7 +181,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect.poll(async () => (await command({ checkCancel: current })).cancelled).toBe(true);
 
       const failure = await send("@Poll fail");
-      await command({ approve: await taskOf(failure.id, "waiting_for_input") });
+      await approve(await taskOf(failure.id, "waiting_for_input"));
       await taskOf(failure.id, "failed");
       await page.goto(href + "/t/" + failure.id);
       await expect(status.getByRole("status")).toHaveText("Failed");
@@ -182,7 +190,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const deniedTask = await taskOf(denied.id, "waiting_for_input");
       await command({ externalActions: "forbidden" });
       try {
-        await command({ approve: deniedTask });
+        await approve(deniedTask);
         await taskOf(denied.id, "failed");
         await page.goto(details(deniedTask));
         await expect(page.getByText(/copilot\.agentExternalActions/)).toBeVisible();

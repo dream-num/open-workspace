@@ -19,6 +19,10 @@ import { installationCapabilities } from "./chat-platform-installations.ts";
 import { CHAT_PRIVATE_SEND, linkCapabilities, type SendPrivate } from "./chat-platform-links.ts";
 import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
 export { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
+import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
+import { platformGrantServices, registerPlatformGrants } from "./chat-platform-grants.ts";
+import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
+import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
 import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -110,10 +114,10 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const catalog = services.find(CAPABILITIES);
@@ -139,13 +143,14 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const audit = services.find(AUDIT_LOG);
       if (repository && platforms && secrets && events && transport && tasks && audit) {
         const time = services.find(TIME);
-        const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
+        const chat = { repository, platforms, secrets, events, apps, catalog, configuration: services.find(CONFIGURATION), identity: signIn.identity,
+          accounts: services.get(ACCOUNTS_REPOSITORY), grants: services.find(PLATFORM_GRANT_REPOSITORY), now: time ? () => Date.parse(time.now()) : Date.now };
         const sender = chatPlatformSender(chat, transport, tasks, audit);
         const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {
           await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         };
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
-        serveChatPlatformEvents(context, chat, sendPrivate, services.find(CONFIGURATION), services.find(LOCALIZATION));
+        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION));
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];
@@ -159,8 +164,24 @@ export function accountModule(installation?: InstallationSessions): ServerModule
 
 export const identity = accountModule();
 
+// Copilot consumes Identity. Start the platform's consumers after any optional run provider.
+const platformWork: ServerModule = {
+  manifest: {
+    id: "identityplatformwork", version: "0.1.0", platform: 1, essential: true, requires: [IDENTITY],
+    optional: [CHAT_PLATFORM_REPOSITORY, CHAT_PLATFORMS, CHAT_PRIVATE_SEND, ACCOUNTS_REPOSITORY, EVENTS, TASKS, CAPABILITIES, TIME,
+      ...platformGrantServices, ...platformAgentRunServices, ...platformScheduleServices],
+  },
+  async start(context, services) {
+    const running: RunningModule = {};
+    await registerPlatformGrants(context, services, running);
+    await registerPlatformAgentRuns(context, services, running);
+    await registerPlatformSchedules(context, services, running);
+    return running;
+  },
+};
+
 export function accountModules(installation?: InstallationSessions): ServerModule[] {
-  return [installation ? accountModule(installation) : identity, chatPlatformNotices];
+  return [installation ? accountModule(installation) : identity, chatPlatformNotices, platformWork];
 }
 
 /** Where no browser can be kept: none stands, so protected content reaches nobody. */

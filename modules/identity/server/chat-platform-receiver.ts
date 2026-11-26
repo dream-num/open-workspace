@@ -4,14 +4,16 @@ import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 
 // Same limit as the automation callback (modules/automation/server/connections.ts).
 const bodyLimit = 1024 * 1024;
 
-export function serveChatPlatformEvents({ app, config }: ServerContext, { platforms, repository, events, secrets, now }: ChatPlatformServices,
+export function serveChatPlatformEvents({ app, config }: ServerContext, chat: ChatPlatformServices,
   send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService) {
+  const { platforms, repository, events, secrets, now } = chat;
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -57,12 +59,13 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, { platfo
           return { status: 200 };
         }
         const { mention } = event;
-        const link = await store.useLink(row.workspace, mention.speaker, at);
+        const link = await resolvePlatformMentionLink(chat, store, row, mention, at);
         const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
           ...(link ? { outcome: "mention", state: "handed", mention } : { outcome: "not_linked", state: "ignored" }) });
         if (claimed && link) {
           await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
-            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account }, { subject: row.id });
+            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account,
+              ...(link.delegation && { delegation: link.delegation }) }, { subject: row.id });
         } else if (claimed && config.url && connector.supports.privateReplies) {
           const privateRequest = await privateLinkRequest(store, connector, row.workspace, mention, config.url, at, settings, localization);
           if (privateRequest) return { status: 200, row, privateRequest };

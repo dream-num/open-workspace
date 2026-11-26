@@ -5,17 +5,29 @@ import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import type { Identity } from "@open-workspace/server-core/identity";
+import { provisionPlatformInstallationGrant } from "./chat-platform-grants.ts";
+import type { PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
+import type { AccountsRepository } from "./repository.ts";
+import type { AppsRepository } from "./apps-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 export interface ChatPlatformServices {
   repository: ChatPlatformRepository;
+  grants?: PlatformGrantRepository;
+  apps?: AppsRepository;
+  catalog?: CapabilityRegistry;
+  configuration?: ConfigurationService;
+  accounts: AccountsRepository;
+  identity: Identity;
   platforms: ReturnType<typeof chatPlatforms>;
   secrets: SecretStore;
   events: Events;
@@ -28,7 +40,8 @@ function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
   }
 }
 
-export function installationCapabilities({ repository, platforms, secrets, events, now, sender }: ChatPlatformServices & { sender: ChatPlatformSender }, config: ServerContext["config"]): Capability[] {
+export function installationCapabilities(chat: ChatPlatformServices & { sender: ChatPlatformSender }, config: ServerContext["config"]): Capability[] {
+  const { repository, platforms, secrets, events, now, sender } = chat;
   function view(row: StoredInstallation): ChatInstallation {
     const origin = config.url && new URL(config.url);
     const fixture = config.testing && row.platform === "test-chat" && origin && origin.protocol === "http:" && origin.hostname === "127.0.0.1";
@@ -68,6 +81,7 @@ export function installationCapabilities({ repository, platforms, secrets, event
       const installation = view(row);
       return repository.atomically(async store => {
         if (!await store.create(row)) throw new WorkspaceError("conflict", "This platform installation is already registered.");
+        await provisionPlatformInstallationGrant(chat, row);
         await changed(as, row, "created");
         return { installation, requestUrl: installation.requestUrl, manifest: installation.manifest };
       });

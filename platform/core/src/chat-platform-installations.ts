@@ -83,7 +83,7 @@ const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cl
 export const platformLinkCapabilities = {
   list: {
     ...personal, id: "identity.platform.link.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    description: "Lists the signed-in person's linked chat accounts in the current organization.",
+    description: "Lists the signed-in person's chat account links in the current organization, including creation, usage and revocation times.",
     input: object({}), output: links,
   },
   remove: {

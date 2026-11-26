@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: permissions and consent for agents
 
-Version: 1.1
+Version: 1.2
 Date: 2026-11-26
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: identity, authorization, every module's capabilities, Copilot and the Workspace Agent, Office, the protocols, the command line, automation, testing
@@ -8,6 +8,8 @@ For: identity, authorization, every module's capabilities, Copilot and the Works
 Written in English from the owner's statement of 2026-11-26 on permissions for agents inside and outside the workspace, with the lead's review and the owner's answers of the same day (section 11). It extends [decision 0042](decisions/0042-agent-permissions.md) (the levels of the agent's rules), [decision 0056](decisions/0056-service-accounts-and-consent.md) (service accounts and consent) and [the requirements that make every app usable by programs and agents](requirements-agent-friendly.md). The choices it rests on are recorded in [decision 0069](decisions/0069-agent-delegation-and-confirmations.md).
 
 Version 1.1, of the same day, adds section 12 with AGP-080 to AGP-091 and AGP-AT-07 to AGP-AT-09: the owner accepted the lead's proposal for one open way to bring outside agents and tools in, met first in the workspace's own Chat and then in outside chat platforms ([decision 0070](decisions/0070-outside-agents-and-tools-in-places.md)).
+
+Version 1.2, of the same day, changes AGP-011: the owner answered that a person's own Workspace Agent is not granted item by item (section 11, item 17).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -46,14 +48,16 @@ Every change records the acting identity and, separately, the agent or app it ca
 **AGP-010 P0 Four levels, as decision 0042 sets them**
 Rules come from the deployment, the organization, a group and the person (decision 0042, items 1 and 2): a level gives defaults, sets a ceiling or locks a rule; a lower level may only narrow; the strictest rule wins. A person may narrow further: the company allows the agent to send internal mail, and a person still sets theirs to "drafts only". In a deployment of one person, that person holds both the administrator's and the member's level. The rule values are those of 0042: allowed, ask first, forbidden, by a capability's effect (`none`, `write`, `external`, `destructive`), toward whom, and per app. This document's "confirm each time" is 0042's "ask first".
 
-**AGP-011 P0 Three checks for an agent acting for a person**
-Before a capability runs for a person's agent, inside or outside, the server answers three questions, in this order, and all three must hold:
+**AGP-011 P0 Three checks for an outside agent acting for a person, two for the person's own**
+Before a capability runs for a person's outside agent, the server answers three questions, in this order, and all three must hold:
 
 | Check | The question | When it fails |
 | --- | --- | --- |
 | 1. Policy | Do the levels' rules allow this agent or app this act on this kind of data? (Does the company allow the sales team to use this assistant? May quote data go to this outside app?) | Where an exception may be asked, the request goes to the administrator the rule names; where the act is forbidden, the refusal says which rule and level |
 | 2. The person's own access | May the person do this to this resource at all? (Can Xiao Wang edit this quote sheet?) | A request to whoever may grant it by the resource's own rules: its owner, a shared drive's manager (AGP-033) |
 | 3. Delegation | Did the person give this agent this act on this resource, and does that grant still hold? | The person decides; the agent asks them (AGP-030) |
+
+A person's own Workspace Agent passes the first two. It is not granted item by item: the rules of decision 0042, which its person and the levels above set, are its standing delegation, with "ask first" where a rule says so. Grants bound to acts and resources are for outside agents and apps.
 
 **AGP-012 P0 Two checks for an organization's agent**
 A service account has no person who delegates to it: its grants on resources are its delegation. For the organization's inside and outside agents, check 3 is check 2: the policy (check 1) and the service account's own grants on the resource (check 2). Those grants are given by whoever may share the resource; who may manage the service account itself is an administrator's matter (decision 0056).
@@ -166,7 +170,7 @@ It applies to sheets, documents, slides, smart documents, bases and boards: ever
 
 | The setting | People | Agents |
 | --- | --- | --- |
-| Off (default) | Edit the main document with edit access | Inside and outside agents with a grant edit the main document |
+| Off (default) | Edit the main document with edit access | Agents that may edit it, a person's own by its rules and an outside one by its grant, edit the main document |
 | On | People with edit access keep editing the main document, and may join an agent's worktree | Every change by Copilot, the agent working on its own and outside agents to this document's content goes into a worktree, even an agent acting for the owner |
 
 **AGP-052 P0 Reviewing and merging**
@@ -240,6 +244,7 @@ Accepted the same day, which makes this document version 1.1:
 14. Outside agents and outside tools are both supported, registered in one place, admitted and granted the same way: agents over A2A, tools over MCP with the workspace as their client (AGP-080 to AGP-083).
 15. A mention gives an outside agent a credential for that one task, for the person who mentioned it, never an access of the bot's own (AGP-084).
 16. The places come in this order: the workspace's own Chat, then Slack; each outside chat platform is a connector and a package of its own. Which of Feishu, DingTalk and WeCom follows Slack is named by where the users are, and is still open; this answers what item 9 left open only as far as Slack.
+17. A person's own Workspace Agent is not granted item by item: it passes the policy and its person's access, and decision 0042's rules are its delegation (AGP-011). Asked while AP2 was built, because items for it would have refused every agent in use until its person granted it.
 
 ## 12. Outside agents and tools, and the places they are met
 

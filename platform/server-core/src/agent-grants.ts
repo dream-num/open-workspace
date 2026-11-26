@@ -3,9 +3,13 @@ import type { CapabilityAct, CapabilityDefinition } from "@open-workspace/core/c
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GrantItem } from "@open-workspace/core/grant";
+import type { TaskReach } from "@open-workspace/core/task";
+export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
+import { fingerprintOf } from "./idempotency.ts";
+import { credentialReach, type WithCredentialReach } from "./task-credentials.ts";
 
 /** The projection of the AP1 repository needed by admission. */
 export interface GrantStore {
@@ -15,33 +19,23 @@ export interface GrantStore {
 }
 
 export interface AgentResources {
+  /** Whether the recipients named by this input are within the item's audience. Unknown recipients refuse a restricted item. */
+  audience?(capability: string, input: Record<string, unknown>, workspace: string, audience: NonNullable<GrantItem["audience"]>): Promise<boolean>;
   covers: NonNullable<Authorization["grantCovers"]>;
   /** Temporary bindings for AP1 acts whose capability implementations still check access inline. */
-  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): { targets: ResourceRef[]; uses: ResourceUse[] } | undefined;
+  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): ResolvedResources | undefined;
 }
+
+/** The resources acted on and the access checks the module delegates to Authorization. */
+export interface ResolvedResources { targets: ResourceRef[]; uses: ResourceUse[] }
 
 export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
   { detail: { resolution: "approve_yourself", ...(act && { act }) } });
 
-/** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
-export interface TaskReach {
-  capability: string;
-  confirmedInput?: string;
-  /** Private operation identity for idempotent reuse of a single-use item by the same task. */
-  operation?: { key: string; fingerprint: string; idempotencyKey?: string };
-  /** Which conditions applied when the capability was called. */
-  conditions?: Record<string, boolean>;
-  acts?: Pick<CapabilityAct, "act" | "resource">[];
-  channel: ExecutionContext["channel"];
-  items: readonly string[];
-  uses: ResourceUse[];
-  targets: ResourceRef[];
-}
-
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & WithCredentialReach & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
@@ -50,8 +44,10 @@ export function withinTask(caller: GrantContext): GrantContext {
   const task = taskPrincipal.getStore();
   if (!task) return caller;
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
-    || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
-  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
+    || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
+    || task.delegation?.task !== caller.delegation?.task) throw missingGrant();
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [credentialReach]: task[credentialReach],
+    [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }
 
 function sameResource(a: ResourceRef, b: ResourceRef) {
@@ -60,11 +56,14 @@ function sameResource(a: ResourceRef, b: ResourceRef) {
 }
 
 /** Service accounts have resource ACLs, without delegation items. Pin the targets and actions admitted at enqueue. */
-export function checkServiceTaskTargets(targets: ResourceRef[], uses: ResourceUse[]) {
+export function checkServiceTaskTargets(capability: string, input: unknown, acts: CapabilityAct[], targets: ResourceRef[], uses: ResourceUse[]) {
   const task = taskPrincipal.getStore();
   if (task?.actor.kind !== "service") return;
   const reach = task[admittedReach];
-  if (!targets.every(target => reach?.targets.some(original => sameResource(original, target)))
+  // A create has no target ID yet. Office checks the parent both when queuing and when creating the file.
+  const repeatsCreate = acts.every(act => act.act === "create") && reach?.operation?.fingerprint === fingerprintOf(capability, input);
+  if ((!repeatsCreate && acts.some(act => !targets.some(target => target.type === act.resource)))
+    || !targets.every(target => reach?.targets.some(original => sameResource(original, target)))
     || !uses.every(use => reach?.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource)))) {
     throw new WorkspaceError("forbidden", "This resource or action was outside the service account's task when it was queued.", { detail: { resolution: "ask_resource_owner" } });
   }
@@ -77,18 +76,23 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
 
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
-  acts: readonly Pick<CapabilityAct, "act" | "resource">[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
+  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string,
+  audience?: (audience: NonNullable<GrantItem["audience"]>) => Promise<boolean>) {
   if (!acts.length) return;
-  if (!store || !covers) throw missingGrant(acts[0].act);
+  if (!store) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock(), operation);
   const used = new Map<string, Set<string>>();
-  for (const { act, resource } of acts) {
+  for (const { act, resource, reaches } of acts) {
     const matching = targets.filter(target => target.type === resource);
-    if (!matching.length) throw missingGrant(act);
-    for (const target of matching) {
+    // With no verified target only an item covering the entire kind is sufficient.
+    for (const target of matching.length ? matching : [undefined]) {
       let found: GrantItem | undefined;
       for (const item of items) {
-        if (!item.confirm && item.audience === undefined && await covers(context, item, context.workspace, act, target)) {
+        if (item.confirm || item.resource.kind !== resource || !item.acts.includes(act)
+          || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
+        if (item.audience !== undefined && (!reaches?.includes("people") || !await audience?.(item.audience))) continue;
+        if (target && target.workspace !== context.workspace) continue;
+        if (item.resource.id === undefined || (target && (item.resource.id === target.id || await covers?.(context, item, context.workspace, act, target)))) {
           found = item;
           break;
         }

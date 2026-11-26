@@ -19,7 +19,7 @@
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
 import { actConditionProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
-import { isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
+import { grantVocabularyProblems, isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -67,14 +67,12 @@ const validActs = new Ajv().compile(capabilityActsSchema);
 /** Every rule one capability's definition breaks, each starting with its id. */
 export function capabilityProblems(definition, testing = false) {
   const found = [];
-  if (definition.acts !== undefined) {
-    if (validActs(definition.acts)) {
-      found.push(...actConditionProblems(definition.acts, definition.input));
-      for (const { resource } of definition.acts) {
-        if (testing !== true && isFixtureGrantResourceKind(resource)) found.push(`${resource} requires a module manifest marked testing`);
-      }
-    } else found.push(`invalid acts declaration: ${validActs.errors.map(error => error.message).join(", ")}`);
-  }
+  if (validActs(definition.acts)) {
+    found.push(...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input));
+    for (const { resource } of definition.acts) {
+      if (testing !== true && isFixtureGrantResourceKind(resource)) found.push(`${resource} requires a module manifest marked testing`);
+    }
+  } else found.push(`invalid acts declaration: ${validActs.errors.map(error => error.message).join(", ")}`);
   const { kind, effect, idempotent, openWorld } = definition;
   found.push(...fieldProblems(definition.input, "the input"));
   found.push(...outputProblems(definition.output));

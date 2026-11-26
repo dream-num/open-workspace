@@ -6,20 +6,21 @@ import { Picture } from "@open-workspace/server-core/capabilities";
 import { annotationsOf, BadCursor, contentOf, pageOf, toolsOf, type OfferedTool } from "./tools.ts";
 
 const entry = (id: string, overrides: Partial<CatalogEntry> = {}): CatalogEntry => ({
-  id, version: 1, module: id.split(".")[0], kind: "query", description: `About ${id}.`, input: { type: "object" }, output: {},
+  acts: [{ act: "read", resource: "test.fixture" }], id, version: 1, module: id.split(".")[0], kind: "query", description: `About ${id}.`, input: { type: "object" }, output: {},
   channels: ["http", "mcp"], requires: { scopes: ["read"] }, effect: "none", execution: "inline", idempotent: true, openWorld: false,
   availability: { state: "ready" }, ...overrides,
 });
 
 test("a tool is offered only for a capability that is served over MCP and can run now", () => {
   const tools = toolsOf([
-    entry("drive.file.list"),
+    entry("drive.file.list", { acts: [{ act: "reach", resource: "drive.file" }] }),
     entry("office.page.render", { availability: { state: "not_configured", reason: "Run pnpm build:render." } }),
     entry("admin.setting.write", { channels: ["http"] }),
   ]);
   assert.deepEqual(tools, [{
     name: "drive_file_list", id: "drive.file.list", description: "About drive.file.list.", inputSchema: { type: "object" },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    _meta: { "open-workspace/acts": [{ act: "reach", resource: "drive.file" }] },
   }]);
 });
 

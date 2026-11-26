@@ -1,5 +1,6 @@
+import { removeTestDirectory } from "./directory.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -32,7 +33,7 @@ const endpoint = (id: string): EndpointRecord => ({
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`${backend}: invitation expiry, tenant boundaries and the single publishing seat survive transactions`, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "r2-rtc-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    t.after(() => removeTestDirectory(dir));
     const store = await (async () => {
       if (backend === "sqlite") {
         const db = openDatabase(dir, workspaceMigrations);
@@ -96,7 +97,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     };
     if (backend === "sqlite") {
       const dir = await mkdtemp(join(tmpdir(), "r2-rtc-upgrade-"));
-      t.after(() => rm(dir, { recursive: true, force: true }));
+      t.after(() => removeTestDirectory(dir));
       const old = openDatabase(dir, before);
       try { await seed(sqliteRtc(old)); } finally { old.close(); }
       const current = openDatabase(dir, workspaceMigrations);
@@ -117,7 +118,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`${backend}: a call's media binding and objects keep their epoch, their owner and one object per operation`, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "r3-rtc-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    t.after(() => removeTestDirectory(dir));
     const store = await (async () => {
       if (backend === "sqlite") {
         const db = openDatabase(dir, workspaceMigrations);

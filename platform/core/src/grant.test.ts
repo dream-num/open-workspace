@@ -7,9 +7,10 @@ import {
 
 test("the shared vocabularies recognize exact grant words and the acts already declared by modules", () => {
   for (const act of ["read_freebusy", "write_worktree", "merge_worktree", "send_as", "forward",
-    "change_guests", "add_guest", "remove_guest", "send_invitation", "drive.file.read", "office.sheet.write", "organization.organization.get"]) {
+    "change_guests", "add_guest", "remove_guest", "send_invitation"]) {
     assert.ok(isGrantAct(act), act);
   }
+  for (const id of ["drive.file.read", "office.sheet.write", "organization.organization.get"]) assert.equal(isGrantAct(id), false, id);
   for (const kind of ["calendar.calendar", "mail.attachment", "office.worktree", "office.input", "drive.file", "organization.organization", "organization.member"]) {
     assert.ok(isGrantResourceKind(kind), kind);
   }

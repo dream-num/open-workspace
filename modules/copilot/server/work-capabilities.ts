@@ -3,6 +3,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { activityOutcomes, failureKinds, proposalStates, sourceKinds, workStates, type ProposalState } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Work } from "./work.ts";
+import type { Agents } from "./workspace-agent.ts";
 
 /*
  * The agent's work on its own as capabilities (WA2; WSA-040): its person reads where it stands, wakes it or hands it a
@@ -114,15 +115,15 @@ export const workEvents: EventDefinition[] = [
   },
 ];
 
-export function workCapabilities(work: Work): Capability[] {
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
+export function workCapabilities(work: Work, agents: Agents): Capability[] {
+  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], resources?: Capability<Input>["resources"]) => ({ definition, run, resources }) as Capability;
   return [
     define({
       ...query, id: "copilot.agent.status", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads where the caller's Workspace Agent stands in its work on its own (the Agent page): whether proactive mode is on and who set it; its state (working, idle, outside working hours, out of budget, stopped, off, not configured, suspended) with the reason; what it is doing now; when it looks next and last looked; today's model calls against its daily budget; the working hours it keeps; how many proposals wait; what failed, with what to do; and what it made.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: status,
-    }, (_input, call) => work.status(call)),
+    }, (_input, call) => work.status(call), (_input, call) => agents.delegatedResource(call, "read")),
 
     define<{ task?: string }>({
       ...command, id: "copilot.agent.wake", idempotent: false,
@@ -141,7 +142,7 @@ export function workCapabilities(work: Work): Capability[] {
         properties: { person: { type: "string", description: "For an administrator: whose agent. Left out: the caller's own." }, all: { type: "boolean", description: "For an administrator: every agent of the organization." } },
       },
       output: { type: "object", required: ["stopped", "at"], properties: { stopped: { type: "array", items: { type: "string" }, description: "The agents' accounts." }, at: { type: "number" } } },
-    }, (input, call) => work.stop(call, input)),
+    }, (input, call) => work.stop(call, input), (input, call) => agents.delegatedResource(call, "edit", input)),
 
     define<{ person?: string }>({
       ...command, id: "copilot.agent.resume", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
@@ -149,7 +150,7 @@ export function workCapabilities(work: Work): Capability[] {
       description: "Lets a stopped Workspace Agent work on its own again, from its next wake within working hours. A person resumes their own; an administrator may name a person. Answers with the agent resumed.",
       input: { type: "object", additionalProperties: false, properties: { person: { type: "string", description: "For an administrator: whose agent. Left out: the caller's own." } } },
       output: { type: "object", required: ["resumed", "at"], properties: { resumed: { type: "string" }, at: { type: "number" } } },
-    }, (input, call) => work.resume(call, input)),
+    }, (input, call) => work.resume(call, input), (input, call) => agents.delegatedResource(call, "edit", input)),
 
     define<{ state?: ProposalState; limit?: number }>({
       ...query, id: "copilot.proposal.list", acts: [{ act: "read", resource: "copilot.proposal" }],

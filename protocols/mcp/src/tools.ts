@@ -14,7 +14,7 @@ export interface OfferedTool {
   description: string;
   inputSchema: CatalogEntry["input"];
   annotations: ToolAnnotations;
-  _meta?: { "open-workspace/acts": NonNullable<CatalogEntry["acts"]> };
+  _meta: { "open-workspace/acts": CatalogEntry["acts"] };
 }
 
 /**
@@ -55,7 +55,7 @@ export const toolsOf = (catalog: CatalogEntry[]): OfferedTool[] => catalog
   .filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready")
   .map((entry) => ({
     name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: inputSchemaOf(entry), annotations: annotationsOf(entry),
-    ...(entry.acts ? { _meta: { "open-workspace/acts": entry.acts } } : {}),
+    _meta: { "open-workspace/acts": entry.acts },
   }));
 
 /** How many tools one answer to tools/list carries. */

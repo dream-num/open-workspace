@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { copilotScenario } from "./copilot-testing.ts";
 import { toolName, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -28,8 +28,8 @@ async function toolsOf(mcp: Mcp, headers: Headers) {
 /** Each channel a capability is listed on, or the reason it gives for leaving it out. */
 const listing = (entry: CatalogEntry) => channels.map((channel) => entry.channels.includes(channel) ? `${channel}: served` : `${channel}: ${entry.leftOut?.[channel] ?? "NO REASON"}`);
 
-test("each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)", async (context) => {
-  const { call, capability, mcp, person, app } = await accountsServer(context);
+copilotScenario("each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)", async (context, db) => {
+  const { call, capability, mcp, person, app } = await accountsServer(context, db);
   const ada = await person("ada", "admin");
   const adas = await app("Ada's assistant", ada, "read write administer");
 

@@ -13,6 +13,7 @@ import { capabilityProblems, checkCapabilities, eventProblems } from "./capabili
 const script = fileURLToPath(new URL("./capabilities.mjs", import.meta.url));
 const describedEnough = "Adds a note to the caller's notebook and answers with the note's id, which notes.note.get takes.";
 const definition = (overrides = {}) => ({
+  acts: [{ act: "edit", resource: "drive.file" }],
   id: "notes.note.add", version: 1, module: "notes", kind: "command", description: describedEnough,
   input: { type: "object", required: ["text"], properties: { text: { type: "string" }, value: { description: "Anything the note keeps beside its text." } } },
   output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
@@ -42,12 +43,15 @@ test("a capability without a schema of its input or output is refused", () => {
 });
 
 test("acts is a nonempty list and a condition names a declared input field", () => {
-  const add = { act: "add", resource: "note" };
+  const add = { act: "create", resource: "drive.file" };
   const problems = acts => capabilityProblems(definition({ acts }));
   assert.deepEqual(problems([add, { ...add, when: "text" }]), []);
-  for (const invalid of [add, [], [add, { act: "edit" }], [add, { ...add, when: false }]]) {
+  for (const invalid of [undefined, add, [], [add, { act: "edit" }], [add, { ...add, when: false }]]) {
     assert.match(problems(invalid).join("\n"), /invalid acts declaration/);
   }
+  assert.deepEqual(problems([add, { act: "drive.file.read", resource: "note" }]), [
+    'notes.note.add: unknown grant act "drive.file.read"', 'notes.note.add: unknown grant resource kind "note"',
+  ]);
   assert.deepEqual(problems([add, { ...add, when: "toString" }]), ['notes.note.add: acts.when "toString" must name a declared input property']);
 });
 

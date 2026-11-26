@@ -1,5 +1,6 @@
+import { removeTestDirectory } from "./testing/directory.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -27,7 +28,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
     context.after(() => {
       try {
         assert.match(String((db.prepare("SELECT vec_version() AS version").get() as { version: string }).version), /^v0\.1\./);
-      } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+      } finally { db.close(); removeTestDirectory(dir); }
     });
     db.exec(organization);
     return sqliteKnowledge(db);

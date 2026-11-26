@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { toolName } from "@open-workspace/core/capability";
 import { type AuthorizationDetail, type GrantDuration, type GrantItem } from "@open-workspace/core/grant";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -28,7 +22,7 @@ const fixture: ServerModule = {
   start(_ctx, services) {
     const authorization = services.get(AUTHORIZATION), apps = services.get(APPS_REPOSITORY);
     return { capabilities: [
-      { definition: { ...common, id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      { definition: { ...common, acts: [{ act: "read", resource: "test.fixture" }], id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
         description: "Check the current placement of a resource against one of the caller's stored resource grant items.",
         input: { type: "object", required: ["id", "target", "act"], properties: { id: string, target: string, act: string } }, output: { type: "boolean" } },
         run: async ({ id, target, act }, context) => {
@@ -38,7 +32,7 @@ const fixture: ServerModule = {
           assert.ok(parent);
           return authorization.grantCovers!(context, item, parent.workspace, String(act), { workspace: context.workspace, type: "drive.file", id: String(target) });
         } },
-      { definition: { ...common, id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      { definition: { ...common, acts: [{ act: "edit", resource: "test.fixture" }], id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
         description: "Record one use of a stored grant item for the signed-in person and report whether that use was accepted.",
         input: { type: "object", required: ["id"], properties: { id: string } }, output: { type: "boolean" } },
         run: async ({ id }, context) => (await apps.grantItemsOf(context.actor.id, context.workspace)).some(item => item.id === id)
@@ -47,25 +41,9 @@ const fixture: ServerModule = {
   },
 };
 
-// Windows keeps the native database files open until the test process exits. The parent owns cleanup.
-const testData = process.env.WORKSPACE_GRANT_TEST_DATA;
-if (process.platform === "win32" && !testData) {
-  test("resource grant scenarios on SQLite and PostgreSQL", async t => {
-    const directory = await mkdtemp(join(tmpdir(), "grant-scenarios-"));
-    try {
-      const { stdout } = await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--test", "--test-force-exit",
-        "--test-reporter=tap", fileURLToPath(import.meta.url)], { env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORKSPACE_GRANT_TEST_DATA: directory } });
-      t.diagnostic(stdout);
-    } catch (error) {
-      if (error && typeof error === "object" && "stdout" in error) t.diagnostic(String(error.stdout));
-      throw error;
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-} else for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource grant items (AP1)`, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource grant items (AP1)`, async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(testData ? { WORKSPACE_DATA: join(testData, engine) } : {}),
+  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine,
     ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, fixture]);
   if (pg) t.after(() => pg.stop());
   await api.organization("neighbor", "Second organization");

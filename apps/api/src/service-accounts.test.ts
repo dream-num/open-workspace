@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { CLIENT_ASSERTION_TYPE, serviceAccountCapabilities as ops, type ServiceAccount, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, bearer, kindGrant, PAGE, type Headers } from "./testing.ts";
 
 /** Reading the organization's brand is Admin's one tool for everyone (U4), and not administration. */
 const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
@@ -29,7 +29,7 @@ async function workspace(context: TestContext, engine: (typeof engines)[number],
   return accountsServer(context, { ...variables, ...(postgres ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() } : {}) });
 }
 
-interface Tool { content?: { text?: string }[]; isError?: boolean }
+interface Tool { content?: { text?: string }[]; isError?: boolean; structuredContent?: { code?: string } }
 /** What a tool answered over MCP, and whether it was a refusal. */
 async function tool({ mcp }: Workspace, who: Headers, name: string, args: object = {}) {
   const answer = await mcp("tools/call", { name, arguments: args }, who);
@@ -38,7 +38,7 @@ async function tool({ mcp }: Workspace, who: Headers, name: string, args: object
   const text = (result.content ?? []).map((part) => part.text ?? "").join("\n");
   // An answer comes as text: JSON, where the capability answers with an object.
   const value = (): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
-  return { refused: result.isError === true, text, value: value() };
+  return { refused: result.isError === true, error: result.isError ? result.structuredContent : undefined, text, value: value() };
 }
 /** Every tool the caller is listed, page by page. */
 const toolNames = async ({ mcp }: Workspace, who: Headers) => {
@@ -83,7 +83,9 @@ for (const engine of engines) {
         client_name: "Assistant", redirect_uris: ["http://127.0.0.1/callback"], grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
       })).body.client_id as string;
       const verifier = "v".repeat(64);
+      const access = kindGrant("drive.file", "reach", "read", "trash");
       const request = {
+        authorization_details: JSON.stringify([access]),
         response_type: "code", client_id: client, redirect_uri: "http://127.0.0.1:5000/callback", scope: "read write", state: "s-24",
         code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
       };
@@ -115,7 +117,7 @@ for (const engine of engines) {
       assert.deepEqual((await capability("identity.app.list", {}, ada)).body, [], "nothing was granted along the way");
 
       // She approves for the first organization. The connection says which organization it is for.
-      const answered = await call("POST", "/workspace-api/oauth/consent", await approval(request, ada), ada);
+      const answered = await call("POST", "/workspace-api/oauth/consent", { ...await approval(request, ada), selected: [{ index: 0, duration: "P7D" }] }, ada);
       const code = new URL(answered.body.redirect).searchParams.get("code")!;
       const first = (await token({ grant_type: "authorization_code", client_id: client, code, redirect_uri: request.redirect_uri, code_verifier: verifier })).body;
       assert.equal(first.organization_id, "default");
@@ -131,13 +133,13 @@ for (const engine of engines) {
       assert.equal((await capability("drive.access.explain", { id: acmes }, inFirst)).status, 404);
       const reached = await tool(server, inFirst, "drive_file_trash", { id: acmes });
       assert.equal(reached.refused, true);
-      assert.match(reached.text, /no such file/i);
+      assert.equal(reached.error?.code, "not_found");
       // Her session moving to Acme does not move the grant.
       await work("acme");
       assert.deepEqual((await capability("drive.file.list", {}, inFirst)).body.map((entry: { id: string }) => entry.id), [mine]);
 
       // Connecting for the second organization is a grant of its own, shown under its name.
-      const second = await app("Assistant", ada, "read write", "acme", client);
+      const second = await app("Assistant", ada, { items: [access] }, "acme", client);
       assert.equal(second.tokens.organization_name, "Acme");
       assert.deepEqual((await capability("drive.file.list", {}, second.headers)).body.map((entry: { id: string }) => entry.id), [acmes]);
       assert.equal((await capability("drive.access.explain", { id: mine }, second.headers)).status, 404);
@@ -493,7 +495,7 @@ for (const engine of engines) {
 
       // A deployment administrator's app without the administration scope: no administrative tool is listed, and
       // none reads across organizations.
-      const plain = await app("Hedy's assistant", hedy, "read write", "acme");
+      const plain = await app("Hedy's assistant", hedy, { items: [kindGrant("drive.file", "reach", "read")] }, "acme");
       const tools = await toolNames(server, plain.headers);
       assert.ok(tools.includes("drive_file_list"));
       assert.deepEqual(tools.filter((name) => !everyone.has(name) && /^(admin_|identity_serviceaccount|identity_client|identity_grant|authorization_grant|organization_(create|member_change|member_invite))/.test(name)), []);
@@ -568,7 +570,7 @@ for (const engine of engines) {
       // the organization opened administration to programs. The secret is in the tool's one answer.
       const member = await app("Console helper", grace, "read write");
       assert.equal((await toolNames(server, member.headers)).includes("identity_serviceaccount_create"), false);
-      const console = await app("Console", grace, "read write administer");
+      const console = await app("Console", grace, { scope: "read write administer", items: [kindGrant("identity.serviceaccount", "create", "read")] });
       assert.equal((await toolNames(server, console.headers)).includes("identity_serviceaccount_create"), false, "administration is not opened to programs yet");
       assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, grace)).status, 200);
       assert.ok((await toolNames(server, console.headers)).includes("identity_serviceaccount_create"));

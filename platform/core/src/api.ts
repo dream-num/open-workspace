@@ -163,6 +163,8 @@ export interface Delegation {
   name: string;
   /** The grant; taking it away stops the app's calls and its tasks at once. */
   grant: string;
+  /** Present when the verified credential is bound to this mention task and its recorded reach. */
+  task?: string;
 }
 
 /**

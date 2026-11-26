@@ -86,3 +86,5 @@ A and C add their migrations and table copy order in `src/schema/chat-platform-g
 ## AP2.1 Single-use grant receipts
 
 Migration 245 stores the operation and task of a consumed item. Both repositories bind an operation to its task once. Withdrawing the item or its parent grant also ends the task's right to reuse the receipt.
+
+- [x] Run grant item scenarios in the native test process with shared fixture cleanup on SQLite and PostgreSQL.

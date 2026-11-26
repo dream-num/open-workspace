@@ -111,8 +111,10 @@ export function grantCapabilities(repository: AppsRepository, events?: Events): 
     acts: [{ act: "read", resource: "identity.grant.item" }],
       description: "List resource items of a specified parent grant for an administrator in the active organization, including their expiration and revocation times.",
       input: { type: "object", required: ["grant"], properties: { grant: id }, additionalProperties: false }, output: list },
+      authorizeCaller(context) {
+        if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "An administrator is required.", { detail: { resolution: "ask_admin" } });
+      },
       run: async ({ grant }, context) => {
-        if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "An administrator is required.");
         const parent = await repository.grant(String(grant));
         if (parent?.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
         return repository.grantItems(parent.id);

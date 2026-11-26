@@ -85,18 +85,18 @@ export const agentEvents: EventDefinition[] = [
 ];
 
 export function agentCapabilities({ agents, policy }: { agents: Agents; policy: Policy }): Capability[] {
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
+  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], resources?: Capability<Input>["resources"]) => ({ definition, run, resources }) as Capability;
   return [
     define({
       ...query, id: "copilot.agent.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the caller's Workspace Agent: its account's id, its name and how it is shown (\"Mochi · Ada's agent\"), its persona, its face (a shape of the workspace's set with a body color and an eyes' color) and its first face, and whether it is active. The agent is made at its person's first use, so the first read makes it, with a name from the person's language's list that no member goes by and a face picked from its id.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: agent,
-    }, (_input, call) => agents.get(call)),
+    }, (_input, call) => agents.get(call), (_input, call) => agents.delegatedResource(call, "read")),
 
     define<AgentChange>({
       ...command, id: "copilot.agent.update", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
-      acts: [{ act: "edit", resource: "copilot.agent", reaches: ["people"] }],
+      acts: [{ act: "edit", resource: "copilot.agent" }],
       description: "Changes the caller's Workspace Agent: its name (never a member's), its persona, or its face, given whole as a shape of the set with two colors; a reset gives the first face back, a draw at random gives any face of the set. No picture can be uploaded and no face taken from elsewhere. Saved against the version it was read at; answers with the agent.",
       input: {
         type: "object", required: ["expectedVersion"], additionalProperties: false,
@@ -106,7 +106,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
         },
       },
       output: agent,
-    }, (input, call) => agents.update(call, input)),
+    }, (input, call) => agents.update(call, input), (_input, call) => agents.delegatedResource(call, "edit")),
 
     define<{ face?: AgentFace; state?: FaceState; mood?: FaceMood; size?: number }>({
       ...query, id: "copilot.agent.face", acts: [{ act: "read", resource: "copilot.agent" }],
@@ -128,7 +128,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
           svg: { type: "string", description: "The face as one SVG document, 100 by 100 units, role img with the label as its name." },
         },
       },
-    }, (input, call) => agents.face(call, input)),
+    }, (input, call) => agents.face(call, input), (_input, call) => agents.delegatedResource(call, "read")),
 
     define({
       ...query, id: "copilot.agent.list", administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,

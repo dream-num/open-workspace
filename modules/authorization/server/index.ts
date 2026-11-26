@@ -5,6 +5,7 @@ import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { taskResourceResolver } from "@open-workspace/server-core/tasks/capabilities";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -129,8 +130,22 @@ export const authorization: ServerModule = {
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);
     const registry = services.find(CAPABILITIES);
-    if (registry) services.find(TASKS)?.registerAgentCheck(registry.recheckTask);
-    registry?.registerAgentResources({ covers: service.grantCovers!, targets: initialAgentTargets });
+    const tasks = services.find(TASKS);
+    if (tasks) {
+      service.register(taskResourceResolver(tasks));
+      if (registry) tasks.registerAgentCheck(registry.recheckTask);
+    }
+    registry?.registerAgentResources({
+      covers: service.grantCovers!, targets: initialAgentTargets,
+      async audience(capability, input, workspace, audience) {
+        // Calendar creates invitations for precisely these member IDs. Updates can also notify earlier guests.
+        if (capability !== "calendar.event.create" || !Array.isArray(input.attendees) || !input.attendees.length
+          || !input.attendees.every(id => typeof id === "string") || !memberships) return false;
+        const attendees = input.attendees;
+        const roles = await memberships.roles?.(workspace, attendees);
+        return attendees.every(id => roles?.has(id) && (audience === "organization" ? roles.get(id) !== "guest" : audience.includes(id)));
+      },
+    });
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],

@@ -142,3 +142,7 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 ## AP2.1 One decision for every way in
 
 The registry asks the policy provider for delegated and service calls. Every selected act on a stored resource needs coverage. Tasks retain their grant ceiling and selected conditions and recheck them before execution and delivery. Identity registers the grant service and keeps single-use receipts for retries.
+
+- [x] Match exact targets, container coverage and kind-wide items for calls without an identifiable target.
+- [x] Check the AP6 credential's recorded targets, actions and item IDs on delegated calls and audit its task.
+- [ ] Settle how additional capabilities expose the resource IDs their own code verifies. The composed catalog has 572 capabilities with stored acts. Eleven can supply at least one verified target and 561 currently supply none.

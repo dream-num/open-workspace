@@ -397,6 +397,8 @@ export function createTasks(options: TaskOptions): Tasks {
       const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
         && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
       const context = systemEvent ? caller : withinTask(caller);
+      // A queued child cannot restore a connector's live credential from the person's app grant.
+      if (context.delegation?.task) throw missingGrant();
       const queue = queues.get(kind.queue)!;
       const at = now();
       const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;

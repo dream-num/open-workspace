@@ -68,7 +68,7 @@ export interface CapabilityDefinition {
   /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
   toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
-  acts?: readonly CapabilityAct[];
+  acts: readonly CapabilityAct[];
   requires: { scopes: readonly Scope[] };
   /**
    * What running it does outside the answer, so that a client can ask before it runs a destructive one. `none` is the

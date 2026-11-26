@@ -1,5 +1,6 @@
+import { removeTestDirectory } from "../testing/directory.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -50,6 +51,6 @@ test("an older Office job starts without a checkpoint and keeps its private reco
     } finally { await moved.close(); }
   } finally {
     await postgres.stop();
-    await rm(dir, { recursive: true, force: true });
+    removeTestDirectory(dir);
   }
 });

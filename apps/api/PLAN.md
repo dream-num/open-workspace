@@ -59,3 +59,7 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 Agent admission
+
+- [x] Exercise the six refusal resolutions, exact and kind-wide items, folder moves, service accounts and task reach through HTTP and MCP on both databases.

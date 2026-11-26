@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { slackAnswer, slackSent, slackState } from "./requests.ts";
+import { slackAnswer, slackIdentify, slackIdentified, slackPrivate, slackSent, slackState } from "./requests.ts";
 
 const target = { conversation: "test-channel", thread: "1800000000.123999" };
 const headers = { "content-type": "application/json" };
@@ -66,4 +66,16 @@ test("Slack maps refusals to fixed reasons and keeps error text private", () => 
 
 test("a direct progress update produces only an unsupported result", () => {
   assert.deepEqual(slackState({ ...target, directMessage: true }, { state: "done", text: "Finished" }), { kind: "unsupported", feature: "directMessages" });
+});
+
+test("identity uses the bot user id, and private replies address one speaker in the channel", () => {
+  assert.deepEqual(slackIdentify(), { kind: "request", method: "POST", url: "https://slack.com/api/auth.test", authorization: "bearer", headers, body: "{}" });
+  assert.deepEqual(slackIdentified({ status: 200, body: '{"ok":true,"user_id":"U","bot_id":"B"}' }), { botUserId: "U" });
+  assert.deepEqual(slackIdentified({ status: 200, body: '{"ok":true,"user_id":"U"}' }), { failed: "unknown" });
+  assert.deepEqual(slackIdentified({ status: 200, body: '{"ok":false,"error":"invalid_auth"}' }), { failed: "revoked" });
+  const speaker = { platform: "slack", workspace: "team", user: "recipient" };
+  const request = slackPrivate(target, speaker, answer);
+  assert.deepEqual(request, { kind: "request", method: "POST", url: "https://slack.com/api/chat.postEphemeral", authorization: "bearer", headers,
+    body: JSON.stringify({ ...expectedContent(answer, fallback), user: speaker.user, thread_ts: target.thread }) });
+  assert.deepEqual(slackSent({ status: 200, body: '{"ok":true,"message_ts":"123.4"}' }), { message: "123.4" });
 });

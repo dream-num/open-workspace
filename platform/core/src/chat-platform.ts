@@ -16,6 +16,16 @@ export interface PlatformSpeaker {
   user: string;
 }
 
+/** A signed-in account's confirmed link to an outside speaker in one organization. Times are Unix milliseconds. */
+export interface PlatformLink {
+  organization: string;
+  speaker: PlatformSpeaker;
+  account: string;
+  linkedAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+}
+
 export interface PlatformMention {
   /** The platform id of the installation where the caller claims this deliveryId. */
   installation: string;
@@ -29,7 +39,7 @@ export interface PlatformMention {
 }
 
 /** Ignored delivery codes are for logs and counters, never shown to a person. */
-export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation"] as const;
+export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation", "not_linked"] as const;
 export type PlatformIgnoreReason = (typeof platformIgnoreReasons)[number];
 
 export type PlatformEvent =
@@ -38,6 +48,8 @@ export type PlatformEvent =
   | { kind: "ignored"; reason: PlatformIgnoreReason };
 
 export interface PlatformSupport {
+  identify: boolean;
+  privateReplies: boolean;
   threads: boolean;
   editAnswer: boolean;
   states: boolean;
@@ -74,7 +86,9 @@ export interface PlatformResponse {
 }
 
 export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "unknown"] as const;
-export type PlatformSent = { message: string } | { failed: (typeof platformSendFailures)[number] };
+export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
+export type PlatformSent = { message: string } | PlatformFailure;
+export type PlatformIdentified = { botUserId: string } | PlatformFailure;
 
 export interface PlatformManifestOptions {
   appName: string;
@@ -90,6 +104,9 @@ export interface ChatPlatformConnector {
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
   read(delivery: PlatformDelivery): PlatformEvent;
+  identify(): PlatformRequest;
+  identified(response: PlatformResponse): PlatformIdentified;
+  private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
   state(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest;
   /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
@@ -109,6 +126,10 @@ export const platformDeliverySchema = object({
   headers: { type: "object", additionalProperties: { anyOf: [text, { type: "array", items: text }] } }, rawBody: text,
 });
 export const platformSpeakerSchema = object({ platform: id, workspace: id, user: id });
+export const platformLinkSchema = object({
+  organization: id, speaker: platformSpeakerSchema, account: id, linkedAt: { type: "integer" }, lastUsedAt: { type: "integer" }, revokedAt: { type: "integer" },
+}, ["organization", "speaker", "account", "linkedAt"]);
+export const platformIdentifiedSchema: JsonSchema = { oneOf: [object({ botUserId: id }), object({ failed: { enum: platformSendFailures } })] };
 export const platformMentionSchema = object({
   installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
 }, ["installation", "speaker", "text", "conversation", "deliveryId", "sentAt"]);
@@ -119,7 +140,7 @@ export const platformEventSchema: JsonSchema = {
     object({ kind: { const: "ignored" }, reason: { enum: platformIgnoreReasons } }),
   ],
 };
-const features = { threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
+const features = { identify: flag, privateReplies: flag, threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
 export const platformSupportSchema = object(features);
 const target = { conversation: id, thread: id, directMessage: flag };
 export const platformReplyTargetSchema = object(target, ["conversation"]);

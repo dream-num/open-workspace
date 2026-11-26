@@ -72,7 +72,7 @@ for (const engine of engines) {
     const platforms = await call(ops.platforms.id, {});
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
-      { threads: true, editAnswer: true, states: true, directMessages: false, files: false });
+      { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false });
     const input = { platform: "slack", installation: "test-team" };
     for (const installation of [".", "..", "\u0000", "\ud800"]) {
       assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);

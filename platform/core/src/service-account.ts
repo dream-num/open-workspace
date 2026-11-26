@@ -121,12 +121,14 @@ const common = { version: 1, module: "identity", execution: "inline", openWorld:
 export const serviceAccountCapabilities = {
   list: {
     ...common, id: "identity.serviceaccount.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.serviceaccount" }],
     description: "Lists the service accounts of the caller's organization for its administrators: name, purpose, who answers for it, scopes, state, its credentials without any secret, and when it last called. What it was given a role on is authorization.grant.list's to say.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "object", required: ["accounts"], additionalProperties: false, properties: { accounts: { type: "array", items: account } } },
   },
   create: {
     ...common, id: "identity.serviceaccount.create", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "identity.serviceaccount" }],
     description: "Creates a service account in the caller's organization, for a program that works for the organization and for no person. Answers the account and its first credential: a secret shown only in this answer, or the registered key. The account reaches nothing until it is given a role on a resource by name.",
     input: {
       type: "object", required: ["name", "purpose", "responsible"], additionalProperties: false,
@@ -139,6 +141,7 @@ export const serviceAccountCapabilities = {
   },
   update: {
     ...common, id: "identity.serviceaccount.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.serviceaccount" }],
     description: "Changes a service account's name, purpose, who answers for it, its scopes, or disables and enables it, against the version it was read at. A disabled account is refused at its next call and keeps its grants. Answers the account.",
     input: {
       type: "object", required: ["id", "expectedVersion"], additionalProperties: false,
@@ -152,6 +155,7 @@ export const serviceAccountCapabilities = {
   },
   rotate: {
     ...common, id: "identity.serviceaccount.rotate", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
+    acts: [{ act: "rotate", resource: "identity.serviceaccount" }],
     description: "Gives a service account a new credential and sets an end to the ones it had: they keep working for the overlap, which is bounded by the organization's setting, and stop then. Answers the new credential, its secret shown only here, and until when the previous ones work.",
     input: {
       type: "object", required: ["id"], additionalProperties: false,
@@ -165,6 +169,7 @@ export const serviceAccountCapabilities = {
   },
   revoke: {
     ...common, id: "identity.serviceaccount.revoke", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "revoke", resource: "identity.serviceaccount" }],
     description: "Revokes a service account's credentials at once: the one named, or all of them. Every token made with a revoked credential stops working at the next call. The account and its grants stay; rotate gives it a credential again.",
     input: {
       type: "object", required: ["id"], additionalProperties: false,
@@ -202,7 +207,14 @@ export const serviceAccountEvents = {
  */
 export interface ConsentRequestView {
   /** Each requested item with the durations offered by the organization and the initial choice. */
-  items?: { detail: AuthorizationDetail; confirm: boolean; choices: readonly GrantDuration[]; duration: GrantDuration }[];
+  items?: {
+    detail: AuthorizationDetail;
+    /** Display name resolved in the selected organization when visible to the person answering. */
+    resourceName?: string;
+    confirm: boolean;
+    choices: readonly GrantDuration[];
+    duration: GrantDuration;
+  }[];
   app: { id: string; name: string; uri?: string };
   /** The organization the grant would be for. */
   workspace: { id: string; name: string };

@@ -29,11 +29,13 @@ const admin = {
 export const glossaryCapabilities = {
   get: {
     ...admin, id: "localization.glossary.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "localization.glossary" }],
     description: "Reads a translation glossary in the calling administrator’s organization, including its language pair, terms and current version.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } }, output: result,
   },
   save: {
     ...admin, id: "localization.glossary.save", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "localization.glossary" }],
     description: "Creates or replaces a translation glossary in the calling administrator’s organization. Use version zero for a new glossary, or the last read version for an update.",
     input: { type: "object", additionalProperties: false, required: ["id", "from", "to", "terms", "expectedVersion"],
       properties: { ...fields, expectedVersion: { type: "integer", minimum: 0 } } }, output: result,

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -295,8 +296,17 @@ export function createWork(options: WorkOptions) {
   }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) return undefined;
-    const title = entry.title ?? firstSentence(registry.definitions().find((each) => each.id === entry.capability)?.description ?? entry.capability);
-    const undo = entry.outcome === "done" ? inverseOf(entry.capability, entry.input, entry.output, context.workspace) : { reason: "Nothing was done." };
+    const definitions = registry.definitions();
+    const definition = definitions.find(each => each.id === entry.capability);
+    const title = entry.title ?? firstSentence(definition?.description ?? entry.capability);
+    const input = entry.input && typeof entry.input === "object" && !Array.isArray(entry.input) ? entry.input as Values : {};
+    const reversible = selectCapabilityActs(definition?.acts, input).filter(act => act.undo);
+    // Activity can execute one inverse with one resource binding.
+    const act = reversible.length === 1 ? reversible[0] : undefined;
+    const inverse = act ? definitions.find(each => each.id === act.undo) : undefined;
+    const undo = entry.outcome === "done"
+      ? inverseOf(act, inverse, entry.input, entry.output, context.workspace)
+      : { reason: "Nothing was done." };
     const stored: StoredActivity = {
       workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
       outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.proposal ? { proposal: entry.proposal } : {}),

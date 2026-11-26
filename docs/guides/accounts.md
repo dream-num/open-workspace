@@ -108,7 +108,7 @@ With accounts, the workspace is an OAuth 2.1 authorization server for the apps a
 An app can include an RFC 9396 `authorization_details` array in its authorization or device request. For example:
 
 ```json
-[{"type":"open_workspace_grant","actions":["drive.file.read"],"resource":{"kind":"drive.file","id":"sales"}}]
+[{"type":"open_workspace_grant","actions":["read"],"resource":{"kind":"drive.file","id":"sales"}}]
 ```
 
 Each selected detail creates one item under the token's existing grant. Omit the resource id for all reachable resources of its kind. The consent response uses the request index and a duration from the choices the server offered. `identity.app.grant.list` accepts an optional app id. `identity.app.grant.narrow` can drop actions, shorten the end or require confirmation. `identity.app.grant.revoke` takes back one item. The organization administrator can inspect a parent's items with `identity.grant.item.list`. These capabilities use HTTP or their underscore-separated MCP tool names. Per-call enforcement follows in AP2.

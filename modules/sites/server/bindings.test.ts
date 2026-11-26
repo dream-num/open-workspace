@@ -7,6 +7,7 @@ import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { SiteAccessService } from "./access.ts";
+import { bindingCapabilities } from "./binding.capabilities.ts";
 import { bindings as makeBindings } from "./bindings.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { memorySites } from "./memory.ts";
@@ -155,6 +156,9 @@ test("a form adds one record under its submission's key, with only what a form m
 
 test("a download is checked apart from viewing, and holds the visible fields as text a spreadsheet will not run", async () => {
   const { bindings, roles, ada, version } = await boundSite();
+  const download = bindingCapabilities({ bindings }).find(({ definition }) => definition.id === "sites.binding.export");
+  assert.equal(download?.definition.kind, "query");
+  assert.deepEqual(download.definition.acts, [{ act: "export", resource: "sites.binding" }]);
   const file = await bindings.exported(person("eve"), "site", "stock", { filters: [{ field: "Stock", operator: "below", value: 40 }] }, 2);
   assert.deepEqual([file.filename, file.scope, file.records, file.fields], ["stock.csv", "filtered", 2, ["Item", "Stock", "Since", "Sold out"]]);
   assert.equal(file.content, "Item,Stock,Since,Sold out\r\n'=cmd|' /C calc'!A0,3,2026-11-01,true\r\nPaper,12,,false\r\n");

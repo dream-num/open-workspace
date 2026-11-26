@@ -43,17 +43,20 @@ export function taskCapabilities(tasks: Tasks): Capability[] {
   const definitions: Record<string, CapabilityDefinition> = {
     get: {
       ...base, id: "workspace.task.get", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "workspace.task" }],
       description: "Where a task stands: queued with its position, running, waiting for a service, retrying, done with its output, failed with the reason, or cancelled.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } }, output: taskSchema,
     },
     list: {
       ...base, id: "workspace.task.list", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "workspace.task" }],
       description: "Lists the caller's own tasks, newest first, each with where it stands as workspace.task.get tells it. states keeps only the tasks in those states; limit is how many come back, 50 unless given.",
       input: { type: "object", additionalProperties: false, properties: { states: { type: "array", items: { enum: [...taskStates] } }, limit: { type: "integer", minimum: 1, maximum: 200 } } },
       output: { type: "array", items: taskSchema },
     },
     cancel: {
       ...base, id: "workspace.task.cancel", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "cancel", resource: "workspace.task" }],
       description: "Stops a task: one that waits is cancelled at once, one that runs is asked to stop and ends cancelled when it does. A task that has ended stays as it ended.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } }, output: taskSchema,
     },

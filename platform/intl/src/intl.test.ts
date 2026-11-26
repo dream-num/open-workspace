@@ -95,7 +95,7 @@ test("values are shown by the format region in the context's zone, whatever the 
 });
 
 test("messages fill their arguments and plurals in their own language, and plain text needs no formatter (GLB-019)", async () => {
-  const { formatMessage, loadMessageRuntime } = await import("./messages.ts");
+  const { formatMessage, formatMessageParts, loadMessageRuntime } = await import("./messages.ts");
   assert.equal(formatMessage("en-US", "Move to trash"), "Move to trash");
   await loadMessageRuntime();
   const items = "{count, plural, one {# item moved} other {# items moved}}";
@@ -107,6 +107,9 @@ test("messages fill their arguments and plurals in their own language, and plain
   assert.deepEqual([1, 3, 5, 21].map((count) => formatMessage("ru-RU", files, { count })), ["1 файл", "3 файла", "5 файлов", "21 файл"]);
   // Markup in a message is text, so a translation cannot inject any.
   assert.equal(formatMessage("en-US", "<b>{name}</b>", { name: "x" }), "<b>x</b>");
+  const resource = { name: "Edit" };
+  assert.deepEqual(formatMessageParts("en-US", "Edit {resource}", { resource }), ["Edit ", resource]);
+  assert.deepEqual(formatMessageParts("zh-CN", "对{resource}执行操作", { resource }), ["对", resource, "执行操作"]);
 });
 
 test("a translation that lacks a message, adds one or changes its arguments is reported (GLB-021)", async () => {

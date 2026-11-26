@@ -19,7 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `todos.list.*` and `todos.item.*` capabilities, for the calendar, Copilot, agents, flows and programs
+- `todos.list.*` and `todos.item.*` capabilities for Calendar, Copilot, agents, flows and programs. Each declares its grant on a list or to-do. Assignment reaches the assignee (AGP-024, AGP-025).
 - Its planned blocks as busy time through `BUSY_TIME`, and the people it shares to-dos with through `DIRECTORY`
 
 ## Plan

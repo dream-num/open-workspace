@@ -22,7 +22,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- The Chat contract and the provider behind it
+- The Chat contract and the provider behind it. Posting a file link requires `post` on the conversation. A text reply also requires `reply` on the thread. Voice posts can start model transcription automatically and require `spend` on `models.use`. Giving others access to the file requires `share` on the Drive file (AGP-024, AGP-025).
 - `chat.conversation.*`, `chat.member.*`, `chat.message.*`, `chat.thread.*`, `chat.read.mark` and the rest of `chat.*` for the API, MCP, the command line and flows; the `chat.*` events, on a conversation or on the reader's inbox, for audit, flows, subscriptions and phone notifications (K3); scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)
 - `chat.voice.send` and `chat.voice.get` for voice messages, and the event `chat.message.transcribed`; the uses `chat.voice` and `chat.voiceMessage`, which Admin › Apps › AI models lists and an administrator assigns or turns off
 - The subject `chat.conversation` for Drive grants, whose members the authorization service asks Chat for, with a ceiling for guests

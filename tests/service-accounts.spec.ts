@@ -58,7 +58,8 @@ test("the consent page names Hedy's account and the organization, lets her choos
       return { verifier };
     }
     async function allow(verifier: string) {
-      await hedy.getByRole("button", { name: "Allow", exact: true }).click();
+      await hedy.getByRole("checkbox", { name: "Select all" }).check();
+      await hedy.getByRole("button", { name: /^Allow / }).click();
       await hedy.waitForURL(`${CALLBACK}**`);
       const code = new URL(hedy.url()).searchParams.get("code")!;
       return await (await hedy.request.post(api("oauth/token"), form({ grant_type: "authorization_code", client_id: client, code, redirect_uri: CALLBACK, code_verifier: verifier }))).json() as {

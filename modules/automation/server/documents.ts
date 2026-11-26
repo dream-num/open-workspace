@@ -404,11 +404,12 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
   const ops = flowOperations;
   return [
     capability<{ id: string; revision?: number }>({
-      ...query, id: ops.get.id, input: ops.get.input, output: ops.get.output,
+      ...query, id: ops.get.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.get.input, output: ops.get.output,
       description: "One flow kept as a file, by its id: its Open Workflow definition at its draft revision (or the revision asked for), whether it is on, the revision that runs and whom it runs as, why it was paused, whether it is failing, and its last run.",
     }, async ({ id, revision }, context) => { const { flow, file } = await flows.visible(context, id); return flows.view(context, flow, file, revision); }),
     capability<{ id: string }>({
       ...query, id: ops.listRevisions.id, input: ops.listRevisions.input, output: ops.listRevisions.output,
+      acts: [{ act: "read", resource: "automation.flow" }],
       description: "The saved revisions of a flow, newest first: when each was saved and by whom, whether it passed the checks when it was turned on, and which one runs. The definition of one is read with automation.flow.get and its revision.",
     }, async ({ id }, context) => {
       const { flow } = await flows.visible(context, id);
@@ -419,6 +420,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<{ id: string; revision: number }>({
       ...query, id: ops.verify.id, input: ops.verify.input, output: ops.verify.output,
+      acts: [{ act: "read", resource: "automation.flow" }],
       description: "Runs the checks before turning a flow on, for one revision, as the caller: every step exists, is offered to flows and can run here; every input is filled and of the right type; every variable is there on every path; the caller may do each step now; loops and steps stay within limits. Each finding names its step and how to fix it.",
     }, async ({ id, revision }, context) => {
       const { flow } = await flows.visible(context, id);
@@ -427,12 +429,14 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<{ id: string; revision: number; serviceAccount?: string }>({
       ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,
+      acts: [{ act: "enable", resource: "automation.flow" }],
       channels: ["http", "cli"],
       leftOut: { ...base.leftOut, mcp: "Turning a flow on is a person's decision (FLW-042): an agent drafts and verifies a flow over MCP, and the person turns it on in Flows or from the command line." },
       description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. An administrator may give serviceAccount to make it an organization's flow, which runs as that service account of the organization and is checked as it. Refused, with the first failed check, when a check fails; the flow then stays as it was.",
     }, ({ id, revision, serviceAccount }, context) => flows.turnOn(id, revision, context, serviceAccount)),
     capability<{ id: string }>({
       ...command, id: ops.turnOff.id, idempotent: true, input: ops.turnOff.input, output: ops.turnOff.output,
+      acts: [{ act: "disable", resource: "automation.flow" }],
       description: "Turns a flow off: its starter starts no more runs, and runs already queued stop before their next step. Its definition and history stay. Answers with the flow as it is now. Its editors may turn it off; administrators pause any flow from Admin.",
     }, async ({ id }, context) => {
       const { file } = await flows.editable(context, id);
@@ -440,14 +444,16 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<{ id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }>({
       ...command, id: ops.run.id, idempotent: false, input: ops.run.input, output: ops.run.output,
+      acts: [{ act: "run_once", resource: "automation.flow" }],
       description: `${ops.run.description} A live run of a flow runs as whoever turned it on and only they may start one; a manual flow's input is checked against the values it asks for. Follow the run with automation.run.get.`,
     }, (input, context) => flows.run(input, context)),
     capability<{ id: string }>({
       ...query, id: ops.getRun.id, input: ops.getRun.input, output: ops.getRun.output,
+      acts: [{ act: "read", resource: "automation.run" }],
       description: "One run of a flow kept as a file: its state, the revision it ran, whom it ran as, and each step it reached with its state, how long it took, the path a Check if took, and why a step failed with what fixes it. What went in and out is shown to whom it ran as alone.",
     }, async ({ id }, context) => flows.runView(await flows.readableRun(context, id), context)),
     capability<{ id: string; confirmedTasks?: string[] }>({
-      ...command, id: ops.resumeRun.id, idempotent: false,
+      ...command, id: ops.resumeRun.id, acts: [{ act: "resume", resource: "automation.run" }], idempotent: false,
       input: { ...ops.resumeRun.input, properties: { ...ops.resumeRun.input.properties, confirmedTasks: { type: "array", uniqueItems: true, items: { type: "string", description: "A JSON Pointer of a step." }, description: "For a test run waiting at a step: the steps the caller confirms may act for real." } } },
       output: ops.resumeRun.output,
       description: "Resumes a run that failed, was cancelled or waits for a confirmation, from the step where it stopped: the steps already done are not done again, and the step is asked again with the access its runner has now. Only whom the run runs as may resume it.",
@@ -463,6 +469,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<{ id: string }>({
       ...command, id: ops.cancelRun.id, idempotent: true, input: ops.cancelRun.input, output: ops.cancelRun.output,
+      acts: [{ act: "cancel", resource: "automation.run" }],
       description: "Cancels a run that has not ended: one that waits stops at once, one that runs stops before its next step. Steps already done stay done. Whom it runs as, and the flow's editors, may cancel it. Answers with the run and its task.",
     }, async ({ id }, context) => {
       const run = await flows.readableRun(context, id);
@@ -474,10 +481,12 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<Record<string, never>>({
       ...query, id: ops.listFunctions.id, input: ops.listFunctions.input, output: ops.listFunctions.output,
+      acts: [{ act: "read", resource: "automation.catalog" }],
       description: "The functions a flow's steps may call, for the caller: one per capability offered to flows, named as a call names it (office.document.create:1@default), with its input and output schemas, its effect, whether it can preview, and whether it can run now and why not.",
     }, (_input, context) => flows.functions(context)),
     capability<Record<string, never>>({
       ...query, id: ops.listStarters.id, input: ops.listStarters.input, output: ops.listStarters.output,
+      acts: [{ act: "read", resource: "automation.catalog" }],
       description: "The events a flow may start on, for the caller: each kind of event an installed module publishes, with what it means and the JSON Schema of its data, whose fields a starter filters on and the steps after it read. The organization's blocked modules are left out.",
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
@@ -487,10 +496,12 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<Record<string, never>>({
       ...query, ...administrativeBase, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output, audited: true,
+      acts: [{ act: "read", resource: "automation.flow" }],
       description: "Every flow kept as a file in the organization, for its administrators: its owner, whether it is on and whom it runs as, why it was paused, its starter, the capabilities it is built from, how many steps it has and its last runs. Nothing its runs read is shown.",
     }, (_input, context) => flows.adminList(context)),
     capability<{ id: string; reason?: string }>({
       ...command, ...administrativeBase, id: ops.adminPause.id, idempotent: true, input: ops.adminPause.input, output: ops.adminPause.output,
+      acts: [{ act: "disable", resource: "automation.flow" }],
       description: "Pauses any flow of the organization, as its administrators may, without opening it: it is turned off with the reason given, which its owner reads in Flows, until someone who may edit it turns it on again. Answers with the flow as Admin lists it.",
     }, async ({ id, reason }, context) => {
       flows.administering(context);

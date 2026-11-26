@@ -43,7 +43,8 @@ export async function signInCli(home: string, page: Page) {
   await page.getByLabel("Enter the code shown on your device").fill(code);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Open Workspace CLI wants to access your Open Workspace account" })).toBeVisible();
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all" }).check();
+  await page.getByRole("button", { name: /^Allow / }).click();
   await expect(page.getByRole("heading", { name: "You're signed in" })).toBeVisible();
   expect(await login.ended, login.errors()).toBe(0);
   expect(login.output()).toContain(`Signed in to ${PAGE}`);

@@ -131,6 +131,29 @@ const requestParameters = ["response_type", "client_id", "redirect_uri", "scope"
 /** The parameters only a sign-in app's request carries (K8): an app's request reaches the page without them. */
 const signInOnly: readonly string[] = ["nonce", "prompt", "max_age", "auth_after"];
 
+/** Use the person's visible metadata once for the whole page, including after they switch organizations. */
+async function nameConsentResources(items: NonNullable<ConsentRequestView["items"]>, workspace: WorkspaceSummary,
+  context: ExecutionContext, catalog?: CapabilityRegistry) {
+  const driveKind = (kind: string) => kind === "drive.file" || kind === "drive.folder";
+  const names = new Map<string, { name: string; kind: string }>();
+  if (catalog && items.some(({ detail }) => detail.resource.id && driveKind(detail.resource.kind))) {
+    try {
+      const visible = await catalog.execute("drive.file.list", {}, context) as { id: string; name: string; kind: string }[];
+      for (const file of visible) names.set(file.id, file);
+    } catch (error) {
+      if (!(error instanceof WorkspaceError && ["not_found", "forbidden", "not_enabled"].includes(error.code))) throw error;
+    }
+  }
+  for (const item of items) {
+    const { kind, id } = item.detail.resource;
+    if (kind === "organization.organization" && id === workspace.id) item.resourceName = workspace.name;
+    if (id && driveKind(kind)) {
+      const file = names.get(id);
+      if (file && (kind === "drive.file" || file.kind === "folder")) item.resourceName = file.name;
+    }
+  }
+}
+
 export interface AppsOptions {
   catalog?: CapabilityRegistry;
   /** The page's address: the issuer, and where the person answers. */
@@ -646,7 +669,13 @@ export function appsServer(options: AppsOptions) {
       if (request.headers.origin && request.headers.origin !== page.origin) return reply.code(403).send({ message: "Only the workspace's own page asks people." });
       try {
         const found = await pageRequest(request.raw, request.body ?? {});
-        return reply.header("Cache-Control", "no-store").send(view(found, found.holder));
+        const description = view(found, found.holder);
+        if (description.items && !description.refusal) {
+          const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
+            actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["read"], channel: "page", requestId: request.id };
+          await nameConsentResources(description.items, found.workspace, context, options.catalog);
+        }
+        return reply.header("Cache-Control", "no-store").send(description);
       } catch (error) { return answerError(reply, error); }
     });
 
@@ -751,6 +780,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
   return [
     capability<Record<string, never>>({
       ...base, id: "identity.app.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: [{ act: "read", resource: "identity.app" }],
       description: "The apps the caller gave access to their account, one entry for each organization a grant is for, with that organization's name, what the app may do there and when it last did something.",
       output: { type: "array", items: appSchema },
     }, async (_input, context) => {
@@ -762,6 +792,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ grant: string }>({
       ...base, id: "identity.app.revoke", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "revoke", resource: "identity.grant" }],
       input: { type: "object", required: ["grant"], properties: { grant: { type: "string", description: "The grant, as identity.app.list gives it." } }, additionalProperties: false },
       description: "Takes back an app's access to the caller's account: its tokens stop working at once, and its tasks stop at their next step.",
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } },
@@ -796,6 +827,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<Record<string, never>>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: [{ act: "read", resource: "identity.app" }],
       description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
@@ -806,6 +838,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "identity.app" }],
       input: {
         type: "object", required: ["id", "policy"], additionalProperties: false,
         properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },

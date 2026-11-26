@@ -5,7 +5,7 @@ import { expect, type Browser, type Page } from "@playwright/test";
  * directory and work in the deployment's first organization. The cases that are about several people use it.
  */
 
-export const organizationDetails = JSON.stringify([{ type: "open_workspace_grant", actions: ["organization.organization.get"], resource: { kind: "organization.organization", id: "default" } }]);
+export const organizationDetails = JSON.stringify([{ type: "open_workspace_grant", actions: ["read"], resource: { kind: "organization.organization", id: "default" } }]);
 export const PAGE = "http://127.0.0.1:4383";
 export const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 

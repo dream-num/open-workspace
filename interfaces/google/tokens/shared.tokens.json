@@ -62,6 +62,7 @@
       "28": {"$value": {"value": 28, "unit": "px"}},
       "30": {"$value": {"value": 30, "unit": "px"}},
       "36": {"$value": {"value": 36, "unit": "px"}},
+      "44": {"$value": {"value": 44, "unit": "px"}},
       "$type": "dimension"
     },
     "line": {
@@ -79,6 +80,7 @@
       "36": {"$value": {"value": 36, "unit": "px"}},
       "44": {"$value": {"value": 44, "unit": "px"}},
       "48": {"$value": {"value": 48, "unit": "px"}},
+      "52": {"$value": {"value": 52, "unit": "px"}},
       "64": {"$value": {"value": 64, "unit": "px"}},
       "$type": "dimension"
     },

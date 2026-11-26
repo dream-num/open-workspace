@@ -24,7 +24,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         definition: {
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
-          acts: { act: "apfixture.file.process", resource: "drive.file" },
+          acts: [{ act: "edit", resource: "drive.file" }],
           input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" } } }, output: { type: "number" },
         },
         resources: (input, context) => [{ resource: { workspace: context.workspace, type: "drive.file", id: String(input.id) }, action: "edit" }],
@@ -165,15 +165,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
         const id = await file("Queued file", member);
-        const item = await add(id, "apfixture.file.process");
+        const item = await add(id, "edit");
         const queued = await call("apfixture.file.process", { id });
         assert.equal(queued.ok, true);
         assert.equal(await api.database.apps.revokeGrantItem(item, Date.now()), true);
-        await add(id, "apfixture.file.process");
+        await add(id, "edit");
         await tasks.tick();
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
-        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself" }, 0]);
+        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself", act: "edit" }, 0]);
       });
     }
     await t.test("tool discovery does not grant or deny execution (AGP-070)", async () => {

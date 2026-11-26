@@ -87,8 +87,7 @@ const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
 
 /** AP1's first three acts check their resource inside the handler. Bind their verified inputs at admission too. */
-export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, input, context) => {
-  const type = definition.acts?.resource;
+export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, type, input, context) => {
   if (type === "organization.organization" && definition.id === "organization.organization.get") {
     return { targets: [{ workspace: context.workspace, type, id: context.workspace }], uses: [] };
   }

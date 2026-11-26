@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { CapabilityAct, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GrantItem } from "@open-workspace/core/grant";
@@ -17,15 +17,18 @@ export interface GrantStore {
 export interface AgentResources {
   covers: NonNullable<Authorization["grantCovers"]>;
   /** Temporary bindings for AP1 acts whose capability implementations still check access inline. */
-  targets(definition: CapabilityDefinition, input: Record<string, unknown>, context: ExecutionContext): { targets: ResourceRef[]; uses: ResourceUse[] } | undefined;
+  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): { targets: ResourceRef[]; uses: ResourceUse[] } | undefined;
 }
 
-export const missingGrant = () => new WorkspaceError("forbidden", "Approve this act on this resource for the app.", { detail: { resolution: "approve_yourself" } });
+export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
+  { detail: { resolution: "approve_yourself", ...(act && { act }) } });
 
 /** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
 export interface TaskReach {
   capability: string;
   confirmedInput?: string;
+  /** Which conditions applied when the capability was called. */
+  conditions?: Record<string, boolean>;
   channel: ExecutionContext["channel"];
   items: readonly string[];
   uses: ResourceUse[];
@@ -73,28 +76,30 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
 }
 
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
-export async function checkItems(store: GrantStore, covers: AgentResources["covers"], context: GrantContext,
-  act: string, targets: ResourceRef[], clock: () => number, consume: boolean) {
-  if (!targets.length) throw missingGrant();
+export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
+  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean) {
+  if (!acts.length) return;
+  if (!store || !covers) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock());
-  const used = new Set<string>();
-  for (const target of targets) {
-    let found: GrantItem | undefined;
-    for (const item of items) {
-      // An audience-restricted item needs a verified audience binding before it can authorize an act.
-      if (!item.confirm && item.audience === undefined && await covers(context, item, context.workspace, act, target)) {
-        found = item;
-        break;
+  const used = new Map<string, string>();
+  for (const { act, resource } of acts) {
+    const matching = targets.filter(target => target.type === resource);
+    if (!matching.length) throw missingGrant(act);
+    for (const target of matching) {
+      let found: GrantItem | undefined;
+      for (const item of items) {
+        if (!item.confirm && item.audience === undefined && await covers(context, item, context.workspace, act, target)) {
+          found = item;
+          break;
+        }
       }
+      if (!found) throw missingGrant(act);
+      used.set(found.id, act);
     }
-    if (!found) throw missingGrant();
-    used.add(found.id);
   }
   if (consume) await store.atomically(async transaction => {
-    const eligible = await currentItems(transaction, context, clock());
-    for (const id of used) {
-      const item = eligible.find(entry => entry.id === id);
-      if (!item || !item.acts.includes(act) || item.confirm || !await transaction.touchGrantItem(id, clock())) throw missingGrant();
+    for (const [id, act] of used) {
+      if (!await transaction.touchGrantItem(id, clock())) throw missingGrant(act);
     }
   });
 }

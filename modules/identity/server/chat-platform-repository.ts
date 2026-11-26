@@ -51,6 +51,12 @@ export interface ChatPlatformRepository {
 
 export const CHAT_PLATFORM_REPOSITORY = token<ChatPlatformRepository>("identity.chat-platform-repository", "chat installations and their received deliveries");
 
+export const platformLinkLifetime = {
+  key: "identity.platform.linkLifetimeMinutes", version: 1, type: "integer", label: "Chat account link lifetime in minutes",
+  description: "How long a speaker's one-time confirmation address stays valid. The ten-minute default follows RFC 6749 section 4.1.2.",
+  default: 10, minimum: 1, scopes: ["organization"], effect: "live",
+} satisfies ConfigDefinition;
+
 export const chatDeliveryRetention = {
   key: "identity.platform.deliveryRetentionDays", version: 1, type: "integer", label: "Chat delivery retention in days",
   description: "How long to keep signed chat deliveries and their mention text for this organization.",

@@ -7,7 +7,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { TIME } from "@open-workspace/server-core/time";
-import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention } from "./chat-platform-repository.ts";
+import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
 import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -98,7 +98,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, TIME],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
-      configuration: [chatDeliveryRetention, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {

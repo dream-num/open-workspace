@@ -69,6 +69,13 @@ for (const engine of engines) {
       return result;
     };
     assert.equal((await call(ops.platforms.id, {}, member)).status, 403);
+    const lifetime = "identity.platform.linkLifetimeMinutes";
+    const minutes = async (who: Headers) => (await call("admin.setting.list", { scope: "organization" }, who)).body
+      .find((entry: { key: string }) => entry.key === lifetime).effective.value;
+    assert.equal(await minutes(admin), 10);
+    assert.equal((await call("admin.setting.change", { key: lifetime, value: 5, expectedVersion: 0 }, second)).status, 200);
+    assert.equal(await minutes(second), 5);
+    assert.equal(await minutes(admin), 10);
     const platforms = await call(ops.platforms.id, {});
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,

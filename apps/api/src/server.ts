@@ -38,8 +38,9 @@ import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
+import { identity as standardAccounts, accountModule, registerChatPlatformNotices } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
@@ -530,6 +531,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
+  if (hasAccounts) registerChatPlatformNotices(tasks, registry, host.find(NOTIFICATIONS));
 
   async function status() {
     const report: ServerStatus = { ok: true, modules: {} };

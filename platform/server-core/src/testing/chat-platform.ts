@@ -14,6 +14,7 @@ export interface ChatPlatformFixture {
   wrongSignature: PlatformDelivery;
   old: { delivery: PlatformDelivery; signedAt: number };
   identity?: { response: PlatformResponse; botUserId: string };
+  privateRecipient?(request: Extract<PlatformRequest, { kind: "request" }>): string;
   success: { response: PlatformResponse; message: string };
   refusal: PlatformResponse;
   stateText(body: string): string;
@@ -22,7 +23,7 @@ export interface ChatPlatformFixture {
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, secret, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, success, refusal, stateText } = make();
+    const { connector, secret, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText } = make();
     const shown = { state: "running", text: 'Processing "Quarterly report"' } as const;
     const { value, stdout, stderr } = captureOutput(t, () => {
       const verified = [
@@ -36,6 +37,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       const first = deliveries[0].event;
       if (first.kind !== "mention") throw new Error("The valid fixture must read as a mention.");
       const reply = { conversation: first.mention.conversation, text: "Answer" };
+      const secondSpeaker = { ...first.mention.speaker, user: first.mention.speaker.user + "2" };
       const operations: Record<keyof PlatformSupport, PlatformRequest> = {
         identify: connector.identify(),
         privateReplies: connector.private(reply, first.mention.speaker, shown.text),
@@ -47,6 +49,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       };
       return {
         platform: connector.platform, supports: connector.supports, verified, deliveries, operations, ignored: connector.read(ignored),
+        secondSpeaker, secondReply: connector.private(reply, secondSpeaker, shown.text),
         answer: connector.answer(reply), state: connector.state(reply, shown, success.message),
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
         identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
@@ -77,6 +80,14 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       else assert.deepEqual(value.operations[key], { kind: "unsupported", feature: key });
     }
     assert.equal(value.answer.kind, "request");
+    if (value.supports.privateReplies) {
+      assert.ok(privateRecipient);
+      assert.equal(first.event.kind, "mention");
+      assert.equal(value.operations.privateReplies.kind, "request");
+      assert.equal(value.secondReply.kind, "request");
+      assert.equal(privateRecipient(value.operations.privateReplies), first.event.mention.speaker.user);
+      assert.equal(privateRecipient(value.secondReply), value.secondSpeaker.user);
+    }
     if (value.supports.states) {
       assert.equal(value.operations.states.kind, "request");
       assert.equal(stateText(value.operations.states.body), shown.text);

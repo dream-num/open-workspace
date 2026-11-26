@@ -81,7 +81,7 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
   if (!acts.length) return;
   if (!store || !covers) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock());
-  const used = new Map<string, string>();
+  const used = new Map<string, Set<string>>();
   for (const { act, resource } of acts) {
     const matching = targets.filter(target => target.type === resource);
     if (!matching.length) throw missingGrant(act);
@@ -94,12 +94,23 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
         }
       }
       if (!found) throw missingGrant(act);
-      used.set(found.id, act);
+      const required = used.get(found.id) ?? new Set<string>();
+      required.add(act);
+      used.set(found.id, required);
     }
   }
   if (consume) await store.atomically(async transaction => {
-    for (const [id, act] of used) {
-      if (!await transaction.touchGrantItem(id, clock())) throw missingGrant(act);
+    // Lock each item through the update, then check for concurrent narrowing. A refusal rolls back every touch.
+    for (const id of [...used.keys()].sort()) {
+      if (!await transaction.touchGrantItem(id, clock())) throw missingGrant([...used.get(id)!][0]);
+    }
+    const app = context.delegation!;
+    const locked = await transaction.grantItemsOf(context.actor.id, context.workspace, app.client);
+    for (const [id, required] of used) {
+      const item = locked.find(entry => entry.id === id && entry.grant === app.grant);
+      for (const act of required) {
+        if (!item || item.confirm || !item.acts.includes(act)) throw missingGrant(act);
+      }
     }
   });
 }

@@ -3,7 +3,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -15,7 +15,7 @@ import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
-import { createAuthorization, type AccessPolicy } from "./service.ts";
+import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
 
 /*
  * Authorization (W5; AUTH-01 to AUTH-13, docs/design/permissions.md): roles and grants, the settings of a resource
@@ -76,7 +76,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -116,6 +116,7 @@ export const authorization: ServerModule = {
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);
+    services.find(CAPABILITIES)?.registerAgentResources({ covers: service.grantCovers!, targets: initialAgentTargets });
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],

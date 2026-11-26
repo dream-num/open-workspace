@@ -6,6 +6,7 @@ import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
+import { checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
@@ -98,6 +99,8 @@ export class Picture {
 }
 
 export interface CapabilityRegistry {
+  registerGrantStore(store: GrantStore): void;
+  registerAgentResources(resources: AgentResources): void;
   registerAgentPolicy(policy: AgentPolicy): void;
   /** What a run shows before it starts an act. Execution always checks the current rule again. */
   agentDecision: AgentPolicy["decide"];
@@ -214,6 +217,7 @@ const approval = Symbol("confirmed agent call");
 export function confirmedAgentCall(context: ExecutionContext, fingerprint: string): ExecutionContext {
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
+export type { AgentResources, GrantStore } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
 
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
@@ -245,6 +249,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
   const now = options.now ?? Date.now;
   let policy = defaultAgentPolicy;
+  let grants: GrantStore | undefined;
+  let resources: AgentResources | undefined;
   const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
 
 
@@ -266,6 +272,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
+    registerGrantStore(store) {
+      if (grants) throw new Error("Two modules provide agent grant items.");
+      grants = store;
+    },
+    registerAgentResources(provider) {
+      if (resources) throw new Error("Two modules resolve agent resources.");
+      resources = provider;
+    },
     registerAgentPolicy(provider) {
       if (policy !== defaultAgentPolicy) throw new Error("Two modules provide the agent policy.");
       policy = provider;
@@ -321,7 +335,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         const { capability, given, context: checked } = await admitted(id, input, context);
         return { findings: await capability.check?.(given as Record<string, unknown>, checked) ?? [] };
       } catch (error) {
-        if (error instanceof WorkspaceError) return { refusal: { code: error.code, message: error.message }, findings: [] };
+        if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
         throw error;
       }
     },
@@ -355,7 +369,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
-    const context = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
+    let context: GrantContext = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     // A preview is asked only of a capability that promises to change nothing when asked for one.
     if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
@@ -386,12 +400,37 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       ({ callback, ...given } = given as { callback: string });
       if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
-    await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
-    return { entry, capability, definition, given, callback, context };
+    let uses = capability.resources?.(given as Record<string, unknown>, context) ?? [];
+    let targets = uses.map(use => use.resource);
+    if (definition.acts && agentCall(context) && !uses.length) {
+      const binding = resources?.targets(definition, given as Record<string, unknown>, context);
+      if (binding) ({ uses, targets } = binding);
+    }
+    try {
+      await options.authorize?.(context, definition, uses);
+    } catch (error) {
+      if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
+        throw new WorkspaceError("forbidden", "The resource owner or manager must grant this access.", { detail: { resolution: "ask_resource_owner" } });
+      }
+      throw error;
+    }
+
+    const { acts } = definition;
+    const delegated = context.delegation && context.actor.kind !== "service";
+    if (delegated && grants && !context[itemCeiling]) {
+      context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
+    }
+    const grantCheck = async (consume: boolean) => {
+      if (!acts || !delegated) return;
+      if (!grants || !resources || targets.some(target => target.type !== acts.resource)) throw missingGrant();
+      await checkItems(grants, resources.covers, context, acts.act, targets, now, consume);
+    };
+    await grantCheck(false);
+    return { entry, capability, definition, given, callback, context, grantCheck };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>, signal?: AbortSignal): Promise<unknown> {
-    const { entry, capability, definition, given, callback, context } = await admitted(id, input, caller, operation);
+    const { entry, capability, definition, given, callback, context, grantCheck } = await admitted(id, input, caller, operation);
     const { output: validOutput } = entry;
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
@@ -424,6 +463,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     let output: unknown;
     try {
+      if (!resumed && !context.preview) await grantCheck(true);
       output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context, signal);
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);

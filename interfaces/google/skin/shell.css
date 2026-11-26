@@ -271,6 +271,12 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-items details[open] p { margin-block-start: 6px; }
 .consent-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .consent-duration select { min-height: var(--ow-control-height-32); padding-inline: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: inherit; font: inherit; }
+/* Where supported, the open picker is part of the page and follows the same skin as the closed control. */
+@supports (appearance: base-select) {
+  .consent-duration select, .consent-duration select::picker(select) { appearance: base-select; }
+  .consent-duration select::picker(select) { border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+  .consent-duration option { min-height: var(--ow-control-height-32); padding-inline: 8px; font: inherit; }
+}
 .consent-grants .consent-actions { flex-wrap: wrap; }
 .consent-grants .consent-actions button { max-width: 100%; padding-block: 8px; overflow-wrap: anywhere; }
 @media (max-width: 720px) {

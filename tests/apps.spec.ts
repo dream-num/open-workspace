@@ -93,6 +93,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
     const title = grace.getByRole("heading", { level: 1 });
     const options = grace.getByRole("heading", { name: `Select what ${name} can access` });
     await grace.emulateMedia({ colorScheme: "light" });
+    const row = grace.getByRole("listitem").filter({ has: read });
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await grace.setViewportSize(viewport);
       const left = (await title.boundingBox())!;
@@ -104,9 +105,27 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
       } else {
         expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
       }
-      await grace.screenshot({ path: testInfo.outputPath(`ours-${viewport.width}.png`) });
+      const capture = (state: string) => grace.screenshot({
+        path: testInfo.outputPath(`consent-${viewport.width}-${state}.png`), fullPage: viewport.width === 390,
+      });
+      await capture("none");
+      await edit.check();
+      await expect(selectAll).toBeChecked({ indeterminate: true });
+      await expect(grace.getByRole("button", { name: "Allow editing Sales forecast for 30 days" })).toBeEnabled();
+      await duration.click();
+      await expect(duration.getByRole("option", { name: "Once", exact: true })).toBeVisible();
+      await capture("one");
+      await duration.press("Escape");
+      await read.check();
+      await expect(selectAll).toBeChecked();
+      await expect(grace.getByRole("button", { name: "Allow 2 items" })).toBeEnabled();
+      await capture("two");
+      await selectAll.uncheck();
+      await row.getByText("See access details").click();
+      await expect(row.getByText("Audience: this organization")).toBeVisible();
+      await capture("details");
+      await row.getByText("See access details").click();
     }
-    const row = grace.getByRole("listitem").filter({ has: read });
     await row.getByText("See access details").click();
     await expect(row.getByText("Actions: read")).toBeVisible();
     await expect(row.getByText(`Resource: Quarterly report · drive.file · ${quote}`)).toBeVisible();

@@ -88,7 +88,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
   return [
     define({
-      ...query, id: "copilot.agent.get",
+      ...query, id: "copilot.agent.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the caller's Workspace Agent: its account's id, its name and how it is shown (\"Mochi · Ada's agent\"), its persona, its face (a shape of the workspace's set with a body color and an eyes' color) and its first face, and whether it is active. The agent is made at its person's first use, so the first read makes it, with a name from the person's language's list that no member goes by and a face picked from its id.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: agent,
@@ -96,6 +96,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define<AgentChange>({
       ...command, id: "copilot.agent.update", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "edit", resource: "copilot.agent", reaches: ["people"] }],
       description: "Changes the caller's Workspace Agent: its name (never a member's), its persona, or its face, given whole as a shape of the set with two colors; a reset gives the first face back, a draw at random gives any face of the set. No picture can be uploaded and no face taken from elsewhere. Saved against the version it was read at; answers with the agent.",
       input: {
         type: "object", required: ["expectedVersion"], additionalProperties: false,
@@ -108,7 +109,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
     }, (input, call) => agents.update(call, input)),
 
     define<{ face?: AgentFace; state?: FaceState; mood?: FaceMood; size?: number }>({
-      ...query, id: "copilot.agent.face",
+      ...query, id: "copilot.agent.face", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Draws the caller's Workspace Agent's face still, as one SVG, by the same package the page moves it with (Open Bot Avatar): for mail, notifications, exports and clients where nothing moves. Its own face, or a face of the set given to see it before keeping it; in one of the six states and a mood; named by the agent's label. A suspended agent is drawn at rest. The SVG holds no script and no link.",
       input: {
         type: "object", additionalProperties: false,
@@ -131,13 +132,14 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define({
       ...query, id: "copilot.agent.list", administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+      acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Lists the organization's Workspace Agents for its administrators: each with its name and label, its person, its persona and face, and whether it is active or suspended because its person is not an active member.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: agent },
     }, (_input, call) => agents.list(call)),
 
     define({
-      ...query, id: "copilot.policy.get",
+      ...query, id: "copilot.policy.get", acts: [{ act: "read", resource: "copilot.policy" }],
       description: "Reads every rule of the caller's agent in effect (decision 0042): its autonomy, proactive mode, memory, each kind of act by effect, mail outside the organization, speaking in Chat, mail, invitations and comments, and each app. Each rule says its value, the level that set it (default, deployment, organization, group or person), whether a level above locked it and why, the caller's own value with its version, and which values the caller may still choose, with the reason for each they may not.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: rule },
@@ -145,6 +147,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define<{ key: string; value: ConfigValue | null; expectedVersion: number }>({
       ...command, id: "copilot.policy.update", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "set_policy", resource: "copilot.policy" }],
       description: "Sets the caller's own value of one rule of their agent, within what the deployment, the organization and their groups leave open: never looser than a level above and never a rule a level above locked; null gives the rule back to the levels above. It applies from the agent's next call, also inside a run that is going. Answers the rule as copilot.policy.get shows it. The organization's and groups' rules are settings changed with admin.setting.change.",
       input: {
         type: "object", required: ["key", "value", "expectedVersion"], additionalProperties: false,
@@ -158,14 +161,14 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
     }, ({ key, value: chosen, expectedVersion }, call) => policy.change(call, key, chosen, expectedVersion)),
 
     define<{ capability: string }>({
-      ...query, id: "copilot.policy.explain",
+      ...query, id: "copilot.policy.explain", acts: [{ act: "read", resource: "copilot.policy" }],
       description: "Says what the caller's agent may do with one capability and why (WSA-064): allowed, ask its person first, or forbidden, with the rule that decided, its value, the level and setting it comes from and its lock, and every rule that applies. A capability not installed here is explained from what the rules know of it, as mail.message.send is before Mail is.",
       input: { type: "object", required: ["capability"], additionalProperties: false, properties: { capability: { type: "string", pattern: "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*){2,}$", description: "The capability's id, such as mail.message.send." } } },
       output: explanation,
     }, ({ capability }, call) => policy.explain(call, capability)),
 
     define({
-      ...query, id: "copilot.memory.list",
+      ...query, id: "copilot.memory.list", acts: [{ act: "read", resource: "copilot.memory" }],
       description: "Lists the notes the caller's agent keeps on their work and preferences (WSA-004), the latest change first: theirs to read, correct and clear, shared with no other agent and used to train nothing.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: note },
@@ -173,6 +176,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define<{ id?: string; text: string }>({
       ...command, id: "copilot.memory.save", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "edit", resource: "copilot.memory" }],
       description: "Adds a note to the caller's agent's memory, or corrects one when its id is given. Refused where the rules keep no memory. Answers with the note.",
       input: { type: "object", required: ["text"], additionalProperties: false, properties: { id: { type: "string", maxLength: 100, description: "The note to correct." }, text: { type: "string", minLength: 1, maxLength: AGENT_NOTE_MAX } } },
       output: note,
@@ -180,6 +184,7 @@ export function agentCapabilities({ agents, policy }: { agents: Agents; policy: 
 
     define<{ id?: string }>({
       ...command, id: "copilot.memory.remove", idempotent: true, effect: "destructive", channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "delete", resource: "copilot.memory" }],
       description: "Removes one note of the caller's agent's memory for good, or clears all of them when no id is given. Answers how many were removed.",
       input: { type: "object", additionalProperties: false, properties: { id: { type: "string", maxLength: 100, description: "The note to remove; left out, all are." } } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "integer" } } },

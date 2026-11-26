@@ -50,6 +50,7 @@ const settings: ConfigDefinition[] = [
  */
 const grantList: CapabilityDefinition = {
   id: "authorization.grant.list", version: 1, module: "authorization", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
+  acts: [{ act: "read", resource: "authorization.grant" }],
   administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] },
   description: "Lists every resource of the caller's organization that one subject was given a role on by name: a person, a service account or a group. For the organization's administrators; it names each resource's type and id with the role, and opens none of them.",
   input: {

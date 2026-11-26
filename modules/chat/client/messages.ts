@@ -4,6 +4,7 @@ export default {
   "chat.appLabel": "App",
   "chat.task.details": "Task details",
   "chat.task.open": "Open task",
+  "chat.task.viewAnswer": "View answer in task",
   "chat.task.back": "Back to conversation",
   "chat.task.read": "Resources read",
   "chat.task.answer": "Answer",

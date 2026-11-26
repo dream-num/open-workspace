@@ -4,6 +4,7 @@ export default {
   "chat.appLabel": "应用",
   "chat.task.details": "任务详情",
   "chat.task.open": "打开任务",
+  "chat.task.viewAnswer": "在任务中查看答复",
   "chat.task.back": "返回对话",
   "chat.task.read": "已读取的资源",
   "chat.task.answer": "答复",

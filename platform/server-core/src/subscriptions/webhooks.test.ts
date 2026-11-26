@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
-import type { AddressInfo } from "node:net";
+import { Agent } from "node:https";
+import { connect, type AddressInfo } from "node:net";
 import { test } from "node:test";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import { addressForm, addressKind, checkAddress, newSecret, retryAfter, send, sendPublic, sign, signedHeaders, verify } from "./webhooks.ts";
@@ -115,4 +116,25 @@ test("the outside port permits only bounded requests to public HTTPS addresses",
     await assert.rejects(sendPublic({ ...input, url }), /public HTTPS/);
   }
   await assert.rejects(sendPublic({ ...input, url: "https://example.com", body: "a".repeat(65537) }), /body limit/);
+});
+
+test("the outside port returns a bounded body and retry advice and leaves redirects unfollowed", async t => {
+  let count = 0;
+  const fixture = createServer((request, response) => {
+    count++;
+    if (request.url === "/oversize") response.end("x".repeat(65_537));
+    else if (request.url === "/redirect") response.writeHead(302, { location: "/redirected" }).end();
+    else response.writeHead(429, { "retry-after": "7" }).end('{"ok":false}');
+  });
+  await new Promise<void>(resolve => fixture.listen(0, "127.0.0.1", resolve));
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  // Supply the socket locally so the public transport can be exercised without a network service.
+  const port = (fixture.address() as AddressInfo).port;
+  t.mock.method(Agent.prototype, "createConnection", () => connect(port, "127.0.0.1"));
+  const input = { method: "POST", headers: {}, body: "{}", timeoutMs: 2000 };
+  const url = "https://93.184.215.14";
+  assert.deepEqual(await sendPublic({ ...input, url }), { status: 429, body: '{"ok":false}', retryAfterMs: 7000 });
+  assert.equal((await sendPublic({ ...input, url: url + "/redirect" })).status, 302);
+  await assert.rejects(sendPublic({ ...input, url: url + "/oversize" }), /bounded response/);
+  assert.equal(count, 3);
 });

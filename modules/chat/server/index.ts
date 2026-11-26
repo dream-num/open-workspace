@@ -41,7 +41,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, MENTIONABLE, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
+    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.

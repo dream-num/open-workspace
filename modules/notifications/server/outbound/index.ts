@@ -59,13 +59,13 @@ const view: JsonSchema = answer({
 const definitions = {
   get: {
     ...base, id: "outbound.sender.get", kind: "query", effect: "none", idempotent: true, openWorld: false, requires: { scopes: ["read"] },
-    acts: { act: "read", resource: "outbound.sender" },
+    acts: [{ act: "read", resource: "outbound.sender" }],
     description: "Answers how the organization's own mail leaves (invitations, notification mail, notices) and whether it does: the route, whom it is from, the last message handed over and the last failure with its reason, and the DNS records (SPF, DKIM, DMARC) the sender's domain needs. Change the route with admin.setting.change on the outbound.* settings. For administrators.",
     input: { type: "object", additionalProperties: false, properties: {} }, output: view,
   },
   test: {
     ...base, id: "outbound.message.test", kind: "command", effect: "external", idempotent: false, openWorld: true, requires: { scopes: ["write"] },
-    acts: { act: "notify", resource: "outbound.sender", reaches: ["people", "outside"] },
+    acts: [{ act: "notify", resource: "outbound.sender", reaches: ["people", "outside"] }],
     description: "Sends a test message to an address the way the organization's mail leaves, queued as any message is and tried once. Answers the task; outbound.sender.get then shows whether it was handed over or why not. Refused with not_configured where no way to send is set up. For administrators.",
     input: { type: "object", required: ["to"], additionalProperties: false, properties: { to: { type: "string", minLength: 3, maxLength: 320, description: "The address to send the test message to, usually the administrator's own." } }, examples: [{ to: "admin@example.com" }] },
     output: answer({ task: { type: "string", description: "The task that sends it." }, from: { type: "string", description: "The address it is sent from." } }),

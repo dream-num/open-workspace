@@ -266,6 +266,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-grants .sign-in-check { min-height: var(--ow-control-height-40); }
 .consent-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .consent-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; align-items: start; gap: 16px; min-height: 81px; padding-block: 16px; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.consent-items label strong { font-weight: var(--ow-font-weight-medium); }
 .consent-items summary { display: list-item; width: fit-content; margin-top: 4px; color: var(--ow-color-primary); cursor: pointer; }
 .consent-items details[open] p { margin-block-start: 6px; }
 .consent-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }

@@ -23,11 +23,9 @@ export async function loadMessageRuntime() {
 const plain = (source: string) => !/[{}'<]/.test(source);
 
 const LIMIT = 2048;
-const compiled = new Map<string, { format(params?: MessageParams): unknown }>();
+const compiled = new Map<string, import("intl-messageformat").IntlMessageFormat>();
 
-/** A message in `locale` with its arguments filled in. */
-export function formatMessage(locale: LocaleTag, source: string, params?: MessageParams): string {
-  if (plain(source)) return source;
+function formatter(locale: LocaleTag, source: string) {
   if (!Format) throw new Error("Messages with arguments need the formatter: await loadMessageRuntime() first.");
   const key = `${locale}\u0000${source}`;
   let message = compiled.get(key);
@@ -36,7 +34,17 @@ export function formatMessage(locale: LocaleTag, source: string, params?: Messag
     compiled.set(key, message);
     if (compiled.size > LIMIT) compiled.delete(compiled.keys().next().value!);
   }
-  return String(message.format(params));
+  return message;
+}
+
+/** A message in `locale` with its arguments filled in. */
+export function formatMessage(locale: LocaleTag, source: string, params?: MessageParams): string {
+  return plain(source) ? source : String(formatter(locale, source).format(params));
+}
+
+/** Opaque arguments keep their place in the translation. Only the caller decides how to render them. */
+export function formatMessageParts<T extends object>(locale: LocaleTag, source: string, params: Record<string, MessageParams[string] | T>): (string | T)[] {
+  return plain(source) ? [source] : formatter(locale, source).formatToParts<T>(params).map(part => part.value);
 }
 
 /**

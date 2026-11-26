@@ -74,6 +74,8 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
     const edit = grace.getByRole("checkbox", { name: "Edit Sales forecast" });
     const read = grace.getByRole("checkbox", { name: "Read Quarterly report" });
     const duration = grace.getByRole("combobox", { name: "Duration" });
+    const fileName = grace.locator("label").filter({ hasText: "Edit Sales forecast" }).getByText("Sales forecast", { exact: true });
+    await expect(fileName).toHaveCSS("font-weight", "500");
     await expect(edit).not.toBeChecked();
     await expect(read).not.toBeChecked();
     await expect(duration).toHaveCount(0);

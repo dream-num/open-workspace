@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
 import type { GrantDuration } from "@open-workspace/core/grant";
@@ -6,7 +6,7 @@ import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
-import { getLocale, useT } from "./i18n";
+import { getLocale, translateParts, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { embedded, UserText } from "./text";
 import { Checkbox } from "./ui/Checkbox";
@@ -117,25 +117,36 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   }
   const items = asked?.items;
   const count = selected.filter(Boolean).length;
-  function actionText(item: NonNullable<Asked["items"]>[number], form: "row" | "allow") {
+  function actionPhrases(item: NonNullable<Asked["items"]>[number], form: "row" | "allow") {
     const { kind, id } = item.detail.resource;
     const key = id ? `workspace.grantNamed.${kind}` : `workspace.grantEvery.${kind}`;
     const noun = t(key);
-    const resource = item.resourceName ? embedded(item.resourceName) : noun !== key ? noun
-      : t(id ? "workspace.grantUnnamed" : "workspace.grantAllResources");
-    const actions = item.detail.actions.map(act => {
+    const resource = item.resourceName ?? (noun !== key ? noun
+      : t(id ? "workspace.grantUnnamed" : "workspace.grantAllResources"));
+    return item.detail.actions.map(act => {
       const key = `workspace.grantAct.${act}`;
-      const phrase = t(key, { form, resource });
-      return phrase === key ? t("workspace.grantAct.other", { form, resource }) : phrase;
+      const params = { form, resource: embedded(resource) };
+      const text = t(key, params);
+      return text === key ? { key: "workspace.grantAct.other", resource, text: t("workspace.grantAct.other", params) }
+        : { key, resource, text };
     });
-    return new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(actions);
+  }
+  const list = new Intl.ListFormat(getLocale(), { type: "conjunction" });
+  function rowLabel(item: NonNullable<Asked["items"]>[number]) {
+    const phrases = actionPhrases(item, "row");
+    let index = 0;
+    return list.formatToParts(phrases.map(phrase => phrase.text)).map(part => {
+      if (part.type === "literal") return part.value;
+      const { key, resource } = phrases[index++];
+      return <Fragment key={index}>{translateParts(key, { form: "row", resource: <strong key="resource"><UserText>{resource}</UserText></strong> })}</Fragment>;
+    });
   }
   function approvalText() {
     if (!items || !count) return t("workspace.allow");
     if (count > 1) return t("workspace.grantAllowItems", { count });
     const index = selected.findIndex(Boolean);
     const duration = selected[index]!;
-    const action = actionText(items[index], "allow");
+    const action = list.format(actionPhrases(items[index], "allow").map(phrase => phrase.text));
     if (duration === "once") return t("workspace.grantAllowOnce", { action });
     if (duration === "until_revoked") return t("workspace.grantAllowUntilRevoked", { action });
     return t("workspace.grantAllowDays", { action, count: Number(duration.slice(1, -1)) });
@@ -147,7 +158,6 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   const answering = signIn && asked?.granted && !asked.reauthenticate && !asked.refusal && !error;
 
   const selecting = items && !finished && !asked?.refusal;
-  const selectHeading = t("workspace.grantSelect", { app: "\uFFFC" }).split("\uFFFC");
 
   const organizationField = asked && <div className="consent-organization">
     <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
@@ -191,7 +201,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           {asked.refusal ? <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{asked.refusal}</p> : <>
             {items ? <>
               <div className="consent-notice"><Info size={20}/><p>{t("workspace.grantNotice")}</p></div>
-              <h2>{selectHeading[0]}<strong><UserText>{asked.app.name}</UserText></strong>{selectHeading[1]}</h2>
+              <h2>{translateParts("workspace.grantSelect", { app: <strong key="app"><UserText>{asked.app.name}</UserText></strong> })}</h2>
               <label className="sign-in-check"><Checkbox disabled={busy} checked={count === items.length} indeterminate={count > 0 && count < items.length}
                 onChange={event => setSelected(event.target.checked ? items.map((item, i) => selected[i] ?? item.duration) : items.map(() => undefined))}/>
                 {t("workspace.grantSelectAll")}
@@ -205,7 +215,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
                   return <li key={index}>
                     <Icon size={22}/>
                     <div>
-                      <label htmlFor={`grant-${index}`}>{actionText(item, "row")}</label>
+                      <label htmlFor={`grant-${index}`}>{rowLabel(item)}</label>
                       <details><summary>{t("workspace.grantDetails")}</summary>
                         <p>{t("workspace.grantActions", { acts: detail.actions.join(", ") })}</p>
                         <p>{t("workspace.grantResource", { resource: reference })}</p>

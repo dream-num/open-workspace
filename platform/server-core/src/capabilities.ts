@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
@@ -207,12 +207,16 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
   // Union types (`["string", "null"]`) are how the inputs say "this or empty"; other unknown keywords are mistakes.
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
+  const validActs = ajv.compile(capabilityActsSchema);
   // `definition` is the capability's as the catalog shows it: a task's input takes a callback as well.
   const entries = new Map<string, { capability: Capability; definition: CapabilityDefinition; input: ValidateFunction; output: ValidateFunction }>();
 
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
     const { id, module } = definition;
+    if (definition.acts !== undefined && !validActs(definition.acts)) {
+      found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
+    }
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);
     if (!id.startsWith(`${module}.`)) found.push(`${id}: the id must start with its module, ${module}`);
     if (entries.has(id)) found.push(`${id}: registered twice`);

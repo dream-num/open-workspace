@@ -28,7 +28,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   const query = new URLSearchParams({
     authorization_details: JSON.stringify([
       { type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: "sales" } },
-      { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: "quote" } },
+      { type: "open_workspace_grant", actions: ["edit"], resource: { kind: "drive.file", id: "quote" } },
     ]),
     response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
@@ -39,7 +39,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   await expect(grace.getByRole("heading", { name: `${name} wants to access your Open Workspace account` })).toBeVisible();
   await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
   await expect(grace.getByText("Make, change and organize files, as you can")).toBeVisible();
-  await grace.getByRole("checkbox", { name: /office.sheet.write/ }).uncheck();
+  await grace.getByRole("checkbox", { name: "edit on drive.file quote", exact: true }).uncheck();
   await grace.getByRole("combobox", { name: "Duration" }).first().selectOption("P7D");
   await grace.getByRole("button", { name: "Allow", exact: true }).click();
   await grace.waitForURL(`${CALLBACK}**`);

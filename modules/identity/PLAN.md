@@ -129,7 +129,9 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 ## AP1: Grants bound to acts and resources
 
-- [x] Own item consent, duration policy, listing, narrowing, revocation and their events (AGP-020, AGP-021, AGP-023, AGP-032).
+- [x] Step 1. Store resource-bound grant items and their duration policy. Let people list, narrow or revoke items independently and publish the changes (AGP-020, AGP-021, AGP-023, AGP-032).
+- [x] Step 2. Name visible resources in the selected organization and record only the items the person approves, each for a duration the organization permits (AGP-023, AGP-030, AGP-032).
+- [x] Step 3. Accept only act and resource pairs in the capability registry and require an audience when a declared action reaches people (AGP-024, AGP-025).
 
 ## AP2.1 Agent admission
 

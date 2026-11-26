@@ -6,9 +6,10 @@ import english from "./messages.ts";
 import chinese from "./zh-CN.ts";
 
 test("every grant act has a consent phrase in English and Chinese (AGP-030)", () => {
-  for (const act of grantActs) {
-    const id = `workspace.grantAct.${act}`;
-    assert.ok(id in english && id in chinese, id);
+  const prefix = "workspace.grantAct.";
+  const expected = [...grantActs, "other"].map(act => prefix + act).sort();
+  for (const catalog of [english, chinese]) {
+    assert.deepEqual(Object.keys(catalog).filter(id => id.startsWith(prefix)).sort(), expected);
   }
 });
 

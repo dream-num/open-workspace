@@ -20,6 +20,8 @@ export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|[a-z][a-z0-9]*(?:
 export interface CapabilityAct {
   act: string;
   resource: string;
+  /** Input property holding the resource id. Without a target the act applies to the collection. */
+  target?: string;
   reaches?: ("people" | "outside")[];
   undo?: string;
   when?: string;
@@ -30,6 +32,7 @@ export const capabilityActsSchema = {
     type: "object", additionalProperties: false, required: ["act", "resource"],
     properties: {
       act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
+      target: { type: "string" },
       reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
       undo: { type: "string", pattern: CAPABILITY_ID.source }, when: { type: "string" },
     },
@@ -42,12 +45,38 @@ export function actConditionProblems(acts: readonly CapabilityAct[], input: Json
     ? [`acts.when "${when}" must name a declared input property`] : []);
 }
 
+function allowsOnlyStrings(schema: unknown): boolean {
+  if (!schema || typeof schema !== "object") return false;
+  const field = schema as JsonSchema;
+  const type = field.type;
+  if (field.nullable !== true && (type === "string" || (Array.isArray(type) && type.length === 1 && type[0] === "string"))) return true;
+  if (typeof field.const === "string") return true;
+  if (Array.isArray(field.enum) && field.enum.length > 0 && field.enum.every(value => typeof value === "string")) return true;
+  if (Array.isArray(field.allOf) && field.allOf.some(allowsOnlyStrings)) return true;
+  return [field.anyOf, field.oneOf].some(branches => Array.isArray(branches) && branches.length > 0 && branches.every(allowsOnlyStrings));
+}
+
+export function actTargetProblems(acts: readonly CapabilityAct[], input: JsonSchema): string[] {
+  const properties = (input?.properties ?? {}) as Record<string, unknown>;
+  return acts.flatMap(({ target }, index) => {
+    if (target === undefined) return [];
+    if (Object.hasOwn(properties, target) && allowsOnlyStrings(properties[target])) return [];
+    return [`acts[${index}].target "${target}" must name a declared string input property`];
+  });
+}
+
 export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
   return (acts ?? []).filter(({ when }) => {
     if (when === undefined) return true;
-    if (!Object.hasOwn(input, when)) return false;
-    const value = input[when];
-    return value !== false && value !== null && !(Array.isArray(value) && value.length === 0);
+    const value = Object.hasOwn(input, when) ? input[when] : undefined;
+    return value !== undefined && value !== false;
+  });
+}
+
+export function capabilityActTargets(acts: readonly CapabilityAct[], input: Readonly<Record<string, unknown>>): { act: string; resource: string; id?: string }[] {
+  return acts.map(({ act, resource, target }) => {
+    const id = target !== undefined && Object.hasOwn(input, target) ? input[target] : undefined;
+    return typeof id === "string" && id.length > 0 ? { act, resource, id } : { act, resource };
   });
 }
 

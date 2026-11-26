@@ -47,7 +47,7 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     recordGrantReceipt: async (on, id, operation, task) => void await on.query("UPDATE oauth_grant_items SET use_operation = $1, use_task = $2 WHERE id = $3 AND single_use = 1", [operation, task ?? null, id]),
     bindGrantReceipts: async (on, grant, operation, task) => void await on.query("UPDATE oauth_grant_items SET use_task = $1 WHERE grant_id = $2 AND use_operation = $3 AND use_task IS NULL", [task, grant, operation]),
     grantReceipts: async (on, grant, operation, task) => (await on.query<{ id: string }>("SELECT id FROM oauth_grant_items WHERE grant_id = $1 AND use_operation = $2 AND use_task IS NOT DISTINCT FROM $3 FOR SHARE", [grant, operation, task ?? null])).rows.map(row => row.id),
-    touchGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET used_at = $1, revoked_at = CASE WHEN single_use = 1 THEN $1 ELSE revoked_at END
+    touchGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET used_at = $1, revoked_at = CASE WHEN single_use = 1 THEN $1::bigint ELSE revoked_at END
     WHERE id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)`, [now, id])).rowCount === 1,
     narrowGrantItem: async (on, id, acts, expiresAt, confirm) => void await on.query(`UPDATE oauth_grant_items SET acts = $1, expires_at = $2, confirm = $3 WHERE id = $4 AND revoked_at IS NULL`, [JSON.stringify(acts), expiresAt ?? null, Number(confirm), id]),
     async putGrant(on, entry) {

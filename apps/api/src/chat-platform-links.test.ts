@@ -84,7 +84,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const emitted = (type: string) => ws.database.work.outbox.list({ workspace: "default", type, limit: 100 });
     const preview = (token: string, who: Headers) => ws.call("POST", routes.platformLinkRequest, { token }, who);
-    const confirm = (token: string, tag: string, who: Headers) => ws.call("POST", routes.platformLinkConfirm, { token }, { ...who, "if-match": tag });
+    const confirm = (token: string, tag: string, who: Headers) => ws.call("POST", routes.platformLinkConfirm, { token, selected: [{ index: 0, duration: "P30D" }] }, { ...who, "if-match": tag });
     function address(user: string) {
       const last = privateReplies.at(-1)!;
       assert.equal(last.method, "https://slack.com/api/chat.postEphemeral");
@@ -128,6 +128,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     try { assert.equal((await confirm(first, tag, ada)).status, 500); }
     finally { failed.mock.restore(); }
     assert.deepEqual(await store.links("default"), []);
+    assert.equal(await ws.database.apps.grantOf("default", "test-ada", id), undefined);
     const attempts = await Promise.all([confirm(first, tag, ada), confirm(first, tag, ada)]);
     assert.deepEqual(attempts.map(answer => answer.status).sort(), [204, 410]);
     assert.equal((await preview(first, ada)).status, 410);

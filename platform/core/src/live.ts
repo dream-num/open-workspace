@@ -1,7 +1,7 @@
 import { API } from "./api.ts";
 import type { JsonSchema } from "./capability.ts";
 import { errorCodes, type ErrorCode } from "./errors.ts";
-import { EVENT_TYPE, type EventEnvelope } from "./event.ts";
+import { EVENT_TYPE, EVENT_TYPE_FILTER, type EventEnvelope } from "./event.ts";
 
 /*
  * The live channel (K2; architecture.md, sections 16 and 24; docs/design/clients.md, section 2): one WebSocket per
@@ -41,7 +41,7 @@ export const LIVE_LIMITS = { types: 64, bytes: 16 * 1024 } as const;
  * A pattern of event types: a type such as `files.file.changed`, every type under a prefix such as `files.file.*` or
  * `files.*`, or `*` for every type the caller may read.
  */
-export const LIVE_TYPE_PATTERN = /^(\*|[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*\.\*|[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,})$/;
+export const LIVE_TYPE_PATTERN = EVENT_TYPE_FILTER;
 
 /** Client to server: start receiving events of these types; after a reconnection, from the event after `after`. */
 export interface LiveSubscribe { type: "subscribe"; types: string[]; after?: string }

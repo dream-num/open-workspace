@@ -93,8 +93,8 @@ export const administrationLeftOut = {
   automation: "Administration is not a step of flows: it is served over HTTP to Admin, and over MCP where an organization opens it (decision 0024).",
 } as const satisfies Partial<Record<Channel, string>>;
 
-/** Modules use dotted noun/verb IDs. The knowledge specification defines its two primary queries as knowledge.search and knowledge.answer. */
-export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** Modules use lowercase dotted names except for the two published knowledge queries and the AP8 chatPlatform capabilities. */
+export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|identity\.chatPlatform\.(?:list|installation\.(?:create|update|list|remove))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The name of a capability as an MCP tool. Some clients take only letters, digits, `_` and `-` in a tool's name. */
 export const toolName = (id: string) => id.replaceAll(".", "_");

@@ -15,6 +15,7 @@ const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mai
 
 const definition: CapabilityDefinition = {
   id: `${MODULE}.provider.point`, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: true, execution: "inline",
+  acts: [{ act: "edit", resource: "test.fixture" }],
   channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["write"] },
   description: "Points Mail at the tests' stand-in for Google and Microsoft: the addresses given, by setting key such as mail.google.tokenEndpoint, replace the deployment's until the server stops; none given puts them back; remoteHosts names hosts on this machine remote pictures may be fetched from. A fixture of the tests.",
   input: { type: "object", required: ["endpoints"], additionalProperties: false, properties: {

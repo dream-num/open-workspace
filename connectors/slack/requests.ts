@@ -1,0 +1,87 @@
+import type { PlatformAnswer, PlatformIdentified, PlatformFailure, PlatformSpeaker, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
+
+function post(method: string, body: object): PlatformRequest {
+  return { kind: "request", method: "POST", url: `https://slack.com/api/${method}`,
+    authorization: "bearer", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+}
+
+export const slackIdentify = () => post("auth.test", {});
+
+function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = []) {
+  const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
+  const fallback = [text];
+  for (const link of links) {
+    elements.push({ type: "text", text: "\n" }, { type: "link", text: link.text, url: link.url });
+    fallback.push(link.text);
+  }
+  return {
+    channel: target.conversation,
+    text: fallback.join("\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements }] }],
+    parse: "none", link_names: false,
+  };
+}
+
+export function slackPrivate(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
+  if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
+  if (speaker.platform !== "slack" || !speaker.user.trim()) return { kind: "unsupported", feature: "privateReplies" };
+  return post("chat.postEphemeral", { ...content(target, text), user: speaker.user, thread_ts: target.thread });
+}
+
+function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"]): PlatformRequest {
+  if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
+  const body = content(target, text, links);
+  return messageId === undefined
+    ? post("chat.postMessage", { ...body, thread_ts: target.thread, unfurl_links: false, unfurl_media: false })
+    : post("chat.update", { ...body, ts: messageId });
+}
+
+export function slackAnswer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
+  if (reply.files?.length) return { kind: "unsupported", feature: "files" };
+  if (reply.links?.some(link => URL.parse(link.url)?.protocol !== "https:")) return { kind: "unsupported", feature: "links" };
+  return message(reply, reply.text, messageId, reply.links);
+}
+
+export function slackState(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest {
+  return message(target, shown.text, messageId);
+}
+
+const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed"]> = {
+  ratelimited: "rate_limited",
+  rate_limited: "rate_limited",
+  user_not_in_channel: "not_in_conversation",
+  not_in_channel: "not_in_conversation",
+  channel_not_found: "not_in_conversation",
+  token_revoked: "revoked",
+  invalid_auth: "revoked",
+  account_inactive: "revoked",
+  not_authed: "revoked",
+  token_expired: "revoked",
+};
+
+function responseData({ status, body }: PlatformResponse): { data: Record<string, unknown> } | PlatformFailure {
+  if (status === 429) return { failed: "rate_limited" };
+  if (!(status >= 200 && status < 300)) return { failed: "unknown" };
+  let result: Record<string, unknown> | null;
+  try { result = JSON.parse(body); }
+  catch { return { failed: "unknown" }; }
+  if (result?.ok === true) return { data: result };
+  if (result?.ok === false && typeof result.error === "string" && Object.hasOwn(refusals, result.error)) {
+    return { failed: refusals[result.error] };
+  }
+  return { failed: "unknown" };
+}
+
+export function slackIdentified(response: PlatformResponse): PlatformIdentified {
+  const result = responseData(response);
+  if ("failed" in result) return result;
+  const { user_id, bot_id } = result.data;
+  return typeof bot_id === "string" && bot_id.trim() && typeof user_id === "string" && user_id.trim() ? { botUserId: user_id } : { failed: "unknown" };
+}
+
+export function slackSent(response: PlatformResponse): PlatformSent {
+  const result = responseData(response);
+  if ("failed" in result) return result;
+  const timestamp = result.data.ts ?? result.data.message_ts;
+  return typeof timestamp === "string" && /^\d+\.\d+$/.test(timestamp) ? { message: timestamp } : { failed: "unknown" };
+}

@@ -1,3 +1,4 @@
+import type { ActTargets, TaskReach } from "../agent-grants.ts";
 import type { ErrorGuidance } from "@open-workspace/core/errors";
 import type { Scope } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
@@ -33,7 +34,7 @@ export interface TaskRecord {
   leaseOwner?: string;
   /** Unique for the kind in the organization: asking again with it answers the task asked for first. */
   idempotencyKey?: string;
-  actor: Actor;
+  actor: Actor & { reach?: TaskReach; rootTask?: string; bindings?: ActTargets[] };
   /** The display context when the task was queued. Older tasks use the product defaults. */
   localization?: LocalizationContext;
   /** What the actor could do when they asked; the worker asks again whether they still belong before it runs. */

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
@@ -39,7 +40,7 @@ const MODULES = "files,drive,office,admin,organization,authorization,localizatio
 async function localServer(context: TestContext, database: Record<string, string>) {
   const data = mkdtempSync(join(tmpdir(), "workspace-copilot-time-"));
   const server = await compose(readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES }));
-  context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await server.close(); removeTestDirectory(data); });
   const capability = async (id: string, input: object = {}) => {
     const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
     return { status: response.statusCode, body: response.body.startsWith("{") || response.body.startsWith("[") ? response.json() : response.body };

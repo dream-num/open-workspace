@@ -85,20 +85,38 @@
 .ad-more { margin-top: 16px; }
 .ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* A delegated administrator has a single directory link. Keep it above group policy on a narrow screen. */
-@media (max-width: 600px) {
-  .ad-group-console .ad-body { flex-direction: column; }
-  .ad-group-console .ad-nav { width: auto; padding: 4px 16px; }
-  .ad-group-console .ad-nav-section { flex-direction: row; align-items: center; gap: 12px; }
-  .ad-group-console .ad-nav h2 { margin: 0; }
-  .ad-group-console .ad-nav a { border-radius: 20px; padding-inline: 16px; }
-  .ad-group-console .ad-main { padding: 16px 16px 32px; overflow-wrap: anywhere; }
-  .ad-group-console .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
-  .ad-group-console .ad-input { max-width: 100%; }
-  .ad-group-console .ad-actions { flex-wrap: wrap; }
-  .ad-group-console .ad-field { max-width: none; flex-basis: 100%; }
-  .ad-group-console .ad-audit-export { margin-left: 0; }
-  .ad-group-console .ad-table th, .ad-group-console .ad-table td { padding-inline: 12px; }
+/* The full-page task owns the space below its bar. */
+.ad-full-page { background: var(--ow-color-surface-container); }
+.ad-full-page main { flex: 1; min-height: 0; overflow: auto; }
+.ad-task-bar { display: flex; align-items: center; gap: 20px; padding: 12px 20px; font: 400 22px/28px var(--ow-font-family-display); }
+.ad-task-bar a { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ow-color-on-surface-variant); }
+.ad-drawer .app-dialog-backdrop { background: rgb(0 0 0 / .54); }
+.ad-drawer .phone-drawer { width: min(256px, calc(100vw - 48px)); height: 100dvh; border-radius: 0; }
+.ad-drawer .ad-nav { width: 100%; padding: 0; gap: 0; }
+.ad-drawer .ad-nav a, .ad-drawer summary { height: 48px; padding-inline: 24px; border-radius: 0; font: 500 14px/48px var(--ow-font-family-display); }
+.ad-drawer summary { cursor: pointer; }
+.ad-drawer .ad-nav details a { padding-inline-start: 48px; }
+:root[data-form-factor="mobile"] .ad-shell {
+  .ph-bar { flex: none; height: 56px; padding: 4px 8px; column-gap: 4px; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ph-bar-start { gap: 4px; }
+  .ph-bar-end { gap: 4px; padding: 0; }
+  .ph-search { position: relative; width: 42px; height: 46px; }
+  .ph-search button { margin: 0; }
+  .ph-search:not(:focus-within) input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+  .ph-search:focus-within { position: absolute; z-index: 1; inset-inline: 8px; width: auto; }
+  .ad-main { padding: 16px 16px 32px; background: #eee; overflow-wrap: anywhere; }
+  .ad-cards { grid-template-columns: minmax(0, 1fr); width: min(90vw, 100%); margin-inline: auto; }
+  .ad-card { border-radius: 12px; background: var(--ow-color-surface-tonal); }
+  .ad-card h2 { font: 400 22px/28px var(--ow-font-family-display); }
+  .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .ad-input { max-width: 100%; }
+  .ad-actions, .ad-filters { flex-wrap: wrap; }
+  .ad-field { max-width: none; flex-basis: 100%; }
+  .ad-audit-export { margin-left: 0; }
+  .ad-table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
+  .ad-table th, .ad-table td { padding-inline: 12px; }
+  .ad-task-bar { gap: 4px; padding: 4px 8px; }
+  .ad-task-bar a { width: 48px; height: 48px; }
 }
 /* Why can or cannot (EN3): each reason on a line of its own, its kind as a chip as in the reports' tables. */
 .ad-reasons { margin: 0; padding: 0; list-style: none; }

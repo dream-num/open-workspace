@@ -102,7 +102,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
   };
   const found: Capability[] = [];
   if (audit) found.push(capability<AuditQuery & { before?: string; limit?: number }>({
-    ...query, id: "admin.audit.list",
+    ...query, id: "admin.audit.list", acts: [{ act: "read", resource: "admin.audit" }],
     description: "The organization's audit log, newest first: every command run and every call refused, with who, through what, as part of which request and chain, and how it ended. Filter by a period, a person, a file, a kind of action, a capability or an outcome; `before` is the last record of the page before.",
     input: { type: "object", additionalProperties: false, properties: { ...auditQuery, before: { type: "string" }, limit } },
     output: { type: "array", items: auditSchema },
@@ -110,7 +110,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     administering(context);
     return audit.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100 });
   }), capability<AuditQuery & { format: "csv" | "json"; limit?: number }>({
-    ...query, id: "admin.audit.export", audited: true,
+    ...query, id: "admin.audit.export", acts: [{ act: "export", resource: "admin.audit" }], audited: true,
     description: "The organization's audit log as a file to keep: the records a period, a person, a file and a kind of action pick, newest first, as CSV or JSON, with the file's name and media type. At most `limit` records (10,000 unless fewer are asked for); `truncated` says when there were more. For the organization's administrators (ENT-015).",
     input: {
       type: "object", required: ["format"], additionalProperties: false,
@@ -147,7 +147,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
       : { name: `audit-${span}.csv`, mediaType: "text/csv", content: auditCsv(records), count: records.length, truncated };
   }));
   if (events) found.push(capability<{ type?: string; before?: string; limit?: number }>({
-    ...query, id: "admin.event.list",
+    ...query, id: "admin.event.list", acts: [{ act: "read", resource: "workspace.event" }],
     description: "The organization's events, newest first, as their subscribers receive them: what happened, to what, caused by whom, in which chain of work.",
     input: { type: "object", additionalProperties: false, properties: { type: { type: "string" }, before: { type: "string" }, limit } },
     output: { type: "array", items: eventSchema },
@@ -157,7 +157,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
   }));
   if (tasks) found.push(
     capability<{ queue?: string; states?: TaskState[]; before?: number; limit?: number }>({
-      ...query, id: "admin.task.list",
+      ...query, id: "admin.task.list", acts: [{ act: "read", resource: "workspace.task" }],
       description: "The organization's tasks, newest first, whoever asked for them: event deliveries, flow runs and the rest, each with where it stands.",
       input: { type: "object", additionalProperties: false, properties: { queue: { type: "string" }, states: { type: "array", items: { enum: [...taskStates] } }, before: { type: "number" }, limit } },
       output: { type: "array", items: taskSchema },
@@ -166,12 +166,12 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
       return tasks.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100 });
     }),
     capability<{ id: string }>({
-      ...command, id: "admin.task.cancel",
+      ...command, id: "admin.task.cancel", acts: [{ act: "cancel", resource: "workspace.task" }],
       description: "Stops one of the organization's tasks: at once while it waits, as soon as it can while it runs.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } }, output: taskSchema,
     }, async ({ id }, context) => { await theirs(context, id); return (await tasks.cancel(id))!; }),
     capability<{ id: string }>({
-      ...command, id: "admin.task.retry",
+      ...command, id: "admin.task.retry", acts: [{ act: "resume", resource: "workspace.task" }],
       description: "Puts a failed or cancelled task of the organization back in its queue, with its attempts counted afresh: an event's delivery is handed on again.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } }, output: taskSchema,
     }, async ({ id }, context) => {
@@ -180,7 +180,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
       return (await tasks.retry(id))!;
     }),
     capability<Record<string, never>>({
-      ...query, id: "admin.queue.list",
+      ...query, id: "admin.queue.list", acts: [{ act: "read", resource: "workspace.queue" }],
       description: "The deployment's queues: each with its limits, how many tasks it has in each state, how many run in this process, and whether it rests because the service behind it is out of reach. For the deployment's administrators.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: { type: "object", required: ["queue", "counts", "runningHere"], properties: { queue: { type: "object" }, counts: { type: "object" }, runningHere: { type: "integer" }, restingUntil: { type: "number" } } } },

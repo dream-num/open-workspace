@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { localizationContextSchema } from "@open-workspace/core/localization";
 import { localizationSettingKeys as keys } from "@open-workspace/core/localization-settings";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -110,7 +111,7 @@ async function localServer(context: TestContext, variables: Record<string, strin
   let service: WorkspaceServer | undefined;
   context.after(async () => {
     await service?.close();
-    rmSync(data, { recursive: true, force: true });
+    removeTestDirectory(data);
   });
   service = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_WORKER: "off", ...defaults, ...variables }), available);
   return service;
@@ -126,7 +127,7 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: concu
     start(_context, services) {
       tasks = services.get(TASKS);
       return { capabilities: [{
-        definition: { id: "probe.context.read", version: 1, module: "probe", kind: "query", description: "Reads the task context.",
+        definition: { acts: [{ act: "read", resource: "workspace.task" }], id: "probe.context.read", version: 1, module: "probe", kind: "query", description: "Reads the task context.",
           input: { type: "object" }, output: { type: "object", properties: {
             workspace: { type: "string" }, user: { type: "string" }, task: { type: "string" }, localization: localizationContextSchema,
           }, required: ["workspace", "user", "task", "localization"] },

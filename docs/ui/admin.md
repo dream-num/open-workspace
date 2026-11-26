@@ -249,6 +249,44 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Gemini app | A settings page that only governs gemini.google.com: Status; User access (everyone regardless of license, off); Apps (Workspace apps on, Classroom and other Google apps off); conversation history (on, kept 18 months) and management (temporary chats, deleting conversations); Sharing (conversations through Drive, Gems, skills); Avatar in Gemini. Generative AI holds Gemini app, Gemini Enterprise, Gemini in Workspace, Gemini Notebook and Gemini reports |
 | Billing | Subscriptions, Payment accounts, Buy or upgrade, User upgrade settings. Subscriptions: a dismissible promotion on light green, radius 16px, then a "Subscriptions" card with "Buy or upgrade" filled `#0b57d0` and a table: Name ↑ with the product mark, Status, Licenses ("2 assigned"), Payment plan, Payment due |
 
+**Connections for outside agents (AP6).** Compared the production page at 1440×900 in the light theme with the four Agent access management captures of 2026-11-26. Apps › Connections uses the 24px/32px heading, 14px lead, 586×56 search, 100×32 filter chips, and 56px table header from the row above. Each row ends with one Actions menu. It starts with Change audience and View details. MCP server rows then offer Refresh, Connections, Edit and Remove, in that order. A divider precedes the final Turn off or Turn on command for both kinds. The console keeps its shared product bar and navigation.
+
+| Screen | Workspace difference and reason |
+| --- | --- |
+| List | Kind, Address, Audience, Places, and State describe both MCP servers and outside agents. The workspace has no manager or list export. The heading action adds a connector. Search matches name or address, and the three filters narrow the list by kind, audience, and state. MCP tool and sign-in controls remain available in the same catalog. A held agent carries its reason beside the state. |
+| Details and review | The identity header uses a local initial. The agent's remote image is never requested. Each public-card field identifies the agent as its source. Skills are text, followed by the workspace's audience and places. Read again fetches the card. Allow approves the displayed version. A stale approval displays the current card and asks for another review. |
+| Change audience | A full-page form keeps the back arrow, identity, explained radio choices and trailing Cancel and Save. Access names everyone, selected people and groups, or nobody. Chat is a separate mention place. The workspace stores audience and places together. |
+| Add | Google's page has no A2A address entry. The existing Connections dialog offers Agent and MCP server. Agent asks for the address and goes straight to review. |
+
+**List and Actions menu**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Heading, lead, heading action | 400 24px/32px, 14px lead, 157×40 button, 20px radius | Measured (Agent access management row above) |
+| Search and filters | 586×56, radius 28px, `#e9eef6`; chips 100×32, radius 8px, 1px `#747775` | Measured (row above) |
+| Table | 56px headers, 500 14px/20px `#444746`; 52px body rows, 16px horizontal padding | Headers measured (row above); body rows reuse Manage shared drives |
+| Menu | 4px radius, 48px items; minimum width 160px to fit Change audience | Radius and rows measured under Admin roles; width read from the capture at 1440 wide, not from computed styles |
+
+**Details and review**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Identity | 828px column, 40px initial, 12px gap, 28px/36px name; status chip 12px with 1px × 6px padding, 4px radius | Read from the capture at 1440 wide, not from computed styles |
+| Fact cards | 12px radius, 1px border, 16px between cards, 16px × 24px header padding, 22px/28px titles; facts spaced 16px × 24px | Read from the capture at 1440 wide, not from computed styles. The same radius appears on the measured Home onboarding card |
+| Actions | 40px high, 20px radius | Measured (Agent access management row above and Add new user) |
+| Review banner | 12px outer gap, 12px × 16px padding, 8px radius, workspace error-container colors | Workspace review state. Spacing follows the capture at 1440 wide, not computed styles; Google has no corresponding held-card banner |
+
+**Change audience**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Form and identity | 808px column including 16px side padding, 24px top margin, 28px/36px title and 32px gap; 40px initial, 12px gap, 16px padding, 12px card radius | Read from the capture at 1440 wide, not from computed styles |
+| Header and controls | 22px/28px header, 40px back control, 40px Save with 20px radius | Measured under Add new user |
+| Options | 24px card padding, 20px radio, 12px gap, 14px/20px hint | Read from the capture at 1440 wide, not from computed styles |
+| Radio rows | Minimum 48px target, 14px/22px label | Measured under Editing a row |
+
+The browser scenarios run at 1440×900 and 390×844. The catalog table scrolls within its section. On a phone the details cards stack. Change audience uses the console’s full-page bar at both widths. Its back arrow returns to the list or details according to where Change audience was opened. The supplied Google captures of these pages are desktop references.
+
 ### Data, Chrome browser and Gemini reports
 
 | Part | Google |
@@ -329,6 +367,10 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 | Sections | Cards 351px wide at x 19.5, radius 12px, on `#f0f4f9`; the title 22px/28px; "View all" 500 14px/20px `#3367d6` in a target 40px high with radius 20px |
 | Main menu | A drawer 256×844, white, over a scrim of `rgb(0 0 0 / .54)`; rows 256×48 with 14px labels, the current page on a tinted row with a blue label; groups open with a caret at the left |
 
+The built console uses the workspace’s mobile form factor (compact width below 600px in automatic mode). It follows the measured 56px white header, 48px menu button at x 8, mark at x 60, 256px full-height drawer, 48px navigation rows, 54% black scrim and `#eeeeee` page background. Home section cards are 351px wide at 390px, with a 12px radius and 22px/28px titles. The search control is 42×46. Installed workspace panel buttons share the header with the launcher and account, so search moves left as panels are added. Choosing a link, pressing Escape or tapping the scrim closes the drawer. The shared modal holds keyboard focus inside and returns it to the menu button on dismissal.
+
+The Connections list and details use a single column with 16px content insets, and wide tables scroll inside their section. The full-page task has a 56px bar and 48px back target on a phone. These compact layouts follow the [design standard for phones](../decisions/0062-phone-layouts-follow-the-design-standard.md). Google’s list, details and access task were measured at desktop width only.
+
 ## Protected files (EN2)
 
 Security › Protected files ([AdminProtected.tsx](../../modules/drive/client/AdminProtected.tsx)) holds what the console splits between Context-Aware Access (access levels assigned to apps) and Devices › Endpoints (approving a device): a form that protects a shared drive, folder or spreadsheet with who approves browsers, the hours after which WebAuthn is asked again (16), the days an approval lasts (90) and whether each export asks again (on); a table "Protected places" with Remove protection; and a table "Browsers" with the person, the browser (its name and system, whether its key is in hardware, when it asked), its approvals for the places the viewer approves for, and Approve, Decline and Revoke. An administrator's Revoke ends the browser; a shared drive manager's ends only her Drive's approvals (EAT-12). The page uses the console's existing fields, switches, buttons and tables (`ad-input`, `ad-switch`, `ad-button`, `ad-table`) recorded above: no new measures.
@@ -347,3 +389,9 @@ Apps › Workspace mail and Directory › Notices were built on 2026-11-25, by t
 | Guide | The help's steps, after verifying the domain: SPF, then DKIM, then DMARC starting with `p=none` | Six numbered steps: verify the domain (a link to Account › Domains), choose how mail leaves, SPF, DKIM, DMARC, a test message; then "DNS records" with the values the route knows, and where the others come from |
 | Settings | Cards per setting | The module's settings drawn by the console under the page: the route, the sender's address and name, the relay's host, port, security, user and password |
 | Notices | No page sends a notice to people; the nearest are Gmail's compliance footers and the alert center | Directory › Notices (`notifications.notices`, `modules/admin/client/notices.tsx`): To (everyone, a group, one person), Title, Notice, Show it (In notifications, On phones, By mail), Urgent, Send notice; then "Notices sent" with To, Show it, Sent by, Sent and the status, "Sent to N people" |
+
+## Chat platforms (AGP-091)
+
+Admin › Apps › Chat platforms has no corresponding Google screen. The reference is the workspace Admin console and the Connections catalog and detail for outside agents on [AP6](https://github.com/dream-num/open-workspace/issues/454). A platform card pairs every feature with its support status. An installation row links to its detail. The first card below the installation title shows its status, bot identity and refresh button. The app name, generated manifest, events address and credential inputs follow. Reopening the detail shows the same app name, manifest and address. The list and detail show “Waiting for the secrets” while pending, “Waiting for the platform's first request” when active before the first verified callback, “Receiving” afterwards, and “Off” when disabled. A revoked token adds the localized revocation time. The detail offers “Turn off” or “Turn on”. Removing an installation uses the console's confirmation dialog.
+
+The page uses the Admin table's 12px/16px headers, 14px body text and 1px border, its 24px/32px page title, and its 36px buttons. The installation detail uses the Connections detail's 828px maximum width, with 16px above the status card and an 8px gap between its heading and state line. At 1440×900 the entire line must fit in the viewport when the Admin pane is at the top, both while waiting for secrets and while waiting for the first request. The [setup scenario](../../tests/chat-platforms.spec.ts) also checks that both states appear at 390×844. At 390px the page has 16px side padding, copy actions stack below their text, and the installation table can scroll within its section. The measurements for comparison are in [Shell](#shell), [A service's settings](#a-services-settings) and [The Admin console on a phone](#the-admin-console-on-a-phone).

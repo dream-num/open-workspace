@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CapabilityDefinition, CatalogEntry } from "@open-workspace/core/capability";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
@@ -47,16 +47,17 @@ const profile: ProfileInEffect = {
 
 type Effect = CapabilityDefinition["effect"];
 const tools: Record<string, Effect> = {
-  "calendar.event.create": "write", "calendar.event.delete": "destructive", "todos.todo.create": "write", "todos.todo.delete": "destructive",
+  "calendar.event.create": "write", "calendar.event.delete": "destructive", "todos.item.create": "write", "todos.item.delete": "destructive",
   "chat.message.send": "write", "reports.report.send": "write", "drive.file.read": "none",
 };
 const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
+  acts: [{ act: effect === "none" ? "read" : "edit", resource: "test.fixture" }],
   id, version: 1, module: id.split(".")[0], kind: effect === "none" ? "query" : "command", description: `${id.split(".").slice(1).join(" ")}. A stand-in of the tests.`,
   input: { type: "object", properties: {} }, output: { type: "object", properties: {} }, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: effect === "none" ? ["read"] : ["write"] },
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = TUESDAY_10;
@@ -65,21 +66,29 @@ async function world(options: Options = {}) {
   const configRepository = memoryConfig();
   const configuration = createConfiguration({ definitions: [...policySettings, ...workSettings], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const definitions = Object.entries(tools).map(([id, effect]) => definitionOf(id, effect));
+  for (const [resource, noun, key] of [["calendar.event", "calendar.event", "event"], ["todos.todo", "todos.item", "item"]]) {
+    const create = definitions.find(entry => entry.id === noun + ".create")!;
+    const remove = definitions.find(entry => entry.id === noun + ".delete")!;
+    create.acts = [{ act: "create", resource, undo: remove.id }];
+    remove.input = { type: "object", properties: { [key]: { type: "string" } }, required: [key] };
+  }
+  definitions.push(...options.definitions ?? []);
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
   const holds = new Map<string, Promise<void>>();
-  const registry = {
-    definitions: () => definitions,
-    catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
-    async execute(id: string, input: unknown, context: ExecutionContext) {
+  const policy = createPolicy(configuration, (capability) => tools[capability]);
+  const registry = createRegistry();
+  registry.registerAgentPolicy(policy);
+  registry.register(definitions.map(definition => ({
+    definition,
+    async run(input, context) {
+      const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
       await holds.get(id);
-      return { id: `${id}:${executed.length}` };
+      return { id: id + ":" + executed.length };
     },
-    register() {},
-  } as unknown as CapabilityRegistry;
-  const policy = createPolicy(configuration, (capability) => tools[capability]);
+  })));
 
   // The model: counts each call by its use; out of reach while `down`.
   const calls: string[] = [];
@@ -132,11 +141,11 @@ async function world(options: Options = {}) {
   const taskStore = memoryTasks();
   const tasks = createTasks({ repository: taskStore, now });
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, notifications, now });
+  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, now });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
-    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, policy, work, now,
+    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, now,
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);
@@ -281,20 +290,23 @@ test("a routine that loses access says so once with a button, is paused after fi
 test("what the agent may not do directly waits as a proposal its person accepts or declines; an agent never answers it (WAT-12, WSA-012, WSA-066)", async () => {
   const world_ = await world({ triage: false });
   // Under For me, speaking for Ada in Chat is proposed; her own to-do is done.
-  world_.script = () => [{ capability: "chat.message.send", input: { space: "team", text: "The deck is ready." } }, { capability: "todos.todo.create", input: { title: "Send the deck" } }];
+  world_.script = () => [{ capability: "chat.message.send", input: { space: "team", text: "The deck is ready." } }, { capability: "todos.item.create", input: { title: "Send the deck" } }];
   await world_.handTask("Tell the team the deck is ready.");
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
-  assert.deepEqual(world_.executed.map((call) => [call.id, call.agent]), [["todos.todo.create", world_.agent.id]], "only what affects Ada alone was done, by her agent");
+  assert.deepEqual(world_.executed.map((call) => [call.id, call.agent]), [["todos.item.create", world_.agent.id]], "only what affects Ada alone was done, by her agent");
   const [proposal] = await world_.work.proposals(ada, {});
   assert.deepEqual([proposal.capability, proposal.state, proposal.to, proposal.rule?.key], ["chat.message.send", "waiting", ["team"], "copilot.agentAutonomy"]);
   assert.ok(world_.told.some((request) => request.key === `copilot.proposal:${proposal.id}`), "its person is told");
   const activity = await world_.work.activities(ada, {});
-  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, entry.undo.available]).sort(), [["chat.message.send", "proposed", false], ["todos.todo.create", "done", true]]);
+  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, entry.undo.available]).sort(), [["chat.message.send", "proposed", false], ["todos.item.create", "done", true]]);
 
   // The agent cannot accept its own proposal; its person can, and the act runs as her agent.
   const asAgent = { ...ada, actor: { ...ada.actor, agent: { id: world_.agent.id, name: "Mochi · Ada's agent" } } };
   await assert.rejects(world_.work.accept(asAgent, proposal.id), /Only the agent's person/);
   await assert.rejects(world_.work.accept({ ...ada, actor: { id: "bob", name: "Bob", kind: "person" } }, proposal.id), /no such proposal/);
+  await assert.rejects(world_.work.accept({ ...ada, delegation: { client: "assistant", name: "Assistant", grant: "g1" } }, proposal.id),
+    (error: WorkspaceError) => error.code === "forbidden" && (error.toBody().detail as { resolution: string }).resolution === "approve_yourself");
+  assert.deepEqual((await world_.work.proposals(ada, { state: "waiting" })).map(entry => entry.id), [proposal.id]);
   const accepted = await world_.work.accept(ada, proposal.id, { space: "team", text: "The deck is ready, see Drive." });
   assert.deepEqual([accepted.proposal.state, accepted.proposal.answeredBy], ["accepted", "ada"]);
   assert.deepEqual(world_.executed.at(-1), { id: "chat.message.send", input: { space: "team", text: "The deck is ready, see Drive." }, actor: "ada", agent: world_.agent.id });
@@ -319,11 +331,11 @@ test("its person undoes a calendar block and a to-do the agent made; both are go
   const world_ = await world({ triage: false });
   // With For me and others, a block in Ada's calendar is done directly.
   await world_.choose("copilot.agentAutonomy", "forMeAndOthers");
-  world_.script = () => [{ capability: "calendar.event.create", input: { title: "Focus", time: {} } }, { capability: "todos.todo.create", input: { title: "Read the brief" } }];
+  world_.script = () => [{ capability: "calendar.event.create", input: { title: "Focus", time: {} } }, { capability: "todos.item.create", input: { title: "Read the brief" } }];
   await world_.handTask("Plan time for the brief.");
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
   const made = (await world_.work.activities(ada, {})).filter((entry) => entry.outcome === "done");
-  assert.deepEqual(made.map((entry) => entry.capability).sort(), ["calendar.event.create", "todos.todo.create"]);
+  assert.deepEqual(made.map((entry) => entry.capability).sort(), ["calendar.event.create", "todos.item.create"]);
   assert.equal((await world_.work.status(ada)).outputs.length, 2, "both are outputs, opened where they live");
   await assert.rejects(world_.work.undo({ ...ada, actor: { id: "bob", name: "Bob", kind: "person" } }, made[0].id), /no such act/);
   for (const entry of made) {
@@ -331,12 +343,32 @@ test("its person undoes a calendar block and a to-do the agent made; both are go
     assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
   }
   const inverses = world_.executed.slice(-2);
-  assert.deepEqual(inverses.map((call) => [call.id, call.agent]).sort(), [["calendar.event.delete", undefined], ["todos.todo.delete", undefined]], "undone as Ada herself");
+  assert.deepEqual(inverses.map((call) => [call.id, call.agent]).sort(), [["calendar.event.delete", undefined], ["todos.item.delete", undefined]], "undone as Ada herself");
   assert.deepEqual(inverses.map((call) => call.input).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-    [{ event: "calendar.event.create:1" }, { id: "todos.todo.create:2" }]);
+    [{ event: "calendar.event.create:1" }, { item: "todos.item.create:2" }]);
   await assert.rejects(world_.work.undo(ada, made[0].id), /undone already/);
   assert.equal((await world_.work.status(ada)).outputs.length, 0);
   assert.equal(world_.published.filter((event) => event.type === "copilot.activity.undone").length, 2);
+});
+
+test("undo of a copy uses the declared command on the copy and requires its returned id", async () => {
+  const copy = definitionOf("drive.file.copy", "write");
+  const remove = definitionOf("drive.file.trash", "write");
+  copy.input = { type: "object", properties: { id: { type: "string" }, duplicate: { type: "boolean" } } };
+  copy.acts = [{ act: "copy", resource: "drive.file", undo: remove.id }];
+  remove.input = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+  const { work } = await world({ definitions: [copy, remove] });
+  const entry = { capability: copy.id, effect: copy.effect, outcome: "done", source: { kind: "person" }, input: { id: "original" } } as const;
+  assert.equal((await work.record(ada, entry))?.undo.available, false);
+  const copied = await work.record(ada, { ...entry, output: { id: "copy" } });
+  assert.deepEqual(copied?.inverse, { capability: remove.id, input: { id: "copy" } });
+  copy.acts = [
+    { act: "read", resource: "drive.file" },
+    { act: "copy", resource: "drive.file", when: "duplicate", undo: remove.id },
+  ];
+  const conditional = await work.record(ada, { ...entry, input: { ...entry.input, duplicate: true }, output: { id: "copy" } });
+  assert.deepEqual(conditional?.inverse, { capability: remove.id, input: { id: "copy" } });
+  assert.equal((await work.record(ada, { ...entry, output: { id: "copy" } }))?.undo.available, false);
 });
 
 test("a stop ends the agent's run within five seconds and nothing more is sent; it holds until resumed (WAT-10, WSA-032)", async () => {
@@ -374,8 +406,8 @@ test("a stop ends the agent's run within five seconds and nothing more is sent; 
 test("the conversation and the background run at once, and neither holds the other (WAT-02, WSA-003)", async () => {
   const world_ = await world({ triage: false });
   let release = () => {};
-  world_.holds.set("todos.todo.create", new Promise<void>((resolve) => { release = resolve; }));
-  world_.script = (task) => task.use === "copilot.autonomous" ? [{ capability: "todos.todo.create", input: { title: "Draft the brief" } }] : [{ capability: "calendar.event.create", input: { title: "Moved", time: {} } }];
+  world_.holds.set("todos.item.create", new Promise<void>((resolve) => { release = resolve; }));
+  world_.script = (task) => task.use === "copilot.autonomous" ? [{ capability: "todos.item.create", input: { title: "Draft the brief" } }] : [{ capability: "calendar.event.create", input: { title: "Moved", time: {} } }];
   await world_.choose("copilot.agentAutonomy", "forMeAndOthers");
   await world_.handTask("Prepare the Acme brief.");
   const background = world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
@@ -388,7 +420,7 @@ test("the conversation and the background run at once, and neither holds the oth
   assert.equal((await world_.runs.read(asked.id, ada)).state, "done");
   release();
   await background;
-  assert.deepEqual(world_.executed.map((call) => call.id).sort(), ["calendar.event.create", "todos.todo.create"]);
+  assert.deepEqual(world_.executed.map((call) => call.id).sort(), ["calendar.event.create", "todos.item.create"]);
   assert.deepEqual((await world_.runs.read(current.run, ada)).state, "done", "the background run is the person's to read");
   assert.deepEqual((await world_.runs.sessions(ada, 10)).length, 1, "the agent's own work is not among the conversations");
 });

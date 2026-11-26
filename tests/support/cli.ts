@@ -13,7 +13,7 @@ export function installCli(home: string) {
   symlinkSync(resolve("apps/cli/node_modules"), join(source, "node_modules"), "junction");
   const installation = join(home, "installation");
   mkdirSync(installation);
-  execSync("npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
+  execSync("npm install --prefix . --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
   accessSync(join(installation, "node_modules/.bin", process.platform === "win32" ? "open-workspace.cmd" : "open-workspace"), constants.F_OK);
 }
 

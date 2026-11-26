@@ -47,6 +47,7 @@ const tools: Record<string, Effect> = {
   "automation.flow.run": "write", "automation.flow.create": "write", "automation.decision.answer": "write",
 };
 const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
+  acts: [{ act: effect === "none" ? "read" : "edit", resource: "test.fixture" }],
   id, version: 1, module: id.split(".")[0], kind: effect === "none" ? "query" : "command", description: `${id.split(".").slice(1).join(" ")}. A stand-in of the tests.`,
   input: { type: "object", properties: {} }, output: { type: "object", properties: {} }, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: effect === "none" ? ["read"] : ["write"] },
   effect, execution: "inline", idempotent: false, openWorld: false,
@@ -62,7 +63,9 @@ async function world() {
   const executed: { id: string; input: Record<string, unknown>; agent?: string; actor: string }[] = [];
   /** What a stand-in message reads, by its id. */
   const messages = new Map<string, string>();
+  const policy = createPolicy(configuration, (capability) => tools[capability]);
   const registry = {
+    agentDecision: policy.decide,
     definitions: () => definitions,
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
@@ -73,7 +76,6 @@ async function world() {
     },
     register() {},
   } as unknown as CapabilityRegistry;
-  const policy = createPolicy(configuration, (capability) => tools[capability]);
   const calls: string[] = [];
   const models = {
     async generate(input: GenerateInput) { calls.push(input.use); return { text: "Done.", toolCalls: [], finish: "stop" as const, usage: {} }; },
@@ -106,11 +108,11 @@ async function world() {
   const events = { subscribe() {}, async publish() {}, listen() { return () => {}; } } as unknown as Events;
   const tasks = createTasks({ repository: memoryTasks(), now });
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, now });
+  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, now });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
-    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, policy, work, now,
+    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, now,
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);

@@ -6,6 +6,8 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 `@open-workspace/database`: `schema/` with each module's steps for both databases and what both read back; `sqlite/` and `postgres/`, each with `database.ts` (open, migrate, transaction), one file per module and `collaboration.ts` with the Univer Server SDK's adapters; `open.ts`, which opens the one a deployment chose; `testing/`, with a PostgreSQL for tests and the rules for transactions both keep; `tools/move.ts`, which copies an installation.
 
+The grant item stores its private consumption receipt. Migration 245 records the operation and binds it once to a task. Migration 246 stores the acts used and lets descendants present the receipt under that root. Revoking the item clears the receipt in the same update.
+
 ## Contracts
 
 ```ts
@@ -54,7 +56,26 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 - **The lowest PostgreSQL is 15.** The SDK's adapters need 13; 13 and 14 are past the PostgreSQL project's support. CI runs the tests and the end-to-end suite on 15, and the tests on a developer's machine start 18.
 - **The SDK's tables are not copied by the moving command.** Today they hold the records of Office conversions, which are made again. Collaborative documents (W8) would need the SDK's own export; until then a source that holds any stops the move with that reason.
 
+## Chat platform installations and links (AP8)
+
+Migration 240 gives each platform and external installation id one address. A delivery's primary key combines the local installation id and the platform delivery id. One conflict-checked insert claims it. The outbox joins that transaction. Removing an installation cascades to its deliveries.
+
+Migration 241 stores the installation's app name, first verified request time, revocation reason and revocation time. It stores one link per organization, platform, speaker team and speaker user. An active link cannot be reassigned. Revocation permits a later confirmation to create a new link. The address table stores a SHA-256 token digest with its organization, speaker and expiry. The existing account recovery links identify a workspace user or email and cannot bind an outside speaker. Preview reads the address. Confirmation takes it conditionally and creates the link inside the same identity transaction. Both tables move with the installation.
+
 ## Open
+
+- On Windows with Node 24.14.1 and `libsql` 0.5.29, preparing even one statement keeps the database file locked after `close()`. With WAL enabled, the `-wal` and `-shm` files are held too. The four Univer 1.6.0 SQLite adapters (core, history, comments and files) each also keep their own file locked after `await adapter.dispose()`, even when opened and disposed in isolation. A closed server can therefore leave both `workspace.sqlite` and `collaboration.sqlite` held until the process exits. Tests close the resources they own and defer removal of a locked directory on Windows. Run these eight lines with Node on Windows to reproduce the driver lock. Omitting the `prepare` call makes the unlink succeed.
+
+  ```js
+  const Database = require("libsql");
+  const { mkdtempSync, unlinkSync } = require("node:fs");
+  const { join } = require("node:path");
+  const file = join(mkdtempSync(join(require("node:os").tmpdir(), "libsql-")), "db.sqlite");
+  const db = new Database(file);
+  db.prepare("SELECT 1");
+  db.close();
+  unlinkSync(file);
+  ```
 
 - Locks finer than an organization in Chat, per conversation, if the load test of CAT-27 on its reference deployment asks for them: the order of an organization's messages (`chat_counters`) and the reads by message id or event name no conversation, so Chat's own transactions would have to name their conversation, a change to its module. Other stores keep turns by store: each keeps rules across its rows that would have to be checked one by one before it names parts.
 - Drive's reads of Chat keep the exception, settled by the owner on 2026-11-26: Drive's transactions, whose access checks read Chat's members through the conversations they ask about, take Chat's part where they reach it, not when they begin. No cycle can form while Chat's own transactions take no lock of Drive's store, and naming Chat's organization would tie Drive to Chat. A test is to guard this: it fails when a Chat transaction takes a lock of Drive's store, which would oblige Drive to name its organization at the start too.

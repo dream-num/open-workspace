@@ -165,6 +165,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
   return [
     defined<{ id: string }>({
       ...base, id: ids.get, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "drive.file", target: "id" }],
       description: "Reads a document's own locale: the language its content is written in, the locale and time zone its calculation follows, and a workbook's date system (1900 or 1904). These are the document's, the same for every reader whatever their language or zone; they are fixed from the owner's settings the first time anyone reads them. engine lists what the installed editors do not apply yet, with the reason. A document made by an import also says how the file was read.",
       input: { type: "object", required: ["id"], properties: { id: fileId } },
       output: settingsSchema,
@@ -172,6 +173,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
 
     defined<DocumentLocaleUpdate>({
       ...base, id: ids.update, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "drive.file", target: "id" }],
       description: "Changes a document's own locale: contentLanguage (what its text is written in) and calculationLocale (what its formulas and date parsing follow). Give expectedVersion, the version read with office.document.locale.get; a change since then is refused as a conflict. Nothing in the document is rewritten: values, formulas and formats stay as they are. The calculation time zone is kept from the start and cannot be changed until the engine applies it. Needs edit access. Answers with the settings.",
       input: { type: "object", required: ["id", "expectedVersion"], properties: {
         id: fileId, expectedVersion: { type: "integer", minimum: 1, description: "The version the change is made to." },
@@ -183,6 +185,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
 
     defined<Partial<CsvChoices> & { text?: string; data?: string }>({
       ...base, id: ids.preview, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      acts: [{ act: "preview", resource: "office.input" }],
       description: "Previews how a CSV or TSV file would be imported, without importing it: the encoding, delimiter, quote, decimal and thousands separators, date order, leading-zero policy and header it would read with, each given, found in the file or taken from your format region, and why; each column's type and why; the first rows as they would become; and the questions the file leaves open, such as whether 01/02/2026 is day or month first. Give the file as text or as base64 data, and any choices already made.",
       input: { type: "object", properties: { ...sourceSchema, ...choicesSchema } },
       output: previewSchema,
@@ -190,6 +193,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
 
     defined<Partial<CsvChoices> & { text?: string; data?: string; name: string; folder?: string | null }>({
       ...base, id: ids.import, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "import", resource: "drive.file", undo: "drive.file.trash" }],
       description: "Makes a spreadsheet from a CSV or TSV file, read as office.sheet.import.preview shows. Refused while the preview has questions: answer them with the choices they name, such as dateOrder or decimalSeparator; a date is never guessed. Each column keeps one type: text stays text (codes with leading zeros included, and text that looks like a formula), numbers are numbers, dates are dates of the 1900 date system shown as year-month-day, amounts keep their number, currency code and decimals. The choices, where each came from, and the columns are kept on the new spreadsheet's locale settings. Answers with the new file and that record.",
       input: { type: "object", required: ["name"], properties: {
         ...sourceSchema, ...choicesSchema,
@@ -231,6 +235,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
 
     defined<{ id: string }>({
       ...base, id: ids.exportGet, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "office.export" }],
       description: "Reads what an export was made with, from the file it made: the document and its content revision, the format, the language, format region and time zone of whoever asked, the document's own content language, calculation locale and zone and date system, the converter and its version, the fonts, who asked and when. Fixed when the export first ran, so a retried export makes the same file. Needs read access to the exported file.",
       input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file an export made, as office.document.export answered." } } },
       output: { type: "object", required: ["source", "format", "revision", "uiLocale", "formatLocale", "timeZone", "converter", "fonts", "exportedBy", "askedAt"], properties: {

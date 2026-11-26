@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,9 @@ import { postgresRtc } from "../postgres/rtc.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteRtc } from "../sqlite/rtc.ts";
+import { removeTestDirectory } from "./directory.ts";
 import { startTestPostgres } from "./postgres.ts";
+import { openTestDatabase } from "./sqlite.ts";
 
 const call: CallRecord = {
   id: "call", workspace: "default", originType: "meet.meeting", originId: "meeting", mode: "group", state: "ringing",
@@ -31,14 +33,8 @@ const endpoint = (id: string): EndpointRecord => ({
 
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`${backend}: invitation expiry, tenant boundaries and the single publishing seat survive transactions`, async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), "r2-rtc-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
     const store = await (async () => {
-      if (backend === "sqlite") {
-        const db = openDatabase(dir, workspaceMigrations);
-        t.after(() => db.close());
-        return sqliteRtc(db);
-      }
+      if (backend === "sqlite") return sqliteRtc(openTestDatabase("r2-rtc-"));
       const pg = await startTestPostgres();
       const db = await openPostgres(await pg.database(), workspaceMigrations);
       t.after(async () => { await db.close(); await pg.stop(); });
@@ -96,7 +92,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     };
     if (backend === "sqlite") {
       const dir = await mkdtemp(join(tmpdir(), "r2-rtc-upgrade-"));
-      t.after(() => rm(dir, { recursive: true, force: true }));
+      t.after(() => removeTestDirectory(dir));
       const old = openDatabase(dir, before);
       try { await seed(sqliteRtc(old)); } finally { old.close(); }
       const current = openDatabase(dir, workspaceMigrations);
@@ -116,14 +112,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
 // R3: a call's binding and its media objects, the same on both databases (RTC-015, RTC-018, RTC-019, RTC-024).
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`${backend}: a call's media binding and objects keep their epoch, their owner and one object per operation`, async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), "r3-rtc-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
     const store = await (async () => {
-      if (backend === "sqlite") {
-        const db = openDatabase(dir, workspaceMigrations);
-        t.after(() => db.close());
-        return sqliteRtc(db);
-      }
+      if (backend === "sqlite") return sqliteRtc(openTestDatabase("r3-rtc-"));
       const pg = await startTestPostgres();
       const db = await openPostgres(await pg.database(), workspaceMigrations);
       t.after(async () => { await db.close(); await pg.stop(); });

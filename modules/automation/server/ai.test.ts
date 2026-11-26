@@ -58,6 +58,10 @@ test("an AI step is a step of flows alone, answers and changes nothing, and name
     assert.deepEqual(Object.keys(definition.leftOut ?? {}).sort(), ["cli", "http", "mcp"], definition.id);
     const makes = definition.id === aiSteps.document.id || definition.id === aiSteps.research.id;
     assert.deepEqual([definition.kind, definition.effect], makes ? ["command", "write"] : ["query", "none"], definition.id);
+    assert.deepEqual(definition.acts, [
+      { act: makes ? "create" : "read", resource: makes ? "drive.file" : "models.use", reaches: ["outside"] },
+      { act: "spend", resource: "models.use" },
+    ], definition.id);
     assert.ok(capability.availability, definition.id);
   }
   assert.deepEqual(ai.capabilities.map((capability) => capability.definition.id).sort(), Object.values(aiSteps).map((step) => step.id).sort());

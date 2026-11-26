@@ -69,8 +69,22 @@ Needs: W5, WA1 of `modules/identity`.
 
 Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `apps/api/src/workspace-agent.test.ts`).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Resolve folder and shared-drive coverage against live placement (AGP-022).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The bindings in `server/service.ts` identify the resources checked inline by Drive, Office and Organization. The registry can then use the existing access decision and the live folder coverage check.
+
+The [containment table](../../platform/server-core/DESIGN.md#grant-containment) records which kinds inherit grants from containers.
+
+- [x] Check access to named Drive parents and to files named by Drive and Office acts before checking app grants.
+- [x] Use current parents for container grants and the module's own access checks for flat resources.
+- [x] Check explicit Calendar attendees against named or organization audiences. AP3 owns the remaining act-specific recipient checks.

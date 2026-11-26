@@ -88,7 +88,7 @@ test.describe("a workspace of one's own", () => {
     const selectedAddress = await address.textContent();
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: "Copy VS Code · .vscode/mcp.json" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await example.innerText());
+    expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")).toBe(await example.innerText());
     const vscode = JSON.parse(await example.innerText());
     expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
     await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);

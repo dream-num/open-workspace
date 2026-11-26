@@ -8,7 +8,7 @@ import { Picture, type Capability, type CapabilityRegistry } from "@open-workspa
 export const RESULT_LIMIT = 100_000;
 const lifetime = 5 * 60_000;
 const digest = (text: string) => createHash("sha256").update(text).digest("base64url");
-const ownerOf = (c: ExecutionContext) => JSON.stringify([c.workspace, c.actor.kind, c.actor.id, c.delegation?.client, c.delegation?.grant]);
+const ownerOf = (c: ExecutionContext) => JSON.stringify([c.workspace, c.actor.kind, c.actor.id, c.delegation?.client, c.delegation?.grant, ...(c.delegation?.task ? [c.delegation.task] : [])]);
 export const textOf = (output: unknown) => typeof output === "string" ? output : JSON.stringify(output) ?? "null";
 export const continuation = (cursor: string, length: number) =>
   `This answer was cut to fit. Call workspace_result_continue with cursor "${cursor}" for the next part of ${length} characters.`;
@@ -86,6 +86,7 @@ export function createResultStore(store: IdempotencyRepository = memoryIdempoten
 export function resultCapabilities(registry: () => CapabilityRegistry, results: ReturnType<typeof createResultStore>): Capability[] {
   const definition: CapabilityDefinition = {
     id: "workspace.result.continue", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false,
+    acts: [{ act: "read", resource: "workspace.result" }],
     execution: "inline", channels: ["mcp"], requires: { scopes: ["read"] }, toolsets: ["core"],
     leftOut: {
       http: "Over HTTP an answer comes whole; only MCP cuts answers to fit an agent's context.",

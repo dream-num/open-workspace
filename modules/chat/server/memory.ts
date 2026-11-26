@@ -52,7 +52,7 @@ export function memoryChat(): ChatRepository {
     const readOf = (workspace: string, user: string, conversation: string, thread: string) => t().reads.get(key(workspace, conversation, user, thread))?.position ?? 0;
     const mentionsOf = (message: StoredMessage, user: string) => message.mentions.includes(user) || message.everyone;
     const unreadFor = (message: StoredMessage, user: string, read: number) =>
-      message.position > read && message.sender !== user && !message.removedAt && !message.notice;
+      message.position > read && (message.app !== undefined || message.sender !== user) && !message.removedAt && !message.notice;
     const repository: ChatRepository = {
       atomically: async (_organization, change) => change(repository),
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
@@ -137,7 +137,7 @@ export function memoryChat(): ChatRepository {
             .sort((left, right) => right.position - left.position);
           if (!replies.length) return [];
           const repliers: string[] = [];
-          for (const reply of replies) if (!repliers.includes(reply.sender) && repliers.length < 3) repliers.push(reply.sender);
+          for (const reply of replies) if (!reply.app && !repliers.includes(reply.sender) && repliers.length < 3) repliers.push(reply.sender);
           return [{ root, replies: replies.length, lastAt: replies[0].sentAt, lastPosition: replies[0].position, repliers }];
         });
       },
@@ -179,7 +179,7 @@ export function memoryChat(): ChatRepository {
       async mentioning(workspace, user, { before, limit }) {
         return copy(messagesOf(workspace).filter((entry) => {
           const member = activeMember(workspace, entry.conversation, user);
-          return member && mentionsOf(entry, user) && entry.sender !== user && !entry.removedAt && entry.position >= member.firstPosition && (before === undefined || entry.position < before);
+          return member && mentionsOf(entry, user) && (entry.app !== undefined || entry.sender !== user) && !entry.removedAt && entry.position >= member.firstPosition && (before === undefined || entry.position < before);
         }).sort((left, right) => right.position - left.position).slice(0, limit));
       },
       async withFiles(workspace, conversation, { before, from, limit }) {

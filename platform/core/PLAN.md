@@ -38,6 +38,20 @@ Calls, scoped grants, artifact resources and their state machines are available 
 
 The public `@open-workspace/core/voice` entry defines session requests, the `open-workspace.voice.v1` WebSocket subprotocol and whole-recording requests. It also contains the segment-joining and cursor-insertion rules for Latin and CJK text. Protocol tests live beside the source. See the [voice design](../../docs/design/voice-input.md) for the frame sequence and [V1](https://github.com/dream-num/open-workspace/issues/36) for qualification.
 
+## AP8.1 Outside chat platforms
+
+The [contract](src/chat-platform.ts) separates signature verification, reading a delivery and building requests for a sender (AGP-089). Mentions carry the installation for the delivery claim and the speaker's own platform team for account linking. Ignored deliveries carry fixed codes for logs and counters. The caller supplies the task state and the text to display. Each connector runs the [server-core contract tests](../server-core/src/testing/chat-platform.ts) against its own fixture. [Slack](../../connectors/slack/README.md) runs them first.
+
+## AP8.2 Chat platform installations
+
+- [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.
+
+## AP1: Grants bound to acts and resources
+
+- [x] Step 1. Publish grant item and request schemas and calculate grant durations (AGP-020, AGP-023, AGP-032).
+- [x] Step 2. Include the requested item, its permitted durations, initial choice and optional display name in the consent view (AGP-023, AGP-032).
+- [x] Step 3. Require every capability to declare acts and resource kinds from `./grant`. Select a conditional act when its input property is present with any value except `false` (AGP-024, AGP-025).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
@@ -47,3 +61,9 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 ## X7 agent access
 
 Capabilities may declare discovery toolsets. Error guidance identifies named capabilities for the HTTP, CLI and MCP adapters. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+
+## AP2.1 One decision for every way in
+
+The shared error schema reserves `detail.resolution`; the policy resolution requires `rule` and `level`. HTTP, MCP and CLI formatters preserve structured guidance.
+
+- [x] Share the task reach type and schema with AP6 and carry the connector task ID in the delegation.

@@ -58,6 +58,7 @@ export function isEmbedOrigin(value: unknown): value is string {
 const id = { type: "string", minLength: 1, maxLength: 256 };
 export const issueEmbedSession = {
   id: "workspace.embed.issue", version: 1, oneTimeResult: true, module: "workspace", kind: "command", effect: "write", execution: "inline",
+  acts: [{ act: "create", resource: "identity.session" }],
   idempotent: false, openWorld: false, requires: { scopes: ["read"] }, channels: ["http", "cli"],
   leftOut: {
     mcp: "The result is a credential to pass from a portal to its embedded frame. It must stay out of tool transcripts.",
@@ -145,6 +146,7 @@ export interface AppEmbedSession extends EmbedGrant {
 
 export const createAppEmbedSession = {
   id: "identity.embed.session.create", version: 1, oneTimeResult: true, module: "identity", kind: "command", effect: "write", execution: "inline",
+  acts: [{ act: "create", resource: "identity.session" }],
   idempotent: false, openWorld: false, requires: { scopes: ["read"] }, channels: ["http", "cli"],
   leftOut: {
     mcp: "The result is a credential a native app hands its WebView. It must stay out of tool transcripts.",

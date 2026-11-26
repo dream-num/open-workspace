@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent's identity and rules (WA1) through the server's ways in, over HTTP and MCP, on SQLite and
@@ -33,6 +34,7 @@ const asked = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/st
 const english = ["Mochi", "Pixel", "Nova", "Atlas", "Juniper", "Echo", "Orbit", "Sage", "Biscuit", "Comet", "Kiwi", "Tofu"];
 const chinese = /^[\u4e00-\u9fff]+$/;
 const MODULES = "files,drive,office,admin,organization,authorization,localization,models,modelsfixture,copilot";
+const readPolicy: AuthorizationDetail = { type: authorizationDetailType, actions: ["read"], resource: { kind: "copilot.policy" } };
 interface Rule { key: string; value: string | boolean; level: string; groups?: string[]; locked?: { level: string; reason: string }; own?: string | boolean; version: number; overridden?: boolean; choices: { value: string | boolean; available: boolean; reason?: string }[] }
 interface Explained { decision: string; rule: { key: string; value: string; level: string; groups?: string[]; locked?: { level: string; reason: string } }; because: string; installed: boolean; effect: string; rules: { key: string; decision: string }[] }
 interface Run { state: string; answer: string; error?: string; ask?: { id: string; question: string; capability: string }; steps: { capability: string; outcome: string; reason?: string }[] }
@@ -124,10 +126,18 @@ copilotScenario("each person is offered an agent of their own with a name from t
   assert.match(system, /Calm: steady and reassuring/);
 
   // The same over MCP, by an assistant Ada uses.
-  const assistant = await app("Ada's assistant", ada);
+  const other = await app("Bob's agent reader", ada, { items: [{ type: authorizationDetailType, actions: ["read"], resource: { kind: "copilot.agent", id: bobs.id } }] });
+  const denied = await tool<{ detail: { resolution: string } }>("copilot_agent_get", {}, other.headers);
+  assert.deepEqual([denied.isError, denied.value.detail.resolution], [true, "approve_yourself"]);
+  const resource = { kind: "copilot.agent", id: first.id };
+  const assistant = await app("Ada's assistant", ada, { items: [
+    { type: authorizationDetailType, actions: ["read"], resource },
+    { type: authorizationDetailType, actions: ["edit"], resource },
+  ] });
   const read = await tool<Agent>("copilot_agent_get", {}, assistant.headers);
   assert.deepEqual([read.value.name, read.value.version], ["Mochi", 4]);
   const renamed = await tool<Agent>("copilot_agent_update", { name: "Mochi Two", expectedVersion: 4 }, assistant.headers);
+  assert.equal(renamed.isError, undefined, JSON.stringify(renamed.value));
   assert.equal(renamed.value.label, "Mochi Two · ada's agent");
   assert.equal((await tool("copilot_agent_update", { name: "Kiwi Chen", expectedVersion: 5 }, assistant.headers)).isError, true);
 
@@ -191,7 +201,7 @@ copilotScenario("the administrator fixes the organization at Suggest: Ada's choi
   // Reading is still done directly.
   assert.equal((await ok<Explained>("copilot.policy.explain", { capability: "office.sheet.read" }, bob)).decision, "allowed");
   // A program sees the same over MCP.
-  const assistant = await app("Bob's assistant", bob);
+  const assistant = await app("Bob's assistant", bob, { items: [readPolicy] });
   const rules = await tool<Rule[]>("copilot_policy_get", {}, assistant.headers);
   assert.equal(rules.value.find((entry) => entry.key === "copilot.agentAutonomy")!.overridden, true);
   void ada;
@@ -226,9 +236,9 @@ copilotScenario("Ada is removed from the organization: her agent is suspended at
   assert.equal((await asked()).length, 1);
 });
 
-copilotScenario("four levels, the strictest winning: the deployment forbids outside mail, the organization asks before deleting, Sales forbids posting in Chat while Projects allows it (WAT-22, WAT-23, WAT-25, WAT-27)", async (context, db) => {
+copilotScenario("four levels, the strictest winning: the deployment forbids outside mail, the organization asks before deleting, Sales forbids posting in Chat while Projects allows it (WAT-22, WAT-23, WAT-25)", async (context, db) => {
   const server = await workspace(context, db, { WORKSPACE_COPILOT_AGENT_OUTSIDE_MAIL: "forbidden" });
-  const { ok, ada, capability, tool, app } = server;
+  const { ok, ada, capability } = server;
   const member = await server.person("member", "member");
   const grace = await server.person("grace", "member");
   const group = async (name: string) => (await ok<{ id: string }>("organization.group.save", { name }, ada)).id;
@@ -257,13 +267,6 @@ copilotScenario("four levels, the strictest winning: the deployment forbids outs
   assert.deepEqual([posting.decision, posting.rule.key, posting.rule.level, posting.rule.groups], ["forbidden", "copilot.agentSpeaksChat", "group", [sales]]);
   const trashing = await ok<Explained>("copilot.policy.explain", { capability: "copilot.session.remove" }, member);
   assert.deepEqual([trashing.decision, trashing.effect], ["ask", "destructive"]);
-  // WAT-27: a program asks over MCP about mail.message.send, which is not installed here.
-  const assistant = await app("The member's assistant", member);
-  const sending = await tool<Explained>("copilot_policy_explain", { capability: "mail.message.send" }, assistant.headers);
-  assert.equal(sending.isError, undefined, JSON.stringify(sending.value));
-  assert.deepEqual([sending.value.installed, sending.value.effect, sending.value.decision, sending.value.rule.key, sending.value.rule.level],
-    [false, "external", "forbidden", "copilot.agentOutsideMail", "deployment"]);
-
   // WAT-23: the person asks before anything that leaves the workspace, at once; outside mail is not offered, with why.
   const leaving = await ok<Rule>("copilot.policy.update", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 0 }, member);
   assert.deepEqual([leaving.value, leaving.level], ["ask", "person"]);
@@ -280,12 +283,25 @@ copilotScenario("four levels, the strictest winning: the deployment forbids outs
   assert.equal((await ok<Explained>("copilot.policy.explain", { capability: "mail.message.reply" }, grace)).decision, "forbidden");
 });
 
+copilotScenario("a program asks over MCP which deployment rule forbids outside mail (WAT-27)", async (context, db) => {
+  const server = await workspace(context, db, { WORKSPACE_COPILOT_AGENT_OUTSIDE_MAIL: "forbidden" });
+  const member = await server.person("member", "member");
+  const assistant = await server.app("The member's assistant", member, { items: [readPolicy] });
+  const sending = await server.tool<Explained>("copilot_policy_explain", { capability: "mail.message.send" }, assistant.headers);
+  assert.equal(sending.isError, undefined, JSON.stringify(sending.value));
+  assert.deepEqual([sending.value.installed, sending.value.effect, sending.value.decision, sending.value.rule.key, sending.value.rule.level],
+    [false, "external", "forbidden", "copilot.agentOutsideMail", "deployment"]);
+});
+
 copilotScenario("a program asks over MCP what Ada's agent may do with mail.message.send: ask first, with the level and the setting it comes from (WAT-27)", async (context, db) => {
   const server = await workspace(context, db);
   const { ok, tool, app } = server;
   await server.setting("copilot.agentSpeaksMail", "ask", 0);
-  const assistant = await app("Ada's assistant", server.ada);
-  const answer = await tool<Explained>("copilot_policy_explain", { capability: "mail.message.send" }, assistant.headers);
+  const input = { capability: "mail.message.send" };
+  assert.equal((await ok<Explained>("copilot.policy.explain", input, server.ada)).rule.key, "copilot.agentSpeaksMail");
+  assert.equal((await server.capability("copilot.policy.explain", { capability: "not a capability" }, server.ada)).status, 400);
+  const assistant = await app("Ada's assistant", server.ada, { items: [readPolicy] });
+  const answer = await tool<Explained>("copilot_policy_explain", input, assistant.headers);
   assert.equal(answer.isError, undefined, JSON.stringify(answer.value));
   assert.deepEqual([answer.value.installed, answer.value.effect, answer.value.decision, answer.value.rule.key, answer.value.rule.value, answer.value.rule.level],
     [false, "external", "ask", "copilot.agentSpeaksMail", "ask", "organization"]);
@@ -294,9 +310,6 @@ copilotScenario("a program asks over MCP what Ada's agent may do with mail.messa
   assert.deepEqual(answer.value.rules.map((entry) => `${entry.key} ${entry.decision}`), [
     "copilot.agentAppMail allowed", "copilot.agentExternalActions ask", "copilot.agentSpeaksMail ask", "copilot.agentOutsideMail ask", "copilot.agentAutonomy ask",
   ]);
-  // The same over HTTP, and a capability that is not one is refused.
-  assert.deepEqual((await ok<Explained>("copilot.policy.explain", { capability: "mail.message.send" }, server.ada)).rule.key, "copilot.agentSpeaksMail");
-  assert.equal((await server.capability("copilot.policy.explain", { capability: "not a capability" }, server.ada)).status, 400);
 });
 
 copilotScenario("an administrator forbids writing to Drive in the middle of a run: the next write is refused with the rule and the level, the run goes on, and the audit names both (WAT-24, WSA-065)", async (context, db) => {
@@ -305,9 +318,17 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   const bob = await server.person("bob", "member");
   const sheet = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Totals", rows: [["Month", "Total"]] }, bob)).id;
   const agent = await ok<{ id: string; label: string }>("copilot.agent.get", {}, bob);
+  // Compare both delegations before any policy changes, on the same person's sheet.
+  const app = await server.app("Bob's sheet assistant", bob, almostNothing);
+  const write = { id: sheet, cell: "A2", rows: [["January", 1]] };
+  const outside = await server.capability("office.sheet.write", write, app.headers);
+  assert.deepEqual([outside.status, outside.body.detail], [403, { resolution: "approve_yourself", act: "edit" }]);
+  const program = await server.tool<{ detail: { resolution: string; act: string } }>("office_sheet_write", write, app.headers);
+  assert.equal(program.isError, true);
+  assert.deepEqual(program.value.detail, outside.body.detail);
   // The run writes once, then asks the person before a call that leaves the workspace, then writes again.
   await script([
-    { toolCalls: [{ name: "office_sheet_write", arguments: { id: sheet, cell: "A2", rows: [["January", 1]] } }] },
+    { toolCalls: [{ name: "office_sheet_write", arguments: write }] },
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "January." } }] },
     // The summary is a model call of its own.
     { text: "January is in." },
@@ -329,11 +350,14 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet, range: "A2:A3" }, bob)).values, [["January"], [null]]);
   // The audit names the person and their agent, the run, and the refusal.
   const audit = await ok<{ actor: { id: string; agent?: { id: string; name: string } }; outcome: string; correlationId?: string; operation?: { rule?: object } }[]>("admin.audit.list", { capability: "office.sheet.write" }, ada);
-  assert.deepEqual(audit.map((record) => [record.actor.id, record.actor.agent?.id, record.outcome, record.correlationId, record.operation?.rule]).reverse(), [
+  const outsideAudit = audit.filter(record => !record.actor.agent);
+  assert.deepEqual(outsideAudit.map(record => [record.actor.id, record.outcome]), [["bob", "forbidden"], ["bob", "forbidden"]]);
+  const insideAudit = audit.filter(record => record.correlationId === `copilot.run:${started.id}`);
+  assert.deepEqual(insideAudit.map((record) => [record.actor.id, record.actor.agent?.id, record.outcome, record.correlationId, record.operation?.rule]).reverse(), [
     ["bob", agent.id, "done", `copilot.run:${started.id}`, undefined],
     ["bob", agent.id, "forbidden", `copilot.run:${started.id}`, { key: "copilot.agentAppDrive", level: "organization", decision: "forbidden" }],
   ]);
-  assert.equal(audit[0].actor.agent?.name, agent.label);
+  assert.equal(insideAudit[0].actor.agent?.name, agent.label);
   // Behind the gate, the authorization service holds the agent to the same rule wherever a module asks it.
   const explainedWrite = await ok<Explained>("copilot.policy.explain", { capability: "drive.folder.create" }, bob);
   assert.deepEqual([explainedWrite.decision, explainedWrite.rule.key], ["forbidden", "copilot.agentAppDrive"]);

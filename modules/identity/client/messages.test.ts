@@ -9,7 +9,7 @@ test("The identity pages' Chinese catalog has every message, with its English so
   assert.deepEqual(await compareCatalogs(english, own), []);
   // The others translate the pages' names in the console's navigation, whose English is kept beside them in code.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.ok(id === "identity.app.connect.name" || id === "identity.app.security.name" || /^identity\.admin\./.test(id), id);
+    assert.ok(id === "identity.app.connect.name" || id === "identity.app.security.name" || id === "identity.app.platform-link.name" || id === "identity.app.platform-task.name" || /^identity\.admin\./.test(id), id);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

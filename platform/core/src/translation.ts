@@ -1,6 +1,7 @@
 import type { Availability, CapabilityDefinition } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { FILE_RESOURCE_TYPE, fileEntrySchema } from "./files.ts";
+import { mentionRefSchema, type MentionRef } from "./mention.ts";
 
 /** Language tags are BCP 47. Omit from to let the selected translator detect the source language. */
 export interface TranslationLanguages {
@@ -34,7 +35,7 @@ export interface TranslatedMessage {
 }
 
 /** A mention, as Chat keeps one: who, and which part of the text names them, in UTF-16 code units. */
-export interface TranslatedMention { user: string; start: number; length: number }
+export interface TranslatedMention { ref: MentionRef; start: number; length: number }
 
 /** Several messages of one conversation, as a page shows them (A5; CHAT-016). */
 export interface TranslateMessagesInput extends TranslationLanguages {
@@ -99,8 +100,8 @@ const languages = {
   from: { ...language, description: "Source language tag. Omit it to detect the source." },
   to: language, glossary: { ...id, description: "A glossary in this organization for this language pair." },
 };
-const mention = { type: "object", additionalProperties: false, required: ["user", "start", "length"], properties: {
-  user: id, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 },
+const mention = { type: "object", additionalProperties: false, required: ["ref", "start", "length"], properties: {
+  ref: mentionRefSchema, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 },
 } };
 const single = { type: "object", additionalProperties: false, required: ["conversation", "message", "to", "text"], properties: {
   conversation: id, message: id, to: language, text: { type: "string" },
@@ -136,6 +137,7 @@ const base = {
 export const translationCapabilities = {
   document: {
     ...base, id: "translation.document.create", execution: "task", requires: { scopes: ["read", "write"] },
+    acts: [{ act: "translate", resource: "drive.file", reaches: ["outside"], undo: "drive.file.trash" }, { act: "spend", resource: "models.use" }],
     description: "Translates a document, spreadsheet or presentation into a new Drive file with the organization's selected translator. The caller needs permission to copy the source and create the result in its destination. Formatting, layout and formulas stay intact. Returns a task whose output is the new file.",
     input: { type: "object", additionalProperties: false, required: ["id", "to"], properties: {
       id, ...languages, name: { type: "string", minLength: 1 },
@@ -144,7 +146,8 @@ export const translationCapabilities = {
     output: fileEntrySchema,
   },
   message: {
-    ...base, id: "translation.message.translate", execution: "inline", requires: { scopes: ["read"] },
+    ...base, id: "translation.message.translate", version: 2, execution: "inline", requires: { scopes: ["read"] },
+    acts: [{ act: "translate", resource: "chat.message", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
     description: "Translates chat messages for the requesting reader using the organization's selected translator. Name one `message`, or up to 50 `messages` of the conversation as a page shows them. Requires current access to the conversation and each message. Answers privately with the translated text and the language found; with `messages`, each answer says instead when the message needs no translation (the reader's language, their own message, no text) or why it was not given. The messages as posted never change.",
     input: { type: "object", additionalProperties: false, required: ["conversation", "to"], properties: {
       conversation: id,
@@ -157,6 +160,7 @@ export const translationCapabilities = {
   },
   status: {
     ...base, id: "translation.status.get", kind: "query", effect: "none", openWorld: false, idempotent: true, execution: "inline",
+    acts: [{ act: "read", resource: "translation.preference" }],
     requires: { scopes: ["read"] },
     description: "Says whether translation is offered to the caller: whether a translator serves Chat messages and documents in their organization, with the reason when not, and the caller's automatic translation of Chat messages with where its value comes from and any lock. Name a conversation to learn whether its messages may be sent to a translator: an end-to-end encrypted one may not.",
     input: { type: "object", additionalProperties: false, properties: {
@@ -168,6 +172,7 @@ export const translationCapabilities = {
   },
   automatic: {
     ...base, id: "translation.automatic.set", effect: "write", openWorld: false, idempotent: true, execution: "inline",
+    acts: [{ act: "edit", resource: "translation.preference" }],
     requires: { scopes: ["write"] },
     description: "Turns automatic translation of Chat messages on or off for the caller, or with null returns them to their organization's default. Refused with the reason when a level above locked it, or when the caller's own value changed since `expectedVersion`. Answers with the setting in effect, as translation.status.get gives it.",
     input: { type: "object", additionalProperties: false, required: ["value", "expectedVersion"], properties: {

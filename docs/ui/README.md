@@ -207,6 +207,16 @@ In a side-by-side comparison at 1440 px, the Settings and connection panels meas
 
 The VS Code example is JSON for the client's workspace `mcp.json`. The Claude Code example is a terminal command. Both copy the selected address and share the workspace’s copy control. Local deployments show that they need no token. On a deployment with accounts, the page lists the person's authorized apps and permits revocation. The public CLI installation command is disabled pending the npm release decision.
 
+## Linking a chat account
+
+The [chat consent page](../../modules/identity/client/PlatformLinkPage.tsx) follows [the Google consent reference](sign-in.md#an-app-asking-for-access). The account column identifies the signed-in person, organization and outside speaker. The permission column names the bot, shows unchecked items and offers a duration for each selected item. Cancel ends the review. The primary action links the accounts and grants the selection.
+
+The consent stylesheet gives the card a 1040px maximum width, 28px radius and 36px padding. Its two 460px columns have a 48px gap at 1440px. Permission rows have an 81px minimum height and the primary button has a 40px minimum height. At 390px the columns stack with 24px side padding. These values come from the existing consent skin. Browser verification at 1440×900 and 390×844 is pending.
+
+## A task from a chat platform
+
+The [private task page](../../modules/identity/client/PlatformTaskPage.tsx) uses the chat consent card above. Its left column shows the verified mention and its origin. The right column shows the state, the waiting question and the actions available to the owner. The shared stylesheet sets a 1040px maximum card width, 28px radius, 36px padding and a 48px desktop column gap. The outlined answer field is 52px high. Buttons have a 40px minimum height and a 20px radius. At 390px the columns stack with 24px side padding. These are stylesheet values. The [browser scenarios](../../tests/chat-platform-task.spec.ts) capture the signed-out, waiting, answering, finished, cancelled and unavailable states at 1440×900 and 390×844. Visual verification is pending.
+
 ## Account security
 
 Signing in and security gains a card "Browsers for protected files" (EN2, ENT-021, ENT-023, ENT-026), after Google Account › Security › Your devices: one row per browser that asked to open protected files, with what it is ("Chrome on Windows", "This browser" for the one in use), whether its key is in the device's hardware (DBSC) or in the browser, its state (approved, waiting, revoked) and when it was last verified; "Verify again" on this browser, and "Sign out" on each, which revokes it after a WebAuthn check. A refusal of protected content leads here with the places in the address (`#/security?protect=drive.file:<id>`), and the card then offers "Ask for approval". The card is the page's existing outlined card (`ca-card`, `ca-row`): no new measures.

@@ -648,6 +648,9 @@ importers:
       '@open-workspace/connector-nextcloud':
         specifier: workspace:*
         version: link:../../connectors/nextcloud
+      '@open-workspace/connector-slack':
+        specifier: workspace:*
+        version: link:../../connectors/slack
       '@open-workspace/connector-storage':
         specifier: workspace:*
         version: link:../../connectors/storage
@@ -824,6 +827,15 @@ importers:
       '@open-workspace/drive-contracts':
         specifier: workspace:*
         version: link:../../modules/drive/contracts
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/slack:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../platform/server-core
@@ -1088,6 +1100,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

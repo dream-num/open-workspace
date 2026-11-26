@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -49,7 +50,7 @@ function scenario(name: string, run: (context: TestContext, variables: Record<st
         await run(context, { WORKSPACE_DATA: directory, WORKSPACE_DATABASE: kind, WORKSPACE_TESTING: "1", ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) });
       } finally {
         if (pg) context.after(() => pg.stop());
-        context.after(() => rmSync(directory, { recursive: true, force: true }));
+        context.after(() => removeTestDirectory(directory));
       }
     });
   }

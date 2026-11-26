@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { checkIfTask, exportAs, flowDslVersion, insertTask, type FlowDocument, type FlowFunction, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario as scenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
@@ -47,7 +48,7 @@ async function server(context: TestContext, database: Record<string, string>, mo
   const data = mkdtempSync(join(tmpdir(), "workspace-flows-ai-"));
   const config = readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", ...(modules ? { WORKSPACE_MODULES: modules } : {}) });
   const composed = await compose(config);
-  context.after(async () => { await composed.close(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await composed.close(); removeTestDirectory(data); });
   const host = `127.0.0.1:${config.port}`;
   const call = async (id: string, input: object = {}) => {
     const response = await composed.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });

@@ -29,6 +29,7 @@ interface Place { mails: Map<string, { id: string; from: string; subject: string
 const shape = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema & { type: "object" } => ({ type: "object", properties, required, additionalProperties: false });
 const definition = (id: string, kind: "query" | "command", description: string, input: JsonSchema & { type: "object" }, output: JsonSchema, more: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
   id, version: 1, module: "flowsfixture", kind, effect: kind === "query" ? "none" : "write", idempotent: kind === "query", execution: "inline",
+  acts: [{ act: kind === "query" ? "read" : "edit", resource: "test.fixture" }],
   channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: [kind === "query" ? "read" : "write"] }, description, input, output, ...more,
 });
 const tableView = shape({ id: { type: "string" }, name: { type: "string" }, columns: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "object" } } }, ["id", "name", "columns"]);

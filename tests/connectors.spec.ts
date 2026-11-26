@@ -40,13 +40,20 @@ test.describe("Connections for people and agents", () => {
       await adding.getByLabel("Client secret").fill(CLIENT_SECRET);
       await adding.getByLabel("Everyone in the organization").check();
       await adding.getByRole("button", { name: "Add", exact: true }).click();
-      const row = page.getByRole("row").filter({ hasText: "Sales Cloud" });
+      const row = page.getByRole("table", { name: "Connectors", exact: true }).getByRole("row").filter({ hasText: "Sales Cloud" });
+      const actions = row.getByRole("button", { name: "Actions" });
+      const menu = page.getByRole("menu");
       await expect(row).toContainText(service.mcp);
       await expect(row).toContainText("Each person's account (OAuth)");
       await expect(page.locator("body")).not.toContainText(CLIENT_SECRET);
 
       // Its tools were read; they start off and are allowed one by one, each a read or a write.
-      await row.getByRole("button", { name: "Edit Sales Cloud" }).click();
+      await expect(row.getByRole("button")).toHaveCount(1);
+      await actions.click();
+      const entries = menu.locator('[role="menuitem"], [role="separator"]');
+      await expect(entries).toHaveText(["Change audience", "View details", "Refresh", "Connections", "Edit", "Remove", "", "Turn off"]);
+      await expect(entries.nth(6)).toHaveRole("separator");
+      await menu.getByRole("menuitem", { name: "Edit" }).click();
       const editing = page.getByRole("dialog", { name: "Edit Sales Cloud" });
       await expect(editing.getByLabel("create_task · Changes something")).not.toBeChecked();
       await editing.getByLabel("list_opportunities · Reads").check();
@@ -72,7 +79,8 @@ test.describe("Connections for people and agents", () => {
       // The server adds a tool: read again in Admin, it waits there until an administrator allows it.
       await fetch(`${service.url}/stub/tool`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "delete_opportunity", description: "Deletes an opportunity.", readOnly: false }) });
       await page.goto("/#/admin/p/automation.connectors");
-      await page.getByRole("button", { name: "Read the tools of Sales Cloud again" }).click();
+      await actions.click();
+      await menu.getByRole("menuitem", { name: "Refresh" }).click();
       const waiting = page.getByRole("table", { name: "Tools waiting to be allowed" });
       await expect(waiting.getByRole("row").filter({ hasText: "delete_opportunity" })).toContainText("Added by the server");
       await expect(page.getByRole("table", { name: "Connectors" }).getByRole("row").filter({ hasText: "Sales Cloud" })).toContainText("1 waiting");
@@ -80,7 +88,8 @@ test.describe("Connections for people and agents", () => {
       await expect(page.getByText("Nothing waits: no server added or changed a tool since it was allowed.")).toBeVisible();
 
       // One person's connection is listed for administrators without its token, and turned off from there.
-      await page.getByRole("button", { name: "Connections to Sales Cloud" }).click();
+      await actions.click();
+      await menu.getByRole("menuitem", { name: "Connections" }).click();
       const people = page.getByRole("dialog", { name: "Connections to Sales Cloud" });
       await expect(people).toContainText("ada@sales.example");
       await expect(people).toContainText("Connected");
@@ -100,6 +109,13 @@ test.describe("Connections for people and agents", () => {
       // Disconnecting forgets the sign-in.
       await page.getByRole("button", { name: "Disconnect Sales Cloud" }).click();
       await expect(page.getByRole("region", { name: "Sales Cloud" })).toContainText("Not connected");
+
+      await page.goto("/#/admin/p/automation.connectors");
+      await actions.click();
+      await menu.getByRole("menuitem", { name: "Remove" }).click();
+      const removing = page.getByRole("dialog", { name: "Remove Sales Cloud?" });
+      await removing.getByRole("button", { name: "Remove" }).click();
+      await expect(page.getByText("No connector yet.")).toBeVisible();
     } finally {
       await service.close();
     }

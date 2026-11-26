@@ -1,12 +1,13 @@
 import { rtcModule } from "@open-workspace/rtc-server";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultCallPolicy, JOIN_GRANT_AUDIENCE, type MediaObjectBinding } from "@open-workspace/core/call";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { RTC_PERMISSIONS, type CallAuthority, type CallMembership, type RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import { readConfig, type Config } from "@open-workspace/server-core/config";
@@ -140,7 +141,7 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: scope
   } finally {
     try { for (const server of servers.reverse()) await server.close(); }
     finally {
-      try { await pg?.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
+      try { await pg?.stop(); } finally { removeTestDirectory(directory); }
     }
   }
 });

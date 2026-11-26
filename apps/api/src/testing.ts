@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
+import { after, type TestContext } from "node:test";
+import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
-import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { openWorkspaceDatabase, type WorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 
@@ -20,22 +22,45 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
 
+/** Call at file scope when tests open several servers that must close before their data is removed. */
+export function suiteDirectories(prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  after(() => removeTestDirectory(root));
+  return (name: string) => mkdtempSync(join(root, name));
+}
+
+export function kindGrant(kind: string, ...actions: string[]): AuthorizationDetail {
+  return { type: authorizationDetailType, actions, resource: { kind } };
+}
+
+/**
+ * For `app`: an app whose person ticked one item that lets it do nothing a test calls. An app that asks for scopes
+ * alone is given everything those scopes cover, so a test of what an app may not do without an item asks this way.
+ */
+export const almostNothing: { items: AuthorizationDetail[] } = { items: [kindGrant("identity.grant.item", "read")] };
+
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1], machine?: Parameters<typeof compose>[3]) {
   const temporary = variables.WORKSPACE_DATA === undefined;
   const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));
-  const config = readConfig({
-    WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
-    WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
-  });
-  const server = await compose(config, available, undefined, machine);
-  const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
-    directory: config.data, url: config.databaseUrl,
-  });
-  context.after(async () => {
-    await server.close();
-    await database.close();
-    if (temporary) rmSync(data, { recursive: true, force: true });
-  });
+  let config: ReturnType<typeof readConfig>;
+  let server: Awaited<ReturnType<typeof compose>>;
+  let database: WorkspaceDatabase;
+  try {
+    config = readConfig({
+      WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
+      WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
+    });
+    server = await compose(config, available, undefined, {
+      outsideTransport: async () => { throw new Error("No outside transport was provided for this test."); }, ...machine,
+    });
+    context.after(() => server.close());
+    database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
+      directory: config.data, url: config.databaseUrl,
+    });
+    context.after(() => database.close());
+  } finally {
+    if (temporary) context.after(() => removeTestDirectory(data));
+  }
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
   async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {
     const now = Date.now();
@@ -43,13 +68,14 @@ export async function accountsServer(context: TestContext, variables: Record<str
     await database.organization.putMember(workspace, id, role, "active", "test", now);
     const token = randomBytes(16).toString("hex");
     await database.accounts.putSession(hash(token), id, now, now + sessionDurationMs);
-    return { cookie: `ow_session=${token}`, origin: PAGE };
+    const page = new URL(config.url!);
+    return { cookie: `${page.protocol === "https:" ? "__Host-ow_session" : "ow_session"}=${token}`, origin: page.origin };
   }
   async function organization(id: string, name: string) {
     await database.organization.putOrganization({ id, name, joinPolicy: "invitation", createdAt: Date.now(), createdBy: "test" });
   }
   const call = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object | string, headers: Headers = {}) => {
-    const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
+    const response = await server.app.inject({ method, url, payload, headers: { host: new URL(config.url!).host, ...headers } });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
   };
   const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -68,10 +94,17 @@ export async function accountsServer(context: TestContext, variables: Record<str
     return { ...request, approve: true, account: asked.person?.id as string, workspace: asked.workspace?.id as string };
   }
   /** An app signed in for someone with the device flow, approved by them on the page, in one of their organizations. */
-  async function app(name: string, who: Headers, scope = "read write", workspace?: string, client?: string) {
+  async function app(name: string, who: Headers, access: string | { scope?: string; items: AuthorizationDetail[] } = "read write", workspace?: string, client?: string) {
+    const scope = typeof access === "string" ? access : access.scope ?? "read write";
+    const items = typeof access === "string" ? [] : access.items;
     client ??= (await call("POST", "/workspace-api/oauth/register", { client_name: name, grant_types: [DEVICE_GRANT, "refresh_token"] })).body.client_id as string;
-    const started = (await call("POST", "/workspace-api/oauth/device", form({ client_id: client, scope }), { "content-type": "application/x-www-form-urlencoded" })).body;
-    await call("POST", "/workspace-api/oauth/consent", await approval({ userCode: started.user_code }, who, workspace), who);
+    const started = (await call("POST", "/workspace-api/oauth/device", form({ client_id: client, scope,
+      ...(items.length && { authorization_details: JSON.stringify(items) }) }), { "content-type": "application/x-www-form-urlencoded" })).body;
+    if (!started.user_code) throw new Error(started.error_description ?? "No device code was issued.");
+    const consent = await approval({ userCode: started.user_code }, who, workspace);
+    const result = await call("POST", "/workspace-api/oauth/consent", { ...consent,
+      ...(items.length && { selected: items.map((_item, index) => ({ index, duration: "P7D" })) }) }, who);
+    if (result.status !== 200) throw new Error(result.body.message ?? "Device consent failed.");
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }

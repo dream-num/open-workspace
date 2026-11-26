@@ -1,4 +1,4 @@
-import { CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
+import { CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -9,7 +9,7 @@ import { createFile } from "@open-workspace/client-core/storage";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { lazy, Suspense, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
@@ -34,9 +34,10 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
+interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string }
 
-export function Composer({ drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
-  drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ workspace, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+  workspace: string; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
@@ -58,6 +59,7 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [mention, setMention] = useState<{ query: string; start: number; index: number }>();
+  const pickerId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
@@ -86,22 +88,43 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
     element.style.height = `${Math.min(element.scrollHeight, Math.round(window.innerHeight / 3))}px`;
   }, [text]);
 
-  const others = people.filter((person) => person.id !== me);
-  const candidates = mention ? others.filter((person) => person.name.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 8) : [];
-  const allowsAll = conversation.may.mentionEveryone.allowed && (!mention || "all".startsWith(mention.query.toLowerCase()));
+  const options: MentionOption[] = [];
+  if (mention) {
+    const query = mention.query.toLowerCase();
+    const matches = people.filter((person) => person.id !== me && person.name.toLowerCase().includes(query)).slice(0, 8);
+    for (const person of matches) {
+      const duplicate = matches.some((other) => other.id !== person.id && other.name === person.name);
+      options.push({ ...person, kind: "person", detail: person.email ?? (duplicate ? person.id : undefined) });
+    }
+    if (conversation.may.mentionEveryone.allowed && "all".startsWith(query)) {
+      options.push({ kind: "everyone", id: "all", name: t("chat.everyone") });
+    }
+    for (const app of conversation.mentionableConnectors) {
+      if (app.name.toLowerCase().includes(query)) options.push({ kind: "connector", id: app.id, name: app.name, detail: app.description });
+    }
+  }
+  const active = Math.min(mention?.index ?? 0, options.length - 1);
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${pickerId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, pickerId]);
 
   function suggest(value: string, caret: number, end = caret) {
     if (end !== caret) { setMention(undefined); return; }
     const before = value.slice(0, caret);
     const found = /(^|\s)@([^\s@]{0,30})$/.exec(before);
-    setMention(found ? { query: found[2], start: caret - found[2].length - 1, index: 0 } : undefined);
+    if (!found) { setMention(undefined); return; }
+    const query = found[2];
+    const start = caret - query.length - 1;
+    // A selection event after an arrow key can report the same caret and query.
+    setMention((current) => current?.start === start && current.query === query ? current : { query, start, index: 0 });
   }
-  function choose(person: ChatPerson | "all") {
+  function choose(option: MentionOption) {
     if (!mention) return;
-    const name = person === "all" ? EVERYONE.slice(1) : person.name;
+    const name = option.kind === "everyone" ? EVERYONE.slice(1) : option.name;
     const caret = mention.start + mention.query.length + 1;
     const next = replaceText(writing, mention.start, caret, `@${name} `);
-    next.picked.push({ ...(person === "all" ? {} : { user: person.id }), start: mention.start, length: name.length + 1 });
+    const ref = option.kind === "everyone" ? undefined : { kind: option.kind, id: option.id, resource: { workspace, type: CONVERSATION, id: conversation.id } };
+    next.picked.push({ ref, start: mention.start, length: name.length + 1 });
     write(next);
     setMention(undefined);
     requestAnimationFrame(() => {
@@ -171,8 +194,8 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
 
   function draftOf(from: ComposerDraft = writing): Draft {
     const { text, picked } = from;
-    const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.user === undefined);
-    const mentions = picked.flatMap(({ user, start, length }) => user === undefined ? [] : [{ user, start, length }]).sort((a, b) => a.start - b.start);
+    const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.ref === undefined);
+    const mentions = picked.flatMap(({ ref, start, length }) => ref ? [{ ref, start, length }] : []).sort((a, b) => a.start - b.start);
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
       ...(attached.length ? { files: attached.filter((entry) => !entry.uploading).map((entry) => entry.id) } : {}),
@@ -250,16 +273,16 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
     if (event.nativeEvent.isComposing || event.defaultPrevented) return;
-    if (mention && (candidates.length || allowsAll)) {
-      const count = candidates.length + (allowsAll ? 1 : 0);
+    if (mention && options.length) {
+      const count = options.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setMention({ ...mention, index: (mention.index + (event.key === "ArrowDown" ? 1 : count - 1)) % count });
+        setMention({ ...mention, index: (active + (event.key === "ArrowDown" ? 1 : count - 1)) % count });
         return;
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
-        choose(mention.index < candidates.length ? candidates[mention.index] : "all");
+        choose(options[active]);
         return;
       }
       if (event.key === "Escape") { setMention(undefined); return; }
@@ -281,12 +304,21 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
 
   return <div className={`ch-composer ${editing ? "editing" : ""}`}>
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
-    {mention && (candidates.length > 0 || allowsAll) && <ul className="ch-mentions" role="listbox" aria-label={t("chat.mentionSomeone")}>
-      {candidates.map((person, index) => <li key={person.id} role="option" aria-selected={index === mention.index}
-        onMouseDown={(event) => { event.preventDefault(); choose(person); }}><Avatar person={person} size={24}/><span>{person.name}</span>{candidates.some((other) => other.id !== person.id && other.name === person.name) && <small>{person.email ?? person.id}</small>}{person.external && <External/>}</li>)}
-      {allowsAll && <li role="option" aria-selected={mention.index === candidates.length} onMouseDown={(event) => { event.preventDefault(); choose("all"); }}>
-        <span className="ch-avatar all" aria-hidden>@</span><span>{t("chat.everyone")}</span></li>}
-    </ul>}
+    {mention && options.length > 0 && <div className="ch-mentions" role="listbox" id={pickerId} aria-label={t("chat.mentionSomeone")}>
+      {options.map((option, index) => {
+        const app = option.kind === "connector";
+        const heading = index === 0 || (app && options[index - 1].kind !== "connector");
+        return <Fragment key={`${option.kind}:${option.id}`}>
+          {heading && <div className="ch-mention-heading" role="presentation">{app ? t("chat.mentionApps") : t("chat.people")}</div>}
+          <div id={`${pickerId}-${index}`} role="option" aria-selected={index === active}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>
+            {option.kind === "everyone" ? <span className="ch-avatar" aria-hidden>@</span> : <Avatar person={option}/>}
+            <span className="ch-mention-who"><span>{option.name}</span>{option.detail && <small>{option.detail}</small>}</span>
+            {option.external && <External/>}
+          </div>
+        </Fragment>;
+      })}
+    </div>}
     <div className="ch-field">
       {formatting && <div className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
         <button type="button" aria-label={t("chat.bold")} title={t("chat.bold")} onClick={() => wrap("*")}><Bold size={18}/></button>
@@ -302,6 +334,8 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
         {meeting && <span className="ch-chip file"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
       </div>}
       <textarea ref={field} rows={1} aria-label={label} placeholder={placeholder} value={text} maxLength={MESSAGE_LIMIT}
+        aria-autocomplete="list" aria-controls={active >= 0 ? pickerId : undefined} aria-activedescendant={active >= 0 ? `${pickerId}-${active}` : undefined}
+        onBlur={() => setMention(undefined)}
         onInput={(event) => {
           const { value, selectionStart } = event.currentTarget;
           write(trackInput(writing, value, selectionStart, (event.nativeEvent as InputEvent).inputType, beforeInput.current));

@@ -54,6 +54,7 @@ export function exportTools(options: ExportOptions): Capability[] {
   }
   const exportCapability = capability<{ id: string; format?: string; name?: string; folder?: string | null; part?: string }>({
     ...command, execution: "task", id: "office.document.export", idempotent: false,
+    acts: [{ act: "export", resource: "drive.file", target: "id", undo: "drive.file.trash" }],
     description: `Exports a document of the editors to an Office file and keeps it in Drive: a spreadsheet or a smart table as xlsx, csv or tsv, a document or smart doc as docx, a presentation or a whiteboard as pptx. The file goes beside the document, or into folder, named after the document unless name says otherwise. A CSV holds one sheet or table: part names it, the first one unless given. Needs the right to take a copy out of the document. Returns a task. Its output is the new Drive file.`,
     input: {
       type: "object", required: ["id"],

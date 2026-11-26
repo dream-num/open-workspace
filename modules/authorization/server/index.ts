@@ -3,8 +3,10 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { taskResourceResolver } from "@open-workspace/server-core/tasks/capabilities";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -15,7 +17,7 @@ import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
-import { createAuthorization, type AccessPolicy } from "./service.ts";
+import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
 
 /*
  * Authorization (W5; AUTH-01 to AUTH-13, docs/design/permissions.md): roles and grants, the settings of a resource
@@ -50,6 +52,7 @@ const settings: ConfigDefinition[] = [
  */
 const grantList: CapabilityDefinition = {
   id: "authorization.grant.list", version: 1, module: "authorization", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
+  acts: [{ act: "read", resource: "authorization.grant" }],
   administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] },
   description: "Lists every resource of the caller's organization that one subject was given a role on by name: a person, a service account or a group. For the organization's administrators; it names each resource's type and id with the role, and opens none of them.",
   input: {
@@ -76,7 +79,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -113,9 +116,36 @@ export const authorization: ServerModule = {
     // Protection as a policy extension (EN2, decision 0044): approved browsers, kept by the identity module.
     const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
     const service = protection.extend(base);
+    // The directory grants read access to active members of the current organization.
+    if (memberships) service.register({
+      type: "organization.organization",
+      async resolve(workspace, ids, context) {
+        if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
+        const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
+        if (!member && context.actor.kind !== "service") return new Map();
+        return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
+      },
+    });
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);
+    const registry = services.find(CAPABILITIES);
+    const tasks = services.find(TASKS);
+    if (tasks) {
+      service.register(taskResourceResolver(tasks));
+      if (registry) tasks.registerAgentCheck(registry.recheckTask);
+    }
+    registry?.registerAgentResources({
+      covers: service.grantCovers!, targets: initialAgentTargets,
+      async audience(capability, input, workspace, audience) {
+        // Calendar creates invitations for precisely these member IDs. Updates can also notify earlier guests.
+        if (capability !== "calendar.event.create" || !Array.isArray(input.attendees) || !input.attendees.length
+          || !input.attendees.every(id => typeof id === "string") || !memberships) return false;
+        const attendees = input.attendees;
+        const roles = await memberships.roles?.(workspace, attendees);
+        return attendees.every(id => roles?.has(id) && (audience === "organization" ? roles.get(id) !== "guest" : audience.includes(id)));
+      },
+    });
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],

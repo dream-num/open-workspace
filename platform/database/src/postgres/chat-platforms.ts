@@ -1,0 +1,61 @@
+import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
+import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
+import { deliveryRow, deliveryValues, installationRow, installationValues, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { repositoryOf, type PostgresDatabase } from "./database.ts";
+
+export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformRepository {
+  const sql = linkStatements(index => "$" + index);
+  return repositoryOf<ChatPlatformRepository>(database, {
+    async createLink(on, org, speaker, account, now) {
+      return (await on.query(sql.create, [...speakerKey(org, speaker), account, now])).rowCount === 1;
+    },
+    async links(on, org, account) {
+      const result = account === undefined ? await on.query<LinkRow>(sql.list, [org]) : await on.query<LinkRow>(sql.own, [org, account]);
+      return result.rows.map(linkRow);
+    },
+    async useLink(on, org, speaker, now) {
+      const [row] = (await on.query<LinkRow>(sql.use, [now, now, ...speakerKey(org, speaker)])).rows;
+      return row && linkRow(row);
+    },
+    async revokeLink(on, org, speaker, account, now) {
+      return (await on.query(sql.revoke, [now, ...speakerKey(org, speaker), account])).rowCount === 1;
+    },
+    async issueLinkAddress(on, hash, addr) {
+      return (await on.query(sql.issue, [...speakerKey(addr.organization, addr.speaker), hash, addr.expiresAt])).rowCount === 1;
+    },
+    async linkAddress(on, org, hash, now) {
+      const [row] = (await on.query<AddressRow>(sql.preview, [org, hash, now])).rows;
+      return row && addressRow(row);
+    },
+    async takeLinkAddress(on, org, speaker, hash, now) {
+      return (await on.query(sql.take, [...speakerKey(org, speaker), hash, now])).rowCount === 1;
+    },
+    async installations(on, workspace) {
+      return (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE workspace_id = $1 ORDER BY platform, installation", [workspace])).rows.map(installationRow);
+    },
+    async installation(on, workspace, id) {
+      const row = (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && installationRow(row);
+    },
+    async destination(on, platform, installation) {
+      const row = (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE platform = $1 AND installation = $2", [platform, installation])).rows[0];
+      return row && installationRow(row);
+    },
+    async create(on, row) {
+      return (await on.query("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, signing_ref, token_ref, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (platform, installation) DO NOTHING", installationValues(row))).rowCount === 1;
+    },
+    async update(on, row) { await on.query("UPDATE chat_platform_installations SET bot_user_id = $1, signing_ref = $2, token_ref = $3, state = $4, updated_at = $5, verified_at = $6, reason = $7, revoked_at = $8 WHERE workspace_id = $9 AND id = $10", updateValues(row)); },
+    async remove(on, workspace, id) { await on.query("DELETE FROM chat_platform_installations WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
+    async claim(on, row) {
+      return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
+    },
+    async delivery(on, installation, id) {
+      const row = (await on.query<DeliveryRow>("SELECT * FROM chat_platform_deliveries WHERE installation_id = $1 AND delivery_id = $2", [installation, id])).rows[0];
+      return row && deliveryRow(row);
+    },
+    async workspacesWithDeliveries(on) {
+      return (await on.query<{ workspace_id: string }>("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id")).rows.map(row => row.workspace_id);
+    },
+    async purge(on, workspace, before) { await on.query("DELETE FROM chat_platform_deliveries WHERE received_at < $1 AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = $2)", [before, workspace]); },
+  }, { lock: "chat_platform_installations" });
+}

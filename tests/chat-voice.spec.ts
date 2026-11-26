@@ -159,7 +159,7 @@ test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply
     await off.click({ force: true });
     await expect(main(grace).getByRole("button", { name: "Stop voice input" })).toHaveCount(0);
     const refused = await grace.request.post(api("models/voice/sessions"), { data: { use: "chat.voice" } });
-    expect([refused.status(), (await refused.json()).detail]).toEqual([403, { voice: "off" }]);
+    expect([refused.status(), (await refused.json()).detail]).toEqual([403, { voice: "off", resolution: "not_enabled" }]);
     // Copilot's microphone is another use: it still listens.
     expect((await call<{ state: string }>(grace, "models.voice.get", { use: "copilot.voice" })).state).toBe("ready");
     expect((await grace.request.post(api("models/voice/sessions"), { data: { use: "copilot.voice" } })).status()).toBe(200);

@@ -55,6 +55,7 @@ const noticeSchema: JsonSchema = answer({
 const definitions = {
   send: {
     ...all, id: "notifications.notice.send", kind: "command", effect: "external", idempotent: false, openWorld: true, requires: { scopes: ["write"] },
+    acts: [{ act: "notify", resource: "notifications.notice", reaches: ["people", "outside"] }],
     description: "Sends a notice from the organization's administrators to everyone in the organization, a group or one person: in their notifications behind the bell, on their phones and by mail, as chosen. Written once in one language; each reader gets the words around it in theirs. Answers the notice, which notifications.notice.list shows as it is sent. For administrators.",
     input: {
       type: "object", required: ["audience", "title", "text", "channels"], additionalProperties: false,
@@ -71,6 +72,7 @@ const definitions = {
   },
   list: {
     ...all, id: "notifications.notice.list", kind: "query", effect: "none", idempotent: true, openWorld: false, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "notifications.notice" }],
     description: "Lists the notices the organization's administrators sent, newest first, with who each was for, where it showed, and how many people were told. Pass `next` as `before` to read on. For administrators.",
     input: {
       type: "object", additionalProperties: false,

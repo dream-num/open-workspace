@@ -6,7 +6,8 @@
   "description": "Signed Slack mentions, thread reply requests and app manifests",
   "exports": {
     ".": "./index.ts",
-    "./server": "./server.ts"
+    "./server": "./server.ts",
+    "./testing": "./fixtures.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

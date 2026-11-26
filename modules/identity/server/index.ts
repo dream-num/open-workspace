@@ -4,6 +4,11 @@ import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/aud
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { TIME } from "@open-workspace/server-core/time";
+import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
+import { installationCapabilities } from "./chat-platform-installations.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
@@ -90,10 +95,10 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, TIME],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
       configuration: [...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
@@ -106,7 +111,17 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
       services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
-      return signIn.serve(context);
+      const running = signIn.serve(context);
+      const repository = services.find(CHAT_PLATFORM_REPOSITORY);
+      const platforms = services.find(CHAT_PLATFORMS);
+      const secrets = services.find(SECRETS);
+      const events = services.find(EVENTS);
+      if (repository && platforms && secrets && events) {
+        const time = services.find(TIME);
+        const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(chat, context.config.url)];
+      }
+      return running;
     },
   };
 }

@@ -43,13 +43,14 @@ export async function accountsServer(context: TestContext, variables: Record<str
     await database.organization.putMember(workspace, id, role, "active", "test", now);
     const token = randomBytes(16).toString("hex");
     await database.accounts.putSession(hash(token), id, now, now + sessionDurationMs);
-    return { cookie: `ow_session=${token}`, origin: PAGE };
+    const page = new URL(config.url!);
+    return { cookie: `${page.protocol === "https:" ? "__Host-ow_session" : "ow_session"}=${token}`, origin: page.origin };
   }
   async function organization(id: string, name: string) {
     await database.organization.putOrganization({ id, name, joinPolicy: "invitation", createdAt: Date.now(), createdBy: "test" });
   }
   const call = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object | string, headers: Headers = {}) => {
-    const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
+    const response = await server.app.inject({ method, url, payload, headers: { host: new URL(config.url!).host, ...headers } });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
   };
   const form = (values: Record<string, string>) => new URLSearchParams(values).toString();

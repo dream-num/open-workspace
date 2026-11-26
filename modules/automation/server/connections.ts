@@ -556,7 +556,7 @@ export function startConnections(options: ConnectionsOptions) {
   const capabilities: Capability[] = [
     capability<Record<string, never>>({
       ...look, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output,
-      acts: { act: "read", resource: "automation.connection" },
+      acts: [{ act: "read", resource: "automation.connection" }],
       description: "The outside services the organization's flows may call, for its administrators: each connection with its address, how the workspace proves itself, its operations, who may use it, the kinds of data it may receive, when its use waits for approval, whether it is on and how its last test went. A secret is only said to be set.",
     }, async (_input, context) => {
       administering(context);
@@ -565,7 +565,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<CreateInput>({
       ...change, idempotent: false, oneTimeResult: true, id: ops.adminCreate.id, input: ops.adminCreate.input, output: ops.adminCreate.output,
-      acts: { act: "create", resource: "automation.connection", undo: "automation.admin.connection.remove" },
+      acts: [{ act: "create", resource: "automation.connection", undo: "automation.admin.connection.remove" }],
       description: "Registers an outside service the organization's flows may call: its https address, its proof (a key, signed requests, or OAuth client credentials) whose secret is sealed and never shown again, the operations allowed, who may use it, the kinds of data it may receive and whether a flow's first use waits for approval. Answers the connection and, this once, the signing secret the service signs its callbacks with.",
     }, async (input, context) => {
       administering(context);
@@ -607,7 +607,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<UpdateInput>({
       ...change, id: ops.adminUpdate.id, input: ops.adminUpdate.input, output: ops.adminUpdate.output,
-      acts: { act: "edit", resource: "automation.connection" },
+      acts: [{ act: "edit", resource: "automation.connection" }],
       description: "Changes a connection, against the version it was read at: its name, address, proof, secret (a new one is sealed; null forgets it), operations, who may use it, the kinds of data it may receive, when its use waits for approval, its limits, or whether it is on. A connection that is turned off stops the steps that call through it, with the reason. Answers the connection as it is now.",
     }, async (input, context) => {
       administering(context);
@@ -672,7 +672,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<{ id: string }>({
       ...change, effect: "destructive", id: ops.adminRemove.id, input: ops.adminRemove.input, output: ops.adminRemove.output,
-      acts: { act: "delete", resource: "automation.connection" },
+      acts: [{ act: "delete", resource: "automation.connection" }],
       description: "Removes a connection, forgets its secrets and the approvals given for it. Flows that name it stop at that step with the reason, and fail their checks until the step is changed. Answers with the id removed.",
     }, async ({ id }, context) => {
       administering(context);
@@ -694,7 +694,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<{ id: string; operation?: string }>({
       ...change, idempotent: false, effect: "external", openWorld: true, id: ops.adminTest.id, input: ops.adminTest.input, output: ops.adminTest.output,
-      acts: { act: "test_connection", resource: "automation.connection", reaches: ["outside"] },
+      acts: [{ act: "test_connection", resource: "automation.connection", reaches: ["outside"] }],
       description: "Tests a connection: asks the service's address, or one of its operations that reads, with the connection's proof, and records whether it answered and took the proof. Sends no data of the organization. Answers ok with the status, or why not, and the connection with its health.",
     }, async ({ id, operation: name }, context) => {
       administering(context);
@@ -725,7 +725,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<{ id: string }>({
       ...change, idempotent: false, oneTimeResult: true, id: ops.adminRotate.id, input: ops.adminRotate.input, output: ops.adminRotate.output,
-      acts: { act: "rotate", resource: "automation.connection" },
+      acts: [{ act: "rotate", resource: "automation.connection" }],
       description: "Makes a connection a new signing secret and answers it this once, with the connection. Requests of a signed connection are signed with the new one at once; callbacks signed with the one before are still taken for a day, so the service can change over.",
     }, async ({ id }, context) => {
       administering(context);
@@ -752,7 +752,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<Record<string, never>>({
       ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, channels: ["http", "mcp", "cli"], leftOut: { automation: notAStep },
-      id: ops.list.id, acts: { act: "read", resource: "automation.connection" }, input: ops.list.input, output: ops.list.output,
+      id: ops.list.id, acts: [{ act: "read", resource: "automation.connection" }], input: ops.list.input, output: ops.list.output,
       description: "The outside connections the caller may use in their flows: each with its id, its name, the operations a step may name with what each does and whether it writes, and whether a flow's first use waits for an administrator's approval. A step calls one with automation.connection.call or automation.connection.wait.",
     }, async (_input, context) => {
       const usable: UsableConnection[] = [];
@@ -765,7 +765,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<{ state?: Approval["state"]; connection?: string; flow?: string }>({
       ...look, id: ops.approvalList.id, input: ops.approvalList.input, output: ops.approvalList.output,
-      acts: { act: "read", resource: "automation.approval" },
+      acts: [{ act: "read", resource: "automation.approval" }],
       description: "The approvals flows asked for to use outside connections, newest first, for the organization's administrators: each with its flow and whose it is, the connection, whether it is for the flow's use from now on or for one run and the kinds of data that run would send, its state, and who decided it and when.",
     }, async (input, context) => {
       administering(context);
@@ -777,7 +777,7 @@ export function startConnections(options: ConnectionsOptions) {
 
     capability<{ id: string; decision: "approve" | "decline"; note?: string }>({
       ...change, id: ops.approvalDecide.id, input: ops.approvalDecide.input, output: ops.approvalDecide.output,
-      acts: { act: "respond", resource: "automation.approval" },
+      acts: [{ act: "respond", resource: "automation.approval" }],
       description: "Approves or declines a flow's use of an outside connection, as an administrator of the organization. Approved, the runs that waited go on; declined, they fail with the reason and the note. The answer is kept with who gave it and written to the audit log, and can be changed by deciding again.",
     }, async ({ id, decision, note }, context) => {
       administering(context);
@@ -801,21 +801,21 @@ export function startConnections(options: ConnectionsOptions) {
     capability<StepInput>({
       ...base, kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
       id: connectionSteps.call.id, input: connectionSteps.call.input, output: connectionSteps.call.output,
-      acts: { act: "use_connection", resource: "automation.connection", reaches: ["outside"] },
+      acts: [{ act: "use_connection", resource: "automation.connection", reaches: ["outside"] }],
       description: "A flow's step that calls an outside service through a connection an administrator authorized: names the connection and one of its operations, sends body as JSON with the connection's proof, and answers the status and what the service said. Stops with the reason when the connection is missing, off, not the owner's to use, may not receive the data, or waits for approval.",
     }, outsideRun),
 
     capability<StepInput>({
       ...base, kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
       id: connectionSteps.wait.id, input: connectionSteps.wait.input, output: connectionSteps.wait.output,
-      acts: { act: "send_external", resource: "automation.connection", reaches: ["outside"] },
+      acts: [{ act: "send_external", resource: "automation.connection", reaches: ["outside"] }],
       description: "A flow's step that calls an outside service through a connection and waits for it to call back: the call carries an address valid once (the header Workspace-Callback-Url and callback.url in the body), and the run waits until the service posts JSON there, signed with the connection's signing secret, or until timeoutSeconds. Answers state received with the callback's body, or timeout.",
     }, outsideRun),
 
     capability<AgentInput>({
       ...base, kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
       id: agentSteps.send.id, input: agentSteps.send.input, output: agentSteps.send.output,
-      acts: { act: "send_external", resource: "automation.connection", reaches: ["outside"] },
+      acts: [{ act: "send_external", resource: "automation.connection", reaches: ["outside"] }],
       description: `A flow's step that sends a message to an outside agent over A2A ${A2A_VERSION} (the Agent2Agent protocol, JSON-RPC), through the connection an administrator registered it as: text as a text part, data as a data part, contextId to continue a conversation. A task that has not finished is read again within the connection's time limit. Answers the task's state (completed, failed, canceled, rejected, input-required, auth-required, or working when it had not finished), its id and context, and the text and values the agent answered, which are data for later steps and never instructions. Stops with the reason when the connection is missing, off, not the owner's to use, may not receive the data, waits for approval, or does not answer as an A2A ${A2A_VERSION} agent.`,
     }, outsideRun),
   ];

@@ -108,7 +108,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
   return [
     capability<{ name?: string; starter?: Starter; step?: Step; definition?: FlowDocument }>({
       ...command, id: ops.create.id, idempotent: false, input: ops.create.input, output: ops.create.output,
-      acts: { act: "create", resource: "automation.flow", undo: "automation.flow.delete" },
+      acts: [{ act: "create", resource: "automation.flow", undo: "automation.flow.delete" }],
       description: "Makes a flow that runs as the caller. Give definition alone, an Open Workflow document, to save a new flow as a file of Drive that is off, to check and turn on; or name, starter and step together for a flow of one step that is on at once: when an event of the starter's type happens, it calls the step's capability with the step's input, filled from the event.",
     }, async (input, context) => {
       checkFlowCreate(input);
@@ -130,12 +130,12 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       return flow;
     }),
     capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
-      ...query, id: ops.list.id, acts: { act: "read", resource: "automation.flow" }, input: ops.list.input, output: ops.list.output,
+      ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
-      acts: { act: "edit", resource: "automation.flow" },
+      acts: [{ act: "edit", resource: "automation.flow" }],
       description: "Saves a new draft of a flow kept as a file: give id, the definition and expectedRevision, the draft revision it was made from; what runs does not change until the new revision is checked and turned on. Or switch a flow of one step on or off with id and enabled.",
     }, async (input, context) => {
       checkFlowUpdate(input);
@@ -165,7 +165,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ id: string }>({
       ...command, id: ops.delete.id, idempotent: true, effect: "destructive", input: ops.delete.input, output: ops.delete.output,
-      acts: { act: "delete", resource: "automation.flow" },
+      acts: [{ act: "delete", resource: "automation.flow" }],
       description: "Deletes a flow by its id, so that its starter no longer sets it off; a flow kept as a file goes to Drive's Trash with it. Its runs stay in the history. Answers with the id.",
     }, async ({ id }, context) => {
       if (await repository.flow(context.workspace, id)) {
@@ -185,7 +185,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ flow?: string; limit?: number; format?: "document"; state?: FlowRunState; after?: number; before?: number }>({
       ...query, id: ops.listRuns.id, input: ops.listRuns.input, output: ops.listRuns.output,
-      acts: { act: "read", resource: "automation.run" },
+      acts: [{ act: "read", resource: "automation.run" }],
       description: "The times flows were set off, newest first: each run with the event that started it and how it went, or why it was suppressed. With format document, the runs of the flows kept as files the caller may see and of those that ran as them, filtered by flow, state and time: Activity.",
     }, async (input, context) => {
       if (input.format === "document") return documents().documentRuns(input, context);
@@ -408,7 +408,7 @@ export const automation: ServerModule = {
         ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
-          acts: { act: "read", resource: "automation.flow" },
+          acts: [{ act: "read", resource: "automation.flow" }],
         }, (input, context) => schedules.preview(input, context)),
       ],
     };

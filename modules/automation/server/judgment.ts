@@ -296,7 +296,7 @@ export function startJudgments(options: JudgmentOptions) {
   function capabilities(visible: (context: ExecutionContext, id: string) => Promise<{ flow: DocumentFlow }>): Capability[] {
     const definition: CapabilityDefinition = {
       id: judgmentOperations.list.id, version: 1, module: "automation", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
-      acts: { act: "read", resource: "automation.decision" },
+      acts: [{ act: "read", resource: "automation.decision" }],
       channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] }, input: judgmentOperations.list.input, output: judgmentOperations.list.output,
       description: judgmentOperations.list.description,
       leftOut: { automation: "Not a step of flows: what an agent decided about a flow is read by people and the programs acting for them." },

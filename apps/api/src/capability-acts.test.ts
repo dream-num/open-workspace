@@ -77,4 +77,9 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(actsOf("admin.audit.export"), [{ act: "export", resource: "admin.audit" }]);
   assert.deepEqual(actsOf("admin.setting.change"), [{ act: "change", resource: "workspace.setting" }]);
   assert.deepEqual(actsOf("workspace.module.turn"), [{ act: "turn", resource: "workspace.module" }]);
+  const metered = [
+    "automation.ai.ask", "automation.ai.extract", "automation.ai.summarize", "automation.ai.classify",
+    "automation.ai.write", "automation.ai.decide", "automation.ai.document", "automation.ai.research", "automation.flow.draft",
+  ];
+  for (const id of metered) assert.deepEqual(actsOf(id)?.[1], { act: "spend", resource: "models.use" }, id);
 });

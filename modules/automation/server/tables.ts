@@ -189,7 +189,7 @@ export function startTables(options: TablesOptions) {
 
   const definition: CapabilityDefinition = {
     id: tableSteps.find.id, version: 1, module: "automation", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
-    acts: { act: "read", resource: "drive.file" },
+    acts: [{ act: "read", resource: "drive.file" }],
     channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] },
     input: tableSteps.find.input, output: tableSteps.find.output,
     description: "Finds the records of a spreadsheet's table or named range that meet every condition on their headers (equals, notEquals, contains, above, below, empty, notEmpty), read as the caller with their own access to the spreadsheet: each record with its row and its values by header, in the table's order. Answers state missing when the worksheet, table or named range was deleted. In a flow it is the step Find records, whose records a loop goes through field by field.",

@@ -10,7 +10,9 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
+import { isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { createAccounts } from "./accounts.ts";
+import { mailCapabilities } from "./capabilities.ts";
 import { memoryMail } from "./memory.ts";
 import { gmailProvider } from "./providers/gmail.ts";
 import { imapProvider } from "./providers/imap.ts";
@@ -80,6 +82,16 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
   });
   return { mail, accounts, repository, secrets, audit, published };
 }
+
+test("every Mail capability declares its grantable act and resource", () => {
+  const { mail, accounts } = setUp({ http: "http://127.0.0.1" });
+  const definitions = mailCapabilities(mail, accounts).map(capability => capability.definition);
+  for (const { id, acts } of definitions) {
+    assert.ok(acts, id);
+    assert.ok(isGrantAct(acts.act), id);
+    assert.ok(isGrantResourceKind(acts.resource), id);
+  }
+});
 
 /** Follows the provider's sign-in as the browser would: it sends the person back to the callback with a code. */
 async function signIn(url: string) {

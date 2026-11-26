@@ -8,7 +8,8 @@
     ".": "./admin.tsx",
     "./connect": "./connect.tsx",
     "./security": "./security.tsx",
-    "./platform-link": "./platform-link.tsx"
+    "./platform-link": "./platform-link.tsx",
+    "./platform-task": "./platform-task.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -38,6 +39,11 @@
         "export": "platformLink",
         "from": "./platform-link",
         "order": 117
+      },
+      {
+        "export": "platformTask",
+        "from": "./platform-task",
+        "order": 118
       }
     ]
   }

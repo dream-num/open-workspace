@@ -207,6 +207,12 @@ In a side-by-side comparison at 1440 px, the Settings and connection panels meas
 
 The VS Code example is JSON for the client's workspace `mcp.json`. The Claude Code example is a terminal command. Both copy the selected address and share the workspace’s copy control. Local deployments show that they need no token. On a deployment with accounts, the page lists the person's authorized apps and permits revocation. The public CLI installation command is disabled pending the npm release decision.
 
+## Linking a chat account
+
+The [confirmation page](../../modules/identity/client/PlatformLinkPage.tsx) uses the product bar and the outlined card from Connect an AI assistant. The first row names the platform, team and user from the private address. The second names the signed-in account and organization. The final row has the confirmation button. A used or expired address shows the explanation in place of the card.
+
+The page uses the same stylesheet as the reference above. Its 720 px maximum column and 16 px side padding give a 688 px card at 1440 px and a 358 px card at 390 px. The heading uses 28/36 px type, the card has an 8 px radius and its rows have 16 px vertical and 24 px horizontal padding. These are the existing card's measures. The new page has not been measured independently in Chrome.
+
 ## Account security
 
 Signing in and security gains a card "Browsers for protected files" (EN2, ENT-021, ENT-023, ENT-026), after Google Account › Security › Your devices: one row per browser that asked to open protected files, with what it is ("Chrome on Windows", "This browser" for the one in use), whether its key is in the device's hardware (DBSC) or in the browser, its state (approved, waiting, revoked) and when it was last verified; "Verify again" on this browser, and "Sign out" on each, which revokes it after a WebAuthn check. A refusal of protected content leads here with the places in the address (`#/security?protect=drive.file:<id>`), and the card then offers "Ask for approval". The card is the page's existing outlined card (`ca-card`, `ca-row`): no new measures.

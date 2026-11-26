@@ -1,6 +1,6 @@
 import type { Delegation } from "./api.ts";
 import type { PlatformMention } from "./chat-platform.ts";
-import { authorizationDetailsSchema, authorizationDetailType, type AuthorizationDetail } from "./grant.ts";
+import { authorizationDetailsSchema, type AuthorizationDetail } from "./grant.ts";
 
 /** The OAuth client registered for this installation, and its requests beyond answering a verified mention. */
 export interface PlatformInstallationGrant {
@@ -8,8 +8,11 @@ export interface PlatformInstallationGrant {
   additionalDetails: AuthorizationDetail[];
 }
 
-export function platformMentionReply(client: string): AuthorizationDetail {
-  return { type: authorizationDetailType, actions: ["reply"], resource: { kind: "identity.app", id: client } };
+export const platformMentionReply = { act: "reply", resource: "identity.app" } as const;
+export interface PlatformMentionReplyDetail extends AuthorizationDetail {
+  actions: [typeof platformMentionReply.act];
+  /** The id is the installation's OAuth client. A reply never requests every app. */
+  resource: { kind: typeof platformMentionReply.resource; id: string };
 }
 
 /** Resolved for one installation in the linked account's organization. */

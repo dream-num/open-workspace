@@ -116,6 +116,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(unavailable.error || unavailable.result?.isError);
     assert.equal((await ws.setting("workspace.mcpAdministration", true)).status, 200);
     assert.equal((await ws.setting("workspace.mcpAdministration", true, other)).status, 200);
+    const app = await ws.api.app("Schedule reader", member, "read write administer");
+    assert.ok(!app.tokens.scope.split(" ").includes("administer"));
+    assert.equal((await ws.http(ops.list.id, key, app.headers)).status, 403);
     assert.equal((await ws.http(ops.add.id, { ...input, serviceAccount: foreign })).status, 404);
     assert.equal((await ws.http(ops.add.id, { ...input, serviceAccount: "owner" })).status, 404);
     assert.equal((await ws.http(ops.add.id, { ...input, schedule: { ...input.schedule, timeZone: "Bad/Zone" } })).status, 400);
@@ -145,6 +148,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
     }
     await ws.records();
+  });
+
+  test(`${engine}: a queued weekly report refuses a personal principal before reading or posting`, async t => {
+    const ws = await fixture(t, engine);
+    const key = await ws.add(await ws.service(["read"]));
+    const queued = await ws.tasks.enqueue(platformScheduleRunTask, { ...key, occurrence: first }, {
+      workspace: "default", actor: { kind: "person", id: "owner", name: "owner" }, scopes: ["read"], channel: "automation", requestId: "personal-report",
+    });
+    await ws.tick();
+    const task = await ws.tasks.get(queued.id);
+    assert.equal(task?.state, "failed");
+    assert.equal(task.error?.code, "forbidden");
+    assert.equal((await ws.api.database.work.audit.list({ workspace: "default", capability: "drive.file.list", limit: 5 })).length, 0);
+    assert.equal(ws.posted.length, 0);
   });
 
   test(`${engine}: weekly reports use the selected local hour across repeated and missing times`, async t => {

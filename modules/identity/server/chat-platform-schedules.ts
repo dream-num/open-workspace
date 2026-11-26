@@ -106,7 +106,11 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
     async run({ installationId, id }: PlatformScheduleRunTask, run) {
       const { context } = run;
       const row = await repository.get(context.workspace, installationId, id);
-      if (!row || context.actor.kind !== "service" || context.actor.id !== row.serviceAccount || alreadyPosted(run.checkpoint)) return;
+      if (!row) return;
+      if (context.actor.kind !== "service" || context.actor.id !== row.serviceAccount) {
+        throw new WorkspaceError("forbidden", "Only the schedule's service account can run its report.");
+      }
+      if (alreadyPosted(run.checkpoint)) return;
       const installation = await installations.installation(context.workspace, installationId);
       if (installation?.state !== "active") return;
       const current = await standing(context.workspace, row.serviceAccount);

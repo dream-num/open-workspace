@@ -43,6 +43,8 @@ import { identity as standardAccounts, accountModule } from "@open-workspace/ide
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
+import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
+import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -391,6 +393,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
+    .bind(OUTSIDE_TRANSPORT, sendPublic)
     .bind(CHAT_PLATFORMS, chatPlatforms())
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)

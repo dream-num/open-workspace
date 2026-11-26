@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { isWorkspaceError } from "@open-workspace/core/errors";
-import { addressForm, addressKind, checkAddress, newSecret, retryAfter, send, sign, signedHeaders, verify } from "./webhooks.ts";
+import { addressForm, addressKind, checkAddress, newSecret, retryAfter, send, sendPublic, sign, signedHeaders, verify } from "./webhooks.ts";
 
 /* Signing by Standard Webhooks, and where deliveries may go (decision 0038). */
 
@@ -107,4 +107,12 @@ test("an address that does not answer in time fails the attempt", async (context
   const answer = await send({ address: `http://127.0.0.1:${(silent.address() as AddressInfo).port}/`, headers: {}, body: "{}", timeoutMs: 200, rules: { privateNetworks: false, loopback: true } });
   assert.equal(answer.status, undefined);
   assert.match(answer.error!, /did not answer within 0.2 seconds/);
+});
+
+test("the outside port permits only bounded requests to public HTTPS addresses", async () => {
+  const input = { headers: {}, body: "{}", method: "POST", timeoutMs: 100 };
+  for (const url of ["http://127.0.0.1/", "https://127.0.0.1/", "https://10.0.0.1/"]) {
+    await assert.rejects(sendPublic({ ...input, url }), /public HTTPS/);
+  }
+  await assert.rejects(sendPublic({ ...input, url: "https://example.com", body: "a".repeat(65537) }), /body limit/);
 });

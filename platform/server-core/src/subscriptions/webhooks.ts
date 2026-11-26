@@ -3,6 +3,7 @@ import { lookup, type LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
+import type { GuardedOutsideTransport } from "../outside-transport.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CLOUDEVENTS_JSON, SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
 
@@ -219,40 +220,61 @@ export function refusedAddress(address: string, rules: AddressRules): string | u
  * Sends a delivery with Node's own client: one POST, no redirect followed, the answer's body read and dropped, the
  * host resolved through a lookup that refuses what may not be reached, so the connection goes where was checked.
  */
-export const send: Transport = (outgoing) => new Promise((resolve) => {
-  const started = performance.now();
-  const ended = (answer: Omit<Answer, "durationMs">) => resolve({ ...answer, durationMs: Math.round(performance.now() - started) });
-  let url: URL;
-  try {
-    url = addressForm(outgoing.address, outgoing.rules);
-  } catch (error) {
-    ended({ error: error instanceof Error ? error.message : String(error) });
-    return;
-  }
-  const host = hostOf(url);
-  if (isIP(host) && !may(addressKind(host), outgoing.rules)) {
-    ended({ error: `${host} is ${why(addressKind(host))}, which deliveries do not go to.` });
-    return;
-  }
-  const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
-    method: "POST", lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs,
-    headers: { ...outgoing.headers, "content-length": String(Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
-  }, (response: IncomingMessage) => {
-    // The status is the answer. What the body holds is not read: a little of it is let through, and an address that
-    // keeps sending is cut off.
-    const wait = retryAfter(response.headers["retry-after"]);
-    ended({ status: response.statusCode, ...(wait !== undefined ? { retryAfterMs: wait } : {}) });
-    let read = 0;
-    response.on("data", (chunk: Buffer) => { read += chunk.length; if (read > 64 * 1024) response.destroy(); });
-    response.on("error", () => undefined);
-    response.on("close", () => clearTimeout(limit));
+export const send: Transport = outgoing => requestOnce(outgoing, "POST", false);
+
+const bodyLimit = 64 * 1024;
+type BodyAnswer = Answer & { body?: string };
+
+export const sendPublic: GuardedOutsideTransport = async ({ url, headers, method, body, timeoutMs }) => {
+  if (Buffer.byteLength(body) > bodyLimit) throw new WorkspaceError("invalid_input", "The outside request exceeds the body limit.");
+  const answer = await requestOnce({ address: url, headers, body, timeoutMs, rules: { privateNetworks: false, loopback: false } }, method, true);
+  if (answer.status === undefined || answer.body === undefined) throw new WorkspaceError("unavailable", "The public HTTPS service could not deliver a bounded response.");
+  return { status: answer.status, body: answer.body, retryAfterMs: answer.retryAfterMs };
+};
+
+function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean): Promise<BodyAnswer> {
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const ended = (answer: Omit<BodyAnswer, "durationMs">) => resolve({ ...answer, durationMs: Math.round(performance.now() - started) });
+    let url: URL;
+    try {
+      url = addressForm(outgoing.address, outgoing.rules);
+    } catch (error) {
+      ended({ error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    const host = hostOf(url);
+    if (isIP(host) && !may(addressKind(host), outgoing.rules)) {
+      ended({ error: `${host} is ${why(addressKind(host))}, which deliveries do not go to.` });
+      return;
+    }
+    const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+      method, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs,
+      headers: { ...outgoing.headers, "content-length": String(Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
+    }, (response: IncomingMessage) => {
+      const wait = retryAfter(response.headers["retry-after"]);
+      const status = { status: response.statusCode, ...(wait !== undefined ? { retryAfterMs: wait } : {}) };
+      if (!keepBody) ended(status);
+      const chunks: Buffer[] = [];
+      let read = 0;
+      response.on("data", (chunk: Buffer) => {
+        read += chunk.length;
+        if (read > bodyLimit) {
+          ended({ error: "The response exceeds the body limit." });
+          response.destroy();
+        } else if (keepBody) chunks.push(chunk);
+      });
+      response.on("end", () => { if (keepBody) ended({ ...status, body: Buffer.concat(chunks).toString("utf8") }); });
+      response.on("error", () => ended({ error: "The response was interrupted." }));
+      response.on("close", () => clearTimeout(limit));
+    });
+    // However slowly the address answers, the attempt ends in time.
+    const limit = setTimeout(() => made.destroy(new Error(`The address did not answer within ${outgoing.timeoutMs / 1000} seconds.`)), outgoing.timeoutMs);
+    made.on("timeout", () => made.destroy(new Error(`The address did not answer within ${outgoing.timeoutMs / 1000} seconds.`)));
+    made.on("error", (error: NodeJS.ErrnoException) => {
+      clearTimeout(limit);
+      ended({ error: error.code && error.code !== "EREFUSEDADDRESS" ? `${error.code}: ${error.message}` : error.message });
+    });
+    made.end(outgoing.body);
   });
-  // However slowly the address answers, the attempt ends in time.
-  const limit = setTimeout(() => made.destroy(new Error(`The address did not answer within ${outgoing.timeoutMs / 1000} seconds.`)), outgoing.timeoutMs);
-  made.on("timeout", () => made.destroy(new Error(`The address did not answer within ${outgoing.timeoutMs / 1000} seconds.`)));
-  made.on("error", (error: NodeJS.ErrnoException) => {
-    clearTimeout(limit);
-    ended({ error: error.code && error.code !== "EREFUSEDADDRESS" ? `${error.code}: ${error.message}` : error.message });
-  });
-  made.end(outgoing.body);
-});
+}

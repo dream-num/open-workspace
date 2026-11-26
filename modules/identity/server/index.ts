@@ -1,5 +1,5 @@
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { grantCreated, grantRevoked, grantSettings } from "./grants.ts";
+import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
@@ -95,7 +95,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
       configuration: [...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
@@ -471,7 +471,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
         notes: () => installation ? [] : [

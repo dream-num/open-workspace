@@ -22,22 +22,22 @@ const query = { ...base, kind: "query", effect: "none", requires: { scopes: ["re
 export const groupAdminCapabilities = {
   add: {
     ...command, id: "organization.group.admin.add",
-    acts: { act: "change_role", resource: "organization.group", reaches: ["people"], undo: "organization.group.admin.remove" },
+    acts: [{ act: "change_role", resource: "organization.group", reaches: ["people"], undo: "organization.group.admin.remove" }],
     description: "Grants an active organization member administration of the named group. Requires an organization administrator. Returns whether the assignment changed.",
   },
   remove: {
     ...command, id: "organization.group.admin.remove",
-    acts: { act: "change_role", resource: "organization.group", undo: "organization.group.admin.add" },
+    acts: [{ act: "change_role", resource: "organization.group", undo: "organization.group.admin.add" }],
     description: "Revokes the named person's administration of one group. Requires an organization administrator. Returns whether the assignment changed.",
   },
   list: {
-    ...query, id: "organization.group.admin.list", acts: { act: "read", resource: "organization.group" }, input: group,
+    ...query, id: "organization.group.admin.list", acts: [{ act: "read", resource: "organization.group" }], input: group,
     description: "Lists the administrators of one group. Available to administrators of the organization or the named group.",
     output: { type: "array", items: { type: "object", additionalProperties: false, required: ["userId", "name"],
       properties: { userId: id, name: { type: "string" }, email: { type: "string" } } } },
   },
   groups: {
-    ...query, id: "organization.group.admin.groups", acts: { act: "read", resource: "organization.group" },
+    ...query, id: "organization.group.admin.groups", acts: [{ act: "read", resource: "organization.group" }],
     description: "Lists the groups that the current person has been explicitly assigned to administer in this organization.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "name"],

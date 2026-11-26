@@ -14,32 +14,34 @@ test("a Chat link reopens the same conversation, thread and message, including r
   });
 });
 
+const ref = (id: string) => ({ kind: "person" as const, id, resource: { workspace: "acme", type: CONVERSATION, id: "room" } });
+
 test("picked names use UTF-16 ranges across emoji, newlines and repeated display names", () => {
   const text = "😀\n- @李🦉 and @李🦉";
-  const picked = [{ user: "first", name: "李🦉" }, { user: "second", name: "李🦉" }, { user: "gone", name: "Ada" }];
+  const picked = [{ ref: ref("first"), name: "李🦉" }, { ref: ref("second"), name: "李🦉" }, { ref: ref("gone"), name: "Ada" }];
   const mentions = mentionsIn(text, picked);
-  assert.deepEqual(mentions, [{ user: "first", start: 5, length: 4 }, { user: "second", start: 14, length: 4 }]);
+  assert.deepEqual(mentions, [{ ref: ref("first"), start: 5, length: 4 }, { ref: ref("second"), start: 14, length: 4 }]);
   assert.ok(mentionsFit(text, mentions));
   assert.equal(mentionsFit(text.slice(0, -1), mentions), false);
   assert.deepEqual(blocks(text, mentions), [
     { type: "paragraph", children: [{ type: "text", text: "😀" }] },
     { type: "list", ordered: false, items: [[
-      { type: "mention", user: "first", text: "@李🦉" }, { type: "text", text: " and " }, { type: "mention", user: "second", text: "@李🦉" },
+      { type: "mention", ref: ref("first"), text: "@李🦉" }, { type: "text", text: " and " }, { type: "mention", ref: ref("second"), text: "@李🦉" },
     ]] },
   ]);
 });
 
 test("a selected short name never claims the beginning of a different mention", () => {
-  const ada = { user: "ada", name: "Ada" }, adam = { user: "adam", name: "Adam" }, adaLee = { user: "ada-lee", name: "Ada Lee" };
+  const ada = { ref: ref("ada"), name: "Ada" }, adam = { ref: ref("adam"), name: "Adam" }, adaLee = { ref: ref("ada-lee"), name: "Ada Lee" };
   const text = "@Adam then @Ada Lee, then @Ada.";
   for (const selection of [[ada, adam, adaLee], [adaLee, adam, ada]]) {
     assert.deepEqual(mentionsIn(text, selection), [
-      { user: "adam", start: 0, length: 5 },
-      { user: "ada-lee", start: 11, length: 8 },
-      { user: "ada", start: 26, length: 4 },
+      { ref: ref("adam"), start: 0, length: 5 },
+      { ref: ref("ada-lee"), start: 11, length: 8 },
+      { ref: ref("ada"), start: 26, length: 4 },
     ]);
   }
-  assert.deepEqual(mentionsIn("@Adam/@Ada_2/@Ada中/@Ada!", [ada]), [{ user: "ada", start: 19, length: 4 }]);
+  assert.deepEqual(mentionsIn("@Adam/@Ada_2/@Ada中/@Ada!", [ada]), [{ ref: ref("ada"), start: 19, length: 4 }]);
 });
 
 test("version 1 Chat events declare only change metadata and keep personal updates scoped to the inbox", () => {

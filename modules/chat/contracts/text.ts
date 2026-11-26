@@ -1,20 +1,28 @@
+import type { JsonSchema } from "@open-workspace/core/capability";
+import { mentionRefSchema, type MentionRef } from "@open-workspace/core/mention";
+
 /*
  * A message's text and how it is shown (CHAT-010, CHAT-015). The text is kept as people type it, with the marks of
  * Google Chat's formatting: *bold*, _italic_, ~strikethrough~, `code`, a block of code between ``` lines, lines
  * starting "- " or "1. " as lists, and web addresses as links. It is shown from this fixed set and never as HTML from
- * the sender: `blocks` turns it into a tree a page draws with its own elements. A mention is a reference to a person
+ * the sender: `blocks` turns it into a tree a page draws with its own elements. A mention is a reference
  * by id with the place of its text in the message, never the text alone (CHAT-011).
  */
 
 /** A mention: who, and which part of the text names them, in UTF-16 code units as JavaScript counts. */
-export interface Mention { user: string; start: number; length: number }
+export interface Mention { ref: MentionRef; start: number; length: number }
+
+export const mentionSchema = {
+  type: "object", required: ["ref", "start", "length"], additionalProperties: false,
+  properties: { ref: mentionRefSchema, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } },
+} satisfies JsonSchema;
 
 export type Inline =
   | { type: "text"; text: string }
   | { type: "bold" | "italic" | "strike"; children: Inline[] }
   | { type: "code"; text: string }
   | { type: "link"; href: string; text: string }
-  | { type: "mention"; user: string; text: string }
+  | { type: "mention"; ref: MentionRef; text: string }
   | { type: "everyone"; text: string };
 
 export type Block =
@@ -41,7 +49,7 @@ function inline(text: string, offset: number, mentions: Mention[], everyone: boo
   for (const mention of mentions) {
     const start = mention.start - offset;
     const end = start + mention.length;
-    if (start >= 0 && end <= text.length) pieces.push({ start, end, node: { type: "mention", user: mention.user, text: text.slice(start, end) } });
+    if (start >= 0 && end <= text.length) pieces.push({ start, end, node: { type: "mention", ref: mention.ref, text: text.slice(start, end) } });
   }
   if (everyone) {
     for (let at = text.indexOf(EVERYONE); at >= 0; at = text.indexOf(EVERYONE, at + EVERYONE.length)) {
@@ -153,13 +161,13 @@ export function snippet(text: string, length = 140): string {
  * Where each picked person's name is in the text, in order of appearance: what is sent as the message's mentions.
  * A name deleted from the text is no mention; a name typed twice is mentioned where it was picked.
  */
-export function mentionsIn(text: string, picked: { user: string; name: string }[]): Mention[] {
+export function mentionsIn(text: string, picked: { ref: MentionRef; name: string }[]): Mention[] {
   const out: Mention[] = [];
   const taken: [number, number][] = [];
   // Reserve the complete name first when another pick is its prefix (for example, "Ada" and "Ada Lee").
   // Stable sorting keeps the selection order for different users who share the same display name.
   const byLength = [...picked].sort((left, right) => right.name.length - left.name.length);
-  for (const { user, name } of byLength) {
+  for (const { ref, name } of byLength) {
     const needle = `@${name}`;
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
       const end = at + needle.length;
@@ -167,7 +175,7 @@ export function mentionsIn(text: string, picked: { user: string; name: string }[
       if (/^[\p{L}\p{M}\p{N}\p{Pc}]/u.test(text.slice(end))) continue;
       if (taken.some(([start, stop]) => at < stop && end > start)) continue;
       taken.push([at, end]);
-      out.push({ user, start: at, length: needle.length });
+      out.push({ ref, start: at, length: needle.length });
       break;
     }
   }

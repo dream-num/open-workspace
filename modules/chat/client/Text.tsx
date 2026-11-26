@@ -18,8 +18,9 @@ function inline(nodes: Inline[], people: Map<string, ChatPerson>, me: string, ke
       case "code": return <code key={id}>{node.text}</code>;
       case "link": return <a key={id} href={node.href} target="_blank" rel="noopener noreferrer nofollow" title={node.href}>{node.text}</a>;
       case "mention": {
-        const person = people.get(node.user);
-        return <span key={id} className={`ch-mention ${node.user === me ? "me" : ""}`} data-user={node.user}>@{person?.name ?? node.text.replace(/^@/, "")}</span>;
+        const user = node.ref.kind === "person" ? node.ref.id : undefined;
+        const person = user ? people.get(user) : undefined;
+        return <span key={id} className={`ch-mention ${user === me ? "me" : ""}`} data-user={user}>@{person?.name ?? node.text.replace(/^@/, "")}</span>;
       }
       case "everyone": return <span key={id} className="ch-mention all">{node.text}</span>;
     }

@@ -18,6 +18,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import { connectorAudience } from "./mentionable.ts";
 import { dataKinds, notAllowed } from "./kinds.ts";
 import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
@@ -118,18 +119,7 @@ export function startConnectors(options: ConnectorsOptions) {
     if (!connector) throw new WorkspaceError("not_found", `There is no connector ${id} in this organization.`, { hint: "List the connectors with `automation.connector.list`.", hintCapabilities: ["automation.connector.list"] });
     return connector;
   }
-  async function inGroups(workspace: string, person: string, groups: readonly string[]) {
-    if (!groups.length || !options.memberships) return false;
-    const mine = new Set(await options.memberships.groupsOf(workspace, person));
-    return groups.some((group) => mine.has(group));
-  }
-  /** Whether a connector is offered to a person: their own server, or an audience they are in (AGF-024, AGF-025). */
-  async function offeredTo(connector: Connector, person: string) {
-    if (connector.kind === "agent" && connector.review !== "allowed") return false;
-    if (connector.addedBy) return connector.addedBy.id === person;
-    const { audience } = connector;
-    return audience.everyone || audience.people.includes(person) || await inGroups(connector.workspace, person, audience.groups);
-  }
+  const { inGroups, offeredTo } = connectorAudience(options.memberships);
   /** Whether an organization's connection may be used by whom a run runs as, or by the flow it runs (AGF-023). */
   async function namedOn(link: ConnectorLink, actor: string, flow?: string) {
     const users = link.users ?? { everyone: false, people: [], groups: [], flows: [] };

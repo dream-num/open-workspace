@@ -22,6 +22,10 @@ export interface ProviderMessage {
   voice?: ProviderVoice;
 }
 
+/** Person ids for membership, notifications and Matrix's user mentions. Other kinds have their own identity space. */
+export const mentionedPeople = (mentions: Mention[]) =>
+  [...new Set(mentions.filter(({ ref }) => ref.kind === "person").map(({ ref }) => ref.id))];
+
 /** A voice message's recording as the provider carries it. */
 export interface ProviderVoice {
   /** The recording, as `putMedia` named it. */

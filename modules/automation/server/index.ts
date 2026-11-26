@@ -23,12 +23,14 @@ import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
+import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
+import { mentionableConnectors } from "./mentionable.ts";
 import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
@@ -209,7 +211,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -217,6 +219,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
+    services.provide(MENTIONABLE, mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn));
     // One clock for what is planned and for what is recorded: the one the server was given, or the system's.
     const time = services.find(TIME) ?? createTimeService();
     const now = () => epochMilliseconds(time.now());

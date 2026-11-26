@@ -1,4 +1,4 @@
-import { CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
+import { CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -35,8 +35,8 @@ const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
 
-export function Composer({ drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
-  drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ workspace, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+  workspace: string; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
@@ -101,7 +101,7 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
     const name = person === "all" ? EVERYONE.slice(1) : person.name;
     const caret = mention.start + mention.query.length + 1;
     const next = replaceText(writing, mention.start, caret, `@${name} `);
-    next.picked.push({ ...(person === "all" ? {} : { user: person.id }), start: mention.start, length: name.length + 1 });
+    next.picked.push({ ...(person === "all" ? {} : { ref: { kind: "person", id: person.id, resource: { workspace, type: CONVERSATION, id: conversation.id } } }), start: mention.start, length: name.length + 1 });
     write(next);
     setMention(undefined);
     requestAnimationFrame(() => {
@@ -171,8 +171,8 @@ export function Composer({ drafts, microphone, conversation, thread, me, people,
 
   function draftOf(from: ComposerDraft = writing): Draft {
     const { text, picked } = from;
-    const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.user === undefined);
-    const mentions = picked.flatMap(({ user, start, length }) => user === undefined ? [] : [{ user, start, length }]).sort((a, b) => a.start - b.start);
+    const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.ref === undefined);
+    const mentions = picked.flatMap(({ ref, start, length }) => ref ? [{ ref, start, length }] : []).sort((a, b) => a.start - b.start);
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
       ...(attached.length ? { files: attached.filter((entry) => !entry.uploading).map((entry) => entry.id) } : {}),

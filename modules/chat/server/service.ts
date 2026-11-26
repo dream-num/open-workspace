@@ -15,7 +15,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderVoice } from "./provider.ts";
+import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
@@ -182,12 +182,12 @@ export function createChat(deps: ChatDeps) {
       let lastView: ConversationView["last"];
       if (last) {
         const text = last.removedAt ? "" : await textOf(conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: personOf(people, last.sender), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        lastView = { id: last.id, sender: { kind: "person", ...personOf(people, last.sender) }, sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
-        people: shown.map((user) => personOf(people, user)), memberCount: members.length, role: member.role,
+        people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         external: members.some(user => roles.get(user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
@@ -261,8 +261,8 @@ export function createChat(deps: ChatDeps) {
       const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
-        sender: personOf(people, message.sender), sentAt: message.sentAt,
-        text: removed || !record ? "" : record.text, mentions: removed || !record ? [] : record.mentions.filter((mention) => message.mentions.includes(mention.user)),
+        sender: { kind: "person", ...personOf(people, message.sender) }, sentAt: message.sentAt,
+        text: removed || !record ? "" : record.text, mentions: removed || !record ? [] : record.mentions.filter((mention) => mention.ref.kind === "person" && message.mentions.includes(mention.ref.id)),
         everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => cards.get(id) ?? { id, state: "restricted" }),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
@@ -407,7 +407,7 @@ export function createChat(deps: ChatDeps) {
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
       // entering the writer. The projection reads the current recipients again under the lock.
-      const before = await repository.projectionMembers(workspace, conversation.id, event.message.mentions.map(mention => mention.user));
+      const before = await repository.projectionMembers(workspace, conversation.id, mentionedPeople(event.message.mentions));
       const checked = new Set(before.map(member => member.user));
       const roles = await rolesOf(workspace, [...checked]);
       const expanded = new Error("Chat notification recipients changed before projection.");
@@ -443,6 +443,11 @@ export function createChat(deps: ChatDeps) {
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
     const mentions = draft.mentions ?? [];
     if (!mentionsFit(text, mentions)) throw new WorkspaceError("invalid_input", "A mention must point at its name in the text.");
+    for (const { ref } of mentions) {
+      if (ref.kind !== "person" || ref.resource.workspace !== context.workspace || ref.resource.type !== CONVERSATION || ref.resource.id !== conversation.id) {
+        throw new WorkspaceError("invalid_input", "Choose a person in this conversation.");
+      }
+    }
     if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
     // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
     for (const file of files) {

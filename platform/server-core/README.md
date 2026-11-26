@@ -28,6 +28,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - `createLiveHub` for whatever serves the live channel, and `acceptWebSocket` for a module that upgrades a connection
 - `startGateway` and `nginxConfig`/`haproxyConfig`, the way in from the roster (N5)
 - `BUS`, the bus between machines, with `createMemoryBus` and `createRedisBus`; `createNotices` and `createCache` for a module that keeps a copy of something another machine may change
+- [`MENTIONABLE`](src/mentionable.ts) lets Chat list the connectors Automation admits for a person and place, and check one by id against the same rules.
+- [`CHAT_POSTS`](src/chat-posts.ts) lets a task post as its connector in a thread or update its one state message there. Chat checks current admission and audits the requester and app on each call (CHAT-082, CHAT-102).
+- [`MENTION_TASKS`](src/mention-tasks.ts) accepts a connector mention in a new message from a person. Chat can use `services.find(MENTION_TASKS)` to check whether a task provider is installed before asking `MENTIONABLE`.
 - The `workspace.subscription.*`, `workspace.delivery.list` and `workspace.event.list` capabilities, and `verify` for a receiver's check of a signature (`subscriptions/webhooks.ts`)
 
 ## Plan

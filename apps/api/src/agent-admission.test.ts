@@ -46,6 +46,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
+    const file = async (name: string, who: Headers, folder?: string) => {
+      const response = await api.capability("office.document.create", { kind: "sheet", name, folder }, who);
+      assert.equal(response.status, 200);
+      return response.body.id as string;
+    };
     const add = async (resource: string, act = "drive.file.read") => {
       const id = randomUUID();
       await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind: "drive.file", id: resource },
@@ -82,7 +87,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));
       });
       await scenario("ask the resource owner before asking for consent (AGP-AT-06)", async () => {
-        const other = await make("Private", owner);
+        const other = await file("Private", owner);
         await refuses("drive.file.read", { id: other }, "forbidden", "ask_resource_owner");
       });
       await scenario("ask an administrator for an administrative act (AGP-AT-06)", async () => {
@@ -102,21 +107,28 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         finally { assert.equal((await turn(true)).status, 200); }
       });
       await scenario("write scope needs an item and consent allows the call immediately (AGP-011, AGP-013)", async () => {
-        const id = await make("Granted file", member);
-        await refuses("drive.file.read", { id }, "forbidden", "approve_yourself");
-        await add(id);
-        assert.equal((await call("drive.file.read", { id })).ok, true);
+        const id = await file("Granted file", member);
+        const input = { id, rows: [["Approved"]] };
+        await refuses("office.sheet.write", input, "forbidden", "approve_yourself");
+        await add(id, "office.sheet.write");
+        tasks.start(25);
+        try {
+          const written = await call("office.sheet.write", input);
+          assert.equal(written.ok, true, written.value?.message);
+          assert.equal(written.value.values[0][0], "Approved");
+        } finally { tasks.stop(); await tasks.idle(); }
       });
       await scenario("a folder item follows current placement (AGP-011)", async () => {
         const folder = await make("Parent", member);
-        const id = await make("Child", member, folder);
+        const id = await file("Child", member, folder);
         await add(folder);
-        assert.equal((await call("drive.file.read", { id })).ok, true);
+        const read = await call("drive.file.read", { id });
+        assert.equal(read.ok, true, read.value?.message);
         assert.equal((await api.capability("drive.file.update", { id, folder: null }, member)).status, 200);
         await refuses("drive.file.read", { id }, "forbidden", "approve_yourself");
       });
       await scenario("a service uses its own resource grant without an item (AGP-012)", async () => {
-        const id = await make("Shared ledger", owner);
+        const id = await file("Shared ledger", owner);
         const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Ledger " + channel, purpose: "Read the ledger", responsible: "owner" }, owner);
         assert.equal(issued.status, 200);
         const { account, credential } = issued.body as ServiceAccountIssue;
@@ -128,7 +140,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
-        const id = await make("Queued file", member);
+        const id = await file("Queued file", member);
         const item = await add(id, "apfixture.file.process");
         const queued = await call("apfixture.file.process", { id });
         assert.equal(queued.ok, true);
@@ -144,7 +156,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       const path = "/workspace-api/mcp?toolsets=organization";
       const list = await api.mcp("tools/list", {}, app.headers, path);
       assert.equal(list.body.result.tools.some((tool: { name: string }) => tool.name === "drive_file_read"), false);
-      const id = await make("Unlisted", member);
+      const id = await file("Unlisted", member);
       const read = () => api.mcp("tools/call", { name: "drive_file_read", arguments: { id } }, app.headers, path);
       assert.equal((await read()).body.result.structuredContent.detail.resolution, "approve_yourself");
       await add(id);

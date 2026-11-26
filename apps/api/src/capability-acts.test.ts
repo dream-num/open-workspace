@@ -41,7 +41,9 @@ if (process.platform === "win32" && !data) {
   const modules = [
     "admin",
     "authorization",
+    "automation",
     "directoryfixture",
+    "flowsfixture",
     "identity",
     "localization",
     "models",

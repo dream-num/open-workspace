@@ -221,11 +221,14 @@ export function startDrafts(options: DraftOptions) {
   const capabilities: Capability[] = [
     {
       // A model is asked, outside the workspace where the organization chose one that is.
-      definition: { ...base, ...draftOperations.draft, openWorld: true },
+      definition: { ...base, ...draftOperations.draft, openWorld: true, acts: { act: "read", resource: "automation.flow", reaches: ["outside"] } },
       availability: drafting,
       run: ((input: { description: string }, context: ExecutionContext, signal?: AbortSignal) => draft(input.description, context, signal)) as Capability["run"],
     },
-    { definition: { ...base, ...draftOperations.discover, openWorld: false }, run: ((_input: object, context: ExecutionContext) => discover(context)) as Capability["run"] },
+    {
+      definition: { ...base, ...draftOperations.discover, openWorld: false, acts: { act: "read", resource: "automation.catalog" } },
+      run: ((_input: object, context: ExecutionContext) => discover(context)) as Capability["run"],
+    },
   ];
   return { capabilities, draft, discover };
 }

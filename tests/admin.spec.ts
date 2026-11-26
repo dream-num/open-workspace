@@ -12,6 +12,44 @@ import { SERVER, startEmpty, tool } from "./support/workspace";
  */
 test.beforeEach(startEmpty);
 
+test("the compact Admin drawer keeps focus and gives the page the full window width", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/admin/p/automation.connectors");
+  const menu = page.getByRole("button", { name: "Main menu" });
+  const drawer = page.getByRole("dialog", { name: "Main menu" });
+  const navigation = page.getByRole("navigation", { name: "Admin" });
+  await expect(page.getByRole("main")).toHaveCSS("width", "390px");
+  await expect(navigation).toHaveCount(0);
+
+  await menu.click();
+  await expect(drawer).toHaveCSS("width", "256px");
+  const close = drawer.getByRole("button", { name: "Close" });
+  await close.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(drawer.locator("summary").last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(menu).toBeFocused();
+
+  await menu.click();
+  await expect(drawer).toBeVisible();
+  await page.mouse.click(360, 400);
+  await expect(drawer).toHaveCount(0);
+  await expect(menu).toBeFocused();
+
+  await menu.click();
+  await navigation.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to the Admin console" })).toBeVisible();
+  await expect(navigation).toHaveCount(0);
+
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await search.click();
+  await search.fill("upload");
+  await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
+});
+
 const setting = (page: Page, name: string) => page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name, exact: true }) });
 const change = (key: string, value: unknown, expectedVersion: number) =>
   fetch(`${SERVER}/workspace-api/capabilities/admin.setting.change`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, value, expectedVersion }) });

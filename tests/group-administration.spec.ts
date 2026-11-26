@@ -81,7 +81,9 @@ test("a delegated group administrator sets member policy within the organization
     await setLanguage("zh-CN", language.version);
     try {
       await visit(grace, directory + "/" + sales.id);
+      await grace.getByRole("button", { name: "主菜单" }).click();
       await expect(grace.getByRole("navigation").getByRole("link", { name: "群组" })).toBeVisible();
+      await grace.keyboard.press("Escape");
       await expect(grace.getByRole("table", { name: "群组管理员" })).toContainText("Grace Hopper");
       await expect(grace.getByRole("region", { name: "智能体在工作区外的操作", exact: true })).toContainText("先询问");
     } finally {

@@ -375,14 +375,14 @@ export function uploadCapabilities(uploads: Uploads, repository: FilesRepository
   };
   const get: CapabilityDefinition = {
     ...base, id: "drive.upload.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: [{ act: "read", resource: "drive.upload" }],
+    acts: [{ act: "read", resource: "drive.upload", target: "upload" }],
     description: "Says where an upload the caller started stands: how many bytes the server kept, which is where the next part starts, whether it is finished and which file it makes. Only its caller finds it.",
     input: { type: "object", additionalProperties: false, required: ["upload"], properties: { upload: uploadId } },
     output: sessionSchema,
   };
   const cancel: CapabilityDefinition = {
     ...base, id: "drive.upload.cancel", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: [{ act: "cancel", resource: "drive.upload" }],
+    acts: [{ act: "cancel", resource: "drive.upload", target: "upload" }],
     description: "Gives up an upload the caller started: what was sent of it is removed and no file is made or changed. A finished upload's file stays. Answers the upload's id.",
     input: { type: "object", additionalProperties: false, required: ["upload"], properties: { upload: uploadId } },
     output: { type: "object", required: ["id", "cancelled"], properties: { id: { type: "string" }, cancelled: { type: "boolean" } } },

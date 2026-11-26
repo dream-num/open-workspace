@@ -337,11 +337,14 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet, range: "A2:A3" }, bob)).values, [["January"], [null]]);
   // The audit names the person and their agent, the run, and the refusal.
   const audit = await ok<{ actor: { id: string; agent?: { id: string; name: string } }; outcome: string; correlationId?: string; operation?: { rule?: object } }[]>("admin.audit.list", { capability: "office.sheet.write" }, ada);
-  assert.deepEqual(audit.map((record) => [record.actor.id, record.actor.agent?.id, record.outcome, record.correlationId, record.operation?.rule]).reverse(), [
+  const outsideAudit = audit.filter(record => !record.actor.agent);
+  assert.deepEqual(outsideAudit.map(record => [record.actor.id, record.outcome]), [["bob", "forbidden"], ["bob", "forbidden"]]);
+  const insideAudit = audit.filter(record => record.correlationId === `copilot.run:${started.id}`);
+  assert.deepEqual(insideAudit.map((record) => [record.actor.id, record.actor.agent?.id, record.outcome, record.correlationId, record.operation?.rule]).reverse(), [
     ["bob", agent.id, "done", `copilot.run:${started.id}`, undefined],
     ["bob", agent.id, "forbidden", `copilot.run:${started.id}`, { key: "copilot.agentAppDrive", level: "organization", decision: "forbidden" }],
   ]);
-  assert.equal(audit[0].actor.agent?.name, agent.label);
+  assert.equal(insideAudit[0].actor.agent?.name, agent.label);
   // Behind the gate, the authorization service holds the agent to the same rule wherever a module asks it.
   const explainedWrite = await ok<Explained>("copilot.policy.explain", { capability: "drive.folder.create" }, bob);
   assert.deepEqual([explainedWrite.decision, explainedWrite.rule.key], ["forbidden", "copilot.agentAppDrive"]);

@@ -5,11 +5,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "@open-workspace/server-core/module";
 
 export interface PlatformAgentRuns {
-  /** The context identifies the person and task. Only the named connector's listed operations are available. */
+  /** Only the named operations are available. A missing model returns no_model before reporting anything. */
   start(context: ExecutionContext & { delegation: Delegation }, request: {
     text: string; connector: string; operations: readonly string[];
   }, report: (update:
-    | { kind: "state"; state: Exclude<PlatformState["state"], "retrying">; text: string }
+    | { kind: "state"; state: Exclude<PlatformState["state"], "retrying"> }
     | { kind: "answer"; text: string }) => Promise<void>): Promise<"finished" | "no_model">;
 }
 

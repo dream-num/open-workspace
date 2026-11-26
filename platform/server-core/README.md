@@ -24,6 +24,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+- The [chat platform contract kit](src/testing/chat-platform.ts) (AP8, AGP-089). Each server-side connector supplies signed fixtures. Keeping the Node test runner here follows the other server testing entries and keeps the interface in core portable.
+
 - `registerModule`, the registries, `ExecutionContext` construction, `IConfigService`, `ISecretStore`, the event bus
 - `createLiveHub` for whatever serves the live channel, and `acceptWebSocket` for a module that upgrades a connection
 - `startGateway` and `nginxConfig`/`haproxyConfig`, the way in from the roster (N5)

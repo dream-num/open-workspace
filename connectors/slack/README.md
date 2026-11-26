@@ -1,0 +1,40 @@
+# Slack
+
+Slack delivers a signed mention. Its conversation and thread tell the workspace where a reply belongs.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work package | AP8 in the [roadmap](../../docs/roadmap.md#agent-permissions) |
+| Requirements | AGP-060, AGP-061, AGP-089 to AGP-091 |
+| Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md) |
+| Depends on | `platform/core` for the interface and `platform/server-core` for the contract tests |
+| Today | The connector verifies signatures, reads challenges and mentions, builds Web API requests and an app manifest, and reads the message id or refusal from Slack's response. Its caller supplies the events URL and owns sending. |
+
+## Owns
+
+- Slack signature verification, event parsing and the mapping of delivery, speaker and thread identifiers
+- The request bodies for answers, progress and edits, and the Slack app manifest
+
+## Offers to others
+
+`slackConnector(botUserId)` implements the [chat platform interface](../../platform/core/src/chat-platform.ts). Supply the installation's bot user id so the connector can recognize its own messages.
+
+| Supports | In this step |
+| --- | --- |
+| Threads, editing an answer, showing task states | Yes. The connector builds requests for the original conversation and thread. |
+| Direct messages, files | Both flags are false. This step implements app mentions and text replies. |
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| AP8.1 | Connector, shared contract tests and manifest | done against signed fixtures |
+| AP8 integration | Durable receipt, task handoff, account linking, Admin setup and scheduled work | planned |
+
+## Rules here
+
+- Verify the exact incoming body before reading an event or answering a challenge.
+- A Slack team and user id select a link made at workspace sign-in. A Slack profile or role grants no access.
+- The signing secret is an input to verification alone. The caller adds the bot credential when it sends.

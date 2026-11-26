@@ -89,6 +89,10 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Own item consent, duration policy, listing, narrowing, revocation and their events (AGP-020, AGP-021, AGP-023, AGP-032).
 
+## AP2.1 Agent admission
+
+Register the grant service during Identity startup. Migration 245 binds a consumed single-use item to the operation and task allowed to resume it.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

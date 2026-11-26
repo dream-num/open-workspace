@@ -68,3 +68,7 @@ Leaves to: N7 (an upgrade one machine at a time, and joining with one release of
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 Single-use grant receipts
+
+Migration 245 stores the operation and task of a consumed item. Both repositories bind an operation to its task once.

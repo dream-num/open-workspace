@@ -79,7 +79,7 @@ export const sessionSettings: ConfigDefinition[] = [{
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
-export { registerChatPlatformNotices } from "./chat-platform-notices.ts";
+import { chatPlatformNotices } from "./chat-platform-notices.ts";
 export { queuePlatformRequest } from "./chat-platform-sender.ts";
 
 const planned = ["password", "oauth2", "saml"];
@@ -152,6 +152,10 @@ export function accountModule(installation?: InstallationSessions): ServerModule
 }
 
 export const identity = accountModule();
+
+export function accountModules(installation?: InstallationSessions): ServerModule[] {
+  return [installation ? accountModule(installation) : identity, chatPlatformNotices];
+}
 
 /** Where no browser can be kept: none stands, so protected content reaches nobody. */
 const noBrowsers: BrowserKeys = {

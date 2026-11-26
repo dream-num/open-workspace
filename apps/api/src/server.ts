@@ -38,9 +38,8 @@ import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
-import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { identity as standardAccounts, accountModule, registerChatPlatformNotices } from "@open-workspace/identity-server";
+import { accountModules } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
@@ -207,9 +206,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const setup = config.auth === "local"
     ? await installationSignIn(config, database.accounts, installation)
       .catch(async (error: unknown) => { await closeData(); throw error; }) : undefined;
-  const accounts = setup ? accountModule(setup.sessions) : standardAccounts;
+  const accounts = accountModules(setup?.sessions);
   const hasAccounts = config.auth !== "local" || Boolean(setup);
-  const all = [...available, accounts];
+  const all = [...available, ...accounts];
   const wrong = manifestProblems(all);
   if (wrong.length) {
     await closeData();
@@ -312,7 +311,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
-  for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  for (const module of [...loaded, ...(hasAccounts ? accounts : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   events.declare("workspace", [...taskEvents, ...Object.values(operationsEvents), ...clusterEvents]);
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
@@ -449,7 +448,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
     if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
-  } else loaded.push(accounts);
+  } else loaded.push(...accounts);
 
   const app = fastify({
     // A request keeps the id a proxy in front of the server gave it, so that one id follows it through every log and
@@ -538,7 +537,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
-  if (hasAccounts) registerChatPlatformNotices(tasks, registry, host.find(NOTIFICATIONS));
 
   async function status() {
     const report: ServerStatus = { ok: true, modules: {} };
@@ -589,7 +587,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
-      return [...available, ...(hasAccounts ? [accounts] : [])].map(({ manifest }) => ({
+      return [...available, ...(hasAccounts ? accounts : [])].map(({ manifest }) => ({
         id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),

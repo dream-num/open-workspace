@@ -31,7 +31,7 @@ export function compose(config: Config, available?: ServerModule[]): Promise<{ a
 
 The composition binds the database's chat platform repository and a registry for connector modules. The accounts module owns the public receiver. Capability calls still pass through the organization's normal authorization and audit pipeline.
 
-For AP8.3 the API binds the public HTTPS transport for identity. Composed tests can supply a stand-in. The API connects the revocation notification worker after the module host starts because Notifications itself consumes identity. Every API or worker process registers the same task kinds.
+For AP8.3 the API binds the public HTTPS transport for identity. Composed tests can supply a stand-in. Identity's companion module registers the revocation worker and its catalog when the optional Notifications service is available. Every API or worker process registers the same task kinds.
 
 The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
 

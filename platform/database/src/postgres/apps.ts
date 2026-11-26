@@ -51,7 +51,7 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
         [grant, operation, root ?? null, inherited ?? null]);
       return new Map(rows.map(row => [row.id, JSON.parse(row.spent) as string[]]));
     },
-    touchGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET used_at = $1, revoked_at = CASE WHEN single_use = 1 THEN $1 ELSE revoked_at END
+    touchGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET used_at = $1, revoked_at = CASE WHEN single_use = 1 THEN $1::bigint ELSE revoked_at END
     WHERE id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)`, [now, id])).rowCount === 1,
     narrowGrantItem: async (on, id, acts, expiresAt, confirm) => void await on.query(`UPDATE oauth_grant_items SET acts = $1, expires_at = $2, confirm = $3 WHERE id = $4 AND revoked_at IS NULL`, [JSON.stringify(acts), expiresAt ?? null, Number(confirm), id]),
     async putGrant(on, entry) {

@@ -637,7 +637,7 @@ export const files: ServerModule = {
       capability<{ name: string; folder?: string; project?: boolean }>({
         ...command, id: "drive.folder.create", idempotent: false,
         acts: [
-          { act: "create", resource: "drive.folder", undo: "drive.file.trash" },
+          { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },
           { act: "create", resource: "drive.drive", when: "project" },
         ],
         description: "Makes a folder or a shared drive. A shared drive is a top-level place for an organization's files, next to My files. Answers with the new entry.",
@@ -661,8 +661,8 @@ export const files: ServerModule = {
       capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
         ...command, id: "drive.file.update", idempotent: true,
         acts: [
-          { act: "edit", resource: "drive.file" },
-          { act: "move", resource: "drive.file", when: "folder" },
+          { act: "edit", resource: "drive.file", target: "id" },
+          { act: "move", resource: "drive.file", target: "id", when: "folder" },
         ],
         description: "Renames a file or folder, moves it, or stars it. Give the id and only what should change. Answers with the entry as it is afterwards.",
         input: {

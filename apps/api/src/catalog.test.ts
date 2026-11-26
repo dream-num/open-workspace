@@ -53,9 +53,21 @@ copilotScenario("each app's capabilities are listed on HTTP, MCP, the command li
   // Over MCP: an app is offered a tool for each capability served there that can run now, annotated from it.
   const theirs = (await call("GET", "/workspace-api/capabilities", undefined, adas.headers)).body as CatalogEntry[];
   const tools = await toolsOf(mcp, adas.headers);
-  const readActs = catalog.find(entry => entry.id === "drive.file.read")?.acts;
-  assert.deepEqual(readActs, [{ act: "read", resource: "drive.file", reaches: ["outside"] }]);
-  assert.deepEqual(tools.find(tool => tool.name === "drive_file_read")?._meta?.["open-workspace/acts"], readActs);
+  const expectedActs: Record<string, CatalogEntry["acts"]> = {
+    "drive.file.read": [{ act: "read", resource: "drive.file", reaches: ["outside"] }],
+    "drive.file.update": [
+      { act: "edit", resource: "drive.file", target: "id" },
+      { act: "move", resource: "drive.file", target: "id", when: "folder" },
+    ],
+    "drive.folder.create": [
+      { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },
+      { act: "create", resource: "drive.drive", when: "project" },
+    ],
+  };
+  for (const [id, acts] of Object.entries(expectedActs)) {
+    assert.deepEqual(catalog.find(entry => entry.id === id)?.acts, acts, id);
+    assert.deepEqual(tools.find(tool => tool.name === toolName(id))?._meta?.["open-workspace/acts"], acts, id);
+  }
   assert.deepEqual(tools.map((tool) => tool.name), theirs.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready").map((entry) => toolName(entry.id)).sort());
   for (const tool of tools) {
     const entry = theirs.find((each) => toolName(each.id) === tool.name)!;

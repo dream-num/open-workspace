@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { actConditionProblems, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, actTargetProblems, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { grantVocabularyProblems, isStoredGrantResourceKind } from "@open-workspace/core/grant";
@@ -239,7 +239,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const found: string[] = [];
     const { id, module } = definition;
     if (validActs(definition.acts)) {
-      const issues = [...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input)];
+      const issues = [...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input), ...actTargetProblems(definition.acts, definition.input)];
       found.push(...issues.map(problem => `${id}: ${problem}`));
     } else found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);

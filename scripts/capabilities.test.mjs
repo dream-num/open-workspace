@@ -46,13 +46,29 @@ test("acts is a nonempty list and a condition names a declared input field", () 
   const add = { act: "create", resource: "drive.file" };
   const problems = acts => capabilityProblems(definition({ acts }));
   assert.deepEqual(problems([add, { ...add, when: "text" }]), []);
-  for (const invalid of [undefined, add, [], [add, { act: "edit" }], [add, { ...add, when: false }]]) {
+  for (const invalid of [undefined, add, [], [add, { act: "edit" }], [add, { ...add, when: false }], [{ ...add, target: 1 }]]) {
     assert.match(problems(invalid).join("\n"), /invalid acts declaration/);
   }
   assert.deepEqual(problems([add, { act: "drive.file.read", resource: "note" }]), [
     'notes.note.add: unknown grant act "drive.file.read"', 'notes.note.add: unknown grant resource kind "note"',
   ]);
   assert.deepEqual(problems([add, { ...add, when: "toString" }]), ['notes.note.add: acts.when "toString" must name a declared input property']);
+});
+
+test("an act's target names a declared input property that only allows strings", () => {
+  const add = { act: "create", resource: "drive.folder" };
+  const problems = (target, folder) => capabilityProblems(definition({
+    acts: [add, { ...add, target }], input: { type: "object", properties: { folder } },
+  }));
+  for (const field of [
+    { type: "string" }, { type: "string", format: "uuid" }, { type: ["string"] }, { enum: ["inbox", "archive"] }, { const: "root" },
+    { anyOf: [{ const: "root" }, { type: "string" }] }, { allOf: [{ type: "string" }, { minLength: 1 }] },
+  ]) assert.deepEqual(problems("folder", field), []);
+  assert.deepEqual(problems("toString", { type: "string" }), ['notes.note.add: acts[1].target "toString" must name a declared string input property']);
+  for (const field of [
+    { type: "number" }, { type: ["string", "null"] }, { enum: ["inbox", null] }, { type: "string", nullable: true },
+    { oneOf: [{ type: "string" }, { type: "null" }] }, { description: "A value of any type." },
+  ]) assert.deepEqual(problems("folder", field), ['notes.note.add: acts[1].target "folder" must name a declared string input property']);
 });
 
 test("only a testing module may declare an act on a fixture resource", () => {

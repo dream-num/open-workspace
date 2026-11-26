@@ -127,7 +127,9 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 
 ## AP1: Grants bound to acts and resources
 
-- [x] Validate optional acts and expose grant coverage through `AUTHORIZATION` (AGP-022, AGP-024).
+- [x] Step 1. Expose grant item coverage through `AUTHORIZATION` (AGP-022).
+- [x] Step 2. Support identity's consent lookup through the existing capability registry with the person's execution context (AGP-023).
+- [x] Step 3. Reject a missing or empty act list, unknown acts or resource kinds, and conditions on fields absent from the input schema at registration (AGP-024, AGP-025).
 
 ## Every step
 

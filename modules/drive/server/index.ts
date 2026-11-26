@@ -598,7 +598,7 @@ export const files: ServerModule = {
         return searchFiles(views, input, { locale: context.localization?.uiLocale });
       }),
       capability<{ id: string }>({
-        ...query, id: "drive.file.read",
+        ...query, id: "drive.file.read", acts: { act: "drive.file.read", resource: "drive.file" },
         description: "Reads one file by the id that drive.file.list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
         input: { type: "object", properties: { id }, required: ["id"] },
         output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },

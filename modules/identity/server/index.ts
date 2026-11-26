@@ -6,6 +6,9 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { chatPlatformSender } from "./chat-platform-sender.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
@@ -71,6 +74,9 @@ export const sessionSettings: ConfigDefinition[] = [{
 /** How long someone may take at the provider before the attempt is forgotten. */
 const ATTEMPT_LIFE = 10 * 60 * 1000;
 
+export { registerChatPlatformNotices } from "./chat-platform-notices.ts";
+export { queuePlatformRequest } from "./chat-platform-sender.ts";
+
 const planned = ["password", "oauth2", "saml"];
 /** Where a provider posts its logout tokens: beside the address it sends people back to. */
 export const backChannelLogout = (method: string) => `${routes.signIn(method)}/back-channel-logout`;
@@ -96,7 +102,7 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, TIME],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, TIME, OUTSIDE_TRANSPORT, TASKS],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
@@ -117,11 +123,15 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const platforms = services.find(CHAT_PLATFORMS);
       const secrets = services.find(SECRETS);
       const events = services.find(EVENTS);
-      if (repository && platforms && secrets && events) {
+      const transport = services.find(OUTSIDE_TRANSPORT);
+      const tasks = services.find(TASKS);
+      const audit = services.find(AUDIT_LOG);
+      if (repository && platforms && secrets && events && transport && tasks && audit) {
         const time = services.find(TIME);
         const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
+        const servicesWithSender = { ...chat, sender: chatPlatformSender(chat, transport, tasks, audit) };
         serveChatPlatformEvents(context, chat);
-        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(chat, context.config.url)];
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(servicesWithSender, context.config.url)];
       }
       return running;
     },

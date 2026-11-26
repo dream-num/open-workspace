@@ -2,7 +2,7 @@ import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSA
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { CHAT_POSTS } from "@open-workspace/server-core/chat-posts";
+import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -66,7 +66,7 @@ export const chat: ServerModule = {
       description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
     }],
   },
-  async start({ config, app }, services) {
+  async start({ config, app, isOn }, services) {
     const repository = services.get(CHAT_REPOSITORY);
     const settings = chatSettingsOf(services.get(CONFIGURATION));
     const events = services.find(EVENTS);
@@ -82,7 +82,11 @@ export const chat: ServerModule = {
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
     });
-    services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit: service.admitApp, projectSent: service.projectSent }));
+    // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
+    async function admit(input: ChatPostTarget) {
+      if (await isOn(input.workspace)) return service.admitApp(input);
+    }
+    services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent }));
     if (tasks) events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {
@@ -91,7 +95,7 @@ export const chat: ServerModule = {
         const message = await repository.message(event.workspace, mention.anchor.id);
         if (!message || message.app || message.removedAt || message.sender !== author.id || message.conversation !== mention.resource.id) return;
         const target = { workspace: event.workspace, conversation: message.conversation, thread: message.thread || message.id, connector: mention.id, requester: author.id };
-        if (await service.admitApp(target)) await tasks.start({ ...target, message: message.id });
+        if (await admit(target)) await tasks.start({ ...target, message: message.id });
       },
     });
     registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);

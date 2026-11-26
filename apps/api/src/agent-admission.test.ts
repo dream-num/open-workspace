@@ -144,6 +144,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           assert.equal(written.value.values[0][0], "Approved");
         } finally { tasks.stop(); await tasks.idle(); }
       });
+      await scenario("organization consent follows the current membership and organization (AGP-011)", async () => {
+        const act = "organization.organization.get";
+        const kind = "organization.organization";
+        await add("other", act, kind);
+        assert.equal((await refuses(act, {}, "forbidden", "approve_yourself")).act, act);
+        const item = await add("default", act, kind);
+        try {
+          const result = await call(act, {});
+          assert.equal(result.ok, true, result.value?.message);
+          assert.equal(result.value.id, "default");
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
       await scenario("a folder item follows current placement (AGP-011)", async () => {
         const folder = await make("Parent", member);
         const id = await file("Child", member, folder);
